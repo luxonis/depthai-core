@@ -1,5 +1,6 @@
 #pragma once
 #include <rerun/datatypes/color_model.hpp>
+#include <utility>
 
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/device/CalibrationHandler.hpp"
@@ -21,6 +22,14 @@ class RerunNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, RerunNode> {
 
    public:
     void build() {}
+
+    void matchFrameTimestamps() {
+        matchFrames = true;
+        inputOdom.setBlocking(false);
+        inputImg.setBlocking(false);
+        inputOdom.setMaxSize(8);
+        inputImg.setMaxSize(8);
+    }
 
     // BasaltVIO emits Odometry; RTABMapSLAM emits TransformData.
     Input inputOdom{*this, {.name = "inOdom", .types = {{dai::DatatypeEnum::Odometry, true}}}};
@@ -45,9 +54,24 @@ class RerunNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, RerunNode> {
         rec.spawn().exit_on_failure();
         rec.log_static("world", rerun::ViewCoordinates::FLU);
         rec.log("world/ground", rerun::Boxes3D::from_half_sizes({{3.f, 3.f, 0.00001f}}));
+        std::shared_ptr<dai::TransformData> poseData;
+        std::shared_ptr<dai::ImgFrame> imgFrame;
         while(mainLoop()) {
-            std::shared_ptr<dai::TransformData> poseData = inputOdom.isConnected() ? inputOdom.get<dai::Odometry>() : inputTrans.get<dai::TransformData>();
-            auto imgFrame = inputImg.get<dai::ImgFrame>();
+            if(!poseData) poseData = inputOdom.isConnected() ? inputOdom.get<dai::Odometry>() : inputTrans.get<dai::TransformData>();
+            if(!imgFrame) imgFrame = inputImg.get<dai::ImgFrame>();
+            if(!poseData || !imgFrame) break;
+            if(matchFrames) {
+                const auto poseKey = std::make_pair(poseData->getTimestamp(), poseData->getSequenceNum());
+                const auto imageKey = std::make_pair(imgFrame->getTimestamp(dai::CameraExposureOffset::MIDDLE), imgFrame->getSequenceNum());
+                if(poseKey < imageKey) {
+                    poseData.reset();
+                    continue;
+                }
+                if(imageKey < poseKey) {
+                    imgFrame.reset();
+                    continue;
+                }
+            }
             if(!intrinsicsSet) {
                 getFocalLengthFromImage(imgFrame);
             }
@@ -109,10 +133,15 @@ class RerunNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, RerunNode> {
                                          rerun::datatypes::ColorModel::L));
                 }
             }
+            poseData.reset();
+            imgFrame.reset();
         }
     }
     std::vector<rerun::Vec3D> positions;
     float fx = 400.0;
     float fy = 400.0;
     bool intrinsicsSet = false;
+
+   private:
+    bool matchFrames = false;
 };

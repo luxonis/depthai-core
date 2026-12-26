@@ -945,6 +945,13 @@ endif()
 dai_add_test(vpp_test src/ondevice_tests/vpp_test.cpp)
 dai_set_test_labels(vpp_test ondevice rvc4 ci)
 
+if(DEPTHAI_HAVE_OKVIS_SUPPORT)
+    dai_add_test(okvis_slam_test src/onhost_tests/okvis/okvis_slam_test.cpp)
+    if(NOT DEPTHAI_MERGED_TARGET)
+        target_link_libraries(okvis_slam_test PRIVATE ${PROJECT_NAME}::${TARGET_OKVIS_ALIAS})
+    endif()
+    dai_set_test_labels(okvis_slam_test onhost ci)
+endif()
 # VIO regression tests. No CI job selects the `vio` label (CI runs `ci` and `ci_nightly`).
 # Run them by hand: ctest -L vio
 if(DEPTHAI_HAVE_BASALT_SUPPORT AND DEPTHAI_HAVE_RTABMAP_SUPPORT)

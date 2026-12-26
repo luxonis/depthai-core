@@ -327,9 +327,12 @@ std::shared_ptr<ADatatype> StreamMessageParser::parseMessage(streamPacketDesc_t*
         case DatatypeEnum::TransformData:
             return parseDatatype<TransformData>(metadataStart, serializedObjectSize, data);
             break;
-        case DatatypeEnum::Odometry:
-            return parseDatatype<Odometry>(metadataStart, serializedObjectSize, data);
-            break;
+        case DatatypeEnum::Odometry: {
+            auto odometry = std::make_shared<Odometry>();
+            odometry->deserializeMetadata(metadataStart, serializedObjectSize);
+            odometry->data = data;
+            return odometry;
+        }
         case DatatypeEnum::ImgAnnotations:
             return parseDatatype<ImgAnnotations>(metadataStart, serializedObjectSize, data);
             break;

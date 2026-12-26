@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
 
 include(cmake/depthaiOptions.cmake)
+if(DEPTHAI_OKVIS_SUPPORT AND NOT DEPTHAI_OPENCV_SUPPORT)
+    message(FATAL_ERROR "DEPTHAI_OKVIS_SUPPORT requires DEPTHAI_OPENCV_SUPPORT=ON.")
+endif()
 if(CMAKE_TOOLCHAIN_FILE)
     message(STATUS "Toolchain file specified: ${CMAKE_TOOLCHAIN_FILE}")
 else()
@@ -295,6 +298,25 @@ if(DEPTHAI_BASALT_SUPPORT)
         message(STATUS "Basalt found. Basalt Support enabled")
     else()
         message(WARNING "Basalt not found. Basalt Support disabled")
+    endif()
+endif()
+
+########################
+# OKVIS2 Support 1
+########################
+set(THIRDPARTY_OKVIS_LIBRARIES "okvis::okvis_multisensor_processing" CACHE STRING "Optional libraries to link OKVIS2 support")
+set(TARGET_OKVIS_NAME ${PROJECT_NAME}-okvis)
+set(TARGET_OKVIS_ALIAS okvis)
+set(TARGET_OKVIS_SOURCES src/okvis/OkvisSLAM.cpp src/utility/ImuResampler.cpp)
+if(DEPTHAI_OKVIS_SUPPORT)
+    if(NOT DEPTHAI_HAVE_OPENCV_SUPPORT)
+        message(FATAL_ERROR "DEPTHAI_OKVIS_SUPPORT requires the OpenCV modules listed above.")
+    endif()
+    if(${okvis_FOUND})
+        set(DEPTHAI_HAVE_OKVIS_SUPPORT ON)
+        message(STATUS "OKVIS2 found. OKVIS2 Support enabled")
+    else()
+        message(WARNING "OKVIS2 not found. OKVIS2 Support disabled")
     endif()
 endif()
 
@@ -668,6 +690,12 @@ if(DEPTHAI_HAVE_BASALT_SUPPORT AND DEPTHAI_MERGED_TARGET)
     )
 endif()
 
+if(DEPTHAI_HAVE_OKVIS_SUPPORT AND DEPTHAI_MERGED_TARGET)
+    list(APPEND TARGET_CORE_SOURCES
+        ${TARGET_OKVIS_SOURCES}
+    )
+endif()
+
 if(DEPTHAI_HAVE_RTABMAP_SUPPORT AND DEPTHAI_MERGED_TARGET)
     list(APPEND TARGET_CORE_SOURCES
         ${TARGET_RTABMAP_SOURCES}
@@ -914,6 +942,11 @@ if(DEPTHAI_HAVE_BASALT_SUPPORT AND DEPTHAI_MERGED_TARGET)
     # add compile defs
     target_compile_definitions(${TARGET_CORE_NAME} PUBLIC DEPTHAI_TARGET_BASALT)
     target_compile_definitions(${TARGET_CORE_NAME} PUBLIC DEPTHAI_HAVE_BASALT_SUPPORT)
+endif()
+
+if(DEPTHAI_HAVE_OKVIS_SUPPORT AND DEPTHAI_MERGED_TARGET)
+    target_link_libraries(${TARGET_CORE_NAME} PRIVATE ${THIRDPARTY_OKVIS_LIBRARIES} glog::glog)
+    target_compile_definitions(${TARGET_CORE_NAME} PUBLIC DEPTHAI_HAVE_OKVIS_SUPPORT)
 endif()
 
 if(DEPTHAI_MERGED_TARGET)
@@ -1575,6 +1608,32 @@ if(DEPTHAI_HAVE_BASALT_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
 endif()
 
 ########################
+# OKVIS2 Support 2
+########################
+if(DEPTHAI_HAVE_OKVIS_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
+    add_library(${TARGET_OKVIS_NAME} ${TARGET_OKVIS_SOURCES})
+    add_library("${PROJECT_NAME}::${TARGET_OKVIS_ALIAS}" ALIAS ${TARGET_OKVIS_NAME})
+    set_target_properties(${TARGET_OKVIS_NAME} PROPERTIES EXPORT_NAME ${TARGET_OKVIS_ALIAS})
+
+    add_default_flags(${TARGET_OKVIS_NAME})
+    add_flag(${TARGET_OKVIS_NAME} -Wno-switch-enum)
+
+    target_link_libraries(${TARGET_OKVIS_NAME} PRIVATE ${THIRDPARTY_OKVIS_LIBRARIES} glog::glog ${TARGET_OPENCV_NAME} spdlog::spdlog)
+    target_include_directories(${TARGET_OKVIS_NAME} PRIVATE "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/src>")
+    target_compile_definitions(${TARGET_OKVIS_NAME} PUBLIC DEPTHAI_TARGET_OKVIS)
+    target_compile_definitions(${TARGET_OKVIS_NAME} PUBLIC DEPTHAI_HAVE_OKVIS_SUPPORT)
+    target_link_libraries(${TARGET_OKVIS_NAME} PUBLIC ${TARGET_CORE_NAME})
+
+    if(COMMAND target_clangformat_setup)
+        target_clangformat_setup(${TARGET_OKVIS_NAME} "")
+    endif()
+
+    list(APPEND targets_to_export ${TARGET_OKVIS_NAME})
+
+    message(STATUS "OKVIS2 found. Target ${TARGET_OKVIS_NAME} enabled")
+endif()
+
+########################
 # Combined target
 ########################
 set(TARGET_ALL_ALIAS all)
@@ -1611,6 +1670,9 @@ if(DEPTHAI_SANITIZE)
     endif()
     if(DEPTHAI_HAVE_BASALT_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
         add_sanitizers(${TARGET_BASALT_NAME})
+    endif()
+    if(DEPTHAI_HAVE_OKVIS_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
+        add_sanitizers(${TARGET_OKVIS_NAME})
     endif()
     if(DEPTHAI_HAVE_PCL_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
         add_sanitizers(${TARGET_PCL_NAME})

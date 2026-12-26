@@ -210,6 +210,9 @@ void bind_beta_yunetparser(pybind11::module& m, void* pCallstack);
 #ifdef DEPTHAI_HAVE_BASALT_SUPPORT
 void bind_basaltnode(pybind11::module& m, void* pCallstack);
 #endif
+#ifdef DEPTHAI_HAVE_OKVIS_SUPPORT
+void bind_okvisslamnode(pybind11::module& m, void* pCallstack);
+#endif
 #ifdef DEPTHAI_HAVE_RTABMAP_SUPPORT
 void bind_rtabmapvionode(pybind11::module& m, void* pCallstack);
 void bind_rtabmapslamnode(pybind11::module& m, void* pCallstack);
@@ -295,6 +298,9 @@ void NodeBindings::addToCallstack(std::deque<StackFunction>& callstack) {
 #endif
 #ifdef DEPTHAI_HAVE_BASALT_SUPPORT
     callstack.push_front(bind_basaltnode);
+#endif
+#ifdef DEPTHAI_HAVE_OKVIS_SUPPORT
+    callstack.push_front(bind_okvisslamnode);
 #endif
 #ifdef DEPTHAI_HAVE_RTABMAP_SUPPORT
     callstack.push_front(bind_rtabmapvionode);
