@@ -34,7 +34,7 @@
 #include "pipeline/utilities/Alignment/AlignGroup.hpp"
 #include "pipeline/utilities/Alignment/ImageAlignCpu.hpp"
 #include "pipeline/utilities/Alignment/RectifiedBounds.hpp"
-#include "utilities/ImageRemap.hpp"
+#include "pipeline/utilities/Image/ImageRemap.hpp"
 
 namespace dai {
 namespace gate {
@@ -106,12 +106,12 @@ cv::Mat frameForRemap(ImgFrame& frame) {
         type = CV_16FC1;
     else if(frame.getType() == ImgFrame::Type::RGB888i || frame.getType() == ImgFrame::Type::BGR888i)
         type = CV_8UC3;
-    return planeView(frame, frame.fb.p1Offset, frame.getHeight(), frame.getWidth(), type, frame.getStride());
+    return detail::planeView(frame, frame.fb.p1Offset, frame.getHeight(), frame.getWidth(), type, frame.getStride());
 }
 
 void remapPlanarRgb(const std::shared_ptr<ImgFrame>& input,
                     const std::shared_ptr<ImgFrame>& output,
-                    PlaneMaps& maps,
+                    detail::PlaneMaps& maps,
                     const cv::InterpolationFlags interpolation,
                     const cv::Scalar& borderColor) {
     const size_t inputPlaneSize = input->getStride() * input->getHeight();
@@ -124,8 +124,8 @@ void remapPlanarRgb(const std::shared_ptr<ImgFrame>& input,
                                                  output->fb.p3Offset > output->fb.p2Offset ? output->fb.p3Offset : output->fb.p1Offset + 2 * outputPlaneSize};
 
     for(size_t plane = 0; plane < 3; ++plane) {
-        const auto inputPlane = planeView(*input, inputOffsets[plane], input->getHeight(), input->getWidth(), CV_8UC1, input->getStride());
-        auto outputPlane = planeView(*output, outputOffsets[plane], output->getHeight(), output->getWidth(), CV_8UC1, output->getStride());
+        const auto inputPlane = detail::planeView(*input, inputOffsets[plane], input->getHeight(), input->getWidth(), CV_8UC1, input->getStride());
+        auto outputPlane = detail::planeView(*output, outputOffsets[plane], output->getHeight(), output->getWidth(), CV_8UC1, output->getStride());
         maps.remap(inputPlane, outputPlane, interpolation, cv::Scalar(borderColor[plane]));
     }
 }
@@ -174,11 +174,11 @@ void setTightFrameLayout(ImgFrame& frame, int width, int height, ImgFrame::Type 
 
 void remapImage(const std::shared_ptr<ImgFrame>& input,
                 const std::shared_ptr<ImgFrame>& output,
-                FrameMaps& maps,
+                detail::FrameMaps& maps,
                 const cv::InterpolationFlags interpolation,
                 const cv::Scalar& borderColor) {
     if(isChromaSubsampled(input->getType())) {
-        remapFrame(*input, *output, maps, interpolation);
+        detail::remapFrame(*input, *output, maps, interpolation);
     } else if(isPlanarRgb(input->getType())) {
         remapPlanarRgb(input, output, maps.full, interpolation, borderColor);
     } else if(input->getType() == ImgFrame::Type::GRAYF16) {
@@ -482,8 +482,8 @@ void Align::extractCalibrationData(const dai::ImgTransformation& inputTransforma
     logger->debug("combinedExtrinsics = {}", matToString(cv_combinedExtrinsics));
     logger->debug("R_back = {}", matToString(cv_R_back));
 
-    rectifyMaps = FrameMaps(map_x_1, map_y_1);
-    alignMaps = FrameMaps(map_x_2, map_y_2);
+    rectifyMaps = detail::FrameMaps(map_x_1, map_y_1);
+    alignMaps = detail::FrameMaps(map_x_2, map_y_2);
     depthCachesDirty = true;
     calibrationSet = true;
 }
@@ -687,7 +687,7 @@ Align::FramePools& Align::groupEntryPools(const std::string& name, ImgFrame::Typ
     return pools;
 }
 
-FrameMaps& Align::groupShiftRemapMaps() {
+detail::FrameMaps& Align::groupShiftRemapMaps() {
     if(!groupShiftMapsValid) {
         constexpr float kOutsideAlsoAtHalfResolution = -2.0f;
         const int width = groupDepthShiftSources.cols;
@@ -704,7 +704,7 @@ FrameMaps& Align::groupShiftRemapMaps() {
                 mapY[x] = shifted ? static_cast<float>(y) : kOutsideAlsoAtHalfResolution;
             }
         }
-        groupShiftMaps = FrameMaps(shiftX, shiftY);
+        groupShiftMaps = detail::FrameMaps(shiftX, shiftY);
         groupShiftMapsValid = true;
     }
     return groupShiftMaps;
@@ -736,8 +736,9 @@ const std::vector<int32_t>& Align::groupSourceOffsets(const detail::ShiftedSourc
 
 void Align::gatherShiftedFrame(ImgFrame& input, ImgFrame& output) {
     const bool nv12 = input.getType() == ImgFrame::Type::NV12;
-    const auto source = nv12 ? yuvPlaneView(input, 0) : planeView(input, input.fb.p1Offset, input.getHeight(), input.getWidth(), CV_8UC1, input.getStride());
-    auto target = nv12 ? yuvPlaneView(output, 0) : output.getFrame();
+    const auto source =
+        nv12 ? detail::yuvPlaneView(input, 0) : detail::planeView(input, input.fb.p1Offset, input.getHeight(), input.getWidth(), CV_8UC1, input.getStride());
+    auto target = nv12 ? detail::yuvPlaneView(output, 0) : output.getFrame();
     const std::ptrdiff_t stride = input.getStride();
     const detail::ShiftedSourceMaps maps{alignedOffsets, groupDepthShiftSources, groupRectifiedFrameOffsets(stride)};
     const bool sharesComposedMap = groupGatheredFrames > 1;
@@ -752,8 +753,8 @@ void Align::gatherShiftedFrame(ImgFrame& input, ImgFrame& output) {
     if(!nv12) return;
 
     constexpr uint8_t kNeutralChroma = 128;
-    const auto sourceChroma = yuvPlaneView(input, 1);
-    auto targetChroma = yuvPlaneView(output, 1);
+    const auto sourceChroma = detail::yuvPlaneView(input, 1);
+    auto targetChroma = detail::yuvPlaneView(output, 1);
     const auto frameOffset = maps.lookup(target.total());
     cpuExecutor(
         cv::Range(0, targetChroma.rows),

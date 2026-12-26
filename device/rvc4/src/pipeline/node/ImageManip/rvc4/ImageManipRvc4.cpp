@@ -22,9 +22,9 @@
 #include "gpu/ImageManipGPUMesh.hpp"
 #include "pipeline/DmaFramePool.hpp"
 #include "pipeline/NodeTiming.hpp"
+#include "pipeline/utilities/Image/BilinearRemap.hpp"
 #include "utilities/AcceleratorMemory.hpp"
 #include "utilities/AffineRows.hpp"
-#include "utilities/BilinearRemap.hpp"
 #include "utilities/FastCvUtils.hpp"
 #include "utilities/GpuAvailability.hpp"
 #include "utility/DistortionRefinementUtils.hpp"
@@ -1831,7 +1831,7 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
             if(bpp == 1 && numChannels <= 2) {
                 const double affineMatrix[6] = {appliedMatrix[0], appliedMatrix[1], appliedMatrix[2], appliedMatrix[3], appliedMatrix[4], appliedMatrix[5]};
                 const uint8_t border[2] = {cv::saturate_cast<uint8_t>(bg[0]), cv::saturate_cast<uint8_t>(bg[1])};
-                const RemapSource source{
+                const detail::RemapSource source{
                     src + srcOffset, static_cast<int64_t>(srcStride), static_cast<int>(appliedSrcWidth), static_cast<int>(appliedSrcHeight), border};
                 const int width = static_cast<int>(dstWidth);
                 const AffinePositions affine(affineMatrix, width);
@@ -1845,7 +1845,7 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
                         std::vector<uint16_t> fractions(dstWidth);
                         for(int y = rows.start; y < rows.end; ++y) {
                             affine.row(y, width, positions.data(), fractions.data());
-                            remapRow(numChannels, source, positions.data(), fractions.data(), dst + y * dstStride, width);
+                            detail::remapRow(numChannels, source, positions.data(), fractions.data(), dst + y * dstStride, width);
                         }
                     },
                     outputBytes < kOneThreadBytes ? 1. : outputBytes / kPartBytes);

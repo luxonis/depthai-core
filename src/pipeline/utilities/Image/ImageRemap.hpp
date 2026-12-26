@@ -7,7 +7,7 @@
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 
 namespace dai {
-namespace gate {
+namespace detail {
 
 inline cv::Mat planeView(ImgFrame& frame, size_t offset, int rows, int cols, int type, size_t stride) {
     auto data = frame.getData();
@@ -19,12 +19,16 @@ inline cv::Mat planeView(ImgFrame& frame, size_t offset, int rows, int cols, int
     return cv::Mat(rows, cols, type, data.data() + offset, stride);
 }
 
+inline bool isInterleavedYuv(ImgFrame::Type type) {
+    return type == ImgFrame::Type::NV12 || type == ImgFrame::Type::NV21;
+}
+
 inline cv::Mat yuvPlaneView(ImgFrame& frame, int plane) {
     const size_t stride = frame.getStride();
     if(plane == 0) {
         return planeView(frame, frame.fb.p1Offset, frame.getHeight(), frame.getWidth(), CV_8UC1, stride);
     }
-    const bool interleaved = frame.getType() == ImgFrame::Type::NV12;
+    const bool interleaved = isInterleavedYuv(frame.getType());
     if(!interleaved && stride % 2) throw std::runtime_error("Align requires an even YUV420p stride");
     const size_t second = frame.fb.p2Offset ? frame.fb.p2Offset : frame.fb.p1Offset + stride * frame.getHeight();
     const size_t third = frame.fb.p3Offset ? frame.fb.p3Offset : second + stride / 2 * (frame.getHeight() / 2);
@@ -33,7 +37,8 @@ inline cv::Mat yuvPlaneView(ImgFrame& frame, int plane) {
 }
 
 inline void remapFrame(ImgFrame& input, ImgFrame& output, FrameMaps& maps, cv::InterpolationFlags interpolation = cv::INTER_LINEAR) {
-    if(input.getType() != ImgFrame::Type::NV12 && input.getType() != ImgFrame::Type::YUV420p) {
+    const bool interleaved = isInterleavedYuv(input.getType());
+    if(!interleaved && input.getType() != ImgFrame::Type::YUV420p) {
         auto outputFrame = output.getFrame();
         maps.full.remap(input.getFrame(), outputFrame, cv::INTER_NEAREST, cv::Scalar(0));
         return;
@@ -44,7 +49,6 @@ inline void remapFrame(ImgFrame& input, ImgFrame& output, FrameMaps& maps, cv::I
     auto outputY = yuvPlaneView(output, 0);
     maps.full.remap(inputY, outputY, interpolation, cv::Scalar(0));
 
-    const bool interleaved = input.getType() == ImgFrame::Type::NV12;
     for(int plane = 1; plane <= (interleaved ? 1 : 2); ++plane) {
         auto inputChroma = yuvPlaneView(input, plane);
         auto outputChroma = yuvPlaneView(output, plane);
@@ -52,5 +56,5 @@ inline void remapFrame(ImgFrame& input, ImgFrame& output, FrameMaps& maps, cv::I
     }
 }
 
-}  // namespace gate
+}  // namespace detail
 }  // namespace dai

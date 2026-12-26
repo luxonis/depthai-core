@@ -986,3 +986,46 @@ TEST_CASE("Align MessageGroup validation checks the Y and UV plane spans of a pa
     CHECK_NOTHROW(dai::detail::validateAlignGroup(groupWithYuv420(132), *depth, transformation));
     CHECK_THROWS_WITH(dai::detail::validateAlignGroup(groupWithYuv420(131), *depth, transformation), Catch::Matchers::ContainsSubstring("smaller than"));
 }
+
+// The planes are remapped on their own, so luma and chroma values that no BGR color has pass through unchanged
+TEST_CASE("Test Align keeps the bytes of NV12 and YUV420p frames for an unchanged view on host") {
+    constexpr int W = 64, H = 48;
+    const std::array<std::array<float, 3>, 3> k = {{{48.0f, 0.0f, 32.0f}, {0.0f, 48.0f, 24.0f}, {0.0f, 0.0f, 1.0f}}};
+    const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+    const dai::Extrinsics extrinsics(identity, {0.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation transformation(W, H, k, dai::CameraModel::Perspective, {}, extrinsics);
+    const auto type = GENERATE(dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::YUV420p);
+    CAPTURE(static_cast<int>(type));
+
+    std::vector<uint8_t> bytes(W * H * 3 / 2);
+    std::mt19937 random(5);
+    for(auto& byte : bytes) byte = static_cast<uint8_t>(random());
+
+    dai::Pipeline pipeline(false);
+    auto align = pipeline.create<dai::node::Align>();
+    align->setRunOnHost(true);
+    align->setInterpolation(dai::Interpolation::BILINEAR);
+    auto inputQueue = align->input.createInputQueue();
+    auto targetQueue = align->inputAlignTo.createInputQueue();
+    auto outputQueue = align->outputAligned.createOutputQueue();
+    const auto makeFrame = [&](dai::ImgFrame::Type frameType, std::vector<uint8_t> data) {
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setType(frameType);
+        frame->setSize(W, H);
+        frame->setTransformation(transformation);
+        frame->setData(std::move(data));
+        return frame;
+    };
+    pipeline.start();
+    targetQueue->send(makeFrame(dai::ImgFrame::Type::GRAY8, std::vector<uint8_t>(W * H)));
+    inputQueue->send(makeFrame(type, bytes));
+    bool timedOut = false;
+    auto output = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+    pipeline.stop();
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(output != nullptr);
+    REQUIRE(output->getType() == type);
+    const auto data = output->getData();
+    REQUIRE(data.size() == bytes.size());
+    CHECK(std::equal(bytes.begin(), bytes.end(), data.begin()));
+}

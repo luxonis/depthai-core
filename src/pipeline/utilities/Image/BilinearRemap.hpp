@@ -9,7 +9,7 @@
 #endif
 
 namespace dai {
-namespace gate {
+namespace detail {
 
 struct RemapSource {
     const uint8_t* data;
@@ -127,5 +127,5 @@ inline void remapRow(int channels, const RemapSource& source, const int16_t* pos
     channels == 1 ? remapRow<1>(source, positions, fractions, output, count) : remapRow<2>(source, positions, fractions, output, count);
 }
 
-}  // namespace gate
+}  // namespace detail
 }  // namespace dai
