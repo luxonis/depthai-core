@@ -668,6 +668,11 @@ dai_add_test(rvc4_neural_depth_rows_test src/onhost_tests/rvc4_neural_depth_rows
 target_include_directories(rvc4_neural_depth_rows_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
 dai_set_test_labels(rvc4_neural_depth_rows_test onhost ci)
 
+# Frames that a RVC4 camera output with a lower FPS keeps, built from the firmware sources
+dai_add_test(rvc4_frame_rate_slots_test src/onhost_tests/rvc4_frame_rate_slots_test.cpp)
+target_include_directories(rvc4_frame_rate_slots_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+dai_set_test_labels(rvc4_frame_rate_slots_test onhost ci)
+
 # Presentation timestamps that the RVC4 VideoEncoder gives to the H.264/H.265 encoder, built from the firmware sources
 dai_add_test(rvc4_video_encoder_pts_test src/onhost_tests/rvc4_video_encoder_pts_test.cpp)
 target_sources(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/pipeline/node/rvc4/VideoEncoderPts.cpp)

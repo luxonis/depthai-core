@@ -350,7 +350,9 @@ static std::shared_ptr<ImgFrame> convertToFormat(ImgFrame::Type type, std::share
 std::shared_ptr<ImgFrame> Camera::toCorrectFormat(ImgFrameCapability cap, std::shared_ptr<ImgFrame> inFrame) {
     if(cap.type && *cap.type != inFrame->getType()) {
         auto tStart = std::chrono::steady_clock::now();
-        auto outFrame = convertToFormat(*cap.type, inFrame);
+        const bool convertsInPlace = *cap.type == ImgFrame::Type::GRAY8 || *cap.type == ImgFrame::Type::RAW8;
+        const bool sharedWithIspOutput = std::any_of(currentOutputs.begin(), currentOutputs.end(), [](const CameraOutput& output) { return output.ispOutput; });
+        auto outFrame = convertToFormat(*cap.type, convertsInPlace && sharedWithIspOutput ? cloneFrame(inFrame) : inFrame);
         logger->debug("Camera timings: color_convert: {}ms",
                       std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tStart).count() / 1000);
         return outFrame;
@@ -663,13 +665,11 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
         std::shared_ptr<dai::ImgFrame> NV12frame =
             makeFrame(args, timestamps, dai::ImgFrame::Type::NV12, false, socket, currentOutputs[outIndex].transformation);
 
-        bool sharedWithIspOutput = false;
         if(outIndex == maxResolutionIndex) {
             for(size_t i = 0; i < currentOutputs.size(); ++i) {
                 if(!currentOutputs[i].ispOutput) {
                     continue;
                 }
-                sharedWithIspOutput = true;
                 if(currentOutputs[i].fpsRegulator != nullptr) {
                     currentOutputs[i].fpsRegulator->inQueue.trySend(NV12frame);
                 } else {
@@ -726,14 +726,12 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
                           args.width,
                           args.height);
             static int frameCounter{0};
-            const bool convertsInPlace = req.type == ImgFrame::Type::GRAY8 || req.type == ImgFrame::Type::RAW8;
-            const auto outputFrame = toCorrectFormat(req, sharedWithIspOutput && convertsInPlace ? cloneFrame(NV12frame) : NV12frame);
             {
                 auto blockEvent = this->outputBlockEvent();
 #ifdef DISABLE_TRY_SEND
-                dynamicOutputs[outKey].send(outputFrame);
+                dynamicOutputs[outKey].send(toCorrectFormat(req, NV12frame));
 #else
-                const auto res = trySendSyncedOutput(dynamicOutputs[outKey], outputFrame);
+                const auto res = trySendSyncedOutput(dynamicOutputs[outKey], toCorrectFormat(req, NV12frame));
                 if(!res) {
                     logger->info("Dropping frame in output {}: {}x{} on cam {}, because queue full", outKey, args.width, args.height, toString(socket));
                 }
@@ -1129,7 +1127,8 @@ void Camera::setupResizers(const SensorConfig& config) {
         }
         if(std::abs(wantedFps - sensorFps) > 0.0001) {
             if(cameraOutput.resizer == nullptr) {
-                cameraOutput.fpsRegulator = std::make_unique<FpsRegulator>(sensorFps, wantedFps, &dynamicOutputs[std::to_string(specIndex)], logger);
+                cameraOutput.fpsRegulator = std::make_unique<FpsRegulator>(
+                    sensorFps, wantedFps, &dynamicOutputs[std::to_string(specIndex)], [this, spec](auto frame) { return toCorrectFormat(spec, frame); }, logger);
             } else {
                 cameraOutput.fpsRegulator = std::make_unique<FpsRegulator>(sensorFps, wantedFps, &cameraOutput.resizer->inQ, logger);
             }
