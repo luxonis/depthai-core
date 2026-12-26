@@ -504,6 +504,30 @@ TEST_CASE("Camera: Test isp output - Only Isp default fps") {
     REQUIRE(outIspCounter > 0);
 }
 
+TEST_CASE("Camera: a full-size gray output leaves the frames of the isp output in color") {
+    auto device = std::make_shared<dai::Device>();
+    if(device->getPlatform() != dai::Platform::RVC4) SKIP("Only RVC4 has an isp output.");
+    dai::Pipeline p(device);
+    auto camera = p.create<dai::node::Camera>()->build(device->getConnectedCameraFeatures().front().socket);
+    const std::pair<uint32_t, uint32_t> size{camera->getMaxWidth(), camera->getMaxHeight()};
+    // Sync holds the isp frame on the device until the gray frame of the same moment is made
+    auto sync = p.create<dai::node::Sync>();
+    camera->requestIspOutput()->link(sync->inputs["isp"]);
+    camera->requestOutput(size, dai::ImgFrame::Type::GRAY8)->link(sync->inputs["gray"]);
+    auto queue = sync->out.createOutputQueue();
+    p.start();
+
+    for(int i = 0; i < 10; ++i) {
+        const auto frames = queue->get<dai::MessageGroup>();
+        const auto isp = frames->get<dai::ImgFrame>("isp"), gray = frames->get<dai::ImgFrame>("gray");
+        REQUIRE(isp->getType() == dai::ImgFrame::Type::NV12);
+        REQUIRE(isp->getData().size() >= size_t(size.first) * size.second * 3 / 2);
+        REQUIRE(gray->getType() == dai::ImgFrame::Type::GRAY8);
+        REQUIRE(gray->getWidth() == size.first);
+        REQUIRE(gray->getHeight() == size.second);
+    }
+}
+
 TEST_CASE("Camera: Test two isp outputs") {
     auto device = std::make_shared<dai::Device>();
     dai::Pipeline p(device);
