@@ -1,10 +1,12 @@
 #include "depthai/pipeline/datatype/PointCloudData.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <stdexcept>
 
 #include "depthai/common/Point3f.hpp"
+#include "pipeline/utilities/PointCloudNeon.hpp"
 #ifdef DEPTHAI_ENABLE_PROTOBUF
     #include "depthai/schemas/PointCloudData.pb.h"
     #include "utility/ProtoSerialize.hpp"
@@ -217,7 +219,18 @@ PointCloudData& PointCloudData::updateBoundingBox() {
     } else {
         const auto count = rawSize / sizeof(Point3f);
         const auto* pts = reinterpret_cast<const Point3f*>(rawData);
-        for(std::size_t i = 0; i < count; ++i) {
+        std::size_t i = 0;
+#ifdef DEPTHAI_HAVE_POINT_CLOUD_NEON
+        if(count > 0 && !std::isnan(pts[0].x) && !std::isnan(pts[0].y) && !std::isnan(pts[0].z)) {  // NaN in the first point stays in the result
+            Point3f low, high;
+            i = utility::boundingBoxNeon(pts, count, low, high);
+            if(i > 0) {
+                update(low.x, low.y, low.z);
+                update(high.x, high.y, high.z);
+            }
+        }
+#endif
+        for(; i < count; ++i) {
             update(pts[i].x, pts[i].y, pts[i].z);
         }
     }
