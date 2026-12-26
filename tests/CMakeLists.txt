@@ -1123,6 +1123,9 @@ dai_set_test_labels(production_network_config_test ondevice rvc2 poe ci noreplay
 dai_add_test(board_config_serialization_test src/onhost_tests/board_config_serialization_test.cpp)
 dai_set_test_labels(board_config_serialization_test onhost ci)
 
+dai_add_test(optional_serialization_test src/onhost_tests/optional_serialization_test.cpp)
+dai_set_test_labels(optional_serialization_test onhost ci)
+
 # Serialization test
 dai_add_test(serialization_test src/onhost_tests/serialization_test.cpp)
 dai_set_test_labels(serialization_test ondevice rvc2_all ci)
