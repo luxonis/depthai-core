@@ -16,6 +16,7 @@
  * filter [stereo-alignment] and a connected RVC2 or RVC4 device. Another case
  * checks that mesh rectification with identity calibration keeps pixel positions.
  */
+#include <algorithm>
 #include <array>
 #include <catch2/catch_all.hpp>
 #include <chrono>
@@ -24,6 +25,7 @@
 #include <cstring>
 #include <memory>
 #include <opencv2/imgproc.hpp>
+#include <optional>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -31,6 +33,7 @@
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/pipeline/node/Camera.hpp"
 #include "depthai/pipeline/node/ImageAlign.hpp"
 #include "depthai/pipeline/node/StereoDepth.hpp"
 
@@ -300,13 +303,29 @@ namespace {
 enum class Turn { MIRROR, FLIP, ROTATED_180, ROTATED_90 };
 enum class Target { UPRIGHT_FRAME, FLIPPED_FRAME, SOCKET };
 
+struct FlippedCase {
+    Turn turn;
+    Target target;
+    dai::CameraBoardSocket targetSocket;
+    bool homography = true;
+    bool alphaScaling = false;
+    bool rgbAtRight = false;  // CAM_A sits at the position of CAM_C instead of CAM_B
+    // Runs CAM_A in the pipeline with this setImageOrientation, on a device with this BoardConfig orientation
+    std::optional<dai::CameraImageOrientation> cameraOrientation = std::nullopt;
+    std::optional<dai::CameraImageOrientation> boardOrientation = std::nullopt;
+};
+
 /**
  * Stereo frames that are flipped by the sensor or the host: flipped pixels and intrinsics, but an unflipped calibration.
- * CAM_A sits at the position of CAM_B, so the scene oracle of CAM_B holds for both targets.
+ * CAM_A sits at the position of a stereo camera, so the scene oracle of that camera holds for it.
  */
-void runFlipped(Turn turn, Target target, dai::CameraBoardSocket targetSocket, bool homography = true, bool alphaScaling = false) {
-    CAPTURE(turn, target, targetSocket, homography, alphaScaling);
-    dai::Pipeline pipeline;
+void runFlipped(const FlippedCase& testCase) {
+    const auto [turn, target, targetSocket, homography, alphaScaling, rgbAtRight, cameraOrientation, boardOrientation] = testCase;
+    CAPTURE(turn, target, targetSocket, homography, alphaScaling, rgbAtRight);
+    CAPTURE(cameraOrientation.has_value(), cameraOrientation.value_or(dai::CameraImageOrientation::AUTO), boardOrientation.has_value());
+    dai::Device::Config config;
+    if(boardOrientation) config.board.camera[dai::CameraBoardSocket::CAM_A].orientation = boardOrientation;
+    dai::Pipeline pipeline(std::make_shared<dai::Device>(config));
     if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC2) SKIP("RVC2 only: RVC4 does not flip the sensors yet");
 
     const auto k = intrinsics(1.0f, 20, -12);  // Off-centre, so that a flip moves the principal point
@@ -316,8 +335,14 @@ void runFlipped(Turn turn, Target target, dai::CameraBoardSocket targetSocket, b
         handler.setCameraIntrinsics(socket, calibratedK, WIDTH, HEIGHT);
     }
     handler.setDistortionCoefficients(dai::CameraBoardSocket::CAM_A, std::vector<float>(14, 0.0f));
-    handler.setCameraExtrinsics(dai::CameraBoardSocket::CAM_A, dai::CameraBoardSocket::CAM_B, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, 0}, {0, 0, 0});
+    const std::vector<float> rgbToLeft = {rgbAtRight ? BASELINE_CM : 0, 0, 0};
+    handler.setCameraExtrinsics(dai::CameraBoardSocket::CAM_A, dai::CameraBoardSocket::CAM_B, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, rgbToLeft, rgbToLeft);
     pipeline.setCalibrationData(handler);
+    if(cameraOrientation) {
+        auto camera = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
+        camera->setImageOrientation(*cameraOrientation);
+        camera->requestOutput({640, 400})->createOutputQueue(1, false);
+    }
 
     auto stereo = pipeline.create<dai::node::StereoDepth>();
     configureStereo(*stereo, 1);
@@ -360,9 +385,11 @@ void runFlipped(Turn turn, Target target, dai::CameraBoardSocket targetSocket, b
     REQUIRE_FALSE(timedOut);
     REQUIRE(depth != nullptr);
 
-    // Without a target frame, a stereo camera keeps the flips of its frames. CAM_A has no camera node that could flip it.
-    const bool depthFlipped =
-        (mirror || flip) && (target == Target::FLIPPED_FRAME || (target == Target::SOCKET && targetSocket == dai::CameraBoardSocket::CAM_B));
+    // Without a target frame, a stereo camera keeps the flips of its frames, and CAM_A those of its sensor readout, if it runs.
+    using Orientation = dai::CameraImageOrientation;
+    const auto readout = cameraOrientation == Orientation::AUTO ? boardOrientation : cameraOrientation;
+    const bool socketFlipped = targetSocket == dai::CameraBoardSocket::CAM_B || readout == Orientation::ROTATE_180_DEG;
+    const bool depthFlipped = (mirror || flip) && (target == Target::FLIPPED_FRAME || (target == Target::SOCKET && socketFlipped));
     const auto depthK = depth->getTransformation().getIntrinsicMatrix();
     const auto& expectedK = depthFlipped ? turned : k;
     CHECK(depthK[0][0] == Catch::Approx(expectedK[0][0]).margin(0.1));
@@ -370,7 +397,7 @@ void runFlipped(Turn turn, Target target, dai::CameraBoardSocket targetSocket, b
     // Only the sign: aligned to a socket, the transformation of a 1280x800 sensor squeezes the height to 720 instead of cropping it
     CHECK(std::signbit(depthK[1][1]) == std::signbit(expectedK[1][1]));
     if(depthFlipped) flipPixels(cv::Mat(HEIGHT, WIDTH, CV_16UC1, depth->getData().data(), depth->getStride()));
-    checkSquarePixels(*depth, false, 1, 0, 0);
+    checkSquarePixels(*depth, rgbAtRight, 1, 0, 0);
 }
 }  // namespace
 
@@ -379,21 +406,43 @@ TEST_CASE("StereoDepth follows the flips of its input and target frames", "[ster
     SECTION("180 degrees") {
         const auto target = GENERATE(Target::UPRIGHT_FRAME, Target::FLIPPED_FRAME, Target::SOCKET);
         const auto socket = GENERATE(Socket::CAM_A, Socket::CAM_B);
-        runFlipped(Turn::ROTATED_180, target, socket);
+        runFlipped({Turn::ROTATED_180, target, socket});
+    }
+    SECTION("RGB at the right camera") {
+        FlippedCase testCase{Turn::ROTATED_180, Target::FLIPPED_FRAME, Socket::CAM_A};
+        testCase.rgbAtRight = true;
+        runFlipped(testCase);
     }
     SECTION("One axis") {
         const auto turn = GENERATE(Turn::MIRROR, Turn::FLIP);
         const auto [target, socket] = GENERATE(table<Target, Socket>({{Target::FLIPPED_FRAME, Socket::CAM_A}, {Target::SOCKET, Socket::CAM_B}}));
-        runFlipped(turn, target, socket);
+        runFlipped({turn, target, socket});
     }
     SECTION("Mesh rectification and alpha scaling") {
         const bool alphaScaling = GENERATE(false, true);
-        runFlipped(Turn::ROTATED_180, Target::FLIPPED_FRAME, Socket::CAM_A, false, alphaScaling);
+        runFlipped({Turn::ROTATED_180, Target::FLIPPED_FRAME, Socket::CAM_A, false, alphaScaling});
     }
 }
 
 TEST_CASE("StereoDepth does not take a 90 degree rotation for a flip", "[stereo-alignment]") {
-    runFlipped(Turn::ROTATED_90, Target::SOCKET, dai::CameraBoardSocket::CAM_A);
+    runFlipped({Turn::ROTATED_90, Target::SOCKET, dai::CameraBoardSocket::CAM_A});
+}
+
+TEST_CASE("StereoDepth aligns to the sensor readout of a camera, also with a BoardConfig orientation", "[stereo-alignment]") {
+    using Orientation = dai::CameraImageOrientation;
+    {
+        const auto cameras = dai::Device().getConnectedCameraFeatures();
+        const auto rgb = std::find_if(cameras.begin(), cameras.end(), [](const auto& camera) { return camera.socket == dai::CameraBoardSocket::CAM_A; });
+        if(rgb == cameras.end() || rgb->orientation == Orientation::ROTATE_180_DEG) SKIP("Needs a CAM_A that is not mounted rotated");
+    }
+    FlippedCase testCase{Turn::ROTATED_180, Target::SOCKET, dai::CameraBoardSocket::CAM_A};
+    testCase.cameraOrientation = Orientation::ROTATE_180_DEG;
+    runFlipped(testCase);
+    testCase.boardOrientation = Orientation::ROTATE_180_DEG;
+    for(const auto orientation : {Orientation::NORMAL, Orientation::AUTO}) {
+        testCase.cameraOrientation = orientation;
+        runFlipped(testCase);
+    }
 }
 
 TEST_CASE("StereoDepth frames fit their data and transformation when decimation changes at runtime", "[stereo-decimation]") {
