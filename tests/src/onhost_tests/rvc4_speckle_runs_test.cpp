@@ -2,7 +2,7 @@
 #include <opencv2/calib3d.hpp>
 #include <opencv2/imgproc.hpp>
 
-#include "pipeline/node/StereoDepth/SpeckleFilter/SpeckleRuns.hpp"
+#include "pipeline/utilities/Image/SpeckleRuns.hpp"
 
 TEST_CASE("RVC4 speckle filter gives the same values as OpenCV", "[SpeckleRuns]") {
     cv::RNG rng(1);

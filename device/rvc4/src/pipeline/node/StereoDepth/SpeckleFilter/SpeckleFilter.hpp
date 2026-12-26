@@ -5,7 +5,7 @@
 #include <vector>
 #include <array>
 #include <cmath>
-#include "SpeckleRuns.hpp"
+#include "pipeline/utilities/Image/SpeckleRuns.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 
 namespace dai
