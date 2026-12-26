@@ -1295,7 +1295,7 @@ dai_set_test_labels(sync_config_device_test ondevice rvc2_all rvc4 rvc4ffc rvc4r
 
 # Fsync test
 dai_add_test(fsync_test src/ondevice_tests/pipeline/node/fsync_test.cpp)
-dai_set_test_labels(fsync_test ondevice rvc2 usb rvc4 ci noreplayci)
+dai_set_test_labels(fsync_test ondevice fsync_limit rvc2 usb rvc4 ci noreplayci)
 
 # Multi-device frame sync test (External and PTP)
 dai_add_test(multi_device_fsync_test src/onhost_tests/multi_device_fsync_test.cpp)
