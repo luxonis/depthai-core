@@ -10,11 +10,10 @@
 #include <vector>
 
 #include "utility/ArchiveSession.hpp"
+#include "utility/Platform.hpp"
 
 #ifndef _WIN32
     #include <unistd.h>
-#else
-    #include <stdio.h>
 #endif
 
 namespace dai {
@@ -349,12 +348,7 @@ void rejectOpenDaiRecording(const std::filesystem::path& directory, const std::s
 
 std::filesystem::path uniqueReplayTempDirectory() {
 #if defined(_WIN32)
-    auto basePath = std::filesystem::temp_directory_path() / L"depthai_XXXXXX";
-    auto baseStr = basePath.wstring();
-    if(_wmktemp_s(baseStr.data(), baseStr.size() + 1) != 0 || !std::filesystem::create_directories(baseStr)) {
-        throw std::runtime_error("Failed to create a unique temporary directory");
-    }
-    return std::filesystem::path(baseStr);
+    return platform::getTempPath();
 #else
     auto pattern = (std::filesystem::temp_directory_path() / "depthai_XXXXXX").string();
     std::vector<char> storage(pattern.begin(), pattern.end());
