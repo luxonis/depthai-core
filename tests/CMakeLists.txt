@@ -668,6 +668,11 @@ dai_add_test(rvc4_neural_depth_rows_test src/onhost_tests/rvc4_neural_depth_rows
 target_include_directories(rvc4_neural_depth_rows_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
 dai_set_test_labels(rvc4_neural_depth_rows_test onhost ci)
 
+# Frames that a RVC4 camera output with a lower FPS keeps, built from the firmware sources
+dai_add_test(rvc4_frame_rate_slots_test src/onhost_tests/rvc4_frame_rate_slots_test.cpp)
+target_include_directories(rvc4_frame_rate_slots_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+dai_set_test_labels(rvc4_frame_rate_slots_test onhost ci)
+
 # Presentation timestamps that the RVC4 VideoEncoder gives to the H.264/H.265 encoder, built from the firmware sources
 dai_add_test(rvc4_video_encoder_pts_test src/onhost_tests/rvc4_video_encoder_pts_test.cpp)
 target_sources(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/pipeline/node/rvc4/VideoEncoderPts.cpp)
@@ -1630,7 +1635,7 @@ set_tests_properties(camera_sensor_geometry_extended_test PROPERTIES
 if(DEPTHAI_ENABLE_PROTOBUF AND DEPTHAI_OPENCV_SUPPORT)
     dai_add_test(camera_replay_geometry_test src/ondevice_tests/pipeline/node/camera_replay_geometry_test.cpp)
     dai_test_uses_mcap(camera_replay_geometry_test)
-    dai_set_test_labels(camera_replay_geometry_test ondevice rvc2_all ci noreplayci)
+    dai_set_test_labels(camera_replay_geometry_test ondevice rvc2_all rvc4 ci noreplayci)
     target_include_directories(camera_replay_geometry_test PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/include/depthai)
     set_property(TEST camera_replay_geometry_test APPEND PROPERTY ENVIRONMENT "DEPTHAI_AUTOCALIBRATION=OFF")
 endif()
