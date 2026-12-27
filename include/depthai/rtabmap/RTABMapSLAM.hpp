@@ -57,6 +57,7 @@ class RTABMapSLAM : public dai::NodeCRTP<dai::node::ThreadedHostNode, RTABMapSLA
     Input features{*this, {featuresInputName, DEFAULT_GROUP, DEFAULT_BLOCKING, 15, {{{DatatypeEnum::TrackedFeatures, true}}}}};
     /**
      * Odometry input: Odometry or TransformData (odom -> body), stamped in the same clock as rect and depth.
+     * An image is mapped only with odometry before and after its timestamp. Odometry with status LOST is not used for the map.
      * odom must have z up along gravity, as BasaltVIO's does; otherwise set Mem/UseOdomGravity to false (setParams).
      */
     Input odom{*this, {"odom", DEFAULT_GROUP, DEFAULT_BLOCKING, 15, {{{dai::DatatypeEnum::TransformData, true}}}}};
@@ -228,6 +229,5 @@ class RTABMapSLAM : public dai::NodeCRTP<dai::node::ThreadedHostNode, RTABMapSLA
     float odomAngularVariance = 1e-5f;
 };
 
-using SLAM = RTABMapSLAM;
 }  // namespace node
 }  // namespace dai

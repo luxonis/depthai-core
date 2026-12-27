@@ -52,5 +52,4 @@ void bind_rtabmapslamnode(pybind11::module& m, void* pCallstack) {
         .def("getLocalTransform", &RTABMapSLAM::getLocalTransform, DOC(dai, node, RTABMapSLAM, getLocalTransform))
         .def("triggerNewMap", &RTABMapSLAM::triggerNewMap, py::call_guard<py::gil_scoped_release>(), DOC(dai, node, RTABMapSLAM, triggerNewMap))
         .def("setLocalizationMode", &RTABMapSLAM::setLocalizationMode, py::arg("localize"), DOC(dai, node, RTABMapSLAM, setLocalizationMode));
-    daiNodeModule.attr("SLAM") = rtabmapSLAMNode;
 }
