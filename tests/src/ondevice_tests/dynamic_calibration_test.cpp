@@ -783,14 +783,13 @@ TEST_CASE("DynamicCalibration: Get metrics with housing base.") {
     p.wait();
 }
 
-TEST_CASE("DynamicCalibration: Get metrics.") {
-    TestHelper helper;
-
+namespace {
+std::shared_ptr<dai::CalibrationMetrics> computeMetrics(TestHelper& helper, dai::CalibrationHandler calibration, bool distortionRefinement) {
     auto device = std::make_shared<dai::Device>();
     std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
     auto p = makePipeline(device, dynCalib, false);
 
-    auto calibration = getHandler();
+    p.enableDistortionRefinement(distortionRefinement);
     auto coverageOutput = dynCalib->coverageOutput.createOutputQueue();
     auto commandInput = dynCalib->inputControl.createInputQueue();
     auto metricsOutput = dynCalib->metricsOutput.createOutputQueue();
@@ -823,6 +822,93 @@ TEST_CASE("DynamicCalibration: Get metrics.") {
     REQUIRE(!failed);
     REQUIRE(metrics != nullptr);
 
+    p.stop();
+    p.wait();
+    return metrics;
+}
+
+dai::CalibrationHandler getRefinedHandler() {
+    auto refined = getHandler();
+    dai::DistortionRefinement refinement;  // Moves every pixel of the right camera down by 1 % of its focal length
+    refinement.nx = refinement.ny = 4;
+    refinement.gridBounds = {-1, -1, 1, 1};
+    for(int i = 0; i < 16; ++i) refinement.coefficients.insert(refinement.coefficients.end(), {0.0, 0.01});
+    refined.setDistortionRefinement(dai::CameraBoardSocket::CAM_C, refinement);
+    return refined;
+}
+}  // namespace
+
+TEST_CASE("DynamicCalibration: Get metrics.") {
+    TestHelper helper;
+    computeMetrics(helper, getHandler(), false);
+}
+
+TEST_CASE("DynamicCalibration: uses the distortion refinements only when the pipeline enables them") {
+    TestHelper helper;
+    const auto refined = getRefinedHandler();
+
+    const auto plain = computeMetrics(helper, getHandler(), true)->calibrationConfidence;
+    CAPTURE(plain);
+    CHECK(computeMetrics(helper, refined, false)->calibrationConfidence == Catch::Approx(plain));
+    CHECK(computeMetrics(helper, refined, true)->calibrationConfidence != Catch::Approx(plain).epsilon(0.2));
+}
+
+TEST_CASE("DynamicCalibration: a refused refinement is reported and keeps the pipeline and the calibration") {
+    TestHelper helper;
+    auto fisheye = getHandler();
+    fisheye.setCameraType(dai::CameraBoardSocket::CAM_C, dai::CameraModel::Fisheye);
+    auto refined = fisheye;
+    refined.setDistortionRefinement(dai::CameraBoardSocket::CAM_C, *getRefinedHandler().getDistortionRefinement(dai::CameraBoardSocket::CAM_C));
+
+    auto device = std::make_shared<dai::Device>();
+    std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
+    auto p = makePipeline(device, dynCalib, false);
+    p.enableDistortionRefinement();
+    auto commandInput = dynCalib->inputControl.createInputQueue();
+    auto metricsOutput = dynCalib->metricsOutput.createOutputQueue();
+    auto calibrationOutput = dynCalib->calibrationOutput.createOutputQueue();
+    device->setCalibration(fisheye);
+    p.start();
+    dynCalib->syncInput.send(stereoImageToMessageGroup(makeFilename("data/LeftCam_", 0, helper), makeFilename("data/RightCam_", 0, helper), fisheye));
+
+    bool timedOut = false;
+    commandInput->send(dai::DynamicCalibrationControl::computeCalibrationMetrics(refined));
+    const auto metrics = metricsOutput->get<dai::CalibrationMetrics>(5s, timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(metrics->calibrationConfidence == 0.0);
+
+    commandInput->send(dai::DynamicCalibrationControl::applyCalibration(refined));
+    const auto result = calibrationOutput->get<dai::DynamicCalibrationResult>(5s, timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE_FALSE(result->calibrationData.has_value());
+    REQUIRE_THAT(result->info, Catch::Matchers::ContainsSubstring("only to perspective cameras"));
+    REQUIRE(device->getCalibration().getEepromData().distortionRefinements.empty());
+
+    commandInput->send(dai::DynamicCalibrationControl::computeCalibrationMetrics(fisheye));
+    REQUIRE(metricsOutput->get<dai::CalibrationMetrics>(5s, timedOut) != nullptr);
+    REQUIRE(p.isRunning());
+    p.stop();
+    p.wait();
+}
+
+TEST_CASE("DynamicCalibration: world constraints start with distortion refinements") {
+    TestHelper helper;
+    auto refined = getRefinedHandler();
+    auto device = std::make_shared<dai::Device>();
+    std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
+    auto p = makePipeline(device, dynCalib, false);
+    dai::WorldConstraints constraints;
+    constraints.markerSizes.emplace_back(0, 0.1f);
+    dynCalib->setWorldConstraints(constraints);
+    p.setCalibrationData(refined);
+    p.enableDistortionRefinement();
+    auto commandInput = dynCalib->inputControl.createInputQueue();
+    auto metricsOutput = dynCalib->metricsOutput.createOutputQueue();
+    p.start();
+    dynCalib->syncInput.send(stereoImageToMessageGroup(makeFilename("data/LeftCam_", 0, helper), makeFilename("data/RightCam_", 0, helper), refined));
+    commandInput->send(dai::DynamicCalibrationControl::computeCalibrationMetrics(refined));  // Answered only after the node has initialized
+    bool timedOut = false;
+    REQUIRE(metricsOutput->get<dai::CalibrationMetrics>(5s, timedOut) != nullptr);
     p.stop();
     p.wait();
 }

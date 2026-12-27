@@ -77,6 +77,7 @@ struct GatherPlane {
     BorderValue border{};
 };
 
+void fixedMap(const ConstImageView& mapX, const ConstImageView& mapY, const ImageView& xy, const ImageView& frac);
 void halfMap(const ConstImageView& map, const ImageView& out);
 void gather(const GatherMapView& map, const GatherPlane* planes, std::size_t count);
 void gather(const GatherMapView& map, const ConstImageView& src, const ImageView& dst, const BorderValue& border = {});

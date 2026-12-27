@@ -793,6 +793,45 @@ TEST_CASE("getFrame(false) rejects data that is shorter than the strided view", 
     REQUIRE(copy.data != view.data);
     REQUIRE(cv::norm(copy, view, cv::NORM_INF) == 0);
 }
+TEST_CASE("getFrame starts at the offset of the first plane", "[ImgFrame][OpenCV]") {
+    using Type = dai::ImgFrame::Type;
+    constexpr size_t prefix = 100;
+    const auto type = GENERATE(Type::RAW8, Type::GRAY8, Type::RAW16, Type::GRAYF16, Type::BGR888i, Type::RGB888i, Type::YUV420p, Type::NV12);
+    CAPTURE(static_cast<int>(type));
+    cv::Mat image(8, 32, type == Type::RAW16 || type == Type::GRAYF16 ? CV_16UC1 : CV_8UC3);
+    cv::RNG(3).fill(image, cv::RNG::UNIFORM, 0, 256);
+    dai::ImgFrame packed;
+    packed.setCvFrame(image, type);
+    std::vector<uint8_t> data(prefix, 0);
+    data.insert(data.end(), packed.getData().begin(), packed.getData().end());
+
+    dai::ImgFrame shifted;
+    shifted.setMetadata(packed);
+    for(auto* offset : {&shifted.fb.p1Offset, &shifted.fb.p2Offset, &shifted.fb.p3Offset}) *offset += prefix;
+    shifted.setData(std::vector<uint8_t>(data));
+    const auto bytes = [](const cv::Mat& mat) { return std::vector<uint8_t>(mat.datastart, mat.dataend); };
+    REQUIRE(bytes(shifted.getFrame(true)) == bytes(packed.getFrame(true)));
+    REQUIRE(bytes(shifted.getCvFrame()) == bytes(packed.getCvFrame()));
+
+    data.pop_back();
+    shifted.setData(std::move(data));
+    REQUIRE_THROWS_AS(shifted.getFrame(false), std::runtime_error);
+
+    dai::ImgFrame reused = shifted;
+    reused.setFrame(packed.getFrame());
+    REQUIRE(bytes(reused.getFrame(true)) == bytes(packed.getFrame(true)));
+    REQUIRE(bytes(reused.getCvFrame()) == bytes(packed.getCvFrame()));
+
+    shifted.setCvFrame(image, type);
+    REQUIRE(bytes(shifted.getFrame(true)) == bytes(packed.getFrame(true)));
+
+    if(type != Type::NV12) {
+        shifted.fb.p1Offset = 1916859264;  // Seen in a frame from a Script node on RVC2
+        shifted.fb.p2Offset = shifted.fb.p3Offset = 0;
+        REQUIRE(bytes(shifted.getFrame(true)) == bytes(packed.getFrame(true)));
+        REQUIRE(bytes(shifted.getCvFrame()) == bytes(packed.getCvFrame()));
+    }
+}
 TEST_CASE("getFrame with a stride smaller than a row", "[ImgFrame][OpenCV]") {
     const auto data = makeSequential(8 * 3 * 4);
     const auto type = GENERATE(dai::ImgFrame::Type::BITSTREAM, dai::ImgFrame::Type::RGB888i);
@@ -986,6 +1025,30 @@ TEST_CASE("Depth colorization preserves shared input and matches Mat colorizatio
         REQUIRE(cv::norm(colored.getFrame(), expected, cv::NORM_INF) == 0);
         REQUIRE(std::equal(original.begin(), original.end(), frame.getData().begin()));
     }
+}
+
+TEST_CASE("colorizeDepthFrame gives integer depth the colors of the same depth in float", "[ImgFrame][OpenCV]") {
+    const auto type = GENERATE(CV_16UC1, CV_8UC1);
+    const auto range = GENERATE(std::pair{300.0f, 12000.0f},
+                                std::pair{0.0f, 0.0f},  // From the depth itself
+                                std::pair{20.0f, 200.5f},
+                                std::pair{-5.0f, 3000.0f},
+                                std::pair{-5.0f, -3.0f},
+                                std::pair{100.0f, 70000.0f});
+    const auto colormap = GENERATE(cv::COLORMAP_JET, cv::COLORMAP_TURBO);
+    const bool useLog = GENERATE(true, false);
+    CAPTURE(type, range.first, range.second, colormap, useLog);
+    cv::Mat depth(400, 641, type);
+    cv::RNG rng(1);
+    rng.fill(depth, cv::RNG::UNIFORM, 0, type == CV_16UC1 ? 14000 : 256);
+    depth.colRange(0, 100).setTo(0);
+    cv::Mat depthFloat;
+    depth.convertTo(depthFloat, CV_32F);
+
+    const auto expected = dai::utility::colorizeDepthFrame(depthFloat, range.first, range.second, colormap, useLog);
+    const auto colored = dai::utility::colorizeDepthFrame(depth, range.first, range.second, colormap, useLog);
+    REQUIRE(cv::norm(colored, expected, cv::NORM_INF) == 0);
+    REQUIRE(cv::countNonZero(colored.colRange(0, 100).clone().reshape(1)) == 0);
 }
 
 TEST_CASE("Borrowed frame views are used read-only and preserve padded inputs", "[ImgFrame][OpenCV][copy]") {

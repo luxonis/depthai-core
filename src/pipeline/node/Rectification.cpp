@@ -20,7 +20,9 @@
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/node/RectificationRemapFrame.hpp"
 #include "pipeline/utilities/Alignment/StereoMatrices.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 #include "utility/RectificationAlpha.hpp"
+#include "utility/UndistortMap.hpp"
 #include "utility/matrixOps.hpp"
 
 namespace dai {
@@ -159,6 +161,7 @@ std::array<imgproc::Image, 2> RectificationMap::floatMaps() const {
     views.x = maps[0].view();
     views.y = maps[1].view();
     imgproc::initUndistortRectifyMap(params, views);
+    if(refinement) impl::refineMaps(*refinement, dai::detail::toMatrix3x3f(params.camera), views.x, views.y);
     return maps;
 }
 
@@ -195,17 +198,29 @@ void scaleRow(std::array<float, 3>& row, float scale) {
     for(auto& value : row) value = value * scale + 0.0f;
 }
 
-RectificationMap rectificationMap(
-    const Matrix3x3f& camera, const std::vector<float>& distortion, const Matrix3x3f& rotation, const Matrix3x3f& targetCamera, OutputSize size) {
+RectificationMap rectificationMap(const Matrix3x3f& camera,
+                                  const std::vector<float>& distortion,
+                                  const Matrix3x3f& rotation,
+                                  const Matrix3x3f& targetCamera,
+                                  OutputSize size,
+                                  const std::optional<DistortionRefinement>& refinement) {
     const auto target = dai::detail::toMat3(targetCamera).values();
     return {{dai::detail::toMat3(camera), {distortion.begin(), distortion.end()}, dai::detail::toMat3(rotation), {target.begin(), target.end()}},
             {static_cast<int>(size.width), static_cast<int>(size.height)},
+            refinement,
             {}};
 }
 
+using Refinements = std::array<std::optional<DistortionRefinement>, 2>;
+
 template <typename Logger>
-RectificationMaps computeMaps(
-    const ImgFrame& input1, const ImgFrame& input2, OutputSize size1, OutputSize size2, const RectificationProperties& properties, const Logger& logger) {
+RectificationMaps computeMaps(const ImgFrame& input1,
+                              const ImgFrame& input2,
+                              OutputSize size1,
+                              OutputSize size2,
+                              const RectificationProperties& properties,
+                              const Refinements& refinements,
+                              const Logger& logger) {
     RectificationMaps maps;
     ImgTransformation input1ImgTransformation = input1.transformation;
     ImgTransformation input2ImgTransformation = input2.transformation;
@@ -264,7 +279,7 @@ RectificationMaps computeMaps(
     output2Extrinsics.rotationMatrix = applyRectificationMatrix(output2Extrinsics, R2);
 
     const Matrix3x3f identity = {{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
-    maps.bypass = input1.transformation.getDistortionModel() == dai::CameraModel::Perspective
+    maps.bypass = !refinements[0] && !refinements[1] && input1.transformation.getDistortionModel() == dai::CameraModel::Perspective
                   && input2.transformation.getDistortionModel() == dai::CameraModel::Perspective && size1.width == input1.getWidth()
                   && size1.height == input1.getHeight() && size2.width == input2.getWidth() && size2.height == input2.getHeight()
                   && maxAbsDifference(d1.data(), nullptr, d1.size()) == 0 && maxAbsDifference(d2.data(), nullptr, d2.size()) == 0
@@ -272,8 +287,8 @@ RectificationMaps computeMaps(
                   && maxAbsDifference(M1, targetM1) == 0 && maxAbsDifference(M2, targetM2) == 0;
 
     if(!maps.bypass) {
-        maps.map1 = rectificationMap(M1, d1, R1, targetM1, size1);
-        maps.map2 = rectificationMap(M2, d2, R2, targetM2, size2);
+        maps.map1 = rectificationMap(M1, d1, R1, targetM1, size1, refinements[0]);
+        maps.map2 = rectificationMap(M2, d2, R2, targetM2, size2, refinements[1]);
     }
 
     maps.output1Transformation = createRectifiedImgTransformation(output1Extrinsics, targetM1, size1.width, size1.height);
@@ -314,6 +329,30 @@ void Rectification::run() {
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
     std::optional<RectificationMaps> maps;
     ImgTransformation previousInput1Transformation, previousInput2Transformation;
+    const bool refine = getParentPipeline().isDistortionRefinementEnabled() && properties.enableRectification;
+    const auto readEepromId = [this]() { return device ? getParentPipeline().getEepromId(device) : getParentPipeline().getEepromId(); };
+    const auto readRefinements = [&](const ImgFrame& frame1, const ImgFrame& frame2) {
+        const auto calibration = device ? getParentPipeline().getEepromData(device) : getParentPipeline().getEepromData();
+        Refinements refinements;
+        if(!calibration) return refinements;
+        const auto& eeprom = *calibration;
+        for(int side = 0; side < 2; ++side) {
+            const auto& frame = side == 0 ? frame1 : frame2;
+            const auto socket = static_cast<CameraBoardSocket>(frame.getInstanceNum());
+            refinements[side] = utility::findDistortionRefinement(eeprom, socket);
+            const auto distortion = frame.transformation.getDistortionCoefficients();
+            if(refinements[side] && !utility::hasCalibratedDistortion(eeprom, socket, distortion)) {
+                if(std::any_of(distortion.begin(), distortion.end(), [](float value) { return value != 0; })) {  // An undistorted image needs no refinement
+                    logger->warn("Rectification: input{} is not a raw image of the current calibration; the distortion refinement of {} is not applied",
+                                 side + 1,
+                                 toString(socket));
+                }
+                refinements[side].reset();
+            }
+        }
+        return refinements;
+    };
+    uint32_t eepromId = 0;
     const bool syncedOutputLinked = !syncedOutput.getConnections().empty() || !syncedOutput.getQueueConnections().empty();
     const auto sendOutputs =
         [&](const std::shared_ptr<dai::ImgFrame>& frame1, const std::shared_ptr<dai::ImgFrame>& frame2, SyncProperties::TimestampSource pairTimestampSource) {
@@ -350,10 +389,13 @@ void Rectification::run() {
         const auto size1 = outputSize(properties, *input1Frame);
         const auto size2 = outputSize(properties, *input2Frame);
 
-        const bool mapsChanged = !maps || !previousInput1Transformation.isEqualTransformation(input1Frame->transformation)
+        const uint32_t latestEepromId = refine ? readEepromId() : 0;
+        const bool mapsChanged = !maps || latestEepromId != eepromId || !previousInput1Transformation.isEqualTransformation(input1Frame->transformation)
                                  || !previousInput2Transformation.isEqualTransformation(input2Frame->transformation);
         if(mapsChanged) {
-            maps = computeMaps(*input1Frame, *input2Frame, size1, size2, properties, logger);
+            maps =
+                computeMaps(*input1Frame, *input2Frame, size1, size2, properties, refine ? readRefinements(*input1Frame, *input2Frame) : Refinements{}, logger);
+            eepromId = latestEepromId;
             previousInput1Transformation = input1Frame->transformation;
             previousInput2Transformation = input2Frame->transformation;
         }

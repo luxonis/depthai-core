@@ -12,6 +12,7 @@
 #include <sstream>
 #include <tuple>
 
+#include "depthai/common/DistortionRefinement.hpp"
 #include "depthai/common/RotatedRect.hpp"
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
@@ -267,10 +268,14 @@ struct UndistortInput {
 
 class Undistort {
    public:
-    enum class BuildStatus { ONE_SHOT, TWO_SHOT, NOT_USED, NOT_BUILT, ERROR };
+    enum class BuildStatus { ONE_SHOT, TWO_SHOT, ONE_SHOT_REUSED, TWO_SHOT_REUSED, NOT_USED, ERROR };
 
-    Undistort(std::shared_ptr<spdlog::async_logger> logger) : logger(std::move(logger)) {}
+    Undistort(std::shared_ptr<spdlog::async_logger> logger, std::shared_ptr<const DistortionRefinement> refinement = nullptr)
+        : refinement(std::move(refinement)), logger(std::move(logger)) {}
     virtual ~Undistort() = default;
+
+    /// Applied on top of the OpenCV distortion, if set
+    const std::shared_ptr<const DistortionRefinement> refinement;
 
     virtual BuildStatus build(std::array<float, 9> cameraMatrix,
                               std::array<float, 9> newCameraMatrix,
@@ -340,6 +345,7 @@ class Warp {
     bool enableUndistort = false;
     bool undistortOneShot = false;
     std::optional<float> alphaScaling;
+    std::shared_ptr<const DistortionRefinement> refinement;
 
     ImgFrame::Type type;
     FrameSpecs srcSpecs;
@@ -535,6 +541,10 @@ class ImageManipOperations {
     }
     std::optional<float> getUndistortAlpha() const {
         return warpEngine.alphaScaling;
+    }
+    /// Used by the next buildUndistort()
+    void setDistortionRefinement(std::shared_ptr<const DistortionRefinement> refinement) {
+        warpEngine.refinement = std::move(refinement);
     }
 
     std::string toString() const;
@@ -830,12 +840,12 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
 
         warpEngine.build(srcSpecs, getOutputFrameSpecs(type), type, matrix, srcCorners);
         warpEngine.setBackgroundColor(base.backgroundR, base.backgroundG, base.backgroundB);
-        clrChange.build(getOutputFrameSpecs(type), getOutputFrameSpecs(outputFrameType), type, outputFrameType);
     }
+    const auto drawnType = mode & MODE_COLORMAP ? VALID_TYPE_COLOR : type;
+    if(mode != MODE_CONVERT) clrChange.build(getOutputFrameSpecs(drawnType), getOutputFrameSpecs(outputFrameType), drawnType, outputFrameType);
     size_t newConvertedSize = getAlignedOutputFrameSize(type, inputWidth, inputHeight);
     size_t newColormapSize = getAlignedOutputFrameSize(type, base.outputWidth, base.outputHeight);
-    size_t newWarpedSize =
-        getAlignedOutputFrameSize(isSingleChannelu8(type) && base.colormap != Colormap::NONE ? VALID_TYPE_COLOR : type, base.outputWidth, base.outputHeight);
+    size_t newWarpedSize = getAlignedOutputFrameSize(drawnType, base.outputWidth, base.outputHeight);
 
     if(!convertedFrame || convertedFrame->getOffsetSize() < newConvertedSize) convertedFrame = std::make_shared<ImageManipData>(newConvertedSize);
     if(!colormapFrame || colormapFrame->getOffsetSize() < newColormapSize) colormapFrame = std::make_shared<ImageManipData>(newColormapSize);
@@ -878,13 +888,13 @@ bool ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::appl
         }
         if(mode & MODE_COLORMAP) {
             uint8_t* colormapDst = outputFrameType == VALID_TYPE_COLOR ? dst->getOffsetData().data() : warpedFrame->getOffsetData().data();
-            size_t colormapDstStride = outputFrameType == VALID_TYPE_COLOR ? getOutputStride() : ALIGN_UP(base.outputWidth, DEPTHAI_STRIDE_ALIGNMENT);
+            size_t colormapDstStride = getOutputFrameSpecs(VALID_TYPE_COLOR).p1Stride;
             uint8_t* colormapSrc = mode & MODE_WARP ? colormapFrame->getOffsetData().data()
                                                     : (convertInput ? convertedFrame->getOffsetData().data() : src->getOffsetData().data());
             size_t colormapSrcStride = !(mode & MODE_WARP) && !convertInput ? srcSpecs.p1Stride : ALIGN_UP(base.outputWidth, DEPTHAI_STRIDE_ALIGNMENT);
             applyColormapRgb(colormapSrc, colormapSrcStride, colormapDst, colormapDstStride, base.outputWidth, base.outputHeight, base.colormap);
         }
-        if(type != outputFrameType && !(isSingleChannelu8(type) && base.colormap != Colormap::NONE && outputFrameType == VALID_TYPE_COLOR)) {
+        if((mode & MODE_COLORMAP ? VALID_TYPE_COLOR : type) != outputFrameType) {
             clrChange.apply(warpedFrame, dst);
         }
     }

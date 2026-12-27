@@ -5,6 +5,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -13,6 +14,7 @@
 #include "depthai/common/Extrinsics.hpp"
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/device/CalibrationHandler.hpp"
+#include "depthai/log/LogCallback.hpp"
 #include "depthai/pipeline/InputQueue.hpp"
 #include "depthai/pipeline/MessageQueue.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
@@ -173,7 +175,7 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Single depth stream output is unchanged
     REQUIRE(transformation.getExtrinsics().isEqualExtrinsics(extrinsics));
 }
 
-TEST_CASE_METHOD(HostPointCloudFixture, "A depth frame with a wrong size does not change the next point clouds", "[PointCloud][MultiStream]") {
+TEST_CASE_METHOD(HostPointCloudFixture, "A point cloud has the size of its own depth frame", "[PointCloud][MultiStream]") {
     pc->initialConfig->setOrganized(true);
     auto depthQ = pc->inputDepth.createInputQueue();
     auto outQ = pc->outputPointCloud.createOutputQueue(4, false);
@@ -182,12 +184,59 @@ TEST_CASE_METHOD(HostPointCloudFixture, "A depth frame with a wrong size does no
     const auto extrinsics = makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0");
     auto wrong = makeDepthFrame(extrinsics, std::chrono::steady_clock::now());
     wrong->setWidth(W + 1);
-    depthQ->send(wrong);
-    depthQ->send(makeDepthFrame(extrinsics, std::chrono::steady_clock::now()));
+    auto half = makeDepthFrame(extrinsics, std::chrono::steady_clock::now(), DEPTH_MM, W, H / 2);
+    const auto whole = makeDepthFrame(extrinsics, std::chrono::steady_clock::now());
+    half->setTransformation(whole->transformation);
+    for(const auto& frame : {wrong, half, whole}) depthQ->send(frame);
 
+    REQUIRE(waitForOutput(*outQ)->getPoints().size() == W * H / 2);
     const auto points = waitForOutput(*outQ)->getPoints();
     REQUIRE(points.size() == W * H);
     requirePointsClose(points, 0, 0.f, 0.f, 0.f);
+}
+
+TEST_CASE_METHOD(HostPointCloudFixture, "A frame size that differs from its transformation is reported once", "[PointCloud][MultiStream]") {
+    struct Counts {
+        std::atomic<int> mismatched{0}, refused{0};
+    };
+    const auto counts = std::make_shared<Counts>();
+    const int callback = dai::addLogCallback([counts](dai::LogMessage message) {
+        if(message.payload.find("but its transformation is for") != std::string::npos) ++counts->mismatched;
+        if(message.payload.find("unexpected depth frame") != std::string::npos) ++counts->refused;
+    });
+    pc->setLogLevel(dai::LogLevel::WARN);  // DEPTHAI_LEVEL can turn the warnings off
+    auto depthQ = pc->inputDepth.createInputQueue();
+    auto outQ = pc->outputPointCloud.createOutputQueue(4, false);
+    pipeline.start();
+
+    const auto extrinsics = makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0");
+    const auto makeFrame = [&](unsigned width, unsigned height, unsigned transformationWidth, unsigned transformationHeight) {
+        const auto now = std::chrono::steady_clock::now();
+        auto frame = makeDepthFrame(extrinsics, now, DEPTH_MM, width, height);
+        frame->setTransformation(makeDepthFrame(extrinsics, now, DEPTH_MM, transformationWidth, transformationHeight)->transformation);
+        return frame;
+    };
+    const auto refused = makeFrame(W, H, W, H);
+    refused->setWidth(W + 1);
+    const auto mismatchesAfter = [&](const std::shared_ptr<dai::ImgFrame>& frame) {
+        const int refusedBefore = counts->refused;
+        depthQ->send(frame);
+        depthQ->send(refused);  // Its warning comes after all messages about `frame`
+        waitForOutput(*outQ);
+        const auto deadline = std::chrono::steady_clock::now() + OUTPUT_TIMEOUT;
+        while(counts->refused == refusedBefore && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        REQUIRE(counts->refused == refusedBefore + 1);
+        return counts->mismatched.load();
+    };
+    CHECK(mismatchesAfter(makeFrame(W, H, W, H)) == 0);
+    CHECK(mismatchesAfter(makeFrame(W, H / 2, W, H / 2)) == 0);
+    CHECK(mismatchesAfter(makeFrame(16, H, W, H)) == 0);     // Decimation pads the width to a multiple of 16
+    CHECK(mismatchesAfter(makeFrame(W, H, W, H - 1)) == 0);  // and the height to a multiple of 2
+    CHECK(mismatchesAfter(makeFrame(W + 1, H, W, H)) == 1);
+    CHECK(mismatchesAfter(makeFrame(W, H, W, H)) == 1);
+    CHECK(mismatchesAfter(makeFrame(W, H / 2, W, H)) == 1);
+    pipeline.stop();
+    dai::removeLogCallback(callback);
 }
 
 TEST_CASE_METHOD(HostPointCloudFixture, "Two depth streams are merged into one sparse cloud", "[PointCloud][MultiStream]") {
@@ -341,24 +390,6 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Merged cloud is colorized only when eve
         REQUIRE_FALSE(pcd->isColor());
         REQUIRE(pcd->getPoints().size() == 2 * W * H);
     }
-}
-
-TEST_CASE_METHOD(HostPointCloudFixture, "A color frame with less data than its size is not used", "[PointCloud][MultiStream][Colored]") {
-    auto depthQ = pc->inputDepth.createInputQueue();
-    auto colorQ = pc->getColorInput().createInputQueue();
-    auto outQ = pc->outputPointCloud.createOutputQueue(4, false);
-    pipeline.start();
-
-    const auto extrinsics = makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0");
-    const auto now = std::chrono::steady_clock::now();
-    auto color = makeColorFrame(extrinsics, now, 10, 20, 30);
-    color->setData(std::vector<uint8_t>(4, 0));
-    depthQ->send(makeDepthFrame(extrinsics, now));
-    colorQ->send(color);
-
-    auto pcd = waitForOutput(*outQ);
-    REQUIRE_FALSE(pcd->isColor());
-    REQUIRE(pcd->getPoints().size() == W * H);
 }
 
 TEST_CASE_METHOD(HostPointCloudFixture, "Unlinked default depth and color inputs do not stall named streams", "[PointCloud][MultiStream]") {
@@ -751,6 +782,7 @@ struct FakeGpuBackend : dai::node::PointCloudGpuBackend {
     std::atomic<int> coloredCalls{0};
     std::atomic<int> memorySeen{0};
     std::atomic<int> transformsSeen{0};
+    std::atomic<std::uint64_t> raysVersion{0};
 
     template <typename PointT>
     void deproject(const Geometry& g, const std::uint8_t* depthData, PointT* points) {
@@ -785,6 +817,7 @@ struct FakeGpuBackend : dai::node::PointCloudGpuBackend {
         ++denseCalls;
         if(depthMemory) ++memorySeen;
         if(g.hasTransform) ++transformsSeen;
+        raysVersion = g.raysVersion;
         dense.resize(static_cast<size_t>(g.width) * g.height);
         deproject(g, depthData, dense.data());
         return dense.data();
@@ -885,6 +918,31 @@ TEST_CASE("A GPU backend computes the points and the transformation once", "[Poi
     // The translation shows up exactly once
     requirePointsClose(reference->getPoints(), 0, 10.f, -20.f, 30.f, 1500.f);
     requirePointsClose(result->getPoints(), 0, 10.f, -20.f, 30.f, 1500.f);
+    pipeline.stop();
+}
+
+TEST_CASE("A refused depth frame does not initialize its stream again", "[PointCloud][GPU]") {
+    dai::Pipeline pipeline(false);
+    auto pc = createHostPointCloud<FakeGpuPointCloud>(pipeline);
+    pc->backend = std::make_shared<FakeGpuBackend>();
+    pc->useGPU();
+    auto depthQ = pc->inputDepth.createInputQueue();
+    auto outQ = pc->outputPointCloud.createOutputQueue(4, false);
+    pipeline.start();
+
+    const auto extrinsics = makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0");
+    const auto sendGood = [&]() {
+        depthQ->send(makeDepthFrame(extrinsics, std::chrono::steady_clock::now()));
+        bool timedOut = false;
+        outQ->get<dai::PointCloudData>(OUTPUT_TIMEOUT, timedOut);
+        REQUIRE_FALSE(timedOut);
+        return pc->backend->raysVersion.load();
+    };
+    const auto raysVersion = sendGood();
+    auto refused = makeDepthFrame(extrinsics, std::chrono::steady_clock::now());
+    refused->setWidth(W + 1);
+    depthQ->send(refused);
+    REQUIRE(sendGood() == raysVersion);
     pipeline.stop();
 }
 

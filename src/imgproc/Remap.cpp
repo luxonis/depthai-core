@@ -15,7 +15,7 @@ FixedMap::FixedMap(Size size) : xyImage(size.width, size.height, Elem::S16, 2), 
 
 FixedMap FixedMap::fromFloat(const ConstImageView& mapX, const ConstImageView& mapY) {
     FixedMap m(mapX.size());
-    check(dai_remap_fixed_map(mapX.abi(), mapY.abi(), m.xy().abi(), m.frac().abi()), "FixedMap::fromFloat");
+    fixedMap(mapX, mapY, m.xy(), m.frac());
     return m;
 }
 
@@ -46,6 +46,10 @@ GatherMap GatherMap::compose(const GatherMapView& outer, const GatherMapView& in
     if(inner.channels != 1) check(DAI_ERROR_ARG, "GatherMap::compose");
     check(dai_remap_compose_gather(outer.offsets.abi(), inner.offsets.abi(), inner.pitch, m.offsetImage.view().abi()), "GatherMap::compose");
     return m;
+}
+
+void fixedMap(const ConstImageView& mapX, const ConstImageView& mapY, const ImageView& xy, const ImageView& frac) {
+    check(dai_remap_fixed_map(mapX.abi(), mapY.abi(), xy.abi(), frac.abi()), "fixedMap");
 }
 
 void halfMap(const ConstImageView& map, const ImageView& out) {

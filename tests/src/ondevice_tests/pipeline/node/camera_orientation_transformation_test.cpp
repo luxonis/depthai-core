@@ -101,17 +101,19 @@ TEST_CASE("Camera intrinsics follow setImageOrientation", "[camera][orientation]
     }
 }
 
-// The camera is calibrated in the orientation the firmware delivers, BoardConfig orientation included, so only a
-// setImageOrientation request flips the intrinsics.
-TEST_CASE("BoardConfig orientation keeps the calibrated intrinsics", "[camera][orientation]") {
+// The calibration does not know a BoardConfig orientation, so the intrinsics depend on the sensor readout alone.
+TEST_CASE("Camera intrinsics follow a BoardConfig orientation", "[camera][orientation]") {
+    using Orientation = dai::CameraImageOrientation;
     const auto [deviceInfo, sockets] = findCalibratedCameras();
     if(sockets.empty()) SKIP("No calibrated camera");
 
-    const auto calibrated = capture(deviceInfo, sockets, dai::CameraImageOrientation::AUTO);
     dai::Device::Config config;
-    for(const auto socket : sockets) config.board.camera[socket].orientation = dai::CameraImageOrientation::ROTATE_180_DEG;
-    for(const auto& [key, transformation] : capture(deviceInfo, sockets, dai::CameraImageOrientation::AUTO, config)) {
-        CAPTURE(static_cast<int>(key.first), key.second);
-        checkIntrinsics(transformation, calibrated.at(key));
+    for(const auto socket : sockets) config.board.camera[socket].orientation = Orientation::ROTATE_180_DEG;
+    const auto [requested, readout] =
+        GENERATE(table<Orientation, Orientation>({{Orientation::AUTO, Orientation::ROTATE_180_DEG}, {Orientation::NORMAL, Orientation::NORMAL}}));
+    const auto expected = capture(deviceInfo, sockets, readout);
+    for(const auto& [key, transformation] : capture(deviceInfo, sockets, requested, config)) {
+        CAPTURE(static_cast<int>(requested), static_cast<int>(key.first), key.second);
+        checkIntrinsics(transformation, expected.at(key));
     }
 }

@@ -648,6 +648,19 @@ target_sources(rvc4_isp_route_allocator_test PRIVATE ${PROJECT_SOURCE_DIR}/devic
 target_include_directories(rvc4_isp_route_allocator_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
 dai_set_test_labels(rvc4_isp_route_allocator_test onhost ci)
 
+# Median filter of the RVC4 firmware against OpenCV, built from the firmware sources
+if(NOT WIN32 AND DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(rvc4_median_filter_test src/onhost_tests/rvc4_median_filter_test.cpp)
+    target_sources(rvc4_median_filter_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/pipeline/node/StereoDepth/MedianFilter/MedianFilter.cpp)
+    target_include_directories(rvc4_median_filter_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+    dai_set_test_labels(rvc4_median_filter_test onhost ci)
+endif()
+
+# Frames that a RVC4 camera output with a lower FPS keeps, built from the firmware sources
+dai_add_test(rvc4_frame_rate_slots_test src/onhost_tests/rvc4_frame_rate_slots_test.cpp)
+target_include_directories(rvc4_frame_rate_slots_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+dai_set_test_labels(rvc4_frame_rate_slots_test onhost ci)
+
 # Presentation timestamps that the RVC4 VideoEncoder gives to the H.264/H.265 encoder, built from the firmware sources
 dai_add_test(rvc4_video_encoder_pts_test src/onhost_tests/rvc4_video_encoder_pts_test.cpp)
 target_sources(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/pipeline/node/rvc4/VideoEncoderPts.cpp)
@@ -750,6 +763,9 @@ dai_set_test_labels(pipeline_debugging_host_test onhost ci)
 dai_add_test(nndata_test src/onhost_tests/pipeline/datatype/nndata_test.cpp)
 dai_set_test_labels(nndata_test onhost ci)
 
+dai_add_test(transform_data_test src/onhost_tests/pipeline/datatype/transform_data_test.cpp)
+dai_set_test_labels(transform_data_test onhost ci)
+
 if(DEPTHAI_XTENSOR_SUPPORT)
     dai_add_test(nndata_strides_device_test src/ondevice_tests/nndata_strides_device_test.cpp)
     dai_set_test_labels(nndata_strides_device_test ondevice rvc2_all rvc4 ci)
@@ -793,6 +809,9 @@ endif()
 dai_add_test(initial_config_thread_test src/onhost_tests/pipeline/node/initial_config_thread_test.cpp)
 dai_set_test_labels(initial_config_thread_test onhost ci)
 
+dai_add_test(spatial_detection_network_config_test src/onhost_tests/pipeline/node/spatial_detection_network_config_test.cpp)
+dai_set_test_labels(spatial_detection_network_config_test onhost ci)
+
 # PointCloudData / PointCloudConfig / PointCloudProperties datatype tests
 dai_add_test(pointclouddata_test src/onhost_tests/pipeline/datatype/pointclouddata_test.cpp)
 dai_set_test_labels(pointclouddata_test onhost ci)
@@ -821,6 +840,7 @@ if(DEPTHAI_ENABLE_CURL)
     target_link_libraries(model_zoo_download_test PRIVATE httplib::httplib)
     dai_set_test_labels(model_zoo_download_test onhost ci)
     set_property(TEST model_zoo_download_test APPEND PROPERTY ENVIRONMENT "DEPTHAI_ZOO_INTERNET_CHECK_TIMEOUT=10000")
+    set_tests_properties(model_zoo_download_test PROPERTIES FAIL_REGULAR_EXPRESSION "\\[warning\\]")
 endif()
 
 # Model description tests
@@ -839,6 +859,9 @@ dai_set_test_labels(rectification_host_test onhost ci)
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(image_manip_colormap_test src/onhost_tests/pipeline/node/image_manip_colormap_test.cpp)
     dai_set_test_labels(image_manip_colormap_test onhost ci)
+
+    dai_add_test(image_filters_test src/onhost_tests/pipeline/node/image_filters_test.cpp)
+    dai_set_test_labels(image_filters_test onhost ci)
 endif()
 
 # Stitching device-node configuration tests (must not require host OpenCV support)
@@ -880,6 +903,10 @@ dai_set_test_labels(cba_eeprom_access_test ondevice rvc2 usb ci cba_eeprom norep
 dai_add_test(stress_test src/ondevice_tests/stress_test.cpp)
 dai_set_test_labels(stress_test ondevice rvc2_all rvc4 rvc4rgb ci_nightly noreplayci)
 set_tests_properties(stress_test PROPERTIES TIMEOUT 600)
+
+# Undistorted camera outputs on RVC4 use the camera buffers on the GPU without a copy
+dai_add_test(rvc4_camera_undistortion_buffers_test src/ondevice_tests/rvc4_camera_undistortion_buffers_test.cpp)
+dai_set_test_labels(rvc4_camera_undistortion_buffers_test ondevice rvc4 rvc4rgb ci noreplayci)  # Replayed frames come from the host and are uploaded
 
 # Camera stream restart test
 dai_add_test(camera_stream_restart_test src/ondevice_tests/camera_stream_restart_test.cpp)
@@ -975,6 +1002,10 @@ if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
     dai_add_test(dynamic_calibration_utils_test src/onhost_tests/dynamic_calibration_utils_test.cpp)
     target_link_libraries(dynamic_calibration_utils_test PRIVATE dynamic_calibration_imported)
     dai_set_test_labels(dynamic_calibration_utils_test onhost ci)
+
+    dai_add_test(dynamic_calibration_distortion_refinement_test src/onhost_tests/dynamic_calibration_distortion_refinement_test.cpp)
+    target_link_libraries(dynamic_calibration_distortion_refinement_test PRIVATE dynamic_calibration_imported)
+    dai_set_test_labels(dynamic_calibration_distortion_refinement_test onhost ci)
 endif()
 
 dai_add_test(flash_eeprom_fields_test src/ondevice_tests/flash_eeprom_fields_test.cpp)
@@ -1353,13 +1384,24 @@ dai_set_test_labels(stereo_depth_node_test ondevice rvc2_all rvc4 ci)
 
 # Pixel geometry regression: synthetic inputs through on-device stereo and alignment.
 dai_add_test(stereo_depth_alignment_test src/ondevice_tests/stereo_depth_alignment_test.cpp)
-dai_set_test_labels(stereo_depth_alignment_test ondevice rvc2_all rvc4 ci)
+dai_set_test_labels(stereo_depth_alignment_test ondevice rvc2_all rvc4 ci noreplayci)  # A replayed camera starts no sensor to flip
 
 # Distortion refinement math and CalibrationHandler API
 dai_add_test(distortion_refinement_test src/onhost_tests/distortion_refinement_test.cpp)
 dai_set_test_labels(distortion_refinement_test onhost ci)
 dai_add_test(distortion_refinement_device_test src/ondevice_tests/distortion_refinement_device_test.cpp)
 dai_set_test_labels(distortion_refinement_device_test ondevice rvc2_all rvc4 ci)
+
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(rectification_distortion_refinement_test src/onhost_tests/rectification_distortion_refinement_test.cpp)
+    dai_set_test_labels(rectification_distortion_refinement_test onhost ci)
+endif()
+
+# Pipeline-wide distortion refinement in StereoDepth, and the start-up checks of the switch
+dai_add_test(stereo_depth_distortion_refinement_test src/ondevice_tests/stereo_depth_distortion_refinement_test.cpp)
+dai_set_test_labels(stereo_depth_distortion_refinement_test ondevice rvc2_all rvc4 ci)
+dai_add_test(camera_distortion_refinement_test src/ondevice_tests/camera_distortion_refinement_test.cpp)
+dai_set_test_labels(camera_distortion_refinement_test ondevice rvc2_all rvc4 ci noreplayci)
 
 # RVC4 firmware distortion refinement store (POSIX), on a temporary directory.
 if(NOT WIN32)
@@ -1376,12 +1418,12 @@ dai_set_test_labels(stereo_depth_with_network_test ondevice rvc2_all rvc4 ci)
 dai_add_test(image_manip_mono_color_test src/onhost_tests/image_manip_mono_color_test.cpp)
 dai_set_test_labels(image_manip_mono_color_test onhost ci)
 
-dai_add_test(image_filters_test src/onhost_tests/pipeline/node/image_filters_test.cpp)
-dai_set_test_labels(image_filters_test onhost ci)
-
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(image_manip_regression_test src/onhost_tests/image_manip_regression_test.cpp)
     dai_set_test_labels(image_manip_regression_test onhost ci)
+
+    dai_add_test(image_manip_undistort_crop_test src/onhost_tests/image_manip_undistort_crop_test.cpp)
+    dai_set_test_labels(image_manip_undistort_crop_test onhost ci)
 endif()
 
 # ImageManip test
@@ -1584,7 +1626,7 @@ set_tests_properties(camera_sensor_geometry_extended_test PROPERTIES
 if(DEPTHAI_ENABLE_PROTOBUF AND DEPTHAI_OPENCV_SUPPORT)
     dai_add_test(camera_replay_geometry_test src/ondevice_tests/pipeline/node/camera_replay_geometry_test.cpp)
     dai_test_uses_mcap(camera_replay_geometry_test)
-    dai_set_test_labels(camera_replay_geometry_test ondevice rvc2_all ci noreplayci)
+    dai_set_test_labels(camera_replay_geometry_test ondevice rvc2_all rvc4 ci noreplayci)
     target_include_directories(camera_replay_geometry_test PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/include/depthai)
     set_property(TEST camera_replay_geometry_test APPEND PROPERTY ENVIRONMENT "DEPTHAI_AUTOCALIBRATION=OFF")
 endif()

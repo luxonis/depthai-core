@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 #include "imgproc/Geometry.hpp"
@@ -20,7 +21,7 @@ bool available();
 class Buffer {
    public:
     Buffer() = default;
-    static Buffer import(std::shared_ptr<const void> owner, int fd, void* data, std::size_t bytes);
+    static Buffer import(int fd, void* data, std::size_t bytes);
     Buffer(Buffer&& other) noexcept;
     Buffer& operator=(Buffer&& other) noexcept;
     Buffer(const Buffer&) = delete;
@@ -37,25 +38,25 @@ class Buffer {
     friend class MapCopy;
     friend class AffineTables;
     friend class DepthTable;
-    friend class ImportCache;
     static Buffer copyOf(const void* data, std::size_t bytes);
     void reset() noexcept;
     std::uint64_t id = 0;
-    std::shared_ptr<const void> owner;
 };
 
 class ImportCache {
    public:
     std::shared_ptr<const Buffer> get(const std::shared_ptr<const void>& owner, int fd, void* data, std::size_t bytes);
+    std::size_t size() const;
 
    private:
     struct Entry {
-        std::shared_ptr<Buffer> buffer;
+        std::shared_ptr<const Buffer> buffer;
+        std::weak_ptr<const void> owner;
         const void* data = nullptr;
         std::size_t bytes = 0;
         int fd = -1;
     };
-    std::mutex mutex;
+    mutable std::mutex mutex;
     std::vector<Entry> entries;
 };
 
@@ -63,16 +64,19 @@ class MapCopy {
    public:
     MapCopy() = default;
     explicit MapCopy(const FixedMapView& map);
+    MapCopy(const FixedMapView& map, std::shared_ptr<const Buffer> memory) : mapView(map), shared(std::move(memory)) {}
     FixedMapView view() const {
         return mapView;
     }
     std::array<const Buffer*, 2> buffers() const {
+        if(shared) return {shared.get(), shared.get()};
         return {&xyCopy, &fracCopy};
     }
 
    private:
     FixedMapView mapView{};
     Buffer xyCopy, fracCopy;
+    std::shared_ptr<const Buffer> shared;
 };
 
 class AffineTables {

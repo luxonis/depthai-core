@@ -4,11 +4,13 @@
 #include <cstring>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
 #include "../DsImgDispatcher.hpp"
 #include "../ImageManip.hpp"
+#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/properties/ImageManipProperties.hpp"
@@ -26,8 +28,11 @@
 #include "pipeline/DmaFramePool.hpp"
 #include "pipeline/NodeTiming.hpp"
 #include "utilities/AcceleratorMemory.hpp"
+#include "utilities/DmaHeapMemory.hpp"
 #include "utilities/FastCvUtils.hpp"
 #include "utilities/GpuAvailability.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
+#include "utility/UndistortMap.hpp"
 
 namespace dai::gate {
 
@@ -41,7 +46,10 @@ inline std::array<float, 9> flatten(std::array<std::array<float, 3>, 3> mat) {
     return {mat[0][0], mat[0][1], mat[0][2], mat[1][0], mat[1][1], mat[1][2], mat[2][0], mat[2][1], mat[2][2]};
 }
 
-std::array<std::array<float, 3>, 3> getUndistortBaseIntrinsics(const ImgTransformation& transformation, size_t width, size_t height, std::optional<float> alpha) {
+std::array<std::array<float, 3>, 3> getUndistortBaseIntrinsics(const ImgTransformation& transformation,
+                                                               size_t width,
+                                                               size_t height,
+                                                               std::optional<float> alpha) {
     const auto intrinsics = transformation.getIntrinsicMatrix();
     const auto distortionCoefficients = transformation.getDistortionCoefficients();
     if(!alpha.has_value() || distortionCoefficients.empty() || transformation.getDistortionModel() != CameraModel::Perspective) {
@@ -103,37 +111,50 @@ bool validUndistortMatrix(const std::array<float, 9>& matrix, float epsilon = 1e
            && floatEq(matrix[7], 0.f) && floatEq(matrix[8], 1.f);
 }
 
-imgproc::UndistortParams undistortParams(const std::array<float, 9>& cameraMatrix,
-                                         const std::array<float, 9>& newCameraMatrix,
-                                         const std::vector<float>& distCoeffs,
-                                         float scale) {
-    const auto& k = cameraMatrix;
-    const auto& n = newCameraMatrix;
-    imgproc::UndistortParams params;
-    params.camera = imgproc::Mat3({k[0] / scale, k[1], k[2] / scale, k[3], k[4] / scale, k[5] / scale, k[6], k[7], k[8]});
-    params.distortion.assign(distCoeffs.begin(), distCoeffs.end());
-    params.newCamera = {n[0] / scale, n[1], n[2] / scale, n[3], n[4] / scale, n[5] / scale, n[6], n[7], n[8]};
-    return params;
-}
-
-imgproc::FixedMap undistortMap(const imgproc::UndistortParams& params, uint32_t width, uint32_t height) {
-    imgproc::FixedMap map({static_cast<int>(width), static_cast<int>(height)});
-    imgproc::UndistortMaps out;
-    out.fixedXY = map.xy();
-    out.fixedFrac = map.frac();
-    imgproc::initUndistortRectifyMap(params, out);
-    return map;
-}
-
 class UndistortGpuImpl : public Undistort {
-    imgproc::FixedMap full, half;
-    imgproc::gpu::MapCopy fullCopy, halfCopy;
+    struct Plane {
+        imgproc::FixedMap crop;
+        std::shared_ptr<DmaHeapMemory> frameMemory;
+        std::optional<FrameUndistortMap> frame;
+        imgproc::gpu::MapCopy map;
+    };
+    Plane full, half;
     imgproc::gpu::ImportCache imports;
     std::vector<imgproc::gpu::PlaneJob> jobs;
     std::vector<std::shared_ptr<const imgproc::gpu::Buffer>> held;
     std::deque<imgproc::Image> srcCopies;
     std::deque<imgproc::AlignedTarget> dstTargets;
     bool gpuFailed = false;
+
+    const imgproc::gpu::Buffer* importBuffer(const std::shared_ptr<OffsetMemory>& memory, const char* role) {
+        const auto known = imports.size();
+        auto buffer = memory != nullptr ? gpu::importOf(imports, memory) : nullptr;
+        if(!buffer || imports.size() != known) logger->trace("ImageManip GPU created {} buffer as {}", role, buffer ? "zero-copy import" : "staged copy");
+        return buffer ? held.emplace_back(std::move(buffer)).get() : nullptr;
+    }
+
+    void initPlane(Plane& plane, int scale, bool cropMoved) {
+        const auto params = undistortParams(cameraMatrix, newCameraMatrix, distCoeffs, static_cast<float>(scale));
+        const imgproc::Size frameSize{static_cast<int>(srcWidth) / scale, static_cast<int>(srcHeight) / scale};
+        const imgproc::Size cropSize{static_cast<int>(dstWidth) / scale, static_cast<int>(dstHeight) / scale};
+        const auto window = windowOfFrame(params, frameSize, cropSize);
+        if(!window || !cropMoved) {
+            plane.crop = imgproc::FixedMap(cropSize);
+            initUndistortMap(params, refinement.get(), plane.crop.xy(), plane.crop.frac());
+            plane.map = imgproc::gpu::MapCopy(plane.crop.view());
+            return;
+        }
+        if(!plane.frame) {
+            const auto pixels = static_cast<std::size_t>(frameSize.width) * frameSize.height;
+            constexpr std::size_t IMPORT_PADDING = 4096;
+            plane.frameMemory = std::make_shared<DmaHeapMemory>(6 * pixels + IMPORT_PADDING);
+            auto* data = plane.frameMemory->getData().data();
+            plane.frame.emplace(
+                imgproc::ImageView::wrap(data, 4 * pixels, frameSize.width, frameSize.height, 4 * frameSize.width, imgproc::Elem::S16, 2),
+                imgproc::ImageView::wrap(data + 4 * pixels, 2 * pixels, frameSize.width, frameSize.height, 2 * frameSize.width, imgproc::Elem::U16, 1));
+        }
+        plane.map = imgproc::gpu::MapCopy(plane.frame->window(params, refinement.get(), *window), gpu::importOf(imports, plane.frameMemory));
+    }
 
     void initMaps(std::array<float, 9> cameraMatrix,
                   std::array<float, 9> newCameraMatrix,
@@ -143,6 +164,10 @@ class UndistortGpuImpl : public Undistort {
                   uint32_t srcHeight,
                   uint32_t dstWidth,
                   uint32_t dstHeight) {
+        const bool cropMoved = !full.map.view().xy.empty() && cameraMatrix == this->cameraMatrix && distCoeffs == this->distCoeffs && srcWidth == this->srcWidth
+                               && srcHeight == this->srcHeight;
+        if(!cropMoved) full = {};
+        if(!cropMoved || type != this->type) half = {};
         this->cameraMatrix = std::move(cameraMatrix);
         this->newCameraMatrix = std::move(newCameraMatrix);
         this->distCoeffs = std::move(distCoeffs);
@@ -151,16 +176,8 @@ class UndistortGpuImpl : public Undistort {
         this->srcHeight = srcHeight;
         this->dstWidth = dstWidth;
         this->dstHeight = dstHeight;
-        full = {};
-        fullCopy = {};
-        half = {};
-        halfCopy = {};
-        full = undistortMap(undistortParams(this->cameraMatrix, this->newCameraMatrix, this->distCoeffs, 1.f), dstWidth, dstHeight);
-        fullCopy = imgproc::gpu::MapCopy(full.view());
-        if(type == ImgFrame::Type::NV12 || type == ImgFrame::Type::YUV420p) {
-            half = undistortMap(undistortParams(this->cameraMatrix, this->newCameraMatrix, this->distCoeffs, 2.f), dstWidth / 2, dstHeight / 2);
-            halfCopy = imgproc::gpu::MapCopy(half.view());
-        }
+        initPlane(full, 1, cropMoved);
+        if(type == ImgFrame::Type::NV12 || type == ImgFrame::Type::YUV420p) initPlane(half, 2, cropMoved);
     }
 
    public:
@@ -188,26 +205,32 @@ class UndistortGpuImpl : public Undistort {
                           cameraMatrix[8]);
             return BuildStatus::ERROR;
         }
-        if(!validUndistortMatrix(newCameraMatrix)) {
-            if(type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || distCoeffs != this->distCoeffs
-               || cameraMatrix != this->cameraMatrix || this->dstWidth != srcWidth || this->dstHeight != srcHeight
-               || this->newCameraMatrix != cameraMatrix) {  // Undistort alpha is not applied here: fine for resizers only
-                initMaps(cameraMatrix, cameraMatrix, std::move(distCoeffs), type, srcWidth, srcHeight, srcWidth, srcHeight);
-                return BuildStatus::TWO_SHOT;
+        try {
+            if(!validUndistortMatrix(newCameraMatrix)) {
+                if(type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || distCoeffs != this->distCoeffs
+                   || cameraMatrix != this->cameraMatrix || this->dstWidth != srcWidth || this->dstHeight != srcHeight
+                   || this->newCameraMatrix != cameraMatrix) {  // Undistort alpha is not applied here: fine for resizers only
+                    initMaps(cameraMatrix, cameraMatrix, std::move(distCoeffs), type, srcWidth, srcHeight, srcWidth, srcHeight);
+                    return BuildStatus::TWO_SHOT;
+                }
+                return BuildStatus::TWO_SHOT_REUSED;
             }
-            return BuildStatus::NOT_BUILT;
+
+            if(type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || dstWidth != this->dstWidth || dstHeight != this->dstHeight
+               || distCoeffs != this->distCoeffs || cameraMatrix != this->cameraMatrix || newCameraMatrix != this->newCameraMatrix) {
+                initMaps(cameraMatrix, newCameraMatrix, std::move(distCoeffs), type, srcWidth, srcHeight, dstWidth, dstHeight);
+                return BuildStatus::ONE_SHOT;
+            }
+            return BuildStatus::ONE_SHOT_REUSED;
+        } catch(const std::exception& ex) {
+            logger->warn("ImageManip | Undistort on the GPU | {}", ex.what());
+            return BuildStatus::ERROR;
         }
-        if(type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || dstWidth != this->dstWidth || dstHeight != this->dstHeight
-           || distCoeffs != this->distCoeffs || cameraMatrix != this->cameraMatrix || newCameraMatrix != this->newCameraMatrix) {
-            initMaps(cameraMatrix, newCameraMatrix, std::move(distCoeffs), type, srcWidth, srcHeight, dstWidth, dstHeight);
-            return BuildStatus::ONE_SHOT;
-        }
-        return BuildStatus::NOT_BUILT;
     }
 
     void undistort(const UndistortInput& srcI, const UndistortInput& dstI, uint32_t) override {
-        const bool isHalf = !half.empty() && dstI.width == dstWidth / 2 && dstI.height == dstHeight / 2;
-        if(full.empty() || (!isHalf && (dstI.width != dstWidth || dstI.height != dstHeight))) {
+        const bool isHalf = !half.map.view().xy.empty() && dstI.width == dstWidth / 2 && dstI.height == dstHeight / 2;
+        if(full.map.view().xy.empty() || (!isHalf && (dstI.width != dstWidth || dstI.height != dstHeight))) {
             throw std::runtime_error("UndistortGpuImpl: the maps of this output size are not initialized");
         }
         const auto elem = srcI.bpp == 2 ? imgproc::Elem::U16 : imgproc::Elem::U8;
@@ -228,12 +251,12 @@ class UndistortGpuImpl : public Undistort {
                                                   elem,
                                                   static_cast<int>(dstI.channels));
         const imgproc::BorderValue value = isHalf ? imgproc::BorderValue{127, 127, 0, 0} : imgproc::BorderValue{0, 0, 0, 0};
-        const auto& copy = isHalf ? halfCopy : fullCopy;
+        const auto& map = isHalf ? half.map : full.map;
         const bool gpuSupported = (elem == imgproc::Elem::U8 && srcI.channels >= 1 && srcI.channels <= 3) || (elem == imgproc::Elem::U16 && srcI.channels == 1);
         if(!gpuSupported || gpuFailed) {
             imgproc::Image alignedSrc;
             imgproc::AlignedTarget target(dst);
-            imgproc::remapLinear(imgproc::alignedView(src, alignedSrc), target.view(), copy.view(), imgproc::Border::Constant, value);
+            imgproc::remapLinear(imgproc::alignedView(src, alignedSrc), target.view(), map.view(), imgproc::Border::Constant, value);
             target.commit();
             return;
         }
@@ -243,13 +266,9 @@ class UndistortGpuImpl : public Undistort {
         job.src = alignedSrc;
         job.dst = target.view();
         job.value = value;
-        job.remap = &copy;
-        if(alignedSrc.data() == src.data()) {
-            if(auto b = gpu::importOf(imports, srcI.data)) job.srcBuffer = held.emplace_back(std::move(b)).get();
-        }
-        if(target.view().data() == dst.data()) {
-            if(auto b = gpu::importOf(imports, dstI.data)) job.dstBuffer = held.emplace_back(std::move(b)).get();
-        }
+        job.remap = &map;
+        job.srcBuffer = importBuffer(alignedSrc.data() == src.data() ? srcI.data : nullptr, "source");
+        job.dstBuffer = importBuffer(target.view().data() == dst.data() ? dstI.data : nullptr, "destination");
         jobs.push_back(job);
     }
 
@@ -447,6 +466,8 @@ void ImageManip::run() {
     logger->info("{} running on {}.", this->getName(), runOnHost() ? "host" : "device");
     impl::ImageManipOperations<DmaHeapMemory, ColorChangeQ, WarpQ> manip(properties, logger);
     std::shared_ptr<DmaFramePool> pool = nullptr;
+    const bool refine = getParentPipeline().isDistortionRefinementEnabled();
+    dai::utility::ImageRefinementLookup refinements([this] { return getParentPipeline().getEepromData(); });
 
     impl::loop<ImageManip>(
         *this,
@@ -461,6 +482,10 @@ void ImageManip::run() {
             manip.build(config.base, config.outputFrameType, srcFrameSpecs, frame.getType());
             auto undistortBaseIntrinsics = getUndistortBaseIntrinsics(frame.transformation, frame.getWidth(), frame.getHeight(), std::nullopt);
             auto newCameraMatrix = impl::matmul(manip.getMatrix(), undistortBaseIntrinsics);
+            if(refine && config.base.undistort) {
+                manip.setDistortionRefinement(
+                    refinements.find(static_cast<CameraBoardSocket>(frame.getInstanceNum()), frame.transformation.getDistortionCoefficients()));
+            }
             manip.buildUndistort(config.base.undistort,
                                  flatten(frame.transformation.getIntrinsicMatrix()),
                                  flatten(newCameraMatrix),
@@ -471,8 +496,7 @@ void ImageManip::run() {
                                  frame.getHeight(),
                                  manip.getOutputWidth(),
                                  manip.getOutputHeight());
-            logger->trace("ImageManip took '{}' ms",
-                          std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
+            logger->trace("ImageManip took '{}' ms", std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
             return manip.getOutputSize();
         },
         [&](size_t outputSize) {
@@ -484,7 +508,8 @@ void ImageManip::run() {
                 auto newPoolSize = std::min(properties.maxPoolSize / (unsigned int)outputSize, 30u);  // 30: more frames is overkill even for HFR
                 if(newPoolSize > pool->getCapacity()) {
                     pool = DmaFramePool::create(newPoolSize, outputSize);
-                    logger->info("ImageManip | pool ran out of frames, resizing pool to {} frames with a total size of {}B", newPoolSize, newPoolSize * outputSize);
+                    logger->info(
+                        "ImageManip | pool ran out of frames, resizing pool to {} frames with a total size of {}B", newPoolSize, newPoolSize * outputSize);
                 }
                 frame = pool->get();  // Memory use can exceed maxPoolSize here: the frames of the old pool are still live
             }
@@ -540,9 +565,12 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
                     first = false;
                     auto srcFrameSpecs = impl::getSrcFrameSpecs(msg->fb);
                     manip.build(cfg.base, cfg.outputFrameType, srcFrameSpecs, msg->getType());
-                    auto undistortBaseIntrinsics =
-                        getUndistortBaseIntrinsics(msg->transformation, msg->getWidth(), msg->getHeight(), alphaScaling);
+                    auto undistortBaseIntrinsics = getUndistortBaseIntrinsics(msg->transformation, msg->getWidth(), msg->getHeight(), alphaScaling);
                     auto newCameraMatrix = impl::matmul(manip.getMatrix(), undistortBaseIntrinsics);
+                    if(refinements) {
+                        manip.setDistortionRefinement(
+                            refinements->find(static_cast<CameraBoardSocket>(msg->getInstanceNum()), msg->transformation.getDistortionCoefficients()));
+                    }
                     manip.buildUndistort(cfg.base.undistort,
                                          flatten(msg->transformation.getIntrinsicMatrix()),
                                          flatten(newCameraMatrix),
@@ -700,16 +728,16 @@ void WarpQ::buildUndistort(bool enable,
         this->alphaScaling = alpha;
 
         auto buildWithOpenCv = [&]() {
-            if(dynamic_cast<UndistortOpenCvImpl*>(undistortImpl.get()) == nullptr) {
-                undistortImpl = std::make_unique<UndistortOpenCvImpl>(this->logger);
+            if(dynamic_cast<UndistortOpenCvImpl*>(undistortImpl.get()) == nullptr || undistortImpl->refinement != refinement) {
+                undistortImpl = std::make_unique<UndistortOpenCvImpl>(this->logger, refinement);
             }
             return undistortImpl->build(cameraMatrix, newCameraMatrix, distCoeffs, type, srcWidth, srcHeight, dstWidth, dstHeight);
         };
 
         Undistort::BuildStatus undistortStatus = Undistort::BuildStatus::NOT_USED;
         if(gpuEnabled && shouldUseGpuForFrame(dstWidth, dstHeight)) {
-            if(dynamic_cast<UndistortGpuImpl*>(undistortImpl.get()) == nullptr) {
-                undistortImpl = std::make_unique<UndistortGpuImpl>(this->logger);
+            if(dynamic_cast<UndistortGpuImpl*>(undistortImpl.get()) == nullptr || undistortImpl->refinement != refinement) {
+                undistortImpl = std::make_unique<UndistortGpuImpl>(this->logger, refinement);
             }
             undistortStatus = undistortImpl->build(cameraMatrix, newCameraMatrix, distCoeffs, type, srcWidth, srcHeight, dstWidth, dstHeight);
             if(undistortStatus == Undistort::BuildStatus::ERROR) {
@@ -726,15 +754,15 @@ void WarpQ::buildUndistort(bool enable,
 
         switch(undistortStatus) {
             case Undistort::BuildStatus::ONE_SHOT:
+            case Undistort::BuildStatus::ONE_SHOT_REUSED:
                 this->enableUndistort = true;
                 this->undistortOneShot = true;
                 break;
             case Undistort::BuildStatus::TWO_SHOT:
+            case Undistort::BuildStatus::TWO_SHOT_REUSED:
                 this->enableUndistort = true;
                 this->undistortOneShot = false;
                 this->alphaScaling = std::nullopt;  // Alpha scaling is not supported for two-shot undistortion
-                break;
-            case Undistort::BuildStatus::NOT_BUILT:
                 break;
             case Undistort::BuildStatus::NOT_USED:
             case Undistort::BuildStatus::ERROR:
@@ -769,8 +797,8 @@ void simpleSetBackground(uint8_t* dst,
                          const std::vector<uint32_t>& _background,
                          spdlog::logger& logger) {
     const size_t elWidth = numChannels * bpp;
-    if(offsetLeft > dstWidth || offsetRight > dstWidth - offsetLeft || offsetTop > dstHeight || offsetBottom > dstHeight - offsetTop
-       || elWidth == 0 || dstWidth > dstStride / elWidth) {
+    if(offsetLeft > dstWidth || offsetRight > dstWidth - offsetLeft || offsetTop > dstHeight || offsetBottom > dstHeight - offsetTop || elWidth == 0
+       || dstWidth > dstStride / elWidth) {
         logger.error("Invalid background geometry: output {}x{} (stride {}), offsets l{} r{} t{} b{}",
                      dstWidth,
                      dstHeight,

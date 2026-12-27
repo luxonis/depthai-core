@@ -67,18 +67,8 @@ export! {
         })
     }
 
-    fn dai_gpu_release(handle: u64, keep_memory: *mut i32) {
-        if keep_memory.is_null() {
-            return Err(Error::Null);
-        }
-        unsafe { *keep_memory = runtime::lost() as i32 };
-        let Ok(rt) = runtime::at(handle as usize) else { return Ok(()) };
-        let r = memory::release(&mut rt.lock(), handle);
-        unsafe { *keep_memory = runtime::lost() as i32 };
-        match r {
-            Ok(()) | Err(Error::Gpu) => Ok(()),
-            Err(e) => Err(e),
-        }
+    fn dai_gpu_release(handle: u64) {
+        memory::release(&mut runtime::at(handle as usize)?.lock(), handle)
     }
 }
 

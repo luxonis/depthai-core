@@ -84,6 +84,10 @@ struct Layout {
     int channels = 1;
 };
 
+std::int64_t firstOffset(const ImgFrame& frame) {
+    return frame.data && frame.fb.p1Offset < frame.data->getSize() ? frame.fb.p1Offset : 0;
+}
+
 Layout layoutOf(const ImgFrame& frame, int plane) {
     const Format f = formatOf(frame.getType());
     const int count = planeCount(frame.getType());
@@ -96,16 +100,11 @@ Layout layoutOf(const ImgFrame& frame, int plane) {
     switch(f.kind) {
         case Kind::Interleaved: {
             const std::int64_t rowBytes = es * f.channels * w;
-            return {static_cast<std::int64_t>(frame.fb.p1Offset),
-                    w,
-                    h,
-                    frame.fb.stride == 0 ? rowBytes : static_cast<std::int64_t>(frame.fb.stride),
-                    f.elem,
-                    f.channels};
+            return {firstOffset(frame), w, h, frame.fb.stride == 0 ? rowBytes : static_cast<std::int64_t>(frame.fb.stride), f.elem, f.channels};
         }
         case Kind::Planar: {
             const bool explicitOffsets = frame.fb.p2Offset != 0 || frame.fb.p3Offset != 0;
-            const std::int64_t p1 = frame.fb.p1Offset;
+            const std::int64_t p1 = firstOffset(frame);
             const std::int64_t area = step * h;
             const std::int64_t offsets[3] = {p1,
                                              explicitOffsets ? static_cast<std::int64_t>(frame.fb.p2Offset) : p1 + area,
@@ -113,12 +112,12 @@ Layout layoutOf(const ImgFrame& frame, int plane) {
             return {offsets[plane], w, h, step, f.elem, 1};
         }
         case Kind::TwoPlane420: {
-            const std::int64_t y = frame.fb.p1Offset;
+            const std::int64_t y = firstOffset(frame);
             if(plane == 0) return {y, w, h, step, Elem::U8, 1};
             return {y + frame.getPlaneStride(0), w / 2, h / 2, step, Elem::U8, 2};
         }
         case Kind::ThreePlane420: {
-            const std::int64_t y = frame.fb.p1Offset;
+            const std::int64_t y = firstOffset(frame);
             if(plane == 0) return {y, w, h, step, Elem::U8, 1};
             const std::int64_t u = y + frame.getPlaneStride(0);
             const std::int64_t uToV = frame.fb.p3Offset > frame.fb.p2Offset ? frame.fb.p3Offset - frame.fb.p2Offset : (step / 2) * (h / 2);

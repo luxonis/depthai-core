@@ -2,9 +2,11 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
+#include "depthai/common/DistortionRefinement.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/node/Rectification.hpp"
 #include "imgproc/Calib.hpp"
@@ -38,6 +40,7 @@ inline void requireRectifiableType(ImgFrame::Type type) {
 struct RectificationMap {
     imgproc::UndistortParams params;
     imgproc::Size size;
+    std::optional<DistortionRefinement> refinement;
     detail::FrameMap frameMap;
 
     std::array<imgproc::Image, 2> floatMaps() const;

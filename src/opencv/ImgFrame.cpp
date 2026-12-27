@@ -32,6 +32,8 @@ ImgFrame& ImgFrame::setFrame(const cv::Mat frame) {
         dataVec.insert(dataVec.begin(), frame.data, frame.data + frame.total() * frame.elemSize());
     }
     setData(std::move(dataVec));
+    const auto start = fb.p1Offset;
+    for(auto* offset : {&fb.p1Offset, &fb.p2Offset, &fb.p3Offset}) *offset -= std::min(*offset, start);  // The first plane is now at the start of the data
     return *this;
 }
 
@@ -117,6 +119,7 @@ void writeInto(cv::Mat& output, Kernel&& kernel) {
 cv::Mat ImgFrame::getFrame(bool deepCopy) {
     cv::Size size = {0, 0};
     int type = 0;
+    int64_t offset = fb.p1Offset;
     switch(getType()) {
         case Type::RGB888i:
         case Type::BGR888i:
@@ -127,6 +130,7 @@ cv::Mat ImgFrame::getFrame(bool deepCopy) {
         case Type::RGB888p:
             size = cv::Size(getWidth(), getHeight() * 3);
             type = CV_8UC1;
+            offset = 0;  // The first color plane is not always the first one in memory
             break;
         case Type::YUV420p:
         case Type::NV12:
@@ -176,21 +180,24 @@ cv::Mat ImgFrame::getFrame(bool deepCopy) {
         case Type::BGRF16F16F16p:
             size = cv::Size(getWidth(), getHeight() * 3);
             type = CV_16FC1;
+            offset = 0;
             break;
 
         case Type::BITSTREAM:
         default:
             size = cv::Size(static_cast<int>(getData().size()), 1);
             type = CV_8UC1;
+            offset = 0;
             break;
     }
 
+    if(offset >= static_cast<int64_t>(data->getSize())) offset = 0;  // RVC2 sends an invalid offset with frames made in a Script node
     const int64_t rowBytes = static_cast<int64_t>(CV_ELEM_SIZE(type)) * size.width;
     const bool ignoreShortStride = deepCopy || getType() == Type::BITSTREAM;  // BITSTREAM frames keep the stride of the encoder input
     const int64_t step = fb.stride == 0 || (ignoreShortStride && fb.stride < rowBytes) ? rowBytes : fb.stride;
-    requireData(*this, step * (size.height - 1) + rowBytes);  // the last row needs no padding
+    requireData(*this, offset + step * (size.height - 1) + rowBytes);  // the last row needs no padding
 
-    cv::Mat mat(size, type, data->getData().data(), step);
+    cv::Mat mat(size, type, data->getData().data() + offset, step);
     if(deepCopy) return mat.clone();
     holdMemory(mat, data);
     return mat;
@@ -277,6 +284,7 @@ cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
 ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
     setType(type);
     setSize(mat.cols, mat.rows);
+    fb.p1Offset = fb.p2Offset = fb.p3Offset = 0;
     unsigned int size = mat.cols * mat.rows;
     imgproc::Image converted;
 
@@ -362,7 +370,6 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
         case Type::RGB888p: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols;
-            fb.p1Offset = 0;
             fb.p2Offset = size;
             fb.p3Offset = size * 2;
             writePlanar(Elem::U8, true);  // R channel is first == 0 offset
@@ -371,7 +378,6 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
         case Type::RGBF16F16F16p: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols * 2;
-            fb.p1Offset = 0;
             fb.p2Offset = size * 2;
             fb.p3Offset = size * 4;
             writePlanar(Elem::F16, true);  // R channel is first == 0 offset
@@ -379,7 +385,6 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
 
         case Type::BGR888p: {
             fb.stride = mat.cols;
-            fb.p1Offset = 0;
             fb.p2Offset = size;
             fb.p3Offset = size * 2;
             writePlanar(Elem::U8, false);  // B channel is first
@@ -388,7 +393,6 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
         case Type::BGRF16F16F16p: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols * 2;
-            fb.p1Offset = 0;
             fb.p2Offset = size * 2;
             fb.p3Offset = size * 4;
             writePlanar(Elem::F16, false);  // B channel is first
@@ -397,7 +401,6 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
         case Type::YUV420p: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols;
-            fb.p1Offset = 0;
             fb.p2Offset = size;
             fb.p3Offset = fb.p2Offset + size / 4;
             CV_Assert(!mat.empty() && mat.depth() == CV_8U && mat.cols % 2 == 0 && mat.rows % 2 == 0);
@@ -415,7 +418,6 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
         case Type::NV21: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols;
-            fb.p1Offset = 0;
             fb.p2Offset = size;
             fb.p3Offset = size;
             CV_Assert(!mat.empty() && mat.depth() == CV_8U && mat.cols % 2 == 0 && mat.rows % 2 == 0);
@@ -430,7 +432,6 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
         case Type::YUV422i: {
             CV_Assert(mat.cols % 2 == 0);
             fb.stride = mat.cols * 2;
-            fb.p1Offset = fb.p2Offset = fb.p3Offset = 0;
             if(mat.channels() == 2) {
                 CV_Assert(mat.depth() == CV_8U);
                 setFrame(mat);

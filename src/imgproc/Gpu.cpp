@@ -22,13 +22,6 @@ std::uint64_t idOf(const Buffer* b) {
     return b != nullptr ? b->handle() : 0;
 }
 
-void keepForever(std::shared_ptr<const void> owner) {
-    static std::mutex mutex;
-    static auto* kept = new std::vector<std::shared_ptr<const void>>();
-    std::lock_guard<std::mutex> lock(mutex);
-    kept->push_back(std::move(owner));
-}
-
 DaiImage none() {
     return {};
 }
@@ -40,10 +33,9 @@ bool available() {
     return ok != 0;
 }
 
-Buffer Buffer::import(std::shared_ptr<const void> owner, int fd, void* data, std::size_t bytes) {
+Buffer Buffer::import(int fd, void* data, std::size_t bytes) {
     Buffer b;
-    if(!owner || dai_gpu_import(fd, static_cast<std::uint8_t*>(data), bytes, 0, &b.id) != 0) return Buffer();
-    b.owner = std::move(owner);
+    if(dai_gpu_import(fd, static_cast<std::uint8_t*>(data), bytes, 0, &b.id) != 0) return Buffer();
     return b;
 }
 
@@ -53,13 +45,12 @@ Buffer Buffer::copyOf(const void* data, std::size_t bytes) {
     return b;
 }
 
-Buffer::Buffer(Buffer&& other) noexcept : id(std::exchange(other.id, 0)), owner(std::move(other.owner)) {}
+Buffer::Buffer(Buffer&& other) noexcept : id(std::exchange(other.id, 0)) {}
 
 Buffer& Buffer::operator=(Buffer&& other) noexcept {
     if(this != &other) {
         reset();
         id = std::exchange(other.id, 0);
-        owner = std::move(other.owner);
     }
     return *this;
 }
@@ -69,26 +60,24 @@ Buffer::~Buffer() {
 }
 
 void Buffer::reset() noexcept {
-    if(id != 0) {
-        std::int32_t keep = 0;
-        dai_gpu_release(id, &keep);
-        if(keep != 0 && owner) keepForever(std::move(owner));
-    }
+    if(id != 0) dai_gpu_release(id);
     id = 0;
-    owner.reset();
 }
 
 std::shared_ptr<const Buffer> ImportCache::get(const std::shared_ptr<const void>& owner, int fd, void* data, std::size_t bytes) {
     std::lock_guard<std::mutex> lock(mutex);
-    entries.erase(std::remove_if(entries.begin(), entries.end(), [](const Entry& e) { return e.buffer.use_count() == 1 && e.buffer->owner.use_count() == 1; }),
-                  entries.end());
+    entries.erase(std::remove_if(entries.begin(), entries.end(), [](const Entry& e) { return e.owner.expired(); }), entries.end());
     for(const auto& e : entries) {
-        const auto& o = e.buffer->owner;
-        if(!o.owner_before(owner) && !owner.owner_before(o) && e.data == data && e.bytes == bytes && e.fd == fd) return e.buffer;
+        if(!e.owner.owner_before(owner) && !owner.owner_before(e.owner) && e.data == data && e.bytes == bytes && e.fd == fd) return e.buffer;
     }
-    auto b = std::make_shared<Buffer>(Buffer::import(owner, fd, data, bytes));
-    if(!b->empty()) entries.push_back({b, data, bytes, fd});
+    auto b = std::make_shared<const Buffer>(Buffer::import(fd, data, bytes));
+    if(!b->empty()) entries.push_back({b, owner, data, bytes, fd});
     return b;
+}
+
+std::size_t ImportCache::size() const {
+    std::lock_guard<std::mutex> lock(mutex);
+    return entries.size();
 }
 
 MapCopy::MapCopy(const FixedMapView& map)

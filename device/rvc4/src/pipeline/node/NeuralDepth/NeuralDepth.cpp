@@ -78,6 +78,8 @@ void NeuralDepth::run() {
     dai::ImgTransformation leftCalibrationTransformation;
     dai::ImgTransformation rightCalibrationTransformation;
     dai::NeuralDepthConfig config = *initialConfig;
+    const bool depthConnected = !depth.getConnections().empty();
+    const bool mapsConnected = !disparity.getConnections().empty() || !confidence.getConnections().empty() || !edge.getConnections().empty();
 
     while(mainLoop()) {
         if(!initialized) {
@@ -153,8 +155,10 @@ void NeuralDepth::run() {
         float confidenceThreshold = config.postProcessing.confidenceThreshold / 255.0f;
         float edgeThreshold = static_cast<float>(config.postProcessing.edgeThreshold);
         const bool temporalEnabled = config.postProcessing.temporalFilter.enable;
-        if(temporalEnabled) {
+        if(temporalEnabled || !mapsConnected) {
             dai::imgproc::neuralMask(disparityView, confidenceView, edgeView, confidenceThreshold, edgeThreshold);
+        }
+        if(temporalEnabled) {
             if(newConfigReceived) {
                 size_t frameMemorySize = static_cast<size_t>(disparityView.width()) * disparityView.height() * sizeof(float);
                 float alpha = config.postProcessing.temporalFilter.alpha;
@@ -171,32 +175,37 @@ void NeuralDepth::run() {
 
         const int width = disparityView.width();
         const int height = disparityView.height();
-        auto depthFrame = makeOutputFrame(*alignedFrame, nnResult, width, height, dai::ImgFrame::Type::RAW16, sizeof(uint16_t));
-        auto disparityFrame = makeOutputFrame(*alignedFrame, nnResult, width, height, dai::ImgFrame::Type::RAW16, sizeof(uint16_t));
-        auto confidenceFrame =
-            makeOutputFrame(*alignedFrame, nnResult, confidenceView.width(), confidenceView.height(), dai::ImgFrame::Type::RAW8, sizeof(uint8_t));
-        auto edgeFrame = makeOutputFrame(*alignedFrame, nnResult, edgeView.width(), edgeView.height(), dai::ImgFrame::Type::RAW8, sizeof(uint8_t));
-
-        dai::imgproc::neuralOutputs(disparityView,
-                                    confidenceView,
-                                    edgeView,
-                                    dai::imgproc::planeView(*disparityFrame, 0),
-                                    dai::imgproc::planeView(*confidenceFrame, 0),
-                                    dai::imgproc::planeView(*edgeFrame, 0),
-                                    !temporalEnabled,
-                                    confidenceThreshold,
-                                    edgeThreshold);
-        dai::imgproc::disparityToDepth(disparityView, dai::imgproc::planeView(*depthFrame, 0), disparityToDepthMultiplier);
-        if(config.postProcessing.thresholdFilter.minRange > 0 || config.postProcessing.thresholdFilter.maxRange < 65535) {
-            thresholdFilter.process(depthFrame, config.postProcessing.thresholdFilter.minRange, config.postProcessing.thresholdFilter.maxRange);
+        std::shared_ptr<dai::ImgFrame> depthFrame, disparityFrame, confidenceFrame, edgeFrame;
+        if(mapsConnected) {
+            disparityFrame = makeOutputFrame(*alignedFrame, nnResult, width, height, dai::ImgFrame::Type::RAW16, sizeof(uint16_t));
+            confidenceFrame = makeOutputFrame(*alignedFrame, nnResult, width, height, dai::ImgFrame::Type::RAW8, sizeof(uint8_t));
+            edgeFrame = makeOutputFrame(*alignedFrame, nnResult, width, height, dai::ImgFrame::Type::RAW8, sizeof(uint8_t));
+            dai::imgproc::neuralOutputs(disparityView,
+                                        confidenceView,
+                                        edgeView,
+                                        dai::imgproc::planeView(*disparityFrame, 0),
+                                        dai::imgproc::planeView(*confidenceFrame, 0),
+                                        dai::imgproc::planeView(*edgeFrame, 0),
+                                        !temporalEnabled,
+                                        confidenceThreshold,
+                                        edgeThreshold);
+        }
+        if(depthConnected) {
+            depthFrame = makeOutputFrame(*alignedFrame, nnResult, width, height, dai::ImgFrame::Type::RAW16, sizeof(uint16_t));
+            dai::imgproc::disparityToDepth(disparityView, dai::imgproc::planeView(*depthFrame, 0), disparityToDepthMultiplier);
+            if(config.postProcessing.thresholdFilter.minRange > 0 || config.postProcessing.thresholdFilter.maxRange < 65535) {
+                thresholdFilter.process(depthFrame, config.postProcessing.thresholdFilter.minRange, config.postProcessing.thresholdFilter.maxRange);
+            }
         }
         auto tProcessed = std::chrono::steady_clock::now();
         {
             auto blockEvent = this->outputBlockEvent();
-            disparity.send(disparityFrame);
-            confidence.send(confidenceFrame);
-            edge.send(edgeFrame);
-            depth.send(depthFrame);
+            if(mapsConnected) {
+                disparity.send(disparityFrame);
+                confidence.send(confidenceFrame);
+                edge.send(edgeFrame);
+            }
+            if(depthConnected) depth.send(depthFrame);
         }
 
         newConfigReceived = false;

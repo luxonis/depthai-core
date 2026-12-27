@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -222,6 +223,111 @@ TEST_CASE("ImageManip NV12 crops and resizes of a large frame match OpenCV", "[i
             checkManipCrop(outputPlanes[plane], expected);
         }
     }
+}
+
+TEST_CASE("ImageManip resizes keep their exact pixel values on RVC4", "[imagemanip][resize][rvc4]") {
+    const auto deviceInfo = availableDevice();
+    if(deviceInfo.platform != X_LINK_RVC4) SKIP("The checksums are those of the RVC4 firmware");
+    dai::Pipeline pipeline(std::make_shared<dai::Device>(deviceInfo));
+
+    struct Case {
+        cv::Size input, output;
+        std::array<uint32_t, 2> checksums;  // Y and UV
+    };
+    // The checksums come from cv::resize of OpenCV 4.11.0
+    const std::vector<Case> cases = {
+        {{1280, 720}, {1280, 730}, {0x5b5218fa, 0x5e2ee5b4}},
+        {{640, 400}, {900, 800}, {0x8e38023f, 0x10e2888e}},
+        {{1280, 720}, {854, 480}, {0x3af687d8, 0x2a87b85f}},
+        {{640, 400}, {320, 200}, {0x19b4e7be, 0x3dae3980}},
+        {{640, 400}, {250, 250}, {0x2b663e1f, 0xb0eda37b}},
+        {{640, 400}, {60, 40}, {0xa02e065b, 0x6dff5ad8}},
+    };
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setBackend(dai::ImageManipProperties::Backend::CPU);
+    manip->setMaxOutputFrameSize(1280 * 730 * 2);
+    manip->inputConfig.setWaitForMessage(true);
+    auto inputQueue = manip->inputImage.createInputQueue();
+    auto configQueue = manip->inputConfig.createInputQueue();
+    auto outputQueue = manip->out.createOutputQueue();
+    pipeline.start();
+
+    cv::RNG rng(7061);
+    for(const auto& [inputSize, outputSize, checksums] : cases) {
+        CAPTURE(inputSize, outputSize);
+        cv::Mat image(inputSize.height * 3 / 2, inputSize.width, CV_8UC1);
+        rng.fill(image, cv::RNG::UNIFORM, 0, 256);
+        auto input = std::make_shared<dai::ImgFrame>();
+        input->setType(dai::ImgFrame::Type::NV12);
+        input->setSize(inputSize.width, inputSize.height);
+        input->setData(std::vector<uint8_t>(image.datastart, image.dataend));
+        auto config = std::make_shared<dai::ImageManipConfig>();
+        config->setOutputSize(outputSize.width, outputSize.height, dai::ImageManipConfig::ResizeMode::STRETCH);
+        configQueue->send(config);
+        inputQueue->send(input);
+        const auto output = nextFrame(*outputQueue);
+        REQUIRE(output->getWidth() == static_cast<unsigned>(outputSize.width));
+        REQUIRE(output->getHeight() == static_cast<unsigned>(outputSize.height));
+        const auto planes = fractionalCropPlanes(*output);
+        for(size_t plane = 0; plane < planes.size(); ++plane) {
+            CAPTURE(plane);
+            uint32_t checksum = 2166136261u;  // FNV-1a
+            const cv::Mat values = planes[plane].clone();
+            std::for_each(values.datastart, values.dataend, [&](uint8_t value) { checksum = (checksum ^ value) * 16777619u; });
+            CHECK(checksum == checksums[plane]);
+        }
+    }
+    pipeline.stop();
+}
+
+TEST_CASE("ImageManip rotations of BGR frames keep their exact pixel values on RVC4", "[imagemanip][rotate][rvc4]") {
+    const auto deviceInfo = availableDevice();
+    if(deviceInfo.platform != X_LINK_RVC4) SKIP("The checksums are those of the RVC4 firmware");
+    dai::Pipeline pipeline(std::make_shared<dai::Device>(deviceInfo));
+
+    struct Case {
+        cv::Size input, output;
+        float degrees;
+        uint32_t checksum;
+    };
+    // The checksums come from cv::warpAffine on the camera
+    const std::vector<Case> cases = {
+        {{1280, 800}, {1280, 800}, 10.f, 0xd747a3d1},
+        {{641, 479}, {333, 250}, -37.f, 0x838531f3},
+        {{640, 400}, {320, 48}, 180.f, 0xfc8db49e},
+    };
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setBackend(dai::ImageManipProperties::Backend::CPU);
+    manip->setMaxOutputFrameSize(1280 * 800 * 3);
+    manip->inputConfig.setWaitForMessage(true);
+    auto inputQueue = manip->inputImage.createInputQueue();
+    auto configQueue = manip->inputConfig.createInputQueue();
+    auto outputQueue = manip->out.createOutputQueue();
+    pipeline.start();
+
+    for(const auto& [inputSize, outputSize, degrees, expected] : cases) {
+        CAPTURE(inputSize, outputSize, degrees);
+        cv::RNG rng(2669);
+        cv::Mat image(inputSize, CV_8UC3);
+        rng.fill(image, cv::RNG::UNIFORM, 0, 256);
+        auto input = std::make_shared<dai::ImgFrame>();
+        input->setType(dai::ImgFrame::Type::BGR888i);
+        input->setSize(inputSize.width, inputSize.height);
+        input->setData(std::vector<uint8_t>(image.datastart, image.dataend));
+        auto config = std::make_shared<dai::ImageManipConfig>();
+        config->addRotateDeg(degrees);
+        config->setOutputSize(outputSize.width, outputSize.height);
+        config->setBackgroundColor(200, 30, 90);
+        configQueue->send(config);
+        inputQueue->send(input);
+        const cv::Mat output = nextFrame(*outputQueue)->getFrame(true);
+        REQUIRE(output.size() == outputSize);
+        REQUIRE(output.type() == CV_8UC3);
+        uint32_t checksum = 2166136261u;  // FNV-1a
+        std::for_each(output.datastart, output.dataend, [&](uint8_t value) { checksum = (checksum ^ value) * 16777619u; });
+        CHECK(checksum == expected);
+    }
+    pipeline.stop();
 }
 
 TEST_CASE("ImageManip rotated crops retain boundary pixels", "[imagemanip][crop-boundary][rvc4]") {
@@ -583,6 +689,117 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[im
         CHECK(passed->transformation.getSrcCrops().empty());
     }
     pipeline.stop();
+}
+
+TEST_CASE("ImageManip undistorts a rotated crop after a full-size undistort", "[imagemanip][undistort][reset-state]") {
+    const auto backend = GENERATE(dai::ImageManipProperties::Backend::CPU, dai::ImageManipProperties::Backend::GPU);
+    CAPTURE(backend);
+
+    constexpr int inputWidth = 1920, inputHeight = 1080;
+    constexpr int cropWidth = 1280, cropHeight = 720;
+    cv::Mat image(14, 24, CV_8UC3);
+    cv::RNG(7061).fill(image, cv::RNG::UNIFORM, 0, 256);
+    cv::resize(image, image, {inputWidth, inputHeight}, 0, 0, cv::INTER_CUBIC);
+    const auto createInput = [&](const std::vector<float>& distortion) {
+        auto input = std::make_shared<dai::ImgFrame>();
+        input->setCvFrame(image, dai::ImgFrame::Type::NV12);
+        input->setTransformation(
+            dai::ImgTransformation(inputWidth, inputHeight, {{{1500, 0, 960}, {0, 1500, 540}, {0, 0, 1}}}, dai::CameraModel::Perspective, distortion));
+        return input;
+    };
+    const auto distorted = createInput({-0.2f, 0.05f, 0.001f, -0.001f, 0.0f});
+    const auto undistorted = createInput({});
+
+    auto fullSize = std::make_shared<dai::ImageManipConfig>();
+    fullSize->setUndistort(true);
+    auto rotatedCrop = std::make_shared<dai::ImageManipConfig>();
+    rotatedCrop->addRotateDeg(7);
+    rotatedCrop->addCrop(100, 60, cropWidth, cropHeight);
+    rotatedCrop->setUndistort(true);
+
+    dai::Pipeline pipeline;
+    struct Manip {
+        std::shared_ptr<dai::InputQueue> input, config;
+        std::shared_ptr<dai::MessageQueue> output;
+    };
+    auto createManip = [&]() {
+        auto manip = pipeline.create<dai::node::ImageManip>();
+        manip->setBackend(backend);
+        manip->setMaxOutputFrameSize(inputWidth * inputHeight * 2);
+        manip->inputConfig.setWaitForMessage(true);
+        return Manip{manip->inputImage.createInputQueue(), manip->inputConfig.createInputQueue(), manip->out.createOutputQueue()};
+    };
+    auto process = [&](const Manip& manip, const std::shared_ptr<dai::ImgFrame>& input, const std::shared_ptr<dai::ImageManipConfig>& config) {
+        manip.config->send(config);
+        manip.input->send(input);
+        auto output = nextFrame(*manip.output);
+        REQUIRE(output->getType() == dai::ImgFrame::Type::NV12);
+        REQUIRE(output->getWidth() == (config == fullSize ? inputWidth : cropWidth));
+        REQUIRE(output->getHeight() == (config == fullSize ? inputHeight : cropHeight));
+        return output;
+    };
+    auto difference = [](dai::ImgFrame& actual, dai::ImgFrame& expected) {
+        const auto actualPlanes = fractionalCropPlanes(actual);
+        const auto expectedPlanes = fractionalCropPlanes(expected);
+        return std::max(cv::norm(actualPlanes[0], expectedPlanes[0], cv::NORM_INF), cv::norm(actualPlanes[1], expectedPlanes[1], cv::NORM_INF));
+    };
+    const auto freshFullSize = createManip();
+    const auto freshRotatedCrop = createManip();
+    const auto reused = createManip();
+    pipeline.start();
+
+    const auto expectedFullSize = process(freshFullSize, distorted, fullSize);
+    const auto expectedRotatedCrop = process(freshRotatedCrop, distorted, rotatedCrop);
+    CHECK(difference(*expectedFullSize, *distorted) > 16);
+
+    for(int round = 0; round < 2; ++round) {
+        CAPTURE(round);
+        CHECK(difference(*process(reused, distorted, fullSize), *expectedFullSize) == 0.0);
+        CHECK(difference(*process(reused, distorted, rotatedCrop), *expectedRotatedCrop) == 0.0);
+    }
+    CHECK(difference(*process(reused, undistorted, rotatedCrop), *expectedRotatedCrop) > 16);
+    CHECK(difference(*process(reused, distorted, rotatedCrop), *expectedRotatedCrop) == 0.0);
+}
+
+TEST_CASE("ImageManip shrinks undistorted 12 MP frames without stopping", "[imagemanip][undistort][large-frame]") {
+    constexpr int WIDTH = 4000, HEIGHT = 3000;
+    const std::array<std::array<float, 3>, 3> intrinsics = {{{3224.119f, 0, 2039.355f}, {0, 3224.119f, 1502.675f}, {0, 0, 1}}};
+    const std::vector<float> distortion = {7.599143f, -95.06205f, -0.000113223f, 0.00225378f, 296.84888f, 7.4053993f, -93.67534f, 292.96252f, 0, 0, 0, 0, 0, 0};
+
+    dai::Pipeline pipeline;
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->inputConfig.setWaitForMessage(true);
+    manip->setMaxOutputFrameSize(2048 * 1504);  // 2000x1500 with the padding of RVC4
+    auto inputQueue = manip->inputImage.createInputQueue();
+    auto configQueue = manip->inputConfig.createInputQueue();
+    auto outputQueue = manip->out.createOutputQueue();
+    pipeline.start();
+
+    // Every frame has its own gray level: a frame that ImageManip gives up on is sent with old bytes in it
+    int gray = 40;
+    const auto check = [&](const std::shared_ptr<dai::ImageManipConfig>& config) {
+        gray += 30;
+        CAPTURE(gray);
+        auto input = std::make_shared<dai::ImgFrame>();
+        input->setCvFrame(cv::Mat(HEIGHT, WIDTH, CV_8UC1, cv::Scalar(gray)), dai::ImgFrame::Type::GRAY8);
+        input->transformation = dai::ImgTransformation(WIDTH, HEIGHT, intrinsics, dai::CameraModel::Perspective, distortion);
+        config->setUndistort(true);
+        configQueue->send(config);
+        inputQueue->send(input);
+        const cv::Mat output = nextFrame(*outputQueue)->getFrame();
+        // Leave out the border, where the undistorted picture can end
+        const cv::Rect inside(output.cols / 8, output.rows / 8, output.cols * 3 / 4, output.rows * 3 / 4);
+        CHECK(cv::countNonZero(output(inside) != gray) == 0);
+    };
+
+    for(const auto& size : {cv::Size(512, 512), cv::Size(1030, 526), cv::Size(826, 724)}) {
+        auto shrink = std::make_shared<dai::ImageManipConfig>();
+        shrink->setOutputSize(size.width, size.height, dai::ImageManipConfig::ResizeMode::STRETCH);
+        check(shrink);
+        auto crop = std::make_shared<dai::ImageManipConfig>();
+        crop->addCrop(1000, 750, 2000, 1500);
+        check(crop);
+    }
 }
 
 TEST_CASE("ImageManip rebuild on cfg change") {
@@ -1011,6 +1228,53 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
     }
 
     p.stop();
+}
+
+TEST_CASE("ImageManip writes the output when the operations move no pixel", "[imagemanip][identity][rvc4]") {
+    const auto deviceInfo = availableDevice();
+    if(deviceInfo.platform != X_LINK_RVC4) SKIP("RVC4 runs the shared ImageManip implementation");
+    dai::Pipeline pipeline(std::make_shared<dai::Device>(deviceInfo));
+
+    const std::array<cv::Size, 2> sizes = {{{64, 48}, {1280, 720}}};
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setMaxOutputFrameSize(sizes.back().area() * 3);
+    manip->inputConfig.setWaitForMessage(true);
+    auto inputQueue = manip->inputImage.createInputQueue();
+    auto configQueue = manip->inputConfig.createInputQueue();
+    auto outputQueue = manip->out.createOutputQueue();
+    pipeline.start();
+
+    cv::RNG rng(7061);
+    for(const auto& size : sizes) {
+        std::array<std::pair<const char*, dai::ImageManipConfig>, 4> configs;
+        configs[0].first = "two flips";
+        configs[0].second.addFlipHorizontal().addFlipHorizontal();
+        configs[1].first = "rotation by 0 degrees";
+        configs[1].second.addRotateDeg(0);
+        configs[2].first = "crop of the full frame";
+        configs[2].second.addCrop(0, 0, size.width, size.height);
+        configs[3].first = "undistort without distortion coefficients";
+        configs[3].second.setUndistort(true);
+
+        for(const auto type : {dai::ImgFrame::Type::BGR888i, dai::ImgFrame::Type::GRAY8, dai::ImgFrame::Type::NV12}) {
+            for(const auto& [name, config] : configs) {
+                CAPTURE(size.width, size.height, type, name);
+                // A new image for each frame: a reused output buffer must not hold the expected pixels already.
+                cv::Mat image(size, CV_8UC3);
+                rng.fill(image, cv::RNG::UNIFORM, 0, 256);
+                auto input = std::make_shared<dai::ImgFrame>();
+                input->setCvFrame(image, type);
+                configQueue->send(std::make_shared<dai::ImageManipConfig>(config));
+                inputQueue->send(input);
+                auto output = nextFrame(*outputQueue);
+                REQUIRE(output->getType() == type);
+                REQUIRE(output->getWidth() == static_cast<unsigned>(size.width));
+                REQUIRE(output->getHeight() == static_cast<unsigned>(size.height));
+                CHECK(cv::norm(output->getCvFrame(), input->getCvFrame(), cv::NORM_INF) == 0.0);
+            }
+        }
+    }
+    pipeline.stop();
 }
 
 TEST_CASE("ImageManip NV12") {

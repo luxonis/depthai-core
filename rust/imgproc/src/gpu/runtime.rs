@@ -109,7 +109,7 @@ pub fn lose() {
     LOST.store(true, Ordering::SeqCst);
 }
 
-pub fn lost() -> bool {
+fn lost() -> bool {
     LOST.load(Ordering::SeqCst)
 }
 

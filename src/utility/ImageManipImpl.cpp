@@ -14,6 +14,7 @@
     #include "imgproc/Lut.hpp"
     #include "imgproc/Remap.hpp"
     #include "imgproc/Warp.hpp"
+    #include "utility/UndistortMap.hpp"
 #endif
 
 #if defined(WIN32) || defined(_WIN32)
@@ -942,8 +943,12 @@ size_t dai::impl::getAlignedOutputFrameSize(ImgFrame::Type type, size_t width, s
 
 #ifndef RVC2_FW
 struct dai::impl::UndistortOpenCvImpl::Maps {
-    dai::imgproc::FixedMap full;
-    dai::imgproc::FixedMap half;
+    struct Plane {
+        dai::imgproc::FixedMap crop, frame;
+        std::optional<FrameUndistortMap> frameTiles;
+        dai::imgproc::FixedMapView view;
+    };
+    Plane full, half;
 };
 
 bool dai::impl::UndistortOpenCvImpl::validMatrix(const std::array<float, 9>& matrix) const {
@@ -958,6 +963,9 @@ void dai::impl::UndistortOpenCvImpl::initMaps(std::array<float, 9> cameraMatrix,
                                               uint32_t srcHeight,
                                               uint32_t dstWidth,
                                               uint32_t dstHeight) {
+    if(cameraMatrix != this->cameraMatrix || distCoeffs != this->distCoeffs || srcWidth != this->srcWidth || srcHeight != this->srcHeight) {
+        maps = nullptr;
+    }
     this->cameraMatrix = std::move(cameraMatrix);
     this->newCameraMatrix = std::move(newCameraMatrix);
     this->distCoeffs = std::move(distCoeffs);
@@ -966,26 +974,30 @@ void dai::impl::UndistortOpenCvImpl::initMaps(std::array<float, 9> cameraMatrix,
     this->srcHeight = srcHeight;
     this->dstWidth = dstWidth;
     this->dstHeight = dstHeight;
-    maps = std::make_shared<Maps>();
+    if(!maps) maps = std::make_shared<Maps>();
 
     namespace ip = dai::imgproc;
-    const auto makeMap = [&](float scale, uint32_t width, uint32_t height) {
-        const auto& k = this->cameraMatrix;
-        const auto& n = this->newCameraMatrix;
-        ip::UndistortParams params;
-        params.camera = ip::Mat3({k[0] / scale, k[1], k[2] / scale, k[3], k[4] / scale, k[5] / scale, k[6], k[7], k[8]});
-        params.distortion.assign(this->distCoeffs.begin(), this->distCoeffs.end());
-        params.newCamera = {n[0] / scale, n[1], n[2] / scale, n[3], n[4] / scale, n[5] / scale, n[6], n[7], n[8]};
-        ip::FixedMap map({static_cast<int>(width), static_cast<int>(height)});
-        ip::UndistortMaps out;
-        out.fixedXY = map.xy();
-        out.fixedFrac = map.frac();
-        ip::initUndistortRectifyMap(params, out);
-        return map;
+    const auto initPlane = [&](Maps::Plane& plane, int scale) {
+        const auto params = undistortParams(this->cameraMatrix, this->newCameraMatrix, this->distCoeffs, static_cast<float>(scale));
+        const ip::Size frame{static_cast<int>(srcWidth) / scale, static_cast<int>(srcHeight) / scale};
+        const ip::Size crop{static_cast<int>(dstWidth) / scale, static_cast<int>(dstHeight) / scale};
+        if(const auto window = windowOfFrame(params, frame, crop)) {
+            if(!plane.frameTiles) {
+                plane.frame = ip::FixedMap(frame);
+                plane.frameTiles.emplace(plane.frame.xy(), plane.frame.frac());
+            }
+            plane.view = plane.frameTiles->window(params, refinement.get(), *window);
+        } else {
+            plane.crop = ip::FixedMap(crop);
+            initUndistortMap(params, refinement.get(), plane.crop.xy(), plane.crop.frac());
+            plane.view = plane.crop.view();
+        }
     };
-    maps->full = makeMap(1.f, dstWidth, dstHeight);
+    initPlane(maps->full, 1);
     if(type == dai::ImgFrame::Type::NV12 || type == dai::ImgFrame::Type::YUV420p) {
-        maps->half = makeMap(2.f, dstWidth / 2, dstHeight / 2);
+        initPlane(maps->half, 2);
+    } else {
+        maps->half.view = {};
     }
 }
 dai::impl::UndistortOpenCvImpl::BuildStatus dai::impl::UndistortOpenCvImpl::build(std::array<float, 9> cameraMatrix,
@@ -1016,7 +1028,7 @@ dai::impl::UndistortOpenCvImpl::BuildStatus dai::impl::UndistortOpenCvImpl::buil
                 initMaps(cameraMatrix, cameraMatrix, std::move(distCoeffs), type, srcWidth, srcHeight, srcWidth, srcHeight);
                 return BuildStatus::TWO_SHOT;
             }
-            return BuildStatus::NOT_BUILT;
+            return BuildStatus::TWO_SHOT_REUSED;
         }
 
         if(type != this->type || srcWidth != this->srcWidth || srcHeight != this->srcHeight || dstWidth != this->dstWidth || dstHeight != this->dstHeight
@@ -1024,7 +1036,7 @@ dai::impl::UndistortOpenCvImpl::BuildStatus dai::impl::UndistortOpenCvImpl::buil
             initMaps(cameraMatrix, newCameraMatrix, std::move(distCoeffs), type, srcWidth, srcHeight, dstWidth, dstHeight);
             return BuildStatus::ONE_SHOT;
         }
-        return BuildStatus::NOT_BUILT;
+        return BuildStatus::ONE_SHOT_REUSED;
     }
     return BuildStatus::NOT_USED;
 }
@@ -1039,13 +1051,13 @@ void dai::impl::UndistortOpenCvImpl::undistort(const UndistortInput& srcI, const
         memoryView(dstI.data, 0, dstI.width, dstI.height, dstI.stride, static_cast<int>(dstI.channels), elemFrom(dstI.bpp, dstI.channels)));
     const auto& dst = target.view();
     if(dst.width() == (int)dstWidth && dst.height() == (int)dstHeight) {
-        ip::remapLinear(src, dst, maps->full.view(), ip::Border::Constant, {0, 0, 0, 0});
+        ip::remapLinear(src, dst, maps->full.view, ip::Border::Constant, {0, 0, 0, 0});
     } else if(dst.width() == (int)dstWidth / 2 && dst.height() == (int)dstHeight / 2) {
-        if(maps->half.empty()) {
+        if(maps->half.view.xy.empty()) {
             throw std::runtime_error(
                 "UndistortImpl: Undistort maps for this type are not initialized");  // This should not happen, the maps are initialized for NV12 and YUV420p
         }
-        ip::remapLinear(src, dst, maps->half.view(), ip::Border::Constant, {127, 127, 0, 0});
+        ip::remapLinear(src, dst, maps->half.view, ip::Border::Constant, {127, 127, 0, 0});
     } else {
         throw std::runtime_error(fmt::format("UndistortImpl: Output size does not match the expected size (got {}x{}, expected {}x{} or {}x{})",
                                              dst.width(),
@@ -2686,18 +2698,18 @@ void WarpH::buildUndistort(bool enable,
                            const uint32_t dstHeight) {
     if(enable) {
         this->alphaScaling = alpha;  // unused
-        if(!undistortImpl) undistortImpl = std::make_unique<UndistortOpenCvImpl>(this->logger);
+        if(!undistortImpl || undistortImpl->refinement != refinement) undistortImpl = std::make_unique<UndistortOpenCvImpl>(this->logger, refinement);
         auto undistortStatus = undistortImpl->build(cameraMatrix, newCameraMatrix, distCoeffs, type, srcWidth, srcHeight, dstWidth, dstHeight);
         switch(undistortStatus) {
             case UndistortOpenCvImpl::BuildStatus::ONE_SHOT:
+            case UndistortOpenCvImpl::BuildStatus::ONE_SHOT_REUSED:
                 this->enableUndistort = true;
                 this->undistortOneShot = true;
                 break;
             case UndistortOpenCvImpl::BuildStatus::TWO_SHOT:
+            case UndistortOpenCvImpl::BuildStatus::TWO_SHOT_REUSED:
                 this->enableUndistort = true;
                 this->undistortOneShot = false;
-                break;
-            case UndistortOpenCvImpl::BuildStatus::NOT_BUILT:
                 break;
             case UndistortOpenCvImpl::BuildStatus::NOT_USED:
             case UndistortOpenCvImpl::BuildStatus::ERROR:

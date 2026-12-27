@@ -1,7 +1,9 @@
 #include "depthai/pipeline/node/ImageManip.hpp"
 
+#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/utility/ImageManipImpl.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 
 namespace dai {
 
@@ -19,6 +21,8 @@ void ImageManip::run() {
     auto& logger = pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
     impl::ImageManipOperations<impl::_ImageManipMemory, impl::ColorChangeH, impl::WarpH> manip(properties, logger);
+    const bool refine = getParentPipeline().isDistortionRefinementEnabled();
+    utility::ImageRefinementLookup refinements([this] { return device ? getParentPipeline().getEepromData(device) : getParentPipeline().getEepromData(); });
     auto iConf = runOnHost() ? *initialConfig : properties.initialConfig;
     impl::loop<ImageManip>(
         *this,
@@ -31,6 +35,10 @@ void ImageManip::run() {
             auto srcFrameSpecs = impl::getSrcFrameSpecs(frame.fb);
             manip.build(config.base, config.outputFrameType, srcFrameSpecs, frame.getType());
             auto newCameraMatrix = impl::matmul(manip.getMatrix(), frame.transformation.getIntrinsicMatrix());
+            if(refine && config.base.undistort) {
+                manip.setDistortionRefinement(
+                    refinements.find(static_cast<CameraBoardSocket>(frame.getInstanceNum()), frame.transformation.getDistortionCoefficients()));
+            }
             manip.buildUndistort(config.base.undistort,
                                  flatten(frame.transformation.getIntrinsicMatrix()),
                                  flatten(newCameraMatrix),

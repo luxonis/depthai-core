@@ -152,8 +152,7 @@ class StereoDepth : public dai::node::StereoDepth {
     std::optional<RectifiedModel> rectifiedLeftModel, rectifiedRightModel;
     float fixedNumerator = 0;
     bool extendedMode = false;
-    dai::StereoDepthConfig::AlgorithmControl::DepthAlign autoAlignment =
-        dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_LEFT;
+    dai::StereoDepthConfig::AlgorithmControl::DepthAlign autoAlignment = dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_LEFT;
 };
 
 }  // namespace gate

@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <catch2/catch_all.hpp>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 #include "depthai/common/CameraBoardSocket.hpp"
@@ -1754,6 +1756,43 @@ TEST_CASE("updateBoundingBox on empty PointCloudData", "[PointCloud][PointCloudD
     REQUIRE(pcd.getMaxZ() == Catch::Approx(0.f));
 }
 
+TEST_CASE("updateBoundingBox finds the smallest and largest coordinate at every position", "[PointCloud][PointCloudData]") {
+    const size_t count = GENERATE(1u, 3u, 7u, 8u, 9u, 15u, 16u, 17u, 29u);
+    const dai::Point3f low{-5.f, -6.f, -7.f}, high{5.f, 6.f, 7.f};
+    for(size_t position = 0; position < count; ++position) {
+        for(const auto& extreme : {low, high}) {
+            std::vector<dai::Point3f> points(count, {1.f, 2.f, 3.f});
+            points[position] = extreme;
+            dai::PointCloudData pcd;
+            pcd.setPoints(points);
+            pcd.updateBoundingBox();
+            const dai::Point3f other = count == 1 ? extreme : dai::Point3f{1.f, 2.f, 3.f};
+            CAPTURE(count, position, extreme.x);
+            REQUIRE(pcd.getMinX() == std::min(extreme.x, other.x));
+            REQUIRE(pcd.getMinY() == std::min(extreme.y, other.y));
+            REQUIRE(pcd.getMinZ() == std::min(extreme.z, other.z));
+            REQUIRE(pcd.getMaxX() == std::max(extreme.x, other.x));
+            REQUIRE(pcd.getMaxY() == std::max(extreme.y, other.y));
+            REQUIRE(pcd.getMaxZ() == std::max(extreme.z, other.z));
+        }
+    }
+}
+
+TEST_CASE("updateBoundingBox keeps NaN only from the first point", "[PointCloud][PointCloudData]") {
+    const size_t position = GENERATE(0u, 1u, 4u, 9u, 16u);
+    std::vector<dai::Point3f> points(17, {1.f, 2.f, 3.f});
+    points[position].x = std::numeric_limits<float>::quiet_NaN();
+    points[12] = {-4.f, 8.f, 9.f};
+    dai::PointCloudData pcd;
+    pcd.setPoints(points);
+    pcd.updateBoundingBox();
+    REQUIRE(std::isnan(pcd.getMinX()) == (position == 0));
+    REQUIRE(std::isnan(pcd.getMaxX()) == (position == 0));
+    if(position > 0) REQUIRE(pcd.getMinX() == -4.f);
+    REQUIRE(pcd.getMaxY() == 8.f);
+    REQUIRE(pcd.getMaxZ() == 9.f);
+}
+
 // ============================================================================
 // updateBoundingBox on colored PointCloudData
 // ============================================================================
@@ -1911,4 +1950,52 @@ TEST_CASE("computePoints gives the points of the dense, compact and transform st
     staged.computePointCloudDenseColored(asBytes(depth), color.data(), denseColored);
     fused.computePoints(asBytes(depth), color.data(), organized, coloredPoints);
     requireSameBytes(denseColored, coloredPoints);
+}
+
+TEST_CASE("Sparse points match a per-pixel reference for every width, lens and depth range", "[PointCloud][Impl]") {
+    const unsigned width = GENERATE(1u, 7u, 8u, 9u, 16u, 41u, 64u);
+    const bool distorted = GENERATE(false, true);
+    const bool transformed = GENERATE(false, true);
+    const uint32_t threads = GENERATE(0u, 3u);
+    const auto range = GENERATE(std::make_pair(0.f, 0.f), std::make_pair(350.f, 4500.f), std::make_pair(70000.f, 0.f));
+    const bool allValid = GENERATE(false, true);
+    constexpr unsigned HEIGHT = 10;
+    CAPTURE(width, distorted, transformed, threads, range.first, range.second, allValid);
+
+    dai::node::PointCloud::Impl impl;
+    impl.setIntrinsics(61.3f, 59.7f, width / 2.f, 4.6f, width, HEIGHT);
+    if(distorted) impl.setDistortion(dai::CameraModel::Perspective, {0.1f, -0.05f, 0.001f, -0.002f, 0.01f});
+    if(transformed) impl.setExtrinsics({{0.995f, -0.0998f, 0, 12.5f}, {0.0998f, 0.995f, 0, -7.25f}, {0, 0, 1, 18.f}, {0, 0, 0, 1}});
+    impl.setDepthRange(range.first, range.second);
+
+    std::vector<uint8_t> unaligned(1 + width * HEIGHT * sizeof(uint16_t));
+    std::vector<uint16_t> depth(width * HEIGHT);
+    const uint16_t edges[] = {0, 1, 349, 350, 351, 4499, 4500, 4501, 32768, 65535, 0, 0, 1200};
+    for(size_t i = 0; i < depth.size(); ++i) depth[i] = allValid ? static_cast<uint16_t>(400 + i) : edges[(i * 7 + i / 5) % std::size(edges)];
+    std::memcpy(unaligned.data() + 1, depth.data(), depth.size() * sizeof(uint16_t));
+
+    std::vector<dai::Point3f> expected;
+    impl.computePointCloudDense(asBytes(depth), expected);
+    dai::node::PointCloud::Impl::compactValidPoints(expected);
+    impl.applyTransformation(expected);
+
+    if(threads > 0) impl.useCPUMT(threads);
+    std::vector<dai::Point3f> points(depth.size() + 1, {-1.f, -2.f, -3.f});  // The last one stays in the capacity, right behind the output
+    const dai::Point3f* behindOutput = points.data() + depth.size();
+    impl.computePoints(unaligned.data() + 1, false, points);
+    REQUIRE(behindOutput->x == -1.f);
+    REQUIRE(points.size() == expected.size());
+    REQUIRE(std::equal(points.begin(), points.end(), expected.begin(), [](const auto& a, const auto& b) { return a.x == b.x && a.y == b.y && a.z == b.z; }));
+}
+
+TEST_CASE("Sparse points keep their depth where the lens model has no ray", "[PointCloud][Impl]") {
+    dai::node::PointCloud::Impl impl;
+    impl.setIntrinsics(4.f, 4.f, 0.f, 0.f, 9, 2);
+    impl.setDistortion(dai::CameraModel::Perspective, {-1.f});
+    std::vector<dai::Point3f> points;
+    const auto depth = makeConstantDepth(9, 2, 100);
+    impl.computePoints(asBytes(depth), false, points);
+    REQUIRE(points.size() == 18);
+    REQUIRE_FALSE(std::isfinite(points[4].x));
+    for(const auto& point : points) REQUIRE(point.z == 100.f);
 }

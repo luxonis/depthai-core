@@ -250,7 +250,7 @@ bool Rectification::GpuState::remap(const RemapFrame& left, const RemapFrame& ri
         const auto height = static_cast<int>(frame.output->getHeight());
         const int channels = inputs.color[side] ? 3 : 1;
         const auto bytes = static_cast<size_t>(width) * height * channels;
-        const auto source = ConvertedOffsetMemory::convert(input->data)->offset(inputs.color[side] ? 0 : input->fb.p1Offset);
+        const auto source = ConvertedOffsetMemory::convert(input->data)->offset(input->fb.p1Offset);
         std::shared_ptr<OffsetMemory> destination;
         if(inputs.converted[side]) {
             destination = keptMemory(outputBgr[side], bytes);

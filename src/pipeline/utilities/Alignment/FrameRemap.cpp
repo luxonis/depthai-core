@@ -167,6 +167,11 @@ FrameMap FrameMap::convertEachCall(const ConstImageView& x, const ConstImageView
 }
 
 void FrameMap::remapPlane(const ConstImageView& src, const ImageView& dst, const BorderValue& border, bool chroma) {
+    if(eachCall && chroma) {
+        const Image x = halfOf(mapX), y = halfOf(mapY);
+        remapConvertingBands(src, dst, x.view(), y.view(), border);
+        return;
+    }
     if(eachCall) {
         remapConvertingBands(src, dst, mapX, mapY, border);
         return;

@@ -63,11 +63,20 @@ TEST_CASE("Host nodes read their initial config without getProperties() on the n
 #endif
 }
 
-TEST_CASE("ImageManip makes no copy of the initial config of its properties on the node thread", "[onhost]") {
+struct WarpPropertiesProbe : dai::impl::WarpH {
+    static inline const dai::ImageManipProperties* received = nullptr;
+
+    void init(const dai::ImageManipProperties& props) override {
+        received = &props;
+    }
+};
+
+TEST_CASE("ImageManip operations make no copy of the node properties", "[onhost]") {
     using namespace dai::impl;
     const dai::ImageManipProperties properties;
     const auto owners = properties.initialConfig.data.use_count();
-    const ImageManipOperations<_ImageManipMemory, ColorChangeH, WarpH> manip(properties);
+    const ImageManipOperations<_ImageManipMemory, ColorChangeH, WarpPropertiesProbe> manip(properties);
+    CHECK(WarpPropertiesProbe::received == &properties);
     CHECK(properties.initialConfig.data.use_count() == owners);
 }
 

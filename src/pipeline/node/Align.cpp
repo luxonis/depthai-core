@@ -152,8 +152,6 @@ using dai::detail::transposed;
 
 struct CachedFrameMap {
     int map = 0;
-    imgproc::Interp interp = imgproc::Interp::Nearest;
-    imgproc::BorderValue border{};
     detail::FrameMap frameMap;
 };
 
@@ -178,16 +176,14 @@ struct ImgFrameRunState {
     imgproc::Image mapX2, mapY2;
     std::vector<CachedFrameMap> frameMaps;
 
-    detail::FrameMap& frameMap(int map, imgproc::Interp interp, const imgproc::BorderValue& border) {
+    detail::FrameMap& frameMap(int map, const detail::FrameMapOptions& options) {
         for(auto& cached : frameMaps) {
-            if(cached.map == map && cached.interp == interp && cached.border == border) return cached.frameMap;
+            const auto& o = cached.frameMap.options();
+            if(cached.map == map && o.interp == options.interp && o.border == options.border && o.yuv == options.yuv) return cached.frameMap;
         }
-        detail::FrameMapOptions options;
-        options.interp = interp;
-        options.border = border;
         const auto& x = map == 1 ? mapX1 : mapX2;
         const auto& y = map == 1 ? mapY1 : mapY2;
-        frameMaps.push_back({map, interp, border, detail::FrameMap(x.view(), y.view(), options)});
+        frameMaps.push_back({map, detail::FrameMap(x.view(), y.view(), options)});
         return frameMaps.back().frameMap;
     }
 };
@@ -246,6 +242,7 @@ void shiftDepthImg(const ImgFrame& input, ImgFrame& output, const ImgFrameRunSta
         shiftMaps->x = imgproc::Image(width, height, imgproc::Elem::F32, 1);
         shiftMaps->y = imgproc::Image(width, height, imgproc::Elem::F32, 1);
     }
+    constexpr float kOutsideAlsoAtHalfResolution = -2.0f;
     const auto mapX = shiftMaps ? shiftMaps->x.view() : imgproc::ImageView();
     const auto mapY = shiftMaps ? shiftMaps->y.view() : imgproc::ImageView();
     detail::ImageAlignCpuParallelFor{}(
@@ -258,8 +255,8 @@ void shiftDepthImg(const ImgFrame& input, ImgFrame& output, const ImgFrameRunSta
                 auto* sourceX = shiftMaps ? mapX.row<float>(y) : nullptr;
                 auto* sourceY = shiftMaps ? mapY.row<float>(y) : nullptr;
                 if(shiftMaps) {
-                    std::fill_n(sourceX, width, -1.0f);
-                    std::fill_n(sourceY, width, -1.0f);
+                    std::fill_n(sourceX, width, kOutsideAlsoAtHalfResolution);
+                    std::fill_n(sourceY, width, kOutsideAlsoAtHalfResolution);
                 }
                 const auto write = [&](int column, int sourceColumn) {
                     aligned[column] = row[sourceColumn];
@@ -316,8 +313,15 @@ std::shared_ptr<ImgFrame> makeRemapTarget(const ImgFrame& source, int width, int
     return frame;
 }
 
-imgproc::BorderValue planeBorder(ImgFrame::Type type, const imgproc::BorderValue& border) {
-    return type == ImgFrame::Type::RGB888p ? imgproc::BorderValue{border[2], border[1], border[0], border[3]} : border;
+detail::FrameMapOptions mapOptions(ImgFrame::Type type, imgproc::Interp interp, const imgproc::BorderValue& border) {
+    detail::FrameMapOptions options;
+    options.interp = interp;
+    if(alignFrameTypeBytesPerPixel(type) == 1.5f) {
+        options.yuv = detail::YuvRemap::Planes;
+    } else {
+        options.border = type == ImgFrame::Type::RGB888p ? imgproc::BorderValue{border[2], border[1], border[0], border[3]} : border;
+    }
+    return options;
 }
 
 void remapAlignFrame(const ImgFrame& src, ImgFrame& dst, detail::FrameMap& map) {
@@ -329,14 +333,7 @@ void remapAlignFrame(const ImgFrame& src, ImgFrame& dst, detail::FrameMap& map) 
         detail::remapFrame(source, dst, map);
         return;
     }
-    if(src.getType() != ImgFrame::Type::NV21) {
-        detail::remapFrame(src, dst, map);
-        return;
-    }
-    ImgFrame source = src, target = dst;
-    source.setType(ImgFrame::Type::YUV420p);
-    target.setType(ImgFrame::Type::YUV420p);
-    detail::remapFrame(source, target, map);
+    detail::remapFrame(src, dst, map);
 }
 
 std::shared_ptr<ImgFrame> alignImgFrame(const ImgFrame& inputImg,
@@ -386,23 +383,21 @@ std::shared_ptr<ImgFrame> alignImgFrame(const ImgFrame& inputImg,
             throw std::invalid_argument("Unsupported Align interpolation");
     }
     if(isSegmentationMask || inputFrameType == ImgFrame::Type::RAW16) interp = imgproc::Interp::Nearest;
-    const auto border = planeBorder(inputFrameType, bgColor);
+    const auto options = mapOptions(inputFrameType, interp, bgColor);
 
     const bool followsGroupDepthShift = followsDepth && shiftMaps != nullptr;
     const bool isDepth = state.inputIsDepth && !isSegmentationMask && !followsDepth;
 
     auto rectified = makeRemapTarget(inputImg, rectifiedWidth, rectifiedHeight, frameSize);
-    remapAlignFrame(inputImg, *rectified, state.frameMap(1, interp, border));
+    remapAlignFrame(inputImg, *rectified, state.frameMap(1, options));
 
     auto warp2Input = rectified;
     if(followsGroupDepthShift) {
         const bool groupDepthShifted = !shiftMaps->empty();
         if(groupDepthShifted) {
             auto shifted = makeRemapTarget(inputImg, rectifiedWidth, rectifiedHeight, frameSize);
-            detail::FrameMapOptions options;
-            options.interp = imgproc::Interp::Nearest;
-            options.border = border;
-            auto shiftMap = detail::FrameMap::convertEachCall(shiftMaps->x.view(), shiftMaps->y.view(), options);
+            auto shiftMap =
+                detail::FrameMap::convertEachCall(shiftMaps->x.view(), shiftMaps->y.view(), mapOptions(inputFrameType, imgproc::Interp::Nearest, bgColor));
             remapAlignFrame(*rectified, *shifted, shiftMap);
             warp2Input = shifted;
         }
@@ -413,7 +408,7 @@ std::shared_ptr<ImgFrame> alignImgFrame(const ImgFrame& inputImg,
     }
 
     auto alignedImg = makeRemapTarget(inputImg, state.alignWidth, state.alignHeight, outFrameSize);
-    remapAlignFrame(*warp2Input, *alignedImg, state.frameMap(2, interp, border));
+    remapAlignFrame(*warp2Input, *alignedImg, state.frameMap(2, options));
     if(isDepth) {
         const auto frame = imgproc::planeView(*alignedImg, 0);
         impl::imageAlignConvertDepth(

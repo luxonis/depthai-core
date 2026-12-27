@@ -676,6 +676,56 @@ void runAlignUnusableBoundsTest(bool runOnHost) {
 }
 }  // namespace
 
+TEST_CASE("Test Align uses a new static depth plane for gray and depth frames on host") {
+    constexpr int W = 320, H = 200;
+    const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    const std::array<std::array<float, 3>, 3> k = {{{200, 0, W / 2}, {0, 200, H / 2}, {0, 0, 1}}};
+    const auto transformation = [&](float x) {
+        const dai::Extrinsics extrinsics(identity, {x, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+        return dai::ImgTransformation(W, H, k, dai::CameraModel::Perspective, {}, extrinsics);
+    };
+    const auto lastFrame = [&](dai::ImgFrame::Type type, const std::vector<uint16_t>& planes) {
+        cv::Mat image(H, W, type == dai::ImgFrame::Type::RAW16 ? CV_16UC1 : CV_8UC1);
+        cv::RNG(5).fill(image, cv::RNG::UNIFORM, 1, 250);
+        dai::Pipeline pipeline(false);
+        auto align = pipeline.create<dai::node::Align>();
+        align->setRunOnHost(true);
+        align->inputConfig.setWaitForMessage(true);
+        auto configQueue = align->inputConfig.createInputQueue();
+        auto inputQueue = align->input.createInputQueue();
+        auto targetQueue = align->inputAlignTo.createInputQueue();
+        auto outputQueue = align->outputAligned.createOutputQueue();
+        pipeline.start();
+        cv::Mat aligned;
+        for(const uint16_t plane : planes) {
+            auto config = std::make_shared<dai::AlignConfig>();
+            config->staticDepthPlane = plane;
+            configQueue->send(config);
+            auto input = std::make_shared<dai::ImgFrame>();
+            input->setCvFrame(image, type);
+            input->setTransformation(transformation(75.0f));
+            auto target = std::make_shared<dai::ImgFrame>();
+            target->setType(dai::ImgFrame::Type::GRAY8);
+            target->setSize(W, H);
+            target->setTransformation(transformation(0.0f));
+            target->setData(std::vector<uint8_t>(W * H));
+            targetQueue->send(target);
+            inputQueue->send(input);
+            bool timedOut = false;
+            auto output = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+            REQUIRE_FALSE(timedOut);
+            aligned = output->getFrame(true);
+        }
+        return aligned;
+    };
+    for(const auto type : {dai::ImgFrame::Type::GRAY8, dai::ImgFrame::Type::RAW16}) {
+        CAPTURE(static_cast<int>(type));
+        const cv::Mat expected = lastFrame(type, {600});
+        CHECK(cv::norm(lastFrame(type, {1000}), expected, cv::NORM_INF) > 0);
+        CHECK(cv::norm(lastFrame(type, {1000, 600}), expected, cv::NORM_INF) == 0);
+    }
+}
+
 TEST_CASE("Test Align falls back to the input canvas for unusable rectified bounds on host") {
     runAlignUnusableBoundsTest(true);
 }
@@ -1103,4 +1153,130 @@ TEST_CASE("Test Align reads a planar frame with a padded stride or with only p1O
     const auto tight = align(64, 0);
     CHECK(align(72, 0) == tight);
     CHECK(align(64, 16) == tight);
+}
+
+// The planes are remapped on their own, so luma and chroma values that no BGR color has pass through unchanged
+TEST_CASE("Test Align keeps the bytes of a frame with a plane offset for an unchanged view on host") {
+    constexpr int W = 64, H = 48;
+    const std::array<std::array<float, 3>, 3> k = {{{48.0f, 0.0f, 32.0f}, {0.0f, 48.0f, 24.0f}, {0.0f, 0.0f, 1.0f}}};
+    const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+    const dai::Extrinsics extrinsics(identity, {0.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation transformation(W, H, k, dai::CameraModel::Perspective, {}, extrinsics);
+    using Type = dai::ImgFrame::Type;
+    const auto type = GENERATE(Type::NV12, Type::YUV420p, Type::RAW8, Type::GRAY8, Type::RAW16, Type::BGR888i);
+    const size_t planeOffset = GENERATE(0, 64);
+    CAPTURE(static_cast<int>(type), planeOffset);
+
+    const bool yuv = type == Type::NV12 || type == Type::YUV420p;
+    std::vector<uint8_t> bytes(yuv ? W * H * 3 / 2 : W * H * dai::ImgFrame::typeToBpp(type));
+    std::mt19937 random(5);
+    for(auto& byte : bytes) byte = static_cast<uint8_t>(random());
+
+    dai::Pipeline pipeline(false);
+    auto align = pipeline.create<dai::node::Align>();
+    align->setRunOnHost(true);
+    align->setInterpolation(dai::Interpolation::BILINEAR);
+    auto inputQueue = align->input.createInputQueue();
+    auto targetQueue = align->inputAlignTo.createInputQueue();
+    auto outputQueue = align->outputAligned.createOutputQueue();
+    const auto makeFrame = [&](dai::ImgFrame::Type frameType, std::vector<uint8_t> data) {
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setType(frameType);
+        frame->setSize(W, H);
+        frame->setTransformation(transformation);
+        frame->setData(std::move(data));
+        return frame;
+    };
+    std::vector<uint8_t> data(planeOffset);
+    data.insert(data.end(), bytes.begin(), bytes.end());
+    auto input = makeFrame(type, std::move(data));
+    input->fb.p1Offset = planeOffset;
+    pipeline.start();
+    targetQueue->send(makeFrame(dai::ImgFrame::Type::GRAY8, std::vector<uint8_t>(W * H)));
+    inputQueue->send(input);
+    bool timedOut = false;
+    auto output = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+    pipeline.stop();
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(output != nullptr);
+    REQUIRE(output->getType() == type);
+    const auto aligned = output->getData();
+    REQUIRE(aligned.size() == bytes.size());
+    CHECK(std::equal(bytes.begin(), bytes.end(), aligned.begin()));
+}
+
+TEST_CASE("Test Align keeps depth holes black in NV12 and YUV420p frames of a MessageGroup on host") {
+    constexpr int W = 64, H = 48;
+    constexpr uint8_t LUMA = 120, U = 60, V = 200;
+    const std::array<std::array<float, 3>, 3> k = {{{50.0f, 0.0f, 32.0f}, {0.0f, 50.0f, 24.0f}, {0.0f, 0.0f, 1.0f}}};
+    const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+    const auto transformationAt = [&](float x) {
+        return dai::ImgTransformation(
+            W, H, k, dai::CameraModel::Perspective, {}, dai::Extrinsics(identity, {x, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER));
+    };
+    const auto source = transformationAt(40.0f), target = transformationAt(0.0f);  // 2 pixels of shift at a depth of 1 m
+    const auto type = GENERATE(dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::YUV420p);
+    CAPTURE(static_cast<int>(type));
+    const bool interleaved = type == dai::ImgFrame::Type::NV12;
+    const auto chromaIndex = [&](int x, int y, int channel) {
+        const int pixel = y * (W / 2) + x;
+        return W * H + (interleaved ? 2 * pixel + channel : channel * (W * H / 4) + pixel);
+    };
+
+    std::vector<uint8_t> color(W * H * 3 / 2, LUMA);
+    for(int y = 0; y < H / 2; ++y) {
+        for(int x = 0; x < W / 2; ++x) {
+            color[chromaIndex(x, y, 0)] = U;
+            color[chromaIndex(x, y, 1)] = V;
+        }
+    }
+    std::vector<uint8_t> depth(W * H * 2);
+    for(int y = 0; y < H; ++y) {
+        for(int x = 0; x < W; ++x) {
+            const uint16_t millimeters = (x >= 20 && x < 44 && y >= 12 && y < 36) ? 0 : 1000;
+            depth[2 * (y * W + x)] = static_cast<uint8_t>(millimeters);
+            depth[2 * (y * W + x) + 1] = static_cast<uint8_t>(millimeters >> 8);
+        }
+    }
+
+    dai::Pipeline pipeline(false);
+    auto align = pipeline.create<dai::node::Align>();
+    align->setRunOnHost(true);
+    auto inputQueue = align->input.createInputQueue();
+    auto targetQueue = align->inputAlignTo.createInputQueue();
+    auto outputQueue = align->outputAligned.createOutputQueue();
+    const auto makeFrame = [&](dai::ImgFrame::Type frameType, std::vector<uint8_t> data, const dai::ImgTransformation& transformation) {
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setType(frameType);
+        frame->setSize(W, H);
+        frame->setTransformation(transformation);
+        frame->setData(std::move(data));
+        return frame;
+    };
+    auto group = std::make_shared<dai::MessageGroup>();
+    group->add("depth", makeFrame(dai::ImgFrame::Type::RAW16, depth, source));
+    group->add("color", makeFrame(type, color, source));
+    pipeline.start();
+    targetQueue->send(makeFrame(dai::ImgFrame::Type::GRAY8, std::vector<uint8_t>(W * H), target));
+    inputQueue->send(group);
+    bool timedOut = false;
+    auto output = outputQueue->get<dai::MessageGroup>(std::chrono::seconds(10), timedOut);
+    pipeline.stop();
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(output != nullptr);
+    const auto aligned = output->get<dai::ImgFrame>("color");
+    REQUIRE(aligned != nullptr);
+    REQUIRE(aligned->getType() == type);
+    const auto data = aligned->getData();
+    REQUIRE(data.size() == color.size());
+    const auto checkPixel = [&](int x, int y, int luma, int u, int v) {
+        CAPTURE(x, y);
+        CHECK(static_cast<int>(data[y * W + x]) == luma);
+        CHECK(static_cast<int>(data[chromaIndex(x / 2, y / 2, 0)]) == u);
+        CHECK(static_cast<int>(data[chromaIndex(x / 2, y / 2, 1)]) == v);
+    };
+    for(int y = 16; y < 32; y += 2) {
+        for(int x = 26; x < 38; x += 2) checkPixel(x, y, 0, 128, 128);
+        for(int x = 8; x < 14; x += 2) checkPixel(x, y, LUMA, U, V);
+    }
 }

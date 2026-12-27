@@ -526,6 +526,7 @@ set(TARGET_CORE_SOURCES
     src/utility/ImuFailureTelemetry.cpp
     src/utility/Uuid.cpp
     src/utility/DistortionRefinementUtils.cpp
+    src/utility/UndistortMap.cpp
     src/utility/matrixOps.cpp
     src/utility/EepromDataParser.cpp
     src/utility/LogCollection.cpp

@@ -7,6 +7,7 @@
 #include <cstring>
 #include <memory>
 #include <nlohmann/json.hpp>
+#include <tuple>
 #include <utility/ErrorMacros.hpp>
 
 #include "depthai/depthai.hpp"
@@ -626,6 +627,7 @@ class SpatialFilterWrapper : public Filter {
     void setParams(const FilterParams& params) override {
         if(std::holds_alternative<SpatialFilterParams>(params)) {
             this->params = std::get<SpatialFilterParams>(params);
+            spatialFilter.Init(this->params.alpha, this->params.delta, this->params.numIterations, this->params.holeFillingRadius);
         } else {
             DAI_CHECK_V(false, "Invalid filter params. Expected SpatialFilterParams, got {}", params.index());
         }
@@ -673,6 +675,8 @@ class SpeckleFilterWrapper : public Filter {
 
 class TemporalFilterWrapper : public Filter {
    private:
+    bool isInitialized = false;
+    std::tuple<unsigned int, unsigned int, unsigned int, ImgFrame::Type> frameLayout;
     TemporalFilterParams params;
     impl::TemporalFilter temporalFilter;
 
@@ -683,21 +687,30 @@ class TemporalFilterWrapper : public Filter {
 
     void process(std::shared_ptr<dai::ImgFrame>& frame) override {
         if(params.enable) {
-            size_t bytesPerPixel;
-            auto frameType = frame->getType();
-            if(frameType == ImgFrame::Type::RAW16) {
-                bytesPerPixel = sizeof(uint16_t);
-            } else if(frameType == ImgFrame::Type::RAW8) {
-                bytesPerPixel = sizeof(uint8_t);
-            } else {
-                DAI_CHECK_V(false, "Unsupported frame type. Supported types are RAW8 and RAW16.");
+            const auto newLayout = std::make_tuple(frame->getWidth(), frame->getHeight(), frame->getStride(), frame->getType());
+            if(newLayout != frameLayout) {
+                temporalFilter = {};
+                frameLayout = newLayout;
+                isInitialized = false;
             }
-            const size_t frameSize = frame->getHeight() * frame->getWidth() * bytesPerPixel;
-            const float alpha = params.alpha;
-            const int delta = params.delta;
-            const int persistencyMode = static_cast<int>(params.persistencyMode);
-            int ret = temporalFilter.Init(frameSize, alpha, delta, persistencyMode);
-            DAI_CHECK_V(ret == 0, "Failed to initialize");
+            if(!isInitialized) {
+                size_t bytesPerPixel;
+                auto frameType = frame->getType();
+                if(frameType == ImgFrame::Type::RAW16) {
+                    bytesPerPixel = sizeof(uint16_t);
+                } else if(frameType == ImgFrame::Type::RAW8) {
+                    bytesPerPixel = sizeof(uint8_t);
+                } else {
+                    DAI_CHECK_V(false, "Unsupported frame type. Supported types are RAW8 and RAW16.");
+                }
+                const size_t frameSize = frame->getHeight() * frame->getWidth() * bytesPerPixel;
+                const float alpha = params.alpha;
+                const int delta = params.delta;
+                const int persistencyMode = static_cast<int>(params.persistencyMode);
+                int ret = temporalFilter.Init(frameSize, alpha, delta, persistencyMode);
+                DAI_CHECK_V(ret == 0, "Failed to initialize");
+                isInitialized = true;
+            }
 
             temporalFilter.process(frame);
         }
@@ -706,6 +719,7 @@ class TemporalFilterWrapper : public Filter {
     void setParams(const FilterParams& params) override {
         if(std::holds_alternative<TemporalFilterParams>(params)) {
             this->params = std::get<TemporalFilterParams>(params);
+            isInitialized = false;
         } else {
             DAI_CHECK_V(false, "Invalid filter params. Expected TemporalFilterParams, got {}", params.index());
         }

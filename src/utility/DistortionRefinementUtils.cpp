@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -21,6 +22,7 @@ std::array<double, 4> cubicBasis(double t) {
 
 std::array<double, 2> applyHomography(const std::array<std::array<double, 3>, 3>& m, double x, double y) {
     const double w = m[2][0] * x + m[2][1] * y + m[2][2];
+    if(w == 0) return {{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()}};
     return {{(m[0][0] * x + m[0][1] * y + m[0][2]) / w, (m[1][0] * x + m[1][1] * y + m[1][2]) / w}};
 }
 
@@ -34,6 +36,28 @@ void validateDistortionRefinement(const DistortionRefinement& c) {
                 && std::isfinite(c.gridBounds[3] - c.gridBounds[1]) && c.gridBounds[0] < c.gridBounds[2] && c.gridBounds[1] < c.gridBounds[3],
             "Invalid distortion refinement grid bounds");
     require(std::all_of(c.coefficients.begin(), c.coefficients.end(), finite), "Nonfinite distortion refinement coefficients");
+}
+
+std::optional<DistortionRefinement> findDistortionRefinement(const EepromData& eeprom, CameraBoardSocket socket) {
+    const auto it = eeprom.distortionRefinements.find(socket);
+    if(it == eeprom.distortionRefinements.end()) return std::nullopt;
+    try {
+        validateDistortionRefinement(it->second);
+    } catch(const std::invalid_argument& e) {
+        throw std::runtime_error("Invalid distortion refinement of camera " + toString(socket) + ": " + e.what());
+    }
+    return it->second;
+}
+
+bool hasCalibratedDistortion(const EepromData& eeprom, CameraBoardSocket socket, std::vector<float> imageDistortion) {
+    if(imageDistortion.empty()) return false;  // Rectification and ImageManip mark their undistorted output this way
+    const auto it = eeprom.cameraData.find(socket);
+    if(it == eeprom.cameraData.end()) return false;
+    auto stored = it->second.distortionCoeff;
+    const auto size = std::max(stored.size(), imageDistortion.size());  // Missing coefficients are zero
+    stored.resize(size);
+    imageDistortion.resize(size);
+    return stored == imageDistortion;
 }
 
 DistortionRefinementEvaluator::DistortionRefinementEvaluator(DistortionRefinement input, const std::array<std::array<float, 3>, 3>& intrinsicMatrix)
@@ -83,6 +107,20 @@ std::vector<std::array<double, 2>> refinePixels(const DistortionRefinement& refi
     raw.reserve(pixels.size());
     for(const auto& pixel : pixels) raw.push_back(evaluator.refine(pixel));
     return raw;
+}
+
+ImageRefinementLookup::ImageRefinementLookup(std::function<std::optional<EepromData>()> readCalibration) : readCalibration(std::move(readCalibration)) {}
+
+std::shared_ptr<const DistortionRefinement> ImageRefinementLookup::find(CameraBoardSocket socket, const std::vector<float>& imageDistortion) {
+    if(lastSocket == socket && lastDistortion == imageDistortion) return refinement;
+    refinement = nullptr;
+    const auto eeprom = readCalibration();
+    if(eeprom && hasCalibratedDistortion(*eeprom, socket, imageDistortion)) {
+        if(auto found = findDistortionRefinement(*eeprom, socket)) refinement = std::make_shared<const DistortionRefinement>(std::move(*found));
+    }
+    lastSocket = socket;
+    lastDistortion = imageDistortion;
+    return refinement;
 }
 
 }  // namespace utility
