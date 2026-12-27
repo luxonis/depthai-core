@@ -61,9 +61,16 @@ TEST_CASE("A StereoDepth preset gives the same settings after each other preset"
     dai::Pipeline p;
     const auto settingsAfter = [&](const std::vector<Preset>& calls) {
         auto stereo = p.create<dai::node::StereoDepth>();
-        stereo->initialConfig->setDepthAlign(dai::StereoDepthConfig::AlgorithmControl::DepthAlign::CENTER);
+        auto& config = *stereo->initialConfig;
+        config.setDepthAlign(dai::StereoDepthConfig::AlgorithmControl::DepthAlign::CENTER);
+        config.postProcessing.temporalFilter.persistencyMode = dai::filters::params::TemporalFilter::PersistencyMode::VALID_8_OUT_OF_8;
+        config.postProcessing.holeFilling.invalidateDisparities = false;
+        config.costAggregation.p2Config.enableAdaptive = false;
         for(const auto preset : calls) stereo->setDefaultProfilePreset(preset);
-        CHECK(stereo->initialConfig->algorithmControl.depthAlign == dai::StereoDepthConfig::AlgorithmControl::DepthAlign::CENTER);
+        CHECK(config.algorithmControl.depthAlign == dai::StereoDepthConfig::AlgorithmControl::DepthAlign::CENTER);
+        CHECK(config.postProcessing.temporalFilter.persistencyMode == dai::filters::params::TemporalFilter::PersistencyMode::VALID_8_OUT_OF_8);
+        CHECK_FALSE(config.postProcessing.holeFilling.invalidateDisparities);
+        CHECK_FALSE(config.costAggregation.p2Config.enableAdaptive);
         stereo->properties.initialConfig = *stereo->initialConfig;
         return nlohmann::json(stereo->properties);
     };

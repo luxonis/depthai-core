@@ -266,11 +266,17 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
     initialConfig->postProcessing.filteringOrder = defaults.postProcessing.filteringOrder;
     initialConfig->postProcessing.decimationFilter = defaults.postProcessing.decimationFilter;
     initialConfig->postProcessing.spatialFilter = defaults.postProcessing.spatialFilter;
-    initialConfig->postProcessing.temporalFilter = defaults.postProcessing.temporalFilter;
+    initialConfig->postProcessing.temporalFilter.enable = defaults.postProcessing.temporalFilter.enable;
+    initialConfig->postProcessing.temporalFilter.alpha = defaults.postProcessing.temporalFilter.alpha;
+    initialConfig->postProcessing.temporalFilter.delta = defaults.postProcessing.temporalFilter.delta;
     initialConfig->postProcessing.speckleFilter = defaults.postProcessing.speckleFilter;
     initialConfig->postProcessing.thresholdFilter = defaults.postProcessing.thresholdFilter;
-    initialConfig->postProcessing.holeFilling = defaults.postProcessing.holeFilling;
-    initialConfig->costAggregation.p2Config = defaults.costAggregation.p2Config;
+    initialConfig->postProcessing.holeFilling.highConfidenceThreshold = defaults.postProcessing.holeFilling.highConfidenceThreshold;
+    initialConfig->postProcessing.holeFilling.fillConfidenceThreshold = defaults.postProcessing.holeFilling.fillConfidenceThreshold;
+    initialConfig->postProcessing.holeFilling.minValidDisparity = defaults.postProcessing.holeFilling.minValidDisparity;
+    initialConfig->costAggregation.p2Config.defaultValue = defaults.costAggregation.p2Config.defaultValue;
+    initialConfig->costAggregation.p2Config.edgeValue = defaults.costAggregation.p2Config.edgeValue;
+    initialConfig->costAggregation.p2Config.smoothValue = defaults.costAggregation.p2Config.smoothValue;
     properties.numPostProcessingShaves = Properties::AUTO;
     properties.numPostProcessingMemorySlices = Properties::AUTO;
 
@@ -475,7 +481,9 @@ void StereoDepth::setRvc4ProfilePreset(PresetMode mode) {
     const StereoDepthConfig defaults;  // For the settings that only some presets change
     initialConfig->setLeftRightCheckThreshold(defaults.getLeftRightCheckThreshold());
     initialConfig->postProcessing.brightnessFilter = defaults.postProcessing.brightnessFilter;
-    initialConfig->postProcessing.holeFilling = defaults.postProcessing.holeFilling;
+    initialConfig->postProcessing.holeFilling.highConfidenceThreshold = defaults.postProcessing.holeFilling.highConfidenceThreshold;
+    initialConfig->postProcessing.holeFilling.fillConfidenceThreshold = defaults.postProcessing.holeFilling.fillConfidenceThreshold;
+    initialConfig->postProcessing.holeFilling.minValidDisparity = defaults.postProcessing.holeFilling.minValidDisparity;
 
     switch(mode) {
         case PresetMode::DENSITY:
