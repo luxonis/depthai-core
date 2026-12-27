@@ -307,6 +307,10 @@ bool transformFastCV(const uint8_t* src,
 #endif
 }
 
+static uint32_t chromaPlaneSize(uint32_t stride, uint32_t height) {
+    using dai::impl::ALIGN_UP;
+    return ALIGN_UP(stride * ALIGN_UP(height / 2, DEPTHAI_HEIGHT_ALIGNMENT / 2), DEPTHAI_PLANE_ALIGNMENT);
+}
 dai::impl::FrameSpecs dai::impl::getSrcFrameSpecs(dai::ImgFrame::Specs srcSpecs) {
     FrameSpecs specs{};
     specs.width = srcSpecs.width;
@@ -343,6 +347,7 @@ dai::impl::FrameSpecs dai::impl::getSrcFrameSpecs(dai::ImgFrame::Specs srcSpecs)
             if(specs.height < 2) throw std::runtime_error("ImageManip: a YUV420p frame needs a height of at least 2");
             specs.p1Stride = srcSpecs.stride >= specs.width ? srcSpecs.stride : (specs.p2Offset - specs.p1Offset) / specs.height;
             specs.p2Stride = (specs.p3Offset - specs.p2Offset) / (specs.height / 2);
+            if(specs.p3Offset - specs.p2Offset == chromaPlaneSize(specs.p1Stride / 2, specs.height)) specs.p2Stride = specs.p1Stride / 2;
             specs.p3Stride = specs.p2Stride;
             break;
         case dai::ImgFrame::Type::RAW8:
@@ -414,10 +419,10 @@ dai::impl::FrameSpecs dai::impl::getDstFrameSpecs(size_t width, size_t height, d
             break;
         case dai::ImgFrame::Type::YUV420p:
             specs.p1Stride = ALIGN_UP(specs.width, DEPTHAI_STRIDE_ALIGNMENT);
-            specs.p2Stride = ALIGN_UP(specs.width / 2, DEPTHAI_STRIDE_ALIGNMENT);
-            specs.p3Stride = ALIGN_UP(specs.width / 2, DEPTHAI_STRIDE_ALIGNMENT);
+            specs.p2Stride = specs.p1Stride / 2;
+            specs.p3Stride = specs.p2Stride;
             specs.p2Offset = specs.p1Offset + ALIGN_UP(specs.p1Stride * ALIGN_UP(specs.height, DEPTHAI_HEIGHT_ALIGNMENT), DEPTHAI_PLANE_ALIGNMENT);
-            specs.p3Offset = specs.p2Offset + ALIGN_UP(specs.p2Stride * ALIGN_UP(specs.height / 2, DEPTHAI_HEIGHT_ALIGNMENT / 2), DEPTHAI_PLANE_ALIGNMENT);
+            specs.p3Offset = specs.p2Offset + chromaPlaneSize(specs.p2Stride, specs.height);
             break;
         case dai::ImgFrame::Type::RAW8:
         case dai::ImgFrame::Type::GRAY8:

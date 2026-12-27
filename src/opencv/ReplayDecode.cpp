@@ -735,9 +735,11 @@ std::vector<PlaneRows> planeRowsOf(const ImgFrame& frame) {
         const auto alignedLumaHeight = dai::impl::ALIGN_UP(static_cast<std::size_t>(height), static_cast<std::size_t>(DEPTHAI_HEIGHT_ALIGNMENT));
         const auto alignedChromaHeight = dai::impl::ALIGN_UP(static_cast<std::size_t>(height) / 2, static_cast<std::size_t>(DEPTHAI_HEIGHT_ALIGNMENT) / 2);
         const auto deviceSecond = first + dai::impl::ALIGN_UP(deviceLumaStride * alignedLumaHeight, static_cast<std::size_t>(DEPTHAI_PLANE_ALIGNMENT));
-        const auto deviceThird =
-            deviceSecond + dai::impl::ALIGN_UP(deviceChromaStride * alignedChromaHeight, static_cast<std::size_t>(DEPTHAI_PLANE_ALIGNMENT));
-        const bool deviceLayout = rowStride == deviceLumaStride && second == deviceSecond && third == deviceThird;
+        const auto thirdWith = [&](std::size_t chromaStride) {
+            return deviceSecond + dai::impl::ALIGN_UP(chromaStride * alignedChromaHeight, static_cast<std::size_t>(DEPTHAI_PLANE_ALIGNMENT));
+        };
+        const bool deviceLayout =
+            rowStride == deviceLumaStride && second == deviceSecond && third == thirdWith(deviceChromaStride) && third != thirdWith(halfLumaStride);
         const auto chromaStride = deviceLayout ? deviceChromaStride : halfLumaStride;
         return {{first, rowStride, height, width}, {second, chromaStride, chromaHeight, chromaWidth}, {third, chromaStride, chromaHeight, chromaWidth}};
     }

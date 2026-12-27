@@ -1,7 +1,10 @@
+#include <algorithm>
+#include <array>
 #include <catch2/catch_all.hpp>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <opencv2/core.hpp>
 #include <optional>
 #include <vector>
 
@@ -193,4 +196,30 @@ TEST_CASE("ImageManip crops the last quarter of a picture with odd sizes", "[Ima
     const auto output = run(manip, config, makePacked(ImgFrame::Type::RGB888i, 65, 49));
     REQUIRE(output);
     CHECK(countMismatches(*output, 32, 24, 3, [](uint32_t x, uint32_t y, uint32_t c) { return pattern(x + 32, y + 24, c); }) == 0);
+}
+
+TEST_CASE("The colors of a YUV420p output are right in getCvFrame and in a second ImageManip", "[ImageManip]") {
+    const auto [width, height] = GENERATE(std::array<uint32_t, 2>{640, 480}, std::array<uint32_t, 2>{300, 200}, std::array<uint32_t, 2>{640, 320});
+    CAPTURE(width, height);
+    const cv::Mat bgr(static_cast<int>(height), static_cast<int>(width), CV_8UC3, cv::Scalar(90, 40, 200));
+    auto input = makePacked(ImgFrame::Type::BGR888i, width, height);
+    std::copy(bgr.datastart, bgr.dataend, input.bytes());
+
+    Manip toYuv({}), toBgr({});
+    ImageManipConfig yuvConfig, bgrConfig;
+    yuvConfig.setFrameType(ImgFrame::Type::YUV420p);
+    bgrConfig.setFrameType(ImgFrame::Type::BGR888i);
+    const auto yuv = run(toYuv, yuvConfig, input);
+    REQUIRE(yuv);
+    ImgFrame frame;
+    frame.setType(ImgFrame::Type::YUV420p).setSize(width, height).setStride(yuv->specs.p1Stride);
+    frame.fb.p1Offset = yuv->specs.p1Offset;
+    frame.fb.p2Offset = yuv->specs.p2Offset;
+    frame.fb.p3Offset = yuv->specs.p3Offset;
+    frame.data = yuv->data;
+    CHECK(cv::norm(frame.getCvFrame(), bgr, cv::NORM_INF) <= 3);
+
+    const auto output = run(toBgr, bgrConfig, {ImgFrame::Type::YUV420p, getSrcFrameSpecs(frame.fb), yuv->data});
+    REQUIRE(output);
+    CHECK(cv::norm(cv::Mat(bgr.size(), CV_8UC3, output->bytes(), output->specs.p1Stride), bgr, cv::NORM_INF) <= 3);
 }
