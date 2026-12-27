@@ -229,12 +229,18 @@ TEST_CASE("RTABMapSLAM saves the links of the newest map nodes in both direction
     p.slam->setDatabasePath(path);
     p.pipeline.start();
     const auto start = Clock::now();
-    p.feed(3s, [start](Clock::time_point stamp) {
-        auto pose = std::make_shared<dai::Odometry>(0.2 * std::chrono::duration<double>(stamp - start).count(), 0, 0, 0, 0, 0, 1);
+    auto slidingPose = [start](Clock::time_point stamp) {
+        auto pose = std::make_shared<dai::Odometry>(0.2 * std::chrono::duration<double>(stamp - start).count(), 0, 0, 0, 0, 0, 1, dai::Point3d());
         pose->setTimestamp(stamp);
         return pose;
-    });
-    std::this_thread::sleep_for(500ms);  // the last frame is processed
+    };
+    // The first map waits for the disk, which can take seconds on a busy machine
+    size_t maps = 0;
+    for(int i = 0; i < 30 && maps < 5; ++i) {
+        p.feed(1s, slidingPose);
+        maps += p.grid->tryGetAll<dai::MapData>().size();
+    }
+    std::this_thread::sleep_for(1s);  // the last frame is processed
     p.slam->saveDatabase();
 
     sqlite3* db = nullptr;
