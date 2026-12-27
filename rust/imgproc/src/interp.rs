@@ -1,3 +1,5 @@
+// Ported from OpenCV 4.11.0 modules/imgproc/src/imgwarp.cpp, license: notices/opencv-derived-LICENSE
+
 use std::sync::OnceLock;
 
 use crate::num::saturate_cast;

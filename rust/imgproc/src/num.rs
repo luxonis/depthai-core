@@ -1,3 +1,5 @@
+// Ported from OpenCV 4.11.0 modules/core/include/opencv2/core/cvdef.h, modules/core/include/opencv2/core/fast_math.hpp, modules/core/include/opencv2/core/saturate.hpp, license: notices/opencv-derived-LICENSE
+
 pub fn cpp_max(a: f64, b: f64) -> f64 {
     if a < b {
         b

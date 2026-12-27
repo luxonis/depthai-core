@@ -1,3 +1,5 @@
+// Ported from OpenCV 4.11.0 modules/core/include/opencv2/core.hpp, license: notices/opencv-derived-LICENSE
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rng {
     pub state: u64,
