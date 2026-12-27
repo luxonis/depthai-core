@@ -110,10 +110,30 @@ fn hline_fixed<const CN: usize>(s: &[u8], t: &Tabs, g: &Gather, out: &mut [i16])
 
 #[inline(always)]
 fn vline_fixed(h0: &[i16], h1: &[i16], b0: i16, b1: i16, out: &mut [u8]) {
+    #[cfg(target_arch = "aarch64")]
+    let done = vline_fixed_neon(h0, h1, b0, b1, out);
+    #[cfg(not(target_arch = "aarch64"))]
+    let done = 0;
     let hi = |b: i16, h: i16| ((b as i32 * h as i32) >> 16) as i16;
-    for ((o, &a), &b) in out.iter_mut().zip(h0).zip(h1) {
+    for ((o, &a), &b) in out[done..].iter_mut().zip(&h0[done..]).zip(&h1[done..]) {
         *o = (hi(b0, a).wrapping_add(hi(b1, b)).wrapping_add(2) >> 2) as u8;
     }
+}
+
+#[cfg(target_arch = "aarch64")]
+fn vline_fixed_neon(h0: &[i16], h1: &[i16], b0: i16, b1: i16, out: &mut [u8]) -> usize {
+    use std::arch::aarch64::*;
+    let n = out.len().min(h0.len()).min(h1.len());
+    let mut x = 0;
+    while x + 16 <= n {
+        unsafe {
+            let hi = |h: &[i16], b: i16, k: usize| vshrq_n_s16::<1>(vqdmulhq_n_s16(vld1q_s16(h.as_ptr().add(x + k)), b));
+            let v = |k: usize| vrshrn_n_s16::<2>(vaddq_s16(hi(h0, b0, k), hi(h1, b1, k)));
+            vst1q_u8(out.as_mut_ptr().add(x), vreinterpretq_u8_s8(vcombine_s8(v(0), v(8))));
+        }
+        x += 16;
+    }
+    x
 }
 
 pub(super) trait FloatPx: Pixel {
