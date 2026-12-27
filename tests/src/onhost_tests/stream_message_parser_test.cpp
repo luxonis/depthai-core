@@ -2,6 +2,7 @@
 #include <XLink/XLinkPlatform.h>
 
 #include <catch2/catch_all.hpp>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 
@@ -31,9 +32,10 @@ TEST_CASE("Correct message") {
     dai::ImgFrame frm;
     auto ser = dai::StreamMessageParser::serializeMetadata(frm);
 
-    streamPacketDesc_t packet;
+    streamPacketDesc_t packet{};
     packet.data = ser.data();
     packet.length = ser.size();
+    packet.fd = -1;
 
     auto des = dai::StreamMessageParser::parseMessage(&packet);
     auto ser2 = dai::StreamMessageParser::serializeMetadata(des);
@@ -48,9 +50,10 @@ TEST_CASE("Incorrect message bad size") {
     // wreak havoc on serialized data
     ser[ser.size() - 1 - MARKER_SIZE] = 100;
 
-    streamPacketDesc_t packet;
+    streamPacketDesc_t packet{};
     packet.data = ser.data();
     packet.length = ser.size();
+    packet.fd = -1;
 
     REQUIRE_THROWS(dai::StreamMessageParser::parseMessage(&packet));
 }
@@ -62,9 +65,10 @@ TEST_CASE("Incorrect message negative size") {
     // wreak havoc on serialized data
     ser[ser.size() - 1 - MARKER_SIZE] = 200;
 
-    streamPacketDesc_t packet;
+    streamPacketDesc_t packet{};
     packet.data = ser.data();
     packet.length = ser.size();
+    packet.fd = -1;
 
     REQUIRE_THROWS(dai::StreamMessageParser::parseMessage(&packet));
 }
@@ -72,9 +76,10 @@ TEST_CASE("Incorrect message negative size") {
 TEST_CASE("Incorrect message too small size") {
     std::vector<uint8_t> ser = {0, 1, 2};
 
-    streamPacketDesc_t packet;
+    streamPacketDesc_t packet{};
     packet.data = ser.data();
     packet.length = ser.size();
+    packet.fd = -1;
 
     REQUIRE_THROWS(dai::StreamMessageParser::parseMessage(&packet));
 }
@@ -82,9 +87,10 @@ TEST_CASE("Incorrect message too small size") {
 TEST_CASE("Incorrect message too small size 2") {
     std::vector<uint8_t> ser = {0, 1, 1};
 
-    streamPacketDesc_t packet;
+    streamPacketDesc_t packet{};
     packet.data = ser.data();
     packet.length = ser.size();
+    packet.fd = -1;
 
     REQUIRE_THROWS(dai::StreamMessageParser::parseMessage(&packet));
 }
@@ -93,9 +99,10 @@ TEST_CASE("Raw - Correct message") {
     dai::ImgFrame frm;
     auto ser = dai::StreamMessageParser::serializeMetadata(frm);
 
-    streamPacketDesc_t packet;
+    streamPacketDesc_t packet{};
     packet.data = ser.data();
     packet.length = ser.size();
+    packet.fd = -1;
 
     auto des = dai::StreamMessageParser::parseMessage(&packet);
     auto ser2 = dai::StreamMessageParser::serializeMetadata(des);
@@ -110,9 +117,10 @@ TEST_CASE("Raw - Incorrect message bad size") {
     // wreak havoc on serialized data
     ser[ser.size() - 1 - MARKER_SIZE] = 100;
 
-    streamPacketDesc_t packet;
+    streamPacketDesc_t packet{};
     packet.data = ser.data();
     packet.length = ser.size();
+    packet.fd = -1;
 
     REQUIRE_THROWS(dai::StreamMessageParser::parseMessage(&packet));
 }
@@ -124,9 +132,10 @@ TEST_CASE("Raw - Incorrect message negative size") {
     // wreak havoc on serialized data
     ser[ser.size() - 1 - MARKER_SIZE] = 200;
 
-    streamPacketDesc_t packet;
+    streamPacketDesc_t packet{};
     packet.data = ser.data();
     packet.length = ser.size();
+    packet.fd = -1;
 
     REQUIRE_THROWS(dai::StreamMessageParser::parseMessage(&packet));
 }
@@ -134,9 +143,10 @@ TEST_CASE("Raw - Incorrect message negative size") {
 TEST_CASE("Raw - Incorrect message too small size") {
     std::vector<uint8_t> ser = {0, 1, 2};
 
-    streamPacketDesc_t packet;
+    streamPacketDesc_t packet{};
     packet.data = ser.data();
     packet.length = ser.size();
+    packet.fd = -1;
 
     REQUIRE_THROWS(dai::StreamMessageParser::parseMessage(&packet));
 }
@@ -144,9 +154,10 @@ TEST_CASE("Raw - Incorrect message too small size") {
 TEST_CASE("Raw - Incorrect message too small size 2") {
     std::vector<uint8_t> ser = {0, 1, 1};
 
-    streamPacketDesc_t packet;
+    streamPacketDesc_t packet{};
     packet.data = ser.data();
     packet.length = ser.size();
+    packet.fd = -1;
 
     REQUIRE_THROWS(dai::StreamMessageParser::parseMessage(&packet));
 }
@@ -256,3 +267,79 @@ TEMPLATE_TEST_CASE("Parsed detections return an OpenCV mask only when they have 
     }
 }
 #endif
+
+TEST_CASE("AprilTagConfig serialization roundtrip preserves all fields") {
+    dai::AprilTagConfig config;
+    config.setSequenceNum(123);
+    const auto now = std::chrono::steady_clock::now();
+    const auto sysNow = std::chrono::system_clock::now();
+    config.setTimestamp(now);
+    config.setTimestampDevice(now + std::chrono::milliseconds(5));
+    config.setTimestampSystem(sysNow);
+    config.setFamily(dai::AprilTagConfig::Family::TAG_25H9);
+    config.quadDecimate = 2;
+    config.quadSigma = 0.8f;
+    config.refineEdges = false;
+    config.decodeSharpening = 0.75f;
+    config.maxHammingDistance = 2;
+    config.quadThresholds.minClusterPixels = 12;
+    config.quadThresholds.maxNmaxima = 7;
+    config.quadThresholds.criticalDegree = 15.5f;
+    config.quadThresholds.maxLineFitMse = 8.25f;
+    config.quadThresholds.minWhiteBlackDiff = 18;
+    config.quadThresholds.deglitch = true;
+
+    const auto metadata = dai::StreamMessageParser::serializeMetadata(config);
+    auto restored = std::dynamic_pointer_cast<dai::AprilTagConfig>(dai::StreamMessageParser::parseMessage(metadata));
+    REQUIRE(restored != nullptr);
+    REQUIRE(restored->getSequenceNum() == 123);
+    REQUIRE(restored->getTimestamp() == config.getTimestamp());
+    REQUIRE(restored->getTimestampDevice() == config.getTimestampDevice());
+    REQUIRE(restored->getTimestampSystem() == config.getTimestampSystem());
+    REQUIRE(restored->family == dai::AprilTagConfig::Family::TAG_25H9);
+    REQUIRE(restored->quadDecimate == 2);
+    REQUIRE(restored->quadSigma == Catch::Approx(0.8f));
+    REQUIRE(restored->refineEdges == false);
+    REQUIRE(restored->decodeSharpening == Catch::Approx(0.75f));
+    REQUIRE(restored->maxHammingDistance == 2);
+    REQUIRE(restored->quadThresholds.minClusterPixels == 12);
+    REQUIRE(restored->quadThresholds.maxNmaxima == 7);
+    REQUIRE(restored->quadThresholds.criticalDegree == Catch::Approx(15.5f));
+    REQUIRE(restored->quadThresholds.maxLineFitMse == Catch::Approx(8.25f));
+    REQUIRE(restored->quadThresholds.minWhiteBlackDiff == 18);
+    REQUIRE(restored->quadThresholds.deglitch == true);
+    REQUIRE(dai::StreamMessageParser::serializeMetadata(restored) == metadata);
+}
+
+TEST_CASE("StreamPacketDesc move semantics deallocate overwritten data and reset moved-from fd") {
+    constexpr std::uint32_t kLen = 64;
+    auto makePacket = [](long fdVal, uint8_t fill) {
+        dai::StreamPacketDesc p;
+        p.length = kLen;
+        p.data = static_cast<uint8_t*>(XLinkPlatformAllocateData(ALIGN_UP_UINT32(kLen, __CACHE_LINE_SIZE), __CACHE_LINE_SIZE));
+        REQUIRE(p.data != nullptr);
+        std::memset(p.data, fill, kLen);
+        p.fd = fdVal;
+        return p;
+    };
+
+    dai::StreamPacketDesc first = makePacket(42, 0xAA);
+    uint8_t* firstPtr = first.data;
+    dai::StreamPacketDesc moved(std::move(first));
+    REQUIRE(first.data == nullptr);
+    REQUIRE(first.length == 0);
+    REQUIRE(first.fd == -1);
+    REQUIRE(moved.data == firstPtr);
+    REQUIRE(moved.length == kLen);
+    REQUIRE(moved.fd == 42);
+
+    dai::StreamPacketDesc target = makePacket(99, 0xBB);
+    target = std::move(moved);
+    REQUIRE(moved.data == nullptr);
+    REQUIRE(moved.length == 0);
+    REQUIRE(moved.fd == -1);
+    REQUIRE(target.data == firstPtr);
+    REQUIRE(target.length == kLen);
+    REQUIRE(target.fd == 42);
+    REQUIRE(target.data[0] == 0xAA);
+}

@@ -1,6 +1,7 @@
 #include "depthai/pipeline/datatype/Buffer.hpp"
 
 #include <chrono>
+#include <cstring>
 #include <optional>
 
 #include "depthai/common/Timestamp.hpp"
@@ -40,12 +41,19 @@ span<const uint8_t> Buffer::getData() const {
 }
 
 void Buffer::setData(const std::vector<std::uint8_t>& d) {
-    if(data->getMaxSize() >= d.size()) {
+    if(data && data->getMaxSize() > 0 && data->getMaxSize() >= d.size()) {
         // TODO(themarpe) - has to set offset as well
-        if(!d.empty()) memcpy(data->getData().data(), d.data(), d.size());
-    } else {
-        data = std::make_shared<VectorMemory>(std::move(d));
+        data->setSize(d.size());
+        if(d.empty()) {
+            return;
+        }
+        const auto dst = data->getData();
+        if(dst.data() != nullptr && dst.size() >= d.size()) {
+            std::memcpy(dst.data(), d.data(), d.size());
+            return;
+        }
     }
+    data = std::make_shared<VectorMemory>(d);
 }
 
 void Buffer::setData(const long fd) {

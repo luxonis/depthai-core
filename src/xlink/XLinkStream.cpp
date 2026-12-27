@@ -33,6 +33,9 @@ XLinkStream::XLinkStream(XLinkStream&& other)
 
 XLinkStream& XLinkStream::operator=(XLinkStream&& other) {
     if(this != &other) {
+        if(streamId != INVALID_STREAM_ID && (streamId != other.streamId || connection != other.connection)) {
+            XLinkCloseStream(streamId);
+        }
         connection = std::move(other.connection);
         streamId = std::exchange(other.streamId, INVALID_STREAM_ID);
         streamName = std::exchange(other.streamName, {});
@@ -50,10 +53,14 @@ StreamPacketDesc::StreamPacketDesc(StreamPacketDesc&& other) noexcept
     : streamPacketDesc_t{other.data, other.length, other.fd, other.tRemoteSent, other.tReceived} {
     other.data = nullptr;
     other.length = 0;
+    other.fd = -1;
+    other.tRemoteSent = {};
+    other.tReceived = {};
 }
 
 StreamPacketDesc& StreamPacketDesc::operator=(StreamPacketDesc&& other) noexcept {
     if(this != &other) {
+        XLinkDeallocateMoveData(data, length);
         data = std::exchange(other.data, nullptr);
         length = std::exchange(other.length, 0);
         fd = std::exchange(other.fd, -1);
@@ -133,10 +140,13 @@ void XLinkStream::read(std::vector<std::uint8_t>& data, XLinkTimespec& timestamp
     read(data, fd, timestampReceived);
 
     if(fd >= 0) {
-        SharedMemory mem = SharedMemory(fd);
-        uint8_t* memoryData = (uint8_t*)mem.getData().data();
-        std::size_t memoryLength = mem.getData().size();
-        data.insert(data.end(), &memoryData[0], &memoryData[memoryLength - 1]);
+        SharedMemory mem(fd);
+        const auto memorySpan = mem.getData();
+        const auto* memoryData = memorySpan.data();
+        const std::size_t memoryLength = memorySpan.size();
+        if(memoryData != nullptr && memoryLength > 0) {
+            data.insert(data.end(), memoryData, memoryData + memoryLength);
+        }
     }
 }
 

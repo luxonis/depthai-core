@@ -235,9 +235,14 @@ class OCSTracker::State {
         }
         void remove_tracker(size_t idx) {
             if(idx < trackers.size()) {
+                if(trackers[idx].remove) {
+                    return;
+                }
                 trackers[idx].remove = true;
                 tracklets[idx].updateStatus(Tracklet::TrackingStatus::REMOVED);
-                --parent->num_trackers;
+                if(parent->num_trackers > 0) {
+                    --parent->num_trackers;
+                }
             } else {
                 throw std::runtime_error("Index out of bounds in remove_tracker");
             }
@@ -941,78 +946,54 @@ std::tuple<Eigen::MatrixXf, Eigen::MatrixXf> speed_direction_batch(const Eigen::
     dy = dy.array() / norm.array();
     return std::make_tuple(dy, dx);
 }
-Eigen::MatrixXf iou_batch(const Eigen::MatrixXf& bboxes1, const Eigen::MatrixXf& bboxes2) {
-    Eigen::Matrix<float, Eigen::Dynamic, 1> a = bboxes1.col(0);  // bboxes1[..., 0] (n1,1)
-    Eigen::Matrix<float, 1, Eigen::Dynamic> b = bboxes2.col(0);  // bboxes2[..., 0] (1,n2)
-    Eigen::MatrixXf xx1 = (a.replicate(1, b.cols())).cwiseMax(b.replicate(a.rows(), 1));
-    a = bboxes1.col(1);  // bboxes1[..., 1]
-    b = bboxes2.col(1);  // bboxes2[..., 1]
-    Eigen::MatrixXf yy1 = (a.replicate(1, b.cols())).cwiseMax(b.replicate(a.rows(), 1));
-    a = bboxes1.col(2);  // bboxes1[..., 2]
-    b = bboxes2.col(2);  // bboxes1[..., 2]
-    Eigen::MatrixXf xx2 = (a.replicate(1, b.cols())).cwiseMin(b.replicate(a.rows(), 1));
-    a = bboxes1.col(3);  // bboxes1[..., 3]
-    b = bboxes2.col(3);  // bboxes1[..., 3]
-    Eigen::MatrixXf yy2 = (a.replicate(1, b.cols())).cwiseMin(b.replicate(a.rows(), 1));
-    Eigen::MatrixXf w = (xx2 - xx1).cwiseMax(0);
-    Eigen::MatrixXf h = (yy2 - yy1).cwiseMax(0);
-    Eigen::MatrixXf wh = w.array() * h.array();
-    a = (bboxes1.col(2) - bboxes1.col(0)).array() * (bboxes1.col(3) - bboxes1.col(1)).array();
-    b = (bboxes2.col(2) - bboxes2.col(0)).array() * (bboxes2.col(3) - bboxes2.col(1)).array();
+std::pair<Eigen::MatrixXf, Eigen::MatrixXf> computeIouAndUnion(const Eigen::MatrixXf& bboxes1, const Eigen::MatrixXf& bboxes2) {
+    const Eigen::Index n1 = bboxes1.rows();
+    const Eigen::Index n2 = bboxes2.rows();
+    if(n1 == 0 || n2 == 0) {
+        return {Eigen::MatrixXf(n1, n2), Eigen::MatrixXf(n1, n2)};
+    }
 
-    Eigen::MatrixXf part1_ = a.replicate(1, b.cols());
-    Eigen::MatrixXf part2_ = b.replicate(a.rows(), 1);
-    Eigen::MatrixXf Sum = part1_ + part2_ - wh;
-    return wh.cwiseQuotient(Sum);
+    const Eigen::MatrixXf xx1 = bboxes1.col(0).replicate(1, n2).cwiseMax(bboxes2.col(0).transpose().replicate(n1, 1));
+    const Eigen::MatrixXf yy1 = bboxes1.col(1).replicate(1, n2).cwiseMax(bboxes2.col(1).transpose().replicate(n1, 1));
+    const Eigen::MatrixXf xx2 = bboxes1.col(2).replicate(1, n2).cwiseMin(bboxes2.col(2).transpose().replicate(n1, 1));
+    const Eigen::MatrixXf yy2 = bboxes1.col(3).replicate(1, n2).cwiseMin(bboxes2.col(3).transpose().replicate(n1, 1));
+    const Eigen::ArrayXXf w = (xx2 - xx1).cwiseMax(0.0f).array();
+    const Eigen::ArrayXXf h = (yy2 - yy1).cwiseMax(0.0f).array();
+    const Eigen::ArrayXXf intersection = w * h;
+
+    const Eigen::ArrayXf area1 = (bboxes1.col(2) - bboxes1.col(0)).cwiseMax(0.0f).array() * (bboxes1.col(3) - bboxes1.col(1)).cwiseMax(0.0f).array();
+    const Eigen::Array<float, 1, Eigen::Dynamic> area2 =
+        ((bboxes2.col(2) - bboxes2.col(0)).cwiseMax(0.0f).array() * (bboxes2.col(3) - bboxes2.col(1)).cwiseMax(0.0f).array()).transpose();
+
+    const Eigen::ArrayXXf unionArea = (area1.replicate(1, n2) + area2.replicate(n1, 1) - intersection).max(0.0f);
+    const Eigen::ArrayXXf safeUnion = unionArea.max(std::numeric_limits<float>::min());
+    const Eigen::MatrixXf iou = (unionArea > 0.0f).select(intersection / safeUnion, 0.0f).matrix();
+    return {iou, unionArea.matrix()};
+}
+Eigen::MatrixXf iou_batch(const Eigen::MatrixXf& bboxes1, const Eigen::MatrixXf& bboxes2) {
+    return computeIouAndUnion(bboxes1, bboxes2).first;
 }
 Eigen::MatrixXf giou_batch(const Eigen::MatrixXf& bboxes1, const Eigen::MatrixXf& bboxes2) {  // Shapes: bboxes1 (n1,7), bboxes2 (n2,5), result (n1,n2)
-    Eigen::Matrix<float, Eigen::Dynamic, 1> a = bboxes1.col(0);                               // bboxes1[..., 0] (n1,1)
-    Eigen::Matrix<float, 1, Eigen::Dynamic> b = bboxes2.col(0);                               // bboxes2[..., 0] (1,n2)
-    Eigen::MatrixXf xx1 = (a.replicate(1, b.cols())).cwiseMax(b.replicate(a.rows(), 1));
-    a = bboxes1.col(1);  // bboxes1[..., 1]
-    b = bboxes2.col(1);  // bboxes2[..., 1]
-    Eigen::MatrixXf yy1 = (a.replicate(1, b.cols())).cwiseMax(b.replicate(a.rows(), 1));
-    a = bboxes1.col(2);  // bboxes1[..., 2]
-    b = bboxes2.col(2);  // bboxes1[..., 2]
-    Eigen::MatrixXf xx2 = (a.replicate(1, b.cols())).cwiseMin(b.replicate(a.rows(), 1));
-    a = bboxes1.col(3);  // bboxes1[..., 3]
-    b = bboxes2.col(3);  // bboxes1[..., 3]
-    Eigen::MatrixXf yy2 = (a.replicate(1, b.cols())).cwiseMin(b.replicate(a.rows(), 1));
-    Eigen::MatrixXf w = (xx2 - xx1).cwiseMax(0);
-    Eigen::MatrixXf h = (yy2 - yy1).cwiseMax(0);
-    Eigen::MatrixXf wh = w.array() * h.array();
-    a = (bboxes1.col(2) - bboxes1.col(0)).array() * (bboxes1.col(3) - bboxes1.col(1)).array();
-    b = (bboxes2.col(2) - bboxes2.col(0)).array() * (bboxes2.col(3) - bboxes2.col(1)).array();
-
-    Eigen::MatrixXf part1_ = a.replicate(1, b.cols());
-    Eigen::MatrixXf part2_ = b.replicate(a.rows(), 1);
-    Eigen::MatrixXf Sum = part1_ + part2_ - wh;
-    Eigen::MatrixXf iou = wh.cwiseQuotient(Sum);
-
-    a = bboxes1.col(0);
-    b = bboxes2.col(0);
-    Eigen::MatrixXf xxc1 = (a.replicate(1, b.cols())).cwiseMin(b.replicate(a.rows(), 1));
-    a = bboxes1.col(1);  // bboxes1[..., 1]
-    b = bboxes2.col(1);  // bboxes2[..., 1]
-    Eigen::MatrixXf yyc1 = (a.replicate(1, b.cols())).cwiseMin(b.replicate(a.rows(), 1));
-    a = bboxes1.col(2);  // bboxes1[..., 2]
-    b = bboxes2.col(2);  // bboxes1[..., 2]
-    Eigen::MatrixXf xxc2 = (a.replicate(1, b.cols())).cwiseMax(b.replicate(a.rows(), 1));
-    a = bboxes1.col(3);  // bboxes1[..., 3]
-    b = bboxes2.col(3);  // bboxes1[..., 3]
-    Eigen::MatrixXf yyc2 = (a.replicate(1, b.cols())).cwiseMax(b.replicate(a.rows(), 1));
-
-    Eigen::MatrixXf wc = xxc2 - xxc1;
-    Eigen::MatrixXf hc = yyc2 - yyc1;
-
-    if((wc.array() > 0).all() && (hc.array() > 0).all())
-        return iou;
-    else {
-        Eigen::MatrixXf area_enclose = wc.array() * hc.array();
-        Eigen::MatrixXf giou = iou.array() - (area_enclose.array() - wh.array()) / area_enclose.array();
-        giou = (giou.array() + 1) / 2.0;
-        return giou;
+    const Eigen::Index n1 = bboxes1.rows();
+    const Eigen::Index n2 = bboxes2.rows();
+    if(n1 == 0 || n2 == 0) {
+        return Eigen::MatrixXf(n1, n2);
     }
+
+    const auto [iou, unionArea] = computeIouAndUnion(bboxes1, bboxes2);
+
+    const Eigen::MatrixXf xxc1 = bboxes1.col(0).replicate(1, n2).cwiseMin(bboxes2.col(0).transpose().replicate(n1, 1));
+    const Eigen::MatrixXf yyc1 = bboxes1.col(1).replicate(1, n2).cwiseMin(bboxes2.col(1).transpose().replicate(n1, 1));
+    const Eigen::MatrixXf xxc2 = bboxes1.col(2).replicate(1, n2).cwiseMax(bboxes2.col(2).transpose().replicate(n1, 1));
+    const Eigen::MatrixXf yyc2 = bboxes1.col(3).replicate(1, n2).cwiseMax(bboxes2.col(3).transpose().replicate(n1, 1));
+
+    const Eigen::ArrayXXf wc = (xxc2 - xxc1).cwiseMax(0.0f).array();
+    const Eigen::ArrayXXf hc = (yyc2 - yyc1).cwiseMax(0.0f).array();
+    const Eigen::ArrayXXf areaEnclose = wc * hc;
+    const Eigen::ArrayXXf safeAreaEnclose = areaEnclose.max(std::numeric_limits<float>::min());
+    const Eigen::ArrayXXf giou =
+        ((areaEnclose > 0.0f) && (unionArea.array() > 0.0f)).select(iou.array() - (areaEnclose - unionArea.array()) / safeAreaEnclose, -1.0f);
+    return ((giou + 1.0f) * 0.5f).matrix();
 }
 
 std::tuple<std::vector<Eigen::Matrix<int, 1, 2>>, std::vector<int>, std::vector<int>> associate(Eigen::MatrixXf detections,
@@ -1384,8 +1365,10 @@ Eigen::VectorXf k_previous_obs(const std::map<int, Eigen::VectorXf>& observation
 }
 
 int_t _ccrrt_dense(const uint_t n, cost_t* cost[], int_t* free_rows, int_t* x, int_t* y, cost_t* v) {
+    if(n == 0) {
+        return 0;
+    }
     int_t n_free_rows;
-    boolean* unique;
 
     for(uint_t i = 0; i < n; i++) {
         x[i] = -1;
@@ -1404,9 +1387,7 @@ int_t _ccrrt_dense(const uint_t n, cost_t* cost[], int_t* free_rows, int_t* x, i
     }
     PRINT_COST_ARRAY(v, n);
     PRINT_INDEX_ARRAY(y, n);
-    unique = new boolean[n];
-
-    memset(unique, 1, n);
+    std::vector<boolean> unique(n, 1);
     {
         int_t j = n;
         do {
@@ -1415,7 +1396,7 @@ int_t _ccrrt_dense(const uint_t n, cost_t* cost[], int_t* free_rows, int_t* x, i
             if(x[i] < 0) {
                 x[i] = j;
             } else {
-                unique[i] = 1;
+                unique[i] = 0;
                 y[j] = -1;
             }
         } while(j > 0);
@@ -1440,7 +1421,6 @@ int_t _ccrrt_dense(const uint_t n, cost_t* cost[], int_t* free_rows, int_t* x, i
             v[j] -= min;
         }
     }
-    delete[] unique;
     return n_free_rows;
 }
 
@@ -1566,25 +1546,22 @@ int_t find_path_dense(const uint_t n, cost_t* cost[], const int_t start_i, int_t
     uint_t lo = 0, hi = 0;
     int_t final_j = -1;
     uint_t n_ready = 0;
-    int_t* cols;
-    cost_t* d;
-
-    cols = new int_t[n];
-    d = new cost_t[n];
+    std::vector<int_t> cols(n);
+    std::vector<cost_t> d(n);
 
     for(uint_t i = 0; i < n; i++) {
         cols[i] = i;
         pred[i] = start_i;
         d[i] = cost[start_i][i] - v[i];
     }
-    PRINT_COST_ARRAY(d, n);
+    PRINT_COST_ARRAY(d.data(), n);
     while(final_j == -1) {
         if(lo == hi) {
             PRINTF("%d..%d -> find\n", lo, hi);
             n_ready = lo;
-            hi = _find_dense(n, lo, d, cols);
+            hi = _find_dense(n, lo, d.data(), cols.data());
             PRINTF("check %d..%d\n", lo, hi);
-            PRINT_INDEX_ARRAY(cols, n);
+            PRINT_INDEX_ARRAY(cols.data(), n);
             for(uint_t k = lo; k < hi; k++) {
                 const int_t j = cols[k];
                 if(y[j] < 0) {
@@ -1594,15 +1571,15 @@ int_t find_path_dense(const uint_t n, cost_t* cost[], const int_t start_i, int_t
         }
         if(final_j == -1) {
             PRINTF("%d..%d -> scan\n", lo, hi);
-            final_j = _scan_dense(n, cost, &lo, &hi, d, cols, pred, y, v);
-            PRINT_COST_ARRAY(d, n);
-            PRINT_INDEX_ARRAY(cols, n);
+            final_j = _scan_dense(n, cost, &lo, &hi, d.data(), cols.data(), pred, y, v);
+            PRINT_COST_ARRAY(d.data(), n);
+            PRINT_INDEX_ARRAY(cols.data(), n);
             PRINT_INDEX_ARRAY(pred, n);
         }
     }
 
     PRINTF("found final_j=%d\n", final_j);
-    PRINT_INDEX_ARRAY(cols, n);
+    PRINT_INDEX_ARRAY(cols.data(), n);
     {
         const cost_t mind = d[cols[lo]];
         for(uint_t k = 0; k < n_ready; k++) {
@@ -1611,28 +1588,23 @@ int_t find_path_dense(const uint_t n, cost_t* cost[], const int_t start_i, int_t
         }
     }
 
-    delete[] cols;
-    delete[] d;
-
     return final_j;
 }
 
 int_t _ca_dense(const uint_t n, cost_t* cost[], const uint_t n_free_rows, int_t* free_rows, int_t* x, int_t* y, cost_t* v) {
-    int_t* pred;
-
-    pred = new int_t[n];
+    std::vector<int_t> pred(n);
 
     for(int_t* pfree_i = free_rows; pfree_i < free_rows + n_free_rows; pfree_i++) {
         int_t i = -1, j;
         uint_t k = 0;
 
         PRINTF("looking at free_i=%d\n", *pfree_i);
-        j = find_path_dense(n, cost, *pfree_i, y, v, pred);
+        j = find_path_dense(n, cost, *pfree_i, y, v, pred.data());
         ASSERT(j >= 0);
         ASSERT(j < n);
         while(i != *pfree_i) {
             PRINTF("augment %d\n", j);
-            PRINT_INDEX_ARRAY(pred, n);
+            PRINT_INDEX_ARRAY(pred.data(), n);
             i = pred[j];
             PRINTF("y[%d]=%d -> %d\n", j, y[j], i);
             y[j] = i;
@@ -1644,40 +1616,39 @@ int_t _ca_dense(const uint_t n, cost_t* cost[], const uint_t n_free_rows, int_t*
             }
         }
     }
-    delete[] pred;
     return 0;
 }
 
 int lapjv_internal(const uint_t n, cost_t* cost[], int_t* x, int_t* y) {
-    int ret;
-    int_t* free_rows;
-    cost_t* v;
+    if(n == 0) {
+        return 0;
+    }
+    std::vector<int_t> free_rows(n);
+    std::vector<cost_t> v(n);
 
-    free_rows = new int_t[n];
-    v = new cost_t[n];
-
-    ret = _ccrrt_dense(n, cost, free_rows, x, y, v);
+    int ret = _ccrrt_dense(n, cost, free_rows.data(), x, y, v.data());
     int i = 0;
     while(ret > 0 && i < 2) {
-        ret = _carr_dense(n, cost, ret, free_rows, x, y, v);
+        ret = _carr_dense(n, cost, ret, free_rows.data(), x, y, v.data());
         i++;
     }
     if(ret > 0) {
-        ret = _ca_dense(n, cost, ret, free_rows, x, y, v);
+        ret = _ca_dense(n, cost, ret, free_rows.data(), x, y, v.data());
     }
-    delete[] v;
-    delete[] free_rows;
     return ret;
 }
 float execLapjv(
     const std::vector<std::vector<float>>& cost, std::vector<int>& rowsol, std::vector<int>& colsol, bool extend_cost, float cost_limit, bool return_cost) {
-    std::vector<std::vector<float>> cost_c;
-    cost_c.assign(cost.begin(), cost.end());
-    std::vector<std::vector<float>> cost_c_extended;
-    int n_rows = cost.size();
-    int n_cols = cost[0].size();
-    rowsol.resize(n_rows);
-    colsol.resize(n_cols);
+    if(cost.empty() || cost[0].empty()) {
+        rowsol.clear();
+        colsol.clear();
+        return 0.0f;
+    }
+    std::vector<std::vector<float>> cost_c(cost.begin(), cost.end());
+    const int n_rows = static_cast<int>(cost.size());
+    const int n_cols = static_cast<int>(cost[0].size());
+    rowsol.assign(n_rows, -1);
+    colsol.assign(n_cols, -1);
     int n = 0;
     if(n_rows == n_cols) {
         n = n_rows;
@@ -1689,12 +1660,11 @@ float execLapjv(
 
     if(extend_cost || cost_limit < std::numeric_limits<float>::max()) {
         n = n_rows + n_cols;
-        cost_c_extended.resize(n);
-        for(size_t i = 0; i < cost_c_extended.size(); i++) cost_c_extended[i].resize(n);
+        std::vector<std::vector<float>> cost_c_extended(n, std::vector<float>(n));
 
         if(cost_limit < std::numeric_limits<float>::max()) {
-            for(size_t i = 0; i < cost_c_extended.size(); i++) {
-                for(size_t j = 0; j < cost_c_extended[i].size(); j++) {
+            for(int i = 0; i < n; i++) {
+                for(int j = 0; j < n; j++) {
                     cost_c_extended[i][j] = cost_limit / 2.0f;
                 }
             }
@@ -1705,15 +1675,15 @@ float execLapjv(
                     if(cost_c[i][j] > cost_max) cost_max = cost_c[i][j];
                 }
             }
-            for(size_t i = 0; i < cost_c_extended.size(); i++) {
-                for(size_t j = 0; j < cost_c_extended[i].size(); j++) {
+            for(int i = 0; i < n; i++) {
+                for(int j = 0; j < n; j++) {
                     cost_c_extended[i][j] = cost_max + 1;
                 }
             }
         }
 
-        for(size_t i = n_rows; i < cost_c_extended.size(); i++) {
-            for(size_t j = n_cols; j < cost_c_extended[i].size(); j++) {
+        for(int i = n_rows; i < n; i++) {
+            for(int j = n_cols; j < n; j++) {
                 cost_c_extended[i][j] = 0;
             }
         }
@@ -1723,56 +1693,39 @@ float execLapjv(
             }
         }
 
-        cost_c.clear();
-        cost_c.assign(cost_c_extended.begin(), cost_c_extended.end());
+        cost_c = std::move(cost_c_extended);
     }
 
-    float** cost_ptr;
-    cost_ptr = new float*[n];
-    for(int i = 0; i < n; i++) cost_ptr[i] = new float[n];
+    std::vector<float*> cost_ptr(n);
     for(int i = 0; i < n; i++) {
-        for(int j = 0; j < n; j++) {
-            cost_ptr[i][j] = cost_c[i][j];
-        }
+        cost_ptr[i] = cost_c[i].data();
     }
-    int* x_c = new int[n];
-    int* y_c = new int[n];
-    int ret = lapjv_internal(n, cost_ptr, x_c, y_c);
+    std::vector<int> x_c(n, -1);
+    std::vector<int> y_c(n, -1);
+    const int ret = lapjv_internal(n, cost_ptr.data(), x_c.data(), y_c.data());
     if(ret != 0) {
         throw std::runtime_error("The result of lapjv_internal() is invalid.");
     }
-    float opt = 0.0;
+    float opt = 0.0f;
     if(n != n_rows) {
         for(int i = 0; i < n; i++) {
             if(x_c[i] >= n_cols) x_c[i] = -1;
             if(y_c[i] >= n_rows) y_c[i] = -1;
         }
-        for(int i = 0; i < n_rows; i++) {
-            rowsol[i] = x_c[i];
-        }
-        for(int i = 0; i < n_cols; i++) {
-            colsol[i] = y_c[i];
-        }
-
-        if(return_cost) {
-            for(size_t i = 0; i < rowsol.size(); i++) {
-                if(rowsol[i] != -1) {
-                    opt += cost_ptr[i][rowsol[i]];
-                }
+    }
+    for(int i = 0; i < n_rows; i++) {
+        rowsol[i] = x_c[i];
+    }
+    for(int i = 0; i < n_cols; i++) {
+        colsol[i] = y_c[i];
+    }
+    if(return_cost) {
+        for(size_t i = 0; i < rowsol.size(); i++) {
+            if(rowsol[i] != -1) {
+                opt += cost_ptr[i][rowsol[i]];
             }
         }
-    } else if(return_cost) {
-        for(size_t i = 0; i < rowsol.size(); i++) {
-            opt += cost_ptr[i][rowsol[i]];
-        }
     }
-
-    for(int i = 0; i < n; i++) {
-        delete[] cost_ptr[i];
-    }
-    delete[] cost_ptr;
-    delete[] x_c;
-    delete[] y_c;
     return opt;
 }
 
