@@ -4,7 +4,6 @@
 #include <tbb/global_control.h>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <iostream>
 #include <opencv2/opencv.hpp>
@@ -82,7 +81,7 @@ bool VppImpl::markOccupied(cv::Mat& occupancyMask, int startX, int startY, int w
 }
 
 uint8_t VppImpl::findFarthestColor(const cv::Mat& img, int startX, int startY, int endX, int endY) {
-    std::array<uint16_t, 256> bins{};
+    uint16_t bins[256] = {};  // Manual histogram: faster than calcHist on small ROIs
     uint16_t maxCount = 0;
     uint8_t dominant = 0;
     for(int y = startY; y < endY; ++y) {
