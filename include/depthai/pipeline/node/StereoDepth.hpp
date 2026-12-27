@@ -325,6 +325,9 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
 
     /**
      * Sets a default preset based on specified option.
+     *
+     * The result does not depend on earlier presets, for example DEFAULT from build(). Call it before you change single settings: each setting that a preset of
+     * this platform uses gets a new value. The other settings stay, for example the depth alignment.
      * @param mode Stereo depth preset mode
      *
      * @warning If using alpha scaling on RVC4 the DEFAULT, DENSITY, and FAST_DENSITY presets can produce inaccurate depth in black padded regions, as they

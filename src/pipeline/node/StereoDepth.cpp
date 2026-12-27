@@ -258,6 +258,22 @@ void StereoDepth::setDefaultProfilePreset(PresetMode mode) {
 }
 
 void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
+    const StereoDepthConfig defaults;  // For the settings that only some presets change
+    initialConfig->setExtendedDisparity(defaults.getExtendedDisparity());
+    initialConfig->setSubpixel(defaults.getSubpixel());
+    initialConfig->setSubpixelFractionalBits(defaults.getSubpixelFractionalBits());
+    initialConfig->setMedianFilter(defaults.getMedianFilter());
+    initialConfig->postProcessing.filteringOrder = defaults.postProcessing.filteringOrder;
+    initialConfig->postProcessing.decimationFilter = defaults.postProcessing.decimationFilter;
+    initialConfig->postProcessing.spatialFilter = defaults.postProcessing.spatialFilter;
+    initialConfig->postProcessing.temporalFilter = defaults.postProcessing.temporalFilter;
+    initialConfig->postProcessing.speckleFilter = defaults.postProcessing.speckleFilter;
+    initialConfig->postProcessing.thresholdFilter = defaults.postProcessing.thresholdFilter;
+    initialConfig->postProcessing.holeFilling = defaults.postProcessing.holeFilling;
+    initialConfig->costAggregation.p2Config = defaults.costAggregation.p2Config;
+    properties.numPostProcessingShaves = Properties::AUTO;
+    properties.numPostProcessingMemorySlices = Properties::AUTO;
+
     switch(mode) {
         case PresetMode::ACCURACY:
         case PresetMode::FAST_ACCURACY: {
@@ -456,6 +472,11 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
 }
 
 void StereoDepth::setRvc4ProfilePreset(PresetMode mode) {
+    const StereoDepthConfig defaults;  // For the settings that only some presets change
+    initialConfig->setLeftRightCheckThreshold(defaults.getLeftRightCheckThreshold());
+    initialConfig->postProcessing.brightnessFilter = defaults.postProcessing.brightnessFilter;
+    initialConfig->postProcessing.holeFilling = defaults.postProcessing.holeFilling;
+
     switch(mode) {
         case PresetMode::DENSITY:
         case PresetMode::FAST_DENSITY:
