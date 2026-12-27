@@ -1,10 +1,8 @@
 #include "depthai/pipeline/node/host/HostCamera.hpp"
 
-#include <opencv2/highgui.hpp>
 #include <opencv2/videoio.hpp>
 #include <thread>
 
-#include "imgproc/Color.hpp"
 #include "imgproc/Resize.hpp"
 #include "utility/CvMatViews.hpp"
 
@@ -26,16 +24,9 @@ void HostCamera::run() {
         cv::Mat frameResized(480, 640, frame.type());
         imgproc::resize(utility::constView(frame), utility::mutableView(frameResized));
         auto imgFrame = std::make_shared<ImgFrame>();
-        imgFrame->setFrame(frameResized);
+        imgFrame->setCvFrame(frameResized, ImgFrame::Type::BGR888i);
         imgFrame->setTimestamp(std::chrono::steady_clock::now());
         imgFrame->setSequenceNum(seqNum++);
-        imgFrame->setType(ImgFrame::Type::RGB888i);
-        imgFrame->setWidth(frameResized.cols);
-        imgFrame->setHeight(frameResized.rows);
-
-        cv::Mat preview(frameResized.size(), frameResized.type());
-        imgproc::swapRb(utility::constView(frameResized), utility::mutableView(preview));
-        cv::imshow("HostCameraPreview", preview);
         out.send(imgFrame);
     }
 }
