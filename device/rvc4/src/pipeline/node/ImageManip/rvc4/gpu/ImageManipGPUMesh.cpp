@@ -644,7 +644,7 @@ void WarpGPUMesh::enqueueWarpPlane(int plane, const std::shared_ptr<OffsetMemory
 
     enum class BufferRole : uint8_t { Source, Destination };
 
-    auto bindBuffer = [&](std::unique_ptr<CachedBuffer>& zcCache,
+    auto bindBuffer = [&](utility::ImportedBuffers& zcCache,
                           std::unique_ptr<CachedBuffer>& lCache,
                           const std::shared_ptr<OffsetMemory>& memory,
                           BufferRole role,
@@ -683,7 +683,6 @@ void WarpGPUMesh::enqueueWarpPlane(int plane, const std::shared_ptr<OffsetMemory
         }
 #endif
 
-        auto getCache = [&](bool externalImport) -> std::unique_ptr<CachedBuffer>& { return externalImport ? zcCache : lCache; };
         auto ensureCache = [&](std::unique_ptr<CachedBuffer>& cacheRef) -> CachedBuffer& {
             if(cacheRef == nullptr) {
                 cacheRef = std::make_unique<CachedBuffer>();
@@ -692,7 +691,7 @@ void WarpGPUMesh::enqueueWarpPlane(int plane, const std::shared_ptr<OffsetMemory
         };
 
         auto bindCache = [&](bool externalImport) {
-            auto& cache = ensureCache(getCache(externalImport));
+            auto& cache = externalImport ? utility::findImport(zcCache, bufferBytes, flags, hostPtr, dmaBufFd, allocationOwner) : ensureCache(lCache);
             const char* bufferLabel = role == BufferRole::Source ? "source buffer" : "destination buffer";
             const bool canReuse = cache.matches(bufferBytes, flags, externalImport, hostPtr, dmaBufFd, allocationOwner);
             if(canReuse) {
@@ -853,8 +852,8 @@ void WarpGPUMesh::releaseOpenClObjects(bool buffersOnly) {
         data.buffers.srcBuffer = nullptr;
         data.buffers.dstBuffer = nullptr;
     }
-    fullSrcBuffer = nullptr;
-    fullDstBuffer = nullptr;
+    fullSrcBuffer.clear();
+    fullDstBuffer.clear();
     if(!buffersOnly) {
         if(denseFixedKernel != nullptr) {
             clReleaseKernel(denseFixedKernel);

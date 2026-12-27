@@ -22,6 +22,7 @@
 #include "pipeline/NodeTiming.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/node/Camera/Camera.hpp"
+#include "pipeline/utilities/Alignment/ImageAlignCpu.hpp"
 #include "utilities/ErrorMacros.hpp"
 #include "utilities/OSUtils.hpp"
 
@@ -48,8 +49,7 @@ void ToFBase::run() {
     bool wantIntensity = false;
     std::optional<tofVD55H1::Float16ToUint8Lut> confidenceLut;
     std::optional<tofVD55H1::Float16ToUint8Lut> intensityLut;
-    cv::Mat undistortMapX;
-    cv::Mat undistortMapY;
+    std::vector<int32_t> undistortOffsets;
     dai::ImgTransformation localTransform;  // Frames carry outputTransform, rebased to the multi-device origin; localTransform is device-local
     dai::ImgTransformation outputTransform;
     std::shared_ptr<Camera> sourceCamera;
@@ -96,14 +96,11 @@ void ToFBase::run() {
                     const auto K = localTransform.getIntrinsicMatrix();
                     cv::Mat cameraMatrix(3, 3, CV_32F);
                     std::memcpy(cameraMatrix.data, K.data(), sizeof(K));
-                    cv::initUndistortRectifyMap(cameraMatrix,
-                                                cv::Mat(localTransform.getDistortionCoefficients()),
-                                                cv::noArray(),
-                                                cameraMatrix,
-                                                cv::Size(vd55h1->getDepthHeight(), vd55h1->getDepthWidth()),
-                                                CV_32FC1,
-                                                undistortMapX,
-                                                undistortMapY);
+                    const cv::Size size(vd55h1->getDepthHeight(), vd55h1->getDepthWidth());
+                    cv::Mat mapX, mapY;
+                    cv::initUndistortRectifyMap(
+                        cameraMatrix, cv::Mat(localTransform.getDistortionCoefficients()), cv::noArray(), cameraMatrix, size, CV_32FC1, mapX, mapY);
+                    undistortOffsets = detail::nearestOffsets(mapX, mapY, size, size.width);
                     localTransform.setDistortionCoefficients({});
                 }
                 initialized = true;
@@ -154,12 +151,12 @@ void ToFBase::run() {
             const size_t depthSizeB = vd55h1->getDepthSizeBytes();
             const size_t u8PlaneSizeB = static_cast<size_t>(outW) * outH;
             auto undistortOutput = [&](const std::shared_ptr<ImgFrame>& frame) {
-                if(undistortMapX.empty()) return;
+                if(undistortOffsets.empty()) return;
                 const int cvType = frame->getType() == ImgFrame::Type::RAW16 ? CV_16UC1 : CV_8UC1;
                 const cv::Mat image(outH, outW, cvType, frame->getData().data());
                 auto remappedMemory = std::make_shared<VectorMemory>(std::vector<uint8_t>(frame->getData().size()));
                 cv::Mat remapped(outH, outW, cvType, remappedMemory->getData().data());
-                cv::remap(image, remapped, undistortMapX, undistortMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
+                detail::gatherImage(image, remapped, undistortOffsets);
                 frame->data = std::move(remappedMemory);
             };
             auto makeOutputFrame = [&](size_t size, ImgFrame::Type type) {

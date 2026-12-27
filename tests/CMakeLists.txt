@@ -788,6 +788,9 @@ dai_set_test_labels(pipeline_debugging_host_test onhost ci)
 dai_add_test(nndata_test src/onhost_tests/pipeline/datatype/nndata_test.cpp)
 dai_set_test_labels(nndata_test onhost ci)
 
+dai_add_test(transform_data_test src/onhost_tests/pipeline/datatype/transform_data_test.cpp)
+dai_set_test_labels(transform_data_test onhost ci)
+
 if(DEPTHAI_XTENSOR_SUPPORT)
     dai_add_test(nndata_strides_device_test src/ondevice_tests/nndata_strides_device_test.cpp)
     dai_set_test_labels(nndata_strides_device_test ondevice rvc2_all rvc4 ci)
@@ -923,6 +926,10 @@ dai_set_test_labels(cba_eeprom_access_test ondevice rvc2 usb ci cba_eeprom norep
 dai_add_test(stress_test src/ondevice_tests/stress_test.cpp)
 dai_set_test_labels(stress_test ondevice rvc2_all rvc4 rvc4rgb ci_nightly noreplayci)
 set_tests_properties(stress_test PROPERTIES TIMEOUT 600)
+
+# Undistorted camera outputs on RVC4 use the camera buffers on the GPU without a copy
+dai_add_test(rvc4_camera_undistortion_buffers_test src/ondevice_tests/rvc4_camera_undistortion_buffers_test.cpp)
+dai_set_test_labels(rvc4_camera_undistortion_buffers_test ondevice rvc4 rvc4rgb ci noreplayci)  # Replayed frames come from the host and are uploaded
 
 # Camera stream restart test
 dai_add_test(camera_stream_restart_test src/ondevice_tests/camera_stream_restart_test.cpp)

@@ -242,20 +242,30 @@ inline void gatherPlaneThroughMaps(const uint8_t* source, cv::Mat& target, const
         std::max(1.0, static_cast<double>(target.total()) / 16384.0));
 }
 
-template <typename ParallelFor = ImageAlignCpuParallelFor>
-inline void gatherPlane(const uint8_t* source, cv::Mat& target, const std::vector<int32_t>& offsets, ParallelFor&& parallelFor = ParallelFor{}) {
-    CV_Assert(target.type() == CV_8UC1 && offsets.size() == target.total());
+template <typename Pixel, typename ParallelFor = ImageAlignCpuParallelFor>
+inline void gatherPlane(const Pixel* source, cv::Mat& target, const std::vector<int32_t>& offsets, ParallelFor&& parallelFor = ParallelFor{}) {
+    CV_Assert(target.type() == cv::traits::Type<Pixel>::value && offsets.size() == target.total());
     parallelFor(
         cv::Range(0, target.rows),
         [&](const cv::Range& rows) {
             const int width = target.cols;
             for(int y = rows.start; y < rows.end; ++y) {
-                auto* aligned = target.ptr<uint8_t>(y);
+                auto* aligned = target.ptr<Pixel>(y);
                 const auto* map = offsets.data() + static_cast<size_t>(y) * width;
                 for(int x = 0; x < width; ++x) aligned[x] = map[x] < 0 ? 0 : source[map[x]];
             }
         },
         std::max(1.0, static_cast<double>(target.total()) / 16384.0));
+}
+
+inline std::vector<int32_t> nearestOffsets(const cv::Mat& mapX, const cv::Mat& mapY, cv::Size sourceSize, size_t sourceStridePixels) {
+    const auto stride = static_cast<std::ptrdiff_t>(sourceStridePixels);
+    return restrideOffsets(nearestDepthOffsets(mapX, mapY, sourceSize, sourceStridePixels), stride, stride);
+}
+
+inline void gatherImage(const cv::Mat& source, cv::Mat& target, const std::vector<int32_t>& offsets) {
+    CV_Assert(source.type() == target.type());
+    source.depth() == CV_16U ? gatherPlane(source.ptr<uint16_t>(), target, offsets) : gatherPlane(source.ptr<uint8_t>(), target, offsets);
 }
 
 }  // namespace dai::detail

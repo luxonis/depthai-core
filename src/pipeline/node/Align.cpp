@@ -159,7 +159,8 @@ struct ImgFrameRunState {
     cv::Size inputSize;
     cv::Size rectifiedSize;
     cv::Mat inputIntrinsics, inputDistortion, rectificationR1, rectifiedIntrinsics;
-    mutable detail::FrameMaps rectifyMaps, alignMaps;  // mutable: they add fixed-point copies at the first frame that needs them
+    mutable detail::FrameMaps rectifyMaps, alignMaps;   // mutable: they add fixed-point copies at the first frame that needs them
+    std::vector<int32_t> rectifyOffsets, alignOffsets;  // Nearest source pixels of the two maps, for frames without padding
 };
 
 float alignFrameTypeBytesPerPixel(ImgFrame::Type type) {
@@ -189,6 +190,7 @@ void shiftRectifiedMap(ImgFrameRunState& state, uint16_t staticDepthPlane) {
     cv::Mat mapX, mapY;
     detail::initRectifyMap(state.inputIntrinsics, state.inputDistortion, state.rectificationR1, shiftedProjection, state.rectifiedSize, mapX, mapY);
     state.rectifyMaps = detail::FrameMaps(mapX, mapY);
+    state.rectifyOffsets.clear();  // Too slow to rebuild for every new plane: cv::remap takes over
     state.staticDepthPlane = staticDepthPlane;
 }
 
@@ -267,7 +269,8 @@ std::shared_ptr<ImgFrame> makeRemapTarget(const ImgFrame& source, int width, int
     return frame;
 }
 
-void remapFrame(ImgFrame& src, ImgFrame& dst, detail::FrameMaps& maps, int interpolation, const cv::Scalar& bgColor) {
+void remapFrame(
+    ImgFrame& src, ImgFrame& dst, detail::FrameMaps& maps, int interpolation, const cv::Scalar& bgColor, const std::vector<int32_t>* nearestOffsets = nullptr) {
     if(alignFrameTypeBytesPerPixel(src.getType()) == 1.5f) {
         detail::remapFrame(src, dst, maps, static_cast<cv::InterpolationFlags>(interpolation));
         return;
@@ -275,7 +278,11 @@ void remapFrame(ImgFrame& src, ImgFrame& dst, detail::FrameMaps& maps, int inter
     const cv::Mat &mapX = maps.full.x, &mapY = maps.full.y;
     auto srcFrame = src.getFrame();
     auto dstFrame = dst.getFrame();
-    if(dst.getType() == ImgFrame::Type::RGB888p || dst.getType() == ImgFrame::Type::BGR888p) {
+    const bool grayOrDepth = src.getType() == ImgFrame::Type::RAW16 || src.getType() == ImgFrame::Type::RAW8 || src.getType() == ImgFrame::Type::GRAY8;
+    if(nearestOffsets && !nearestOffsets->empty() && grayOrDepth && interpolation == cv::INTER_NEAREST && bgColor == cv::Scalar::all(0)
+       && static_cast<int>(srcFrame.step1()) == srcFrame.cols) {
+        detail::gatherImage(srcFrame, dstFrame, *nearestOffsets);
+    } else if(dst.getType() == ImgFrame::Type::RGB888p || dst.getType() == ImgFrame::Type::BGR888p) {
         const auto planeOffsets = [](ImgFrame& frame) {
             const size_t planeSize = static_cast<size_t>(frame.getStride()) * frame.getHeight();
             return std::array<size_t, 3>{frame.fb.p1Offset,
@@ -349,7 +356,7 @@ std::shared_ptr<ImgFrame> alignImgFrame(ImgFrame& inputImg,
     const bool isDepth = state.inputIsDepth && !isSegmentationMask && !followsDepth;
 
     auto rectified = makeRemapTarget(inputImg, rectifiedWidth, rectifiedHeight, frameSize);
-    remapFrame(inputImg, *rectified, state.rectifyMaps, interp, bgColor);
+    remapFrame(inputImg, *rectified, state.rectifyMaps, interp, bgColor, &state.rectifyOffsets);
 
     auto warp2Input = rectified;
     if(followsGroupDepthShift) {
@@ -367,7 +374,7 @@ std::shared_ptr<ImgFrame> alignImgFrame(ImgFrame& inputImg,
     }
 
     auto alignedImg = makeRemapTarget(inputImg, state.alignWidth, state.alignHeight, outFrameSize);
-    remapFrame(*warp2Input, *alignedImg, state.alignMaps, interp, bgColor);
+    remapFrame(*warp2Input, *alignedImg, state.alignMaps, interp, bgColor, &state.alignOffsets);
     if(isDepth) {
         auto frame = alignedImg->getFrame();
         impl::imageAlignConvertDepth(frame.data, frame.cols, frame.rows, frame.step, state.alignedDepthScales.data(), state.alignedDepthOffset);
@@ -493,10 +500,12 @@ ImgFrameRunState prepareRectificationMatrices(const ImgTransformation& inputTran
         cv::Mat mapX2, mapY2;
         cv::initUndistortRectifyMap(targetCamMatrix, noDistortion, backRotation, alignIntrinsicsMat, meshSize, CV_32FC1, mapX2, mapY2);
         state.alignMaps = detail::FrameMaps(mapX2, mapY2);
+        state.alignOffsets = detail::nearestOffsets(mapX2, mapY2, state.rectifiedSize, state.rectifiedSize.width);
 
         state.alignWidth = alignWidth;
         state.alignHeight = alignHeight;
         shiftRectifiedMap(state, staticDepthPlane);
+        state.rectifyOffsets = detail::nearestOffsets(state.rectifyMaps.full.x, state.rectifyMaps.full.y, state.inputSize, state.inputSize.width);
 
     } catch(const std::exception& e) {
         throw std::runtime_error(fmt::format("Failed to prepare rectification maps: {}", e.what()));

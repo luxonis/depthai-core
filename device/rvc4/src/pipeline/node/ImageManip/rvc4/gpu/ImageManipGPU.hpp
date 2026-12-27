@@ -9,15 +9,27 @@
     #endif
 #endif
 
+#if defined(CL_MEM_EXT_HOST_PTR_QCOM) && !defined(CL_MEM_DMABUF_HOST_PTR_QCOM)  // cl_qcom_dmabuf_host_ptr is missing in the Khronos headers
+    #define CL_MEM_DMABUF_HOST_PTR_QCOM 0x411D
+typedef struct _cl_mem_dmabuf_host_ptr {
+    cl_mem_ext_host_ptr ext_host_ptr;
+    int dmabuf_filedesc;
+    void* dmabuf_hostptr;
+} cl_mem_dmabuf_host_ptr;
+#endif
+
 #include <spdlog/async_logger.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <exception>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "depthai/utility/OffsetMemory.hpp"
 
@@ -70,6 +82,21 @@ class CachedBuffer {
         release();
     }
 };
+
+using ImportedBuffers = std::vector<std::unique_ptr<CachedBuffer>>;
+
+inline CachedBuffer& findImport(
+    ImportedBuffers& imports, std::size_t bytes, cl_mem_flags flags, const void* hostPtr, int fd, const std::shared_ptr<void>& owner) {
+    imports.erase(std::remove_if(imports.begin(), imports.end(), [](const auto& cached) { return cached->externalMemory.expired(); }), imports.end());
+    const auto found =
+        std::find_if(imports.begin(), imports.end(), [&](const auto& cached) { return cached->matches(bytes, flags, true, hostPtr, fd, owner); });
+    if(found != imports.end()) {
+        std::rotate(found, std::next(found), imports.end());  // Keep the last used at the end: a buffer bound for the current frame is never evicted
+        return *imports.back();
+    }
+    if(imports.size() >= 64) imports.erase(imports.begin());  // More than the 48 buffers of the largest camera pool
+    return *imports.emplace_back(std::make_unique<CachedBuffer>());
+}
 
 template <typename Config, typename PlaneBuffers>
 struct PlaneData {
@@ -169,8 +196,8 @@ class WarpGPU {
     bool qcomDmabufHostPtrSupported = false;
     bool qcomIonHostPtrSupported = false;
 
-    std::unique_ptr<CachedBuffer> fullSrcBuffer = nullptr;  // Used for zero-copy
-    std::unique_ptr<CachedBuffer> fullDstBuffer = nullptr;  // Used for zero-copy
+    ImportedBuffers fullSrcBuffer;  // Used for zero-copy
+    ImportedBuffers fullDstBuffer;  // Used for zero-copy
 
     std::shared_ptr<spdlog::async_logger> logger;
 };
