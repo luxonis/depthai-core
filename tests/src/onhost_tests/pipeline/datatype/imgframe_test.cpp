@@ -914,6 +914,62 @@ TEST_CASE("getCvFrame reads NV12 planes at their offsets and checks that both fi
         REQUIRE_THROWS_AS(frame.getCvFrame(), std::runtime_error);
     }
 }
+
+TEST_CASE("getCvFrame reads padded YUV420p planes at their offsets and returns frame width x height", "[ImgFrame][OpenCV]") {
+    constexpr int width = 34, height = 38, stride = 44, planeHeight = 44;
+    cv::Mat image(height, width, CV_8UC3);
+    cv::RNG(7).fill(image, cv::RNG::UNIFORM, 0, 256);
+    dai::ImgFrame packed;
+    packed.setCvFrame(image, dai::ImgFrame::Type::YUV420p);
+    const auto packedData = packed.getData();
+
+    constexpr size_t prefix = 32;
+    const size_t yPlane = static_cast<size_t>(stride) * planeHeight;
+    const size_t cStride = static_cast<size_t>(stride) / 2;
+    const size_t uPlane = cStride * (planeHeight / 2);
+    std::vector<uint8_t> data(prefix + yPlane + uPlane + cStride * (height / 2 - 1) + width / 2, 0xCC);
+    for(int y = 0; y < height; ++y) std::copy_n(packedData.data() + y * width, width, data.data() + prefix + y * stride);
+    const size_t packedU = static_cast<size_t>(width) * height;
+    const size_t packedV = packedU + static_cast<size_t>(width / 2) * (height / 2);
+    for(int y = 0; y < height / 2; ++y) {
+        std::copy_n(packedData.data() + packedU + y * (width / 2), width / 2, data.data() + prefix + yPlane + y * cStride);
+        std::copy_n(packedData.data() + packedV + y * (width / 2), width / 2, data.data() + prefix + yPlane + uPlane + y * cStride);
+    }
+
+    dai::ImgFrame padded;
+    padded.setType(dai::ImgFrame::Type::YUV420p).setSize(width, height).setStride(stride);
+    padded.fb.p1Offset = prefix;
+    padded.fb.p2Offset = prefix + yPlane;
+    padded.fb.p3Offset = prefix + yPlane + uPlane;
+    padded.setData(std::move(data));
+
+    const cv::Mat actual = padded.getCvFrame();
+    REQUIRE(actual.cols == width);
+    REQUIRE(actual.rows == height);
+    REQUIRE(cv::norm(actual, packed.getCvFrame(), cv::NORM_INF) == 0);
+}
+
+TEST_CASE("setCvFrame RGB888i swaps BGR to RGB across SIMD boundary widths and strided ROIs", "[ImgFrame][OpenCV]") {
+    cv::RNG rng(99);
+    for(const int w : {1, 15, 31, 32, 33, 65, 192}) {
+        cv::Mat parent(8, w + 11, CV_8UC3);
+        rng.fill(parent, cv::RNG::UNIFORM, 0, 256);
+        const cv::Mat roi = parent(cv::Rect(3, 2, w, 5));
+        dai::ImgFrame frame;
+        frame.setCvFrame(roi, dai::ImgFrame::Type::RGB888i);
+        const auto bytes = frame.getData();
+        REQUIRE(bytes.size() == static_cast<size_t>(w) * 5 * 3);
+        for(int y = 0; y < 5; ++y) {
+            for(int x = 0; x < w; ++x) {
+                const auto bgr = roi.at<cv::Vec3b>(y, x);
+                const size_t pos = static_cast<size_t>(y * w + x) * 3;
+                REQUIRE(bytes[pos] == bgr[2]);
+                REQUIRE(bytes[pos + 1] == bgr[1]);
+                REQUIRE(bytes[pos + 2] == bgr[0]);
+            }
+        }
+    }
+}
 TEST_CASE("ImgFrame setters copy only the selected ROI and retain independent storage", "[ImgFrame][OpenCV][Copy]") {
     using Type = dai::ImgFrame::Type;
     for(auto type : {Type::BGR888i,
@@ -968,6 +1024,13 @@ TEST_CASE("Depth colorization preserves shared input and matches Mat colorizatio
         auto colored = dai::utility::colorizeDepthFrame(frame, 1, 100, cv::COLORMAP_TURBO, false);
         REQUIRE(cv::norm(colored.getFrame(), expected, cv::NORM_INF) == 0);
         REQUIRE(std::equal(original.begin(), original.end(), frame.getData().begin()));
+
+        std::vector<uint8_t> moved(16, 0);
+        moved.insert(moved.end(), original.begin(), original.end());
+        frame.setData(std::move(moved));
+        frame.fb.p1Offset = 16;
+        colored = dai::utility::colorizeDepthFrame(frame, 1, 100, cv::COLORMAP_TURBO, false);
+        REQUIRE(cv::norm(colored.getFrame(), expected, cv::NORM_INF) == 0);
     }
 }
 
