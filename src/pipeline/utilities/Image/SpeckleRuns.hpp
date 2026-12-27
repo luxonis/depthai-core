@@ -46,7 +46,7 @@ class SpeckleRuns {
     static constexpr int WORD = 64;
 
     struct Run {
-        uint16_t begin, end;
+        int begin, end;
     };
 
     struct WordBits {
@@ -171,13 +171,13 @@ class SpeckleRuns {
         int opened = run, closed = run;
         for(int word = 0; word < words; ++word) {
             const uint64_t begins = current.valid[word] & ~current.left[word];
-            for(uint64_t bits = begins; bits; bits &= bits - 1) runs[opened++].begin = uint16_t(firstBit(bits, word));
+            for(uint64_t bits = begins; bits; bits &= bits - 1) runs[opened++].begin = firstBit(bits, word);
         }
         for(int word = 0; word < words; ++word) {
             const uint64_t ends = current.valid[word] & ~connectsToRight(current, word);
             for(uint64_t bits = ends; bits; bits &= bits - 1, ++closed) {
                 const int end = firstBit(bits, word) + 1;
-                runs[closed].end = uint16_t(end);
+                runs[closed].end = end;
                 parentOrSize[closed] = runs[closed].begin - end;
             }
         }
