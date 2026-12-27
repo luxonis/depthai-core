@@ -17,7 +17,7 @@ const NS_PER_PX: f64 = 0.6;
 #[repr(C)]
 struct State {
     key: [u64; 3],
-    hist: [u32; 65536],
+    hist: [[u32; 65536]; 2],
     table: [u32; 65536],
     colors: [u32; 256],
 }
@@ -118,11 +118,18 @@ fn table_path<S: Pixel + Into<usize>>(s: Plane<S>, d: &mut PlaneMut<u8>, o: Opts
     let (mut min, mut max) = (o.min, o.max);
     let auto = max <= min;
     if auto {
-        let hist = &mut st.hist[..entries];
+        let [hist, odd] = st.hist.each_mut().map(|h| &mut h[..entries]);
         hist.fill(0);
+        odd.fill(0);
         for y in 0..s.height() {
-            s.row(y).iter().for_each(|&v| hist[v.into()] += 1);
+            let (pairs, last) = s.row(y).as_chunks::<2>();
+            for &[a, b] in pairs {
+                hist[a.into()] += 1;
+                odd[b.into()] += 1;
+            }
+            last.iter().for_each(|&v| hist[v.into()] += 1);
         }
+        hist.iter_mut().zip(odd).for_each(|(h, o)| *h += *o);
         (min, max) = percentiles(|r| rank_in_hist(hist, r), hist[1..].iter().map(|&c| c as u64).sum());
     }
     let Some(scale) = Scale::new(min, max, o.log) else { return black(d) };
@@ -130,7 +137,7 @@ fn table_path<S: Pixel + Into<usize>>(s: Plane<S>, d: &mut PlaneMut<u8>, o: Opts
         return black(d);
     }
     let key = [1 | (entries as u64) << 8 | (o.log as u64) << 32 | (o.map as u64) << 40, min.to_bits() as u64, max.to_bits() as u64];
-    let (table, colors, hist) = (&mut st.table, &st.colors, &st.hist);
+    let (table, colors, hist) = (&mut st.table, &st.colors, &st.hist[0]);
     let color = |v: usize| colors[scale.index(v as f32) as usize];
     if auto {
         st.key[0] = 0;
@@ -147,8 +154,8 @@ fn table_path<S: Pixel + Into<usize>>(s: Plane<S>, d: &mut PlaneMut<u8>, o: Opts
         st.key = key;
     }
     let table = &st.table;
-    let work = (d.width() * d.height()) as f64 * NS_PER_PX;
-    par::rows_mut(d, 1, work, |mut band, r| {
+    let px = d.width() * d.height();
+    par::rows_mem_mut(d, 1, px as f64 * NS_PER_PX, px * (3 + std::mem::size_of::<S>()), |mut band, r| {
         for y in 0..band.height() {
             paint3(s.row(r.start + y), band.row_mut(y), |v: S| table[v.into()]);
         }
@@ -164,7 +171,7 @@ where
     let (mut min, mut max) = (o.min, o.max);
     if max <= min {
         let n = (0..s.height()).map(|y| s.row(y).iter().filter(|&&v| valid(v.sat())).count() as u64).sum();
-        (min, max) = percentiles(|r| float_rank(&s, &mut st.hist, r), n);
+        (min, max) = percentiles(|r| float_rank(&s, &mut st.hist[0], r), n);
     }
     let Some(scale) = Scale::new(min, max, o.log) else { return black(d) };
     if !colors(o.map, &mut st.colors) {
