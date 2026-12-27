@@ -1460,6 +1460,7 @@ void NeuralNetwork::SNPEBackendRun() {
         } catch(const std::exception& e) {
             logger->error("Node threw exception {}", e.what());
             this->stop();
+            this->stopPipeline();
         }
     };
 

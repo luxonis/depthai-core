@@ -496,6 +496,7 @@ TEST_CASE("On-device GPU point cloud handles output resize and repeated restarts
         requireSamePoints(gpuSmall->getPoints(), cpuSmall->getPoints());
 
         requireGpuPathAsExpected(*nodes.pipeline.getDefaultDevice(), *nodes.logs);
+        REQUIRE_FALSE(nodes.logs->contains(GPU_FAILED_LOG));
         nodes.pipeline.stop();
         nodes.pipeline.wait();
     }

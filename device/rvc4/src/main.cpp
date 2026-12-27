@@ -351,7 +351,8 @@ std::function<std::tuple<bool, std::string>(std::optional<std::vector<dai::Multi
 std::function<std::tuple<bool, std::string>(dai::EepromData, bool, bool, dai::CameraBoardSocket)> storeToEeprom =
     [](dai::EepromData localEepromData, bool factoryPermissions, bool protectedPermissions, dai::CameraBoardSocket skt) -> std::tuple<bool, std::string> {
     pipelineBuilder.getSystemLogger()->info("Store to EEPROM");
-    eeprom_status res = eeprom_store_config(localEepromData, EEPROM_AREA_USER, factoryPermissions, protectedPermissions, skt);
+    std::string errorDetail;
+    eeprom_status res = eeprom_store_config(localEepromData, EEPROM_AREA_USER, factoryPermissions, protectedPermissions, skt, &errorDetail);
     if(res == EEPROM_NO_PROTECTED_PERMISSIONS) {
         return {false, "No PROTECTED permissions to override protected EEPROM fields"};
     }
@@ -368,8 +369,9 @@ std::function<std::tuple<bool, std::string>(dai::EepromData, bool, bool, dai::Ca
         pipelineBuilder.getSystemLogger()->info("Setting EEPROM data succesfull");
         return {true, ""};
     } else {
-        pipelineBuilder.getSystemLogger()->warn("Setting EEPROM data unsuccesfull, return code: {}", eeprom_status_to_str(res));
-        return {false, "Error flashing calibration to USER area, error: " + std::string(eeprom_status_to_str(res))};
+        const std::string detailSuffix = errorDetail.empty() ? "" : " (" + errorDetail + ")";
+        pipelineBuilder.getSystemLogger()->warn("Setting EEPROM data unsuccesfull, return code: {}{}", eeprom_status_to_str(res), detailSuffix);
+        return {false, "Error flashing calibration to USER area, error: " + std::string(eeprom_status_to_str(res)) + detailSuffix};
     }
 };
 
@@ -377,7 +379,8 @@ std::function<std::tuple<bool, std::string>(dai::EepromData, bool, bool, dai::Ca
     [](dai::EepromData localEepromData, bool factoryPermissions, bool protectedPermissions, dai::CameraBoardSocket skt) -> std::tuple<bool, std::string> {
     pipelineBuilder.getSystemLogger()->info("Storing factory eeprom data");
 
-    eeprom_status res = eeprom_store_config(localEepromData, EEPROM_AREA_FACTORY, factoryPermissions, protectedPermissions, skt);
+    std::string errorDetail;
+    eeprom_status res = eeprom_store_config(localEepromData, EEPROM_AREA_FACTORY, factoryPermissions, protectedPermissions, skt, &errorDetail);
     if(res == EEPROM_OK) {
         return {true, ""};
     } else if(res == EEPROM_NO_PROTECTED_PERMISSIONS) {
@@ -385,7 +388,8 @@ std::function<std::tuple<bool, std::string>(dai::EepromData, bool, bool, dai::Ca
     } else if(res == EEPROM_NO_FACTORY_PERMISSIONS) {
         return {false, "No FACTORY permissions to flash FACTORY area"};
     } else {
-        return {false, "Error flashing calibration to FACTORY area, error: " + std::string(eeprom_status_to_str(res))};
+        const std::string detailSuffix = errorDetail.empty() ? "" : " (" + errorDetail + ")";
+        return {false, "Error flashing calibration to FACTORY area, error: " + std::string(eeprom_status_to_str(res)) + detailSuffix};
     }
 };
 
@@ -1062,12 +1066,6 @@ int main(int argc, char** args) {
             if(streamId == INVALID_STREAM_ID) {
                 throw std::runtime_error("Failed to open asset storage XLink stream: " + streamName);
             }
-            struct StreamCloser {
-                streamId_t id;
-                ~StreamCloser() {
-                    XLinkCloseStream(id);
-                }
-            } closer{streamId};
 
             std::uint32_t offset = 0;
             while(offset < size) {

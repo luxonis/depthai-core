@@ -186,17 +186,17 @@ TEST_CASE("RVC4 EEPROM rejects invalid matrices, oversized fields, and invalid v
 
     const dai::EepromData original = device->readCalibration().getEepromData();
 
-    // Non-3x3 matrix must be rejected instead of reading out of bounds.
+    // Non-3x3 matrix must be rejected instead of reading out of bounds, naming the offending field.
     {
         dai::EepromData badRows = original;
         badRows.housingExtrinsics.toCameraSocket = dai::CameraBoardSocket::CAM_B;
         badRows.housingExtrinsics.rotationMatrix = {{1.f, 0.f}};
-        REQUIRE_THROWS_AS(device->flashCalibration(dai::CalibrationHandler(badRows)), dai::EepromError);
+        REQUIRE_THROWS_WITH(device->flashCalibration(dai::CalibrationHandler(badRows)), Catch::Matchers::ContainsSubstring("housingExtrinsics.rotationMatrix"));
 
         dai::EepromData badCols = original;
         badCols.housingExtrinsics.toCameraSocket = dai::CameraBoardSocket::CAM_B;
         badCols.housingExtrinsics.rotationMatrix = {{1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f}};
-        REQUIRE_THROWS_AS(device->flashCalibration(dai::CalibrationHandler(badCols)), dai::EepromError);
+        REQUIRE_THROWS_WITH(device->flashCalibration(dai::CalibrationHandler(badCols)), Catch::Matchers::ContainsSubstring("housingExtrinsics.rotationMatrix"));
     }
 
     // Arbitrary upper-16-bit values (including bit-subsets of 0x55AA0000) and out-of-range versions must be rejected.
@@ -204,7 +204,7 @@ TEST_CASE("RVC4 EEPROM rejects invalid matrices, oversized fields, and invalid v
         CAPTURE(badVersion);
         dai::EepromData bad = original;
         bad.version = badVersion;
-        REQUIRE_THROWS_AS(device->flashCalibration(dai::CalibrationHandler(bad)), dai::EepromError);
+        REQUIRE_THROWS_WITH(device->flashCalibration(dai::CalibrationHandler(bad)), Catch::Matchers::ContainsSubstring("version"));
     }
 
     // Exact-capacity non-protected string (7 chars in char[8]) succeeds; 8 chars must be rejected.
