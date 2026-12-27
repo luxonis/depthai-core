@@ -5,6 +5,7 @@
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <opencv2/opencv.hpp>
+#include <tuple>
 #include <utility/ErrorMacros.hpp>
 
 #include "depthai/depthai.hpp"
@@ -663,6 +664,7 @@ class SpeckleFilterWrapper : public Filter {
 class TemporalFilterWrapper : public Filter {
    private:
     bool isInitialized = false;
+    std::tuple<unsigned int, unsigned int, unsigned int, ImgFrame::Type> frameLayout;
     TemporalFilterParams params;
     impl::TemporalFilter temporalFilter;
 
@@ -673,6 +675,12 @@ class TemporalFilterWrapper : public Filter {
 
     void process(std::shared_ptr<dai::ImgFrame>& frame) override {
         if(params.enable) {
+            const auto newLayout = std::make_tuple(frame->getWidth(), frame->getHeight(), frame->getStride(), frame->getType());
+            if(newLayout != frameLayout) {
+                temporalFilter = {};
+                frameLayout = newLayout;
+                isInitialized = false;
+            }
             if(!isInitialized) {
                 size_t bytesPerPixel;
                 auto frameType = frame->getType();
