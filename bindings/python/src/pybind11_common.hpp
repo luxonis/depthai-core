@@ -17,7 +17,6 @@
 #include <depthai/common/Point2f.hpp>
 #include <pybind11_json/pybind11_json.hpp>
 #include <stack>
-#include <utility/SpanBindings.hpp>
 
 #include "docstring.hpp"
 

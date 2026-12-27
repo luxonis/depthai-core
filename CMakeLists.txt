@@ -397,7 +397,6 @@ set(TARGET_CORE_SOURCES
     src/device/Device.cpp
     src/device/DeviceBase.cpp
     src/device/HealthCheck.cpp
-    # src/device/CallbackHandler.cpp
     src/device/CalibrationHandler.cpp
     src/pipeline/Pipeline.cpp
     src/pipeline/PipelineStateApi.cpp
@@ -1766,10 +1765,6 @@ endif()
 ########################
 if (DEPTHAI_BUILD_EXAMPLES)
     add_subdirectory(examples)
-endif()
-
-if (EMSCRIPTEN)
-    add_subdirectory(bindings/js)
 endif()
 
 if (DEPTHAI_BUILD_PYTHON)

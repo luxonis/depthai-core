@@ -145,7 +145,7 @@ if(NOT DEPTHAI_JSON_EXTERNAL)
     FetchContent_MakeAvailable(nlohmann_json)
     list(APPEND targets_to_export nlohmann_json)
 else()
-    find_package(nlohmann_json CONFIG REQUIRED)
+    find_package(nlohmann_json 3.9.0 CONFIG REQUIRED)
 endif()
 
 if(NOT DEPTHAI_LIBNOP_EXTERNAL)
@@ -196,7 +196,7 @@ else()
     FetchContent_Declare(
         XLink
         GIT_REPOSITORY https://github.com/luxonis/XLink.git
-        GIT_TAG        a2e27c2c2af6a3ae5b65ad76f6d52179c48e7f58
+        GIT_TAG        0a39cd8828762d51462fd70f5f3c5a802ca35af2
     )
 
     FetchContent_MakeAvailable(

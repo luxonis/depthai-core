@@ -1,6 +1,6 @@
 include(CMakeFindDependencyMacro)
 
-find_dependency(nlohmann_json CONFIG REQUIRED)
+find_dependency(nlohmann_json 3.9.0 CONFIG REQUIRED)
 find_dependency(libnop CONFIG REQUIRED)
 find_dependency(XLink CONFIG REQUIRED COMPONENTS XLinkPublic)
 
