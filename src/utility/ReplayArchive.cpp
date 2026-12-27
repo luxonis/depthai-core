@@ -21,7 +21,7 @@ namespace dai {
 namespace replay {
 
 bool escapesArchive(const std::filesystem::path& path) {
-    if(path.empty() || path.is_absolute() || path.has_root_name()) return true;
+    if(path.empty() || path.has_root_path()) return true;
     for(const auto& part : path) {
         if(part == "..") return true;
     }
@@ -77,8 +77,9 @@ std::optional<FrameFileName> classifyFrameFileName(const std::string& filename) 
 namespace {
 
 std::filesystem::path memberPath(const char* name) {
-    if(name == nullptr || escapesArchive(name)) throw std::runtime_error("ReplayVideo archive entry escapes: " + std::string(name == nullptr ? "" : name));
-    return std::filesystem::path(name).lexically_normal();
+    const std::filesystem::path path(name == nullptr ? "" : name);
+    if(escapesArchive(path) || escapesArchive(path.lexically_normal())) throw std::runtime_error("ReplayVideo archive entry escapes: " + path.string());
+    return path.lexically_normal();
 }
 
 void checkOutputPath(const std::filesystem::path& destination, const std::filesystem::path& relative) {
