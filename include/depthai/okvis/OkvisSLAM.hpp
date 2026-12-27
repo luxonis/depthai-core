@@ -112,6 +112,8 @@ class OkvisSLAM : public NodeCRTP<ThreadedHostNode, OkvisSLAM> {
     /// Deterministic blocking processing (true for offline dataset replay, false for live). Default: false.
     void setBlocking(bool b) {
         properties.blocking = b;
+        left.setBlocking(b);
+        right.setBlocking(b);
     }
 
     /// Number of threads for realtime/full-graph optimization and matching. 0 = platform default.

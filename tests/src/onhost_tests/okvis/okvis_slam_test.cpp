@@ -41,6 +41,8 @@ TEST_CASE("OkvisSLAM public API defaults and setters work without a device") {
     slam->setVocabularyDir("/tmp/voc");
     slam->setLoopClosure(false);
     slam->setBlocking(true);
+    REQUIRE(slam->left.getBlocking());
+    REQUIRE(slam->right.getBlocking());
     slam->setNumThreads(2);
     slam->setPublishMapPoints(true);
     slam->setUseImuCalibration(false);
