@@ -825,6 +825,9 @@ endif()
 dai_add_test(initial_config_thread_test src/onhost_tests/pipeline/node/initial_config_thread_test.cpp)
 dai_set_test_labels(initial_config_thread_test onhost ci)
 
+dai_add_test(spatial_detection_network_config_test src/onhost_tests/pipeline/node/spatial_detection_network_config_test.cpp)
+dai_set_test_labels(spatial_detection_network_config_test onhost ci)
+
 # PointCloudData / PointCloudConfig / PointCloudProperties datatype tests
 dai_add_test(pointclouddata_test src/onhost_tests/pipeline/datatype/pointclouddata_test.cpp)
 dai_set_test_labels(pointclouddata_test onhost ci)
