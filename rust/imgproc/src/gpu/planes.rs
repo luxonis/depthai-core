@@ -35,9 +35,13 @@ fn slice_at<'a, T>(addr: u64, len: u32) -> Result<&'a [T]> {
     Ok(unsafe { std::slice::from_raw_parts(addr as usize as *const T, len as usize) })
 }
 
-fn border_u8(v: [f64; 4]) -> u32 {
+fn border_value(elem: u8, v: [f64; 4]) -> u32 {
     use crate::num::SaturateCast;
-    v.iter().enumerate().fold(0u32, |a, (k, &x)| a | ((SaturateCast::<u8>::sat(x) as u32) << (8 * k)))
+    if elem == Elem::U16 as u8 {
+        SaturateCast::<u16>::sat(v[0]) as u32
+    } else {
+        v.iter().enumerate().fold(0u32, |a, (k, &x)| a | ((SaturateCast::<u8>::sat(x) as u32) << (8 * k)))
+    }
 }
 
 fn check(p: &Plane) -> Result {
@@ -68,8 +72,9 @@ export! {
                 1 => Op::Remap { xy: at(maps, 2 * i)?, xybuf: handle_at(map_bufs, 2 * i), fr: at(maps, 2 * i + 1)?, frbuf: handle_at(map_bufs, 2 * i + 1) },
                 _ => return Err(Error::Arg),
             };
-            let bval = border_u8([at(values, 4 * i)?, at(values, 4 * i + 1)?, at(values, 4 * i + 2)?, at(values, 4 * i + 3)?]);
-            let plane = Plane { s: at(srcs, i)?, sbuf: handle_at(src_bufs, i), d: at(dsts, i)?, dbuf: handle_at(dst_bufs, i), bval, op };
+            let s = at(srcs, i)?;
+            let bval = border_value(s.elem, [at(values, 4 * i)?, at(values, 4 * i + 1)?, at(values, 4 * i + 2)?, at(values, 4 * i + 3)?]);
+            let plane = Plane { s, sbuf: handle_at(src_bufs, i), d: at(dsts, i)?, dbuf: handle_at(dst_bufs, i), bval, op };
             planes.push(plane);
         }
         gpu_call(|c| {
@@ -81,7 +86,7 @@ export! {
 
 fn probe(c: &mut Ctx) -> Result<bool> {
     let values = [40.0, 250.0, 7.0, 0.0];
-    let bval = border_u8(values);
+    let bval = border_value(Elem::U8 as u8, values);
     let (w, h) = (6usize, 4usize);
     let tables = affine_tables(&[0.9, 0.1, 1.5, -0.2, 1.1, -0.7], w, h);
     let mut wxy = vec![0i16; 2 * w * h];
@@ -117,6 +122,24 @@ fn probe(c: &mut Ctx) -> Result<bool> {
             });
             good &= cpu_status == 0 && r.is_ok() && cpu == gpu;
         }
+    }
+    let u16_values = [40123.0, 0.0, 0.0, 0.0];
+    let u16_bval = border_value(Elem::U16 as u8, u16_values);
+    let mut s16: Vec<u16> = (0..7 * 5).map(|i| ((i * 1997 + 131) % 65536) as u16).collect();
+    let sv16 = test_view(&mut s16, 7, 5, Elem::U16, 1);
+    for warp in [true, false] {
+        let (mut cpu, mut gpu) = (vec![0u16; w * h], vec![0u16; w * h]);
+        let (cv, gv) = (test_view(&mut cpu, w, h, Elem::U16, 1), test_view(&mut gpu, w, h, Elem::U16, 1));
+        let (mxy, mfr) = if warp { (&wxv, &wfv) } else { (&xv, &fv) };
+        let cpu_status = unsafe { dai_remap_linear(&sv16, &cv, mxy, mfr, 0, u16_values.as_ptr()) };
+        let r = with_chain(c, &FAMILY, |c, ch| {
+            if warp {
+                enqueue_warp(c, ch, &sv16, 0, &gv, 0, &tables, 0, u16_bval)
+            } else {
+                enqueue_remap(c, ch, &sv16, 0, &gv, 0, &xv, 0, &fv, 0, u16_bval)
+            }
+        });
+        good &= cpu_status == 0 && r.is_ok() && cpu == gpu;
     }
     Ok(good)
 }

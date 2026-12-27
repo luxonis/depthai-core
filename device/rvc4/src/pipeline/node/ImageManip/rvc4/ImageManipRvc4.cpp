@@ -2,6 +2,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -130,6 +131,8 @@ class UndistortGpuImpl : public Undistort {
     imgproc::gpu::ImportCache imports;
     std::vector<imgproc::gpu::PlaneJob> jobs;
     std::vector<std::shared_ptr<const imgproc::gpu::Buffer>> held;
+    std::deque<imgproc::Image> srcCopies;
+    std::deque<imgproc::AlignedTarget> dstTargets;
     bool gpuFailed = false;
 
     void initMaps(std::array<float, 9> cameraMatrix,
@@ -226,18 +229,27 @@ class UndistortGpuImpl : public Undistort {
                                                   static_cast<int>(dstI.channels));
         const imgproc::BorderValue value = isHalf ? imgproc::BorderValue{127, 127, 0, 0} : imgproc::BorderValue{0, 0, 0, 0};
         const auto& copy = isHalf ? halfCopy : fullCopy;
-        if(elem != imgproc::Elem::U8 || gpuFailed) {
+        const bool gpuSupported = (elem == imgproc::Elem::U8 && srcI.channels >= 1 && srcI.channels <= 3) || (elem == imgproc::Elem::U16 && srcI.channels == 1);
+        if(!gpuSupported || gpuFailed) {
             imgproc::Image alignedSrc;
-            imgproc::remapLinear(imgproc::alignedView(src, alignedSrc), dst, copy.view(), imgproc::Border::Constant, value);
+            imgproc::AlignedTarget target(dst);
+            imgproc::remapLinear(imgproc::alignedView(src, alignedSrc), target.view(), copy.view(), imgproc::Border::Constant, value);
+            target.commit();
             return;
         }
+        const auto alignedSrc = imgproc::alignedView(src, srcCopies.emplace_back());
+        const auto& target = dstTargets.emplace_back(dst);
         imgproc::gpu::PlaneJob job;
-        job.src = src;
-        job.dst = dst;
+        job.src = alignedSrc;
+        job.dst = target.view();
         job.value = value;
         job.remap = &copy;
-        if(auto b = gpu::importOf(imports, srcI.data)) job.srcBuffer = held.emplace_back(std::move(b)).get();
-        if(auto b = gpu::importOf(imports, dstI.data)) job.dstBuffer = held.emplace_back(std::move(b)).get();
+        if(alignedSrc.data() == src.data()) {
+            if(auto b = gpu::importOf(imports, srcI.data)) job.srcBuffer = held.emplace_back(std::move(b)).get();
+        }
+        if(target.view().data() == dst.data()) {
+            if(auto b = gpu::importOf(imports, dstI.data)) job.dstBuffer = held.emplace_back(std::move(b)).get();
+        }
         jobs.push_back(job);
     }
 
@@ -248,6 +260,9 @@ class UndistortGpuImpl : public Undistort {
             gpuFailed = true;
             logger->warn("ImageManip | Undistort on the GPU failed, falling back to the CPU");
         }
+        for(const auto& target : dstTargets) target.commit();
+        dstTargets.clear();
+        srcCopies.clear();
         held.clear();
     }
 };
@@ -272,6 +287,8 @@ class WarpQ : public Warp {
     imgproc::gpu::ImportCache gpuImports;
     std::vector<imgproc::gpu::PlaneJob> gpuJobs;
     std::vector<std::shared_ptr<const imgproc::gpu::Buffer>> gpuHeld;
+    std::deque<imgproc::Image> gpuSrcCopies;
+    std::deque<imgproc::AlignedTarget> gpuDstTargets;
 
     bool hwScalerEnabled = true;
     bool dsImgInitialized = false;
@@ -1091,6 +1108,8 @@ void WarpQ::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
     auto warpSrcSpecs = this->enableUndistort ? undistortSpecs : this->srcSpecs;
     gpuJobs.clear();
     gpuHeld.clear();
+    gpuSrcCopies.clear();
+    gpuDstTargets.clear();
     auto transformPlane = [&](const std::shared_ptr<OffsetMemory>& srcPlane,
                               std::shared_ptr<OffsetMemory> dstPlane,
                               const size_t planeSrcWidth,
@@ -1103,7 +1122,7 @@ void WarpQ::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
                               const uint16_t planeBpp,
                               const std::array<std::array<float, 3>, 3>& planeMatrix,
                               const std::vector<uint32_t>& planeBackground) {
-        if(shouldUseGpuWarp() && planeBpp == 1) {
+        if(shouldUseGpuWarp() && (planeBpp == 1 || (planeBpp == 2 && planeNumChannels == 1))) {
             GpuPlane gpuPlane;
             if(auto b = gpu::importOf(gpuImports, srcPlane)) gpuPlane.src = gpuHeld.emplace_back(std::move(b)).get();
             if(auto b = gpu::importOf(gpuImports, dstPlane)) gpuPlane.dst = gpuHeld.emplace_back(std::move(b)).get();
@@ -1479,8 +1498,11 @@ void WarpQ::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
             gpuEnabled = false;
             this->logger->warn("ImageManip | Error in GPU warp, falling back to CPU");
         }
+        for(const auto& target : gpuDstTargets) target.commit();
         gpuJobs.clear();
         gpuHeld.clear();
+        gpuSrcCopies.clear();
+        gpuDstTargets.clear();
     } catch(...) {
         if(this->enableUndistort) {  // Drain queued mesh work while src, dst and undistortDst still own the imported allocations
             try {
@@ -1493,6 +1515,8 @@ void WarpQ::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
         }
         gpuJobs.clear();
         gpuHeld.clear();
+        gpuSrcCopies.clear();
+        gpuDstTargets.clear();
         throw;
     }
     if(hwScalerEnabled && !dsImgInitialized && !firstFrameOver) {
@@ -1580,44 +1604,52 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
     const size_t srcBytes = srcData->getOffsetSize();
     const size_t dstBytes = dstData->getOffsetSize();
     auto& copies = gpuCopies[ssF > 1];
-    const auto gpuJob = [&](const imgproc::ConstImageView& from, const imgproc::ImageView& to) -> imgproc::gpu::PlaneJob& {
+    const auto gpuJob = [&](const imgproc::ConstImageView& from, const imgproc::ImageView& to, bool srcImported, bool dstImported) -> imgproc::gpu::PlaneJob& {
         auto& job = gpuJobs.emplace_back();
         job.src = from;
-        job.srcBuffer = gpu->src;
+        job.srcBuffer = srcImported ? gpu->src : nullptr;
         job.dst = to;
-        job.dstBuffer = gpu->dst;
+        job.dstBuffer = dstImported ? gpu->dst : nullptr;
         job.value = bg;
         return job;
     };
     imgproc::Image alignedSrc;
-    const auto srcView = [&]() {
+    const auto rawSrcView = [&]() {
         if(srcOffset > srcBytes) throw std::runtime_error("Warp: the source plane is smaller than its crop");
-        return imgproc::alignedView(imgproc::ConstImageView::wrap(src + srcOffset,
-                                                                  srcBytes - srcOffset,
-                                                                  static_cast<int>(appliedSrcWidth),
-                                                                  static_cast<int>(appliedSrcHeight),
-                                                                  static_cast<std::int64_t>(srcStride),
-                                                                  elem,
-                                                                  numChannels),
-                                    alignedSrc);
+        return imgproc::ConstImageView::wrap(src + srcOffset,
+                                             srcBytes - srcOffset,
+                                             static_cast<int>(appliedSrcWidth),
+                                             static_cast<int>(appliedSrcHeight),
+                                             static_cast<std::int64_t>(srcStride),
+                                             elem,
+                                             numChannels);
     };
+    const auto srcView = [&]() { return imgproc::alignedView(rawSrcView(), gpu != nullptr ? gpuSrcCopies.emplace_back() : alignedSrc); };
     const auto dstView = [&](size_t offset, size_t width, size_t height) {
         if(offset > dstBytes) throw std::runtime_error("Warp: the destination plane is smaller than its content");
         return imgproc::ImageView::wrap(
             dst + offset, dstBytes - offset, static_cast<int>(width), static_cast<int>(height), static_cast<std::int64_t>(dstStride), elem, numChannels);
     };
     const auto warp = [&](bool perspective) {  // TODO(asahtik): Add support for different border types
-        const imgproc::GatherPlane plane{srcView(), dstView(0, dstWidth, dstHeight), bg};
+        const auto rawSrc = rawSrcView();
+        const auto aligned = imgproc::alignedView(rawSrc, gpu != nullptr ? gpuSrcCopies.emplace_back() : alignedSrc);
+        const auto rawDst = dstView(0, dstWidth, dstHeight);
+        std::optional<imgproc::AlignedTarget> localTarget;
+        const imgproc::AlignedTarget& target = gpu != nullptr ? gpuDstTargets.emplace_back(rawDst) : localTarget.emplace(rawDst);
+        const bool srcImported = aligned.data() == rawSrc.data();
+        const bool dstImported = target.view().data() == rawDst.data();
+        const imgproc::GatherPlane plane{aligned, target.view(), bg};
         const auto& m = appliedMatrix;
         if(!perspective && (gpu != nullptr || (m[1] == 0.f && m[3] == 0.f && !std::isnan(m[0] * m[4])))) {
             const imgproc::Affine affine{m[0], m[1], m[2], m[3], m[4], m[5]};
             if(gpu != nullptr) {
                 const imgproc::Size size{static_cast<int>(dstWidth), static_cast<int>(dstHeight)};
                 if(!copies.tables.fits(affine, size)) copies.tables = imgproc::gpu::AffineTables(affine, size);
-                gpuJob(plane.src, plane.dst).warp = &copies.tables;
+                gpuJob(plane.src, plane.dst, srcImported, dstImported).warp = &copies.tables;
                 return;
             }
             imgproc::warpAffine(&plane, 1, affine);
+            target.commit();
             return;
         }
         auto& cached = warpMaps[ssF > 1];
@@ -1635,10 +1667,11 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
         }
         if(gpu != nullptr) {
             if(copies.map.view().xy.empty()) copies.map = imgproc::gpu::MapCopy(cached.map.view());
-            gpuJob(plane.src, plane.dst).remap = &copies.map;
+            gpuJob(plane.src, plane.dst, srcImported, dstImported).remap = &copies.map;
             return;
         }
         imgproc::remapLinear(plane.src, plane.dst, cached.map.view(), imgproc::Border::Constant, bg);
+        target.commit();
     };
 
     auto planeOp = optOp;

@@ -17,6 +17,10 @@ fn weights(c: &mut Ctx) -> Result<super::cl::Handle> {
     c.constant("bilinear", || bilinear().i.iter().flat_map(|w| w.iter().flat_map(|v| v.to_ne_bytes())).collect())
 }
 
+fn weights_f(c: &mut Ctx) -> Result<super::cl::Handle> {
+    c.constant("bilinear_f", || bilinear().f.iter().flat_map(|w| w.iter().flat_map(|v| v.to_ne_bytes())).collect())
+}
+
 pub fn affine_tables(m: &[f64; 6], dw: usize, dh: usize) -> Vec<i32> {
     let mut t = vec![0i32; 2 * dw + 2 * dh];
     for x in 0..dw {
@@ -30,17 +34,27 @@ pub fn affine_tables(m: &[f64; 6], dw: usize, dh: usize) -> Vec<i32> {
     t
 }
 
-fn u8_pair(s: &DaiImage, d: &DaiImage) -> Result<usize> {
+fn plane_pair(s: &DaiImage, d: &DaiImage) -> Result<(Elem, usize)> {
     let cn = s.channels as usize;
-    if s.elem != Elem::U8 as u8 || !(1..=3).contains(&cn) {
-        return Err(Error::Type);
+    let elem = Elem::from_u8(s.elem).ok_or(Error::Type)?;
+    match (elem, cn) {
+        (Elem::U8, 1..=3) => {
+            let (sp, dp) = (src::<u8>(s, cn)?, dst::<u8>(d, cn)?);
+            if s.stride < 0 && s.height > 1 {
+                return Err(Error::Stride);
+            }
+            no_overlap(&[dp.byte_range()], &[sp.byte_range()])?;
+        }
+        (Elem::U16, 1) => {
+            let (sp, dp) = (src::<u16>(s, 1)?, dst::<u16>(d, 1)?);
+            if s.stride < 0 && s.height > 1 {
+                return Err(Error::Stride);
+            }
+            no_overlap(&[dp.byte_range()], &[sp.byte_range()])?;
+        }
+        _ => return Err(Error::Type),
     }
-    let (sp, dp) = (src::<u8>(s, cn)?, dst::<u8>(d, cn)?);
-    if s.stride < 0 && s.height > 1 {
-        return Err(Error::Stride);
-    }
-    no_overlap(&[dp.byte_range()], &[sp.byte_range()])?;
-    Ok(cn)
+    Ok((elem, cn))
 }
 
 fn source_args(c: &mut Ctx, ch: &mut Chain, s: &DaiImage, sbuf: u64) -> Result<[Arg<'static>; 5]> {
@@ -48,11 +62,11 @@ fn source_args(c: &mut Ctx, ch: &mut Chain, s: &DaiImage, sbuf: u64) -> Result<[
     Ok([Arg::Mem(b.mem), Arg::I32(b.off), Arg::I32(b.stride), Arg::I32(s.width), Arg::I32(s.height)])
 }
 
-pub fn check_remap(s: &DaiImage, d: &DaiImage, xy: &DaiImage, fr: &DaiImage) -> Result<usize> {
-    let cn = u8_pair(s, d)?;
+pub fn check_remap(s: &DaiImage, d: &DaiImage, xy: &DaiImage, fr: &DaiImage) -> Result<(Elem, usize)> {
+    let kind = plane_pair(s, d)?;
     let (m, a) = (src::<i16>(xy, 2)?, src::<u16>(fr, 1)?);
     require(m.width() == d.width as usize && m.height() == d.height as usize && a.width() == m.width() && a.height() == m.height())?;
-    Ok(cn)
+    Ok(kind)
 }
 
 #[allow(clippy::too_many_arguments, reason = "one view and one handle per image")]
@@ -69,8 +83,8 @@ pub fn enqueue_remap(
     frbuf: u64,
     bval: u32,
 ) -> Result {
-    let cn = check_remap(s, d, xy, fr)?;
-    let wt = weights(c)?;
+    let (elem, cn) = check_remap(s, d, xy, fr)?;
+    let wt = if elem == Elem::U16 { weights_f(c)? } else { weights(c)? };
     let [a0, a1, a2, a3, a4] = source_args(c, ch, s, sbuf)?;
     let (xb, fb, db) = (ch.bind(c, xy, xybuf, Dir::Read)?, ch.bind(c, fr, frbuf, Dir::Read)?, ch.bind(c, d, dbuf, Dir::Write)?);
     let args = [
@@ -93,22 +107,27 @@ pub fn enqueue_remap(
         Arg::Mem(wt),
         Arg::U32(bval),
     ];
-    c.run(&FAMILY, ["remap_linear_u8_c1", "remap_linear_u8_c2", "remap_linear_u8_c3"][cn - 1], &args, [d.width as usize, d.height as usize])
+    let kernel = if elem == Elem::U16 {
+        "remap_linear_u16_c1"
+    } else {
+        ["remap_linear_u8_c1", "remap_linear_u8_c2", "remap_linear_u8_c3"][cn - 1]
+    };
+    c.run(&FAMILY, kernel, &args, [d.width as usize, d.height as usize])
 }
 
-pub fn check_warp(s: &DaiImage, d: &DaiImage, tables: &[i32]) -> Result<usize> {
-    let cn = u8_pair(s, d)?;
+pub fn check_warp(s: &DaiImage, d: &DaiImage, tables: &[i32]) -> Result<(Elem, usize)> {
+    let kind = plane_pair(s, d)?;
     require(tables.len() == 2 * d.width as usize + 2 * d.height as usize)?;
     if s.width.max(s.height).max(d.width).max(d.height) > MAX_SIDE {
         return Err(Error::Size);
     }
-    Ok(cn)
+    Ok(kind)
 }
 
 #[allow(clippy::too_many_arguments, reason = "one view and one handle per image")]
 pub fn enqueue_warp(c: &mut Ctx, ch: &mut Chain, s: &DaiImage, sbuf: u64, d: &DaiImage, dbuf: u64, tables: &[i32], tbuf: u64, bval: u32) -> Result {
-    let cn = check_warp(s, d, tables)?;
-    let wt = weights(c)?;
+    let (elem, cn) = check_warp(s, d, tables)?;
+    let wt = if elem == Elem::U16 { weights_f(c)? } else { weights(c)? };
     let [a0, a1, a2, a3, a4] = source_args(c, ch, s, sbuf)?;
     let t = ch.table(c, unsafe { std::slice::from_raw_parts(tables.as_ptr() as *const u8, std::mem::size_of_val(tables)) }, tbuf)?;
     let db = ch.bind(c, d, dbuf, Dir::Write)?;
@@ -127,7 +146,12 @@ pub fn enqueue_warp(c: &mut Ctx, ch: &mut Chain, s: &DaiImage, sbuf: u64, d: &Da
         Arg::Mem(wt),
         Arg::U32(bval),
     ];
-    c.run(&FAMILY, ["warp_affine_u8_c1", "warp_affine_u8_c2", "warp_affine_u8_c3"][cn - 1], &args, [d.width as usize, d.height as usize])
+    let kernel = if elem == Elem::U16 {
+        "warp_affine_u16_c1"
+    } else {
+        ["warp_affine_u8_c1", "warp_affine_u8_c2", "warp_affine_u8_c3"][cn - 1]
+    };
+    c.run(&FAMILY, kernel, &args, [d.width as usize, d.height as usize])
 }
 
 export! {

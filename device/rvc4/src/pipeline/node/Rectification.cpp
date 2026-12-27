@@ -239,7 +239,7 @@ std::optional<Rectification::GpuState::Inputs> Rectification::GpuState::convertI
     return inputs;
 }
 
-void Rectification::GpuState::remap(const RemapFrame& left, const RemapFrame& right, const Inputs& inputs) {
+bool Rectification::GpuState::remap(const RemapFrame& left, const RemapFrame& right, const Inputs& inputs) {
     const std::array<const RemapFrame*, 2> frames = {&left, &right};
     std::array<imgproc::gpu::PlaneJob, 2> jobs;
     std::vector<std::shared_ptr<const imgproc::gpu::Buffer>> held;
@@ -284,7 +284,7 @@ void Rectification::GpuState::remap(const RemapFrame& left, const RemapFrame& ri
         if(auto b = dai::gate::gpu::importOf(imports, destination)) job.dstBuffer = held.emplace_back(std::move(b)).get();
     }
     mapsVersion = mapVersion;
-    imgproc::gpu::planes(jobs.data(), jobs.size());
+    return imgproc::gpu::planes(jobs.data(), jobs.size());
 }
 
 void Rectification::GpuState::convertOutputs(const RemapFrame& left, const RemapFrame& right, const Inputs& inputs) {
@@ -308,11 +308,15 @@ bool Rectification::tryRemapPairGpu(const RemapFrame& left, const RemapFrame& ri
         }
         return false;
     }
+    bool usedGpu = true;
     try {
-        gpu.remap(left, right, *inputs);
+        usedGpu = gpu.remap(left, right, *inputs);
     } catch(const std::runtime_error& error) {
         markGpuUnavailable(error.what());
         return false;
+    }
+    if(!usedGpu) {
+        markGpuUnavailable("OpenCL planes failed");
     }
     gpu.convertOutputs(left, right, *inputs);
     return true;

@@ -16,6 +16,9 @@ pub fn ok(e: Int) -> Result {
 }
 
 pub struct DeviceInfo {
+    pub name: String,
+    pub driver_version: String,
+    pub device_version: String,
     pub extensions: String,
     pub max_work_group: usize,
     pub max_alloc: u64,
@@ -180,6 +183,9 @@ fn first_device(api: &Api) -> Option<(Handle, Handle)> {
 
 fn device_info(api: &Api, d: Handle) -> DeviceInfo {
     let mut info = DeviceInfo {
+        name: cl::info_string(|n, v, r| unsafe { (api.get_device_info)(d, cl::DEVICE_NAME, n, v, r) }),
+        driver_version: cl::info_string(|n, v, r| unsafe { (api.get_device_info)(d, cl::DRIVER_VERSION, n, v, r) }),
+        device_version: cl::info_string(|n, v, r| unsafe { (api.get_device_info)(d, cl::DEVICE_VERSION, n, v, r) }),
         extensions: cl::info_string(|n, v, r| unsafe { (api.get_device_info)(d, cl::DEVICE_EXTENSIONS, n, v, r) }),
         max_work_group: cl::info_value(|n, v, r| unsafe { (api.get_device_info)(d, cl::DEVICE_MAX_WORK_GROUP_SIZE, n, v, r) }),
         max_alloc: cl::info_value(|n, v, r| unsafe { (api.get_device_info)(d, cl::DEVICE_MAX_MEM_ALLOC_SIZE, n, v, r) }),
@@ -222,15 +228,41 @@ impl Ctx {
     }
 
     fn compile(&mut self, f: &Family) -> Option<Vec<u8>> {
+        let key = self.cache_key(f);
+        if let Some(cached) = load_cached_binary(&key) {
+            if let Ok(handle) = self.build(f, &cached) {
+                self.st.programs.insert(f.name, Some(Program::new(handle)));
+                return Some(cached);
+            }
+        }
         let handle = self.build(f, &[]).ok()?;
         self.st.programs.insert(f.name, Some(Program::new(handle)));
         if matches!((f.probe)(self), Ok(true)) {
-            return Some(self.binary(handle));
+            let bin = self.binary(handle);
+            if !bin.is_empty() {
+                store_cached_binary(&key, &bin);
+            }
+            return Some(bin);
         }
         if let Some(Some(p)) = self.st.programs.insert(f.name, None) {
             release_program(&self.rt.api, p);
         }
         None
+    }
+
+    fn cache_key(&self, f: &Family) -> String {
+        let info = &self.rt.info;
+        let parts: [&[u8]; 7] = [
+            b"dai-imgproc-cl-v1",
+            &(std::mem::size_of::<usize>() as u64).to_le_bytes(),
+            f.name.as_bytes(),
+            b"-cl-std=CL1.2",
+            info.name.as_bytes(),
+            info.driver_version.as_bytes(),
+            info.device_version.as_bytes(),
+        ];
+        let (h0, h1) = hash128(&parts, f.source.as_bytes());
+        format!("{}-{h0:016x}{h1:016x}.bin", f.name)
     }
 
     fn binary(&self, program: Handle) -> Vec<u8> {
@@ -357,4 +389,91 @@ fn release_program(api: &Api, p: Program) {
         unsafe { (api.release_kernel)(*k) };
     }
     unsafe { (api.release_program)(p.handle) };
+}
+
+const CACHE_MAGIC: &[u8; 8] = b"DAICL001";
+
+fn fnv1a_update(mut h: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+fn hash128(parts: &[&[u8]], tail: &[u8]) -> (u64, u64) {
+    let mut h0 = 0xcbf2_9ce4_8422_2325u64;
+    let mut h1 = 0x8422_2325_cbf2_9ce4u64;
+    for &p in parts.iter().chain(std::iter::once(&tail)) {
+        let len = (p.len() as u64).to_le_bytes();
+        h0 = fnv1a_update(fnv1a_update(h0, &len), p);
+        h1 = fnv1a_update(fnv1a_update(h1, p), &len);
+        h1 = h1.rotate_left(17).wrapping_add(0x9e37_79b9_7f4a_7c15);
+    }
+    (h0, h1)
+}
+
+fn cache_path(key: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join("dai-imgproc-cl-cache").join(key)
+}
+
+fn load_cached_binary(key: &str) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(cache_path(key)).ok()?;
+    if bytes.len() <= 24 || &bytes[..8] != CACHE_MAGIC {
+        return None;
+    }
+    let stored0 = u64::from_le_bytes(bytes[8..16].try_into().ok()?);
+    let stored1 = u64::from_le_bytes(bytes[16..24].try_into().ok()?);
+    let payload = &bytes[24..];
+    let (h0, h1) = hash128(&[CACHE_MAGIC], payload);
+    if (h0, h1) != (stored0, stored1) {
+        return None;
+    }
+    Some(payload.to_vec())
+}
+
+fn store_cached_binary(key: &str, binary: &[u8]) {
+    let path = cache_path(key);
+    let Some(dir) = path.parent() else { return };
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let (h0, h1) = hash128(&[CACHE_MAGIC], binary);
+    let mut out = Vec::with_capacity(24 + binary.len());
+    out.extend_from_slice(CACHE_MAGIC);
+    out.extend_from_slice(&h0.to_le_bytes());
+    out.extend_from_slice(&h1.to_le_bytes());
+    out.extend_from_slice(binary);
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!("{key}.{}.{seq}.tmp", std::process::id()));
+    if std::fs::write(&tmp, &out).is_ok() {
+        if std::fs::rename(&tmp, &path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn binary_cache_roundtrip_and_corruption() {
+        let key = format!("test-cache-{}.bin", std::process::id());
+        let path = cache_path(&key);
+        let _ = std::fs::remove_file(&path);
+        assert!(load_cached_binary(&key).is_none());
+        let payload = b"sample-opencl-program-binary-bytes";
+        store_cached_binary(&key, payload);
+        assert_eq!(load_cached_binary(&key).as_deref(), Some(payload.as_slice()));
+        let mut raw = std::fs::read(&path).unwrap();
+        let last = raw.len() - 1;
+        raw[last] ^= 0xff;
+        std::fs::write(&path, &raw).unwrap();
+        assert!(load_cached_binary(&key).is_none());
+        let _ = std::fs::remove_file(&path);
+    }
 }

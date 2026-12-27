@@ -55,7 +55,7 @@ class Rectification : public dai::node::Rectification {
         std::array<std::shared_ptr<DmaHeapMemory>, 2> inputBgr, outputBgr;
 
         std::optional<Inputs> convertInputs(const RemapFrame& left, const RemapFrame& right);
-        void remap(const RemapFrame& left, const RemapFrame& right, const Inputs& inputs);
+        bool remap(const RemapFrame& left, const RemapFrame& right, const Inputs& inputs);
         void convertOutputs(const RemapFrame& left, const RemapFrame& right, const Inputs& inputs);
     };
 
