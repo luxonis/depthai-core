@@ -35,7 +35,7 @@ model of the output:
 
 | `setCameraModel()`  | OpenCV warper          | Output                                     |
 |---------------------|------------------------|--------------------------------------------|
-| `Equirectangular`   | `cv::SphericalWarper`  | sphere, the default, same as OpenCV         |
+| `Equirectangular`   | `cv::SphericalWarper`, corrected for an input that sees a pole | sphere, the default |
 | `Cylindrical`       | `cv::CylindricalWarper`| cylinder                                   |
 | `Perspective`       | `cv::PlaneWarper`      | pinhole plane, no distortion coefficients  |
 | `Fisheye`, `RadialDivision` | rejected       | they are distortions of the pinhole plane, there is no surface to render onto |
