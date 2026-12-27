@@ -1,18 +1,43 @@
 
 #include "VppImpl.hpp"
 
-#include <tbb/global_control.h>
+#include <tbb/blocked_range.h>
+#include <tbb/parallel_for.h>
+#include <tbb/task_arena.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <iostream>
-#include <opencv2/opencv.hpp>
+#include <numeric>
 #include <random>
 #include <set>
+#include <stdexcept>
+#include <string>
 #include <thread>
+
+#include "imgproc/Arith.hpp"
+#include "imgproc/Convert.hpp"
+#include "imgproc/Filter.hpp"
+#include "imgproc/Resize.hpp"
 
 namespace dai {
 namespace gate {
+
+namespace {
+
+template <typename Body>
+void forEachRowRange(int rows, int maxThreads, const Body& body) {
+    if(maxThreads <= 1 || rows <= 1) {
+        body(0, rows);
+        return;
+    }
+    tbb::task_arena arena(maxThreads);
+    arena.execute(
+        [&] { tbb::parallel_for(tbb::blocked_range<int>(0, rows), [&](const tbb::blocked_range<int>& range) { body(range.begin(), range.end()); }); });
+}
+
+}  // namespace
 
 uint8_t VppImpl::getRandomGrayValue() {
     thread_local uint32_t state = 0x12345678u ^ static_cast<uint32_t>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
@@ -21,15 +46,15 @@ uint8_t VppImpl::getRandomGrayValue() {
 }
 
 void VppImpl::randomColorPatch(NonuniformPatch& patch) {
-    for(int y = 0; y < patch.colors.rows; ++y) {
-        uint8_t* colorsRow = patch.colors.ptr<uint8_t>(y);
-        for(int x = 0; x < patch.colors.cols; ++x) {
+    for(int y = 0; y < patch.rows; ++y) {
+        uint8_t* colorsRow = patch.colors + static_cast<size_t>(y) * patch.cols;
+        for(int x = 0; x < patch.cols; ++x) {
             colorsRow[x] = getRandomGrayValue();
         }
     }
 }
 
-uint8_t VppImpl::getPatchColor(const cv::Mat& img, const UniformPatch& patch, VppConfig::PatchColoringType coloringType) {
+uint8_t VppImpl::getPatchColor(const imgproc::ConstImageView& img, const UniformPatch& patch, VppConfig::PatchColoringType coloringType, Bins& bins) {
     uint8_t color;
     switch(coloringType) {
         case VppConfig::RANDOM: {
@@ -40,12 +65,17 @@ uint8_t VppImpl::getPatchColor(const cv::Mat& img, const UniformPatch& patch, Vp
         case VppConfig::MAXDIST: {
             int startX = std::max(0, patch.startX);
             int startY = std::max(0, patch.startY);
-            int endX = std::min(static_cast<int>(img.cols), patch.startX + static_cast<int>(patch.width));
-            int endY = std::min(static_cast<int>(img.rows), patch.startY + static_cast<int>(patch.height));
+            int endX = std::min(static_cast<int>(img.width()), patch.startX + static_cast<int>(patch.width));
+            int endY = std::min(static_cast<int>(img.height()), patch.startY + static_cast<int>(patch.height));
             if(endY < 0 || endX < 0) {
                 return 0;
             }
-            color = findFarthestColor(img, startX, startY, endX, endY);
+            if(endX <= startX || endY <= startY) {
+                return 255;
+            }
+            const auto patchROI = img.roi({startX, startY, endX - startX, endY - startY});
+
+            color = findFarthestColor(patchROI, bins);
             break;
         }
 
@@ -58,138 +88,132 @@ uint8_t VppImpl::getPatchColor(const cv::Mat& img, const UniformPatch& patch, Vp
     return color;
 }
 
-bool VppImpl::markOccupied(cv::Mat& occupancyMask, int startX, int startY, int width, int height, float dispDiff) {
+bool VppImpl::markOccupied(const imgproc::ImageView& occupancyMask, int startX, int startY, int width, int height, float dispDiff) {
     if(dispDiff > 0.0f) width += 1;
 
-    int endX = std::min(startX + width, occupancyMask.cols);
-    int endY = std::min(startY + height, occupancyMask.rows);
+    int endX = std::min(startX + width, occupancyMask.width());
+    int endY = std::min(startY + height, occupancyMask.height());
     startX = std::max(startX, 0);
     startY = std::max(startY, 0);
 
-    if(endX <= 0 || endY <= 0 || startX >= occupancyMask.cols || startY >= occupancyMask.rows) return true;
+    if(endX <= 0 || endY <= 0 || startX >= occupancyMask.width() || startY >= occupancyMask.height()) return true;
 
     if(endX <= startX || endY <= startY) return true;
     for(int y = startY; y < endY; ++y) {
-        const uint8_t* row = occupancyMask.ptr<uint8_t>(y);
-        if(std::any_of(row + startX, row + endX, [](uint8_t value) { return value != 0; })) return true;
+        const auto* row = occupancyMask.row<uint8_t>(y);
+        if(std::any_of(row + startX, row + endX, [](uint8_t v) { return v != 0; })) return true;
     }
-    for(int y = startY; y < endY; ++y) {
-        uint8_t* row = occupancyMask.ptr<uint8_t>(y);
-        std::fill(row + startX, row + endX, uint8_t{255});
-    }
+
+    for(int y = startY; y < endY; ++y) std::fill(occupancyMask.row<uint8_t>(y) + startX, occupancyMask.row<uint8_t>(y) + endX, uint8_t{255});
     return false;
 }
 
-uint8_t VppImpl::findFarthestColor(const cv::Mat& img, int startX, int startY, int endX, int endY) {
-    uint16_t bins[256] = {};  // Manual histogram: faster than calcHist on small ROIs
-    uint16_t maxCount = 0;
-    uint8_t dominant = 0;
-    for(int y = startY; y < endY; ++y) {
-        const uint8_t* row = img.ptr<uint8_t>(y);
-        for(int x = startX; x < endX; ++x) {
-            const uint8_t value = row[x];
-            const uint16_t count = ++bins[value];
-            if(count > maxCount || (count == maxCount && value < dominant)) {
-                maxCount = count;
-                dominant = value;
+uint8_t VppImpl::findFarthestColor(const imgproc::ConstImageView& img, Bins& bins) {
+    int best = 0;
+    uint16_t bestCount = 0;
+    for(int y = 0; y < img.height(); ++y) {
+        const auto* row = img.row<uint8_t>(y);
+        for(int x = 0; x < img.width(); ++x) {
+            const uint16_t count = ++bins[row[x]];
+            if(count > bestCount || (count == bestCount && row[x] < best)) {
+                bestCount = count;
+                best = row[x];
             }
         }
     }
-    return dominant < 128 ? 255 : 0;
+    for(int y = 0; y < img.height(); ++y) {
+        const auto* row = img.row<uint8_t>(y);
+        for(int x = 0; x < img.width(); ++x) bins[row[x]] = 0;
+    }
+    return static_cast<uint8_t>(best < 128 ? 255 : 0);
 }
 
-cv::Mat VppImpl::getDisparityMask(const cv::Mat& disparity, const cv::Mat& img, const cv::Mat& confidence) {
+imgproc::ConstImageView VppImpl::getDisparityMask(const imgproc::ConstImageView& disparity,
+                                                  const imgproc::ConstImageView& img,
+                                                  const imgproc::ConstImageView& confidence) {
     if(!parameters.injectionParameters.useInjection) {
-        if(allValidMask.size() != disparity.size()) {
-            allValidMask.create(disparity.size(), CV_8UC1);
-            allValidMask.setTo(255);
+        if(allValidMask.width() != disparity.width() || allValidMask.height() != disparity.height()) {
+            allValidMask = imgproc::Image(disparity.width(), disparity.height(), imgproc::Elem::U8, 1);
+            imgproc::setTo(allValidMask.view(), {255});
         }
-        return allValidMask;
+        return allValidMask.view();
     }
-    cv::Mat combinedMask = getLowTextureMask(img, disparity.size());
-    if(!confidence.empty()) {
-        cv::Mat highConfidenceMask;
-        cv::compare(confidence, parameters.injectionParameters.confidenceThreshold, highConfidenceMask, cv::CMP_GT);
-        cv::bitwise_and(combinedMask, highConfidenceMask, combinedMask);
+    const auto energy = getEnergyMap(img);
+
+    imgproc::ensureImage(combinedMask, disparity.width(), disparity.height(), imgproc::Elem::U8, 1);
+    const bool withConfidence = !confidence.empty();
+    if(withConfidence) imgproc::ensureImage(highTextureMask, disparity.width(), disparity.height(), imgproc::Elem::U8, 1);
+    const auto highTexture = withConfidence ? highTextureMask.view() : combinedMask.view();
+    if(energy.size() == disparity.size()) {
+        imgproc::compare(energy, highTexture, imgproc::CmpOp::Le, parameters.injectionParameters.textureThreshold);
+    } else {
+        imgproc::ensureImage(textureMask, energy.width(), energy.height(), imgproc::Elem::U8, 1);
+        imgproc::compare(energy, textureMask.view(), imgproc::CmpOp::Le, parameters.injectionParameters.textureThreshold);
+        imgproc::resize(textureMask.view(), highTexture, imgproc::Interp::Nearest);
+    }
+
+    if(withConfidence) {
+        imgproc::ensureImage(lowConfidenceMask, confidence.width(), confidence.height(), imgproc::Elem::U8, 1);
+        imgproc::compare(confidence, lowConfidenceMask.view(), imgproc::CmpOp::Gt, parameters.injectionParameters.confidenceThreshold);
+        imgproc::bitwise(highTexture, lowConfidenceMask.view(), combinedMask.view(), imgproc::BitwiseOp::And);
     }
 
     if(parameters.injectionParameters.useMorphology) {
-        cv::Mat kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, {3, 3});
-
-        cv::morphologyEx(combinedMask, combinedMask, cv::MORPH_CLOSE, kernel, cv::Point(-1, -1), parameters.injectionParameters.morphologyIterations);
-        cv::morphologyEx(
-            combinedMask, combinedMask, cv::MORPH_OPEN, kernel, cv::Point(-1, -1), std::max(1, parameters.injectionParameters.morphologyIterations / 2));
+        imgproc::ensureImage(morphologyMask, disparity.width(), disparity.height(), imgproc::Elem::U8, 1);
+        imgproc::morphologyEx(combinedMask.view(),
+                              morphologyMask.view(),
+                              imgproc::MorphOp::Close,
+                              imgproc::MorphShape::Ellipse,
+                              parameters.injectionParameters.morphologyIterations);
+        imgproc::morphologyEx(morphologyMask.view(),
+                              combinedMask.view(),
+                              imgproc::MorphOp::Open,
+                              imgproc::MorphShape::Ellipse,
+                              std::max(1, parameters.injectionParameters.morphologyIterations / 2));
     }
 
-    return combinedMask;
+    return combinedMask.view();
 }
 
-cv::Mat VppImpl::getLowTextureMask(const cv::Mat& img, const cv::Size& size) {  // Sobel magnitude, only at the pixels a nearest resize to size keeps
-    cv::Mat derivative, smoothing;
-    cv::getDerivKernels(derivative, smoothing, 1, 0, parameters.injectionParameters.kernelSize);
-    const int radius = std::max(derivative.rows, smoothing.rows) / 2;
-    const double stepX = 1.0 / (static_cast<double>(size.width) / img.cols);
-    const double stepY = 1.0 / (static_cast<double>(size.height) / img.rows);
+imgproc::ConstImageView VppImpl::getEnergyMap(const imgproc::ConstImageView& img) {
+    imgproc::ensureImage(energyMap, img.width(), img.height(), imgproc::Elem::F32, 1);
+    imgproc::sobelMagnitude(img, energyMap.view(), parameters.injectionParameters.kernelSize);
+    return energyMap.view();
+}
 
-    std::vector<float> columns(img.cols + 2 * radius);
-    std::vector<float> gradientX(img.cols), gradientY(img.cols);
-    const auto filterRow = [&](const cv::Mat& columnKernel, const cv::Mat& rowKernel, int y, std::vector<float>& out) {
-        std::fill(columns.begin(), columns.end(), 0.0f);
-        std::fill(out.begin(), out.end(), 0.0f);
-        float* column = columns.data() + radius;
-        for(int k = 0; k < columnKernel.rows; ++k) {
-            const uint8_t* row = img.ptr<uint8_t>(cv::borderInterpolate(y + k - columnKernel.rows / 2, img.rows, cv::BORDER_REFLECT_101));
-            const float weight = columnKernel.at<float>(k);
-            for(int x = 0; x < img.cols; ++x) column[x] += weight * row[x];
-        }
-        for(int x = 1; x <= radius; ++x) {
-            column[-x] = column[cv::borderInterpolate(-x, img.cols, cv::BORDER_REFLECT_101)];
-            column[img.cols - 1 + x] = column[cv::borderInterpolate(img.cols - 1 + x, img.cols, cv::BORDER_REFLECT_101)];
-        }
-        for(int k = 0; k < rowKernel.rows; ++k) {
-            const float* source = column + k - rowKernel.rows / 2;
-            const float weight = rowKernel.at<float>(k);
-            for(int x = 0; x < img.cols; ++x) out[x] += weight * source[x];
-        }
-    };
-
-    cv::Mat mask(size, CV_8UC1);
-    for(int y = 0; y < size.height; ++y) {
-        const int imgY = std::min(cvFloor(y * stepY), img.rows - 1);
-        filterRow(smoothing, derivative, imgY, gradientX);
-        filterRow(derivative, smoothing, imgY, gradientY);
-        uint8_t* maskRow = mask.ptr<uint8_t>(y);
-        for(int x = 0; x < size.width; ++x) {
-            const int imgX = std::min(cvFloor(x * stepX), img.cols - 1);
-            const float energy = std::sqrt(gradientX[imgX] * gradientX[imgX] + gradientY[imgX] * gradientY[imgX]);
-            maskRow[x] = energy > parameters.injectionParameters.textureThreshold ? 0 : 255;
-        }
+void VppImpl::updateBlendTable() {
+    if(!blendTable.empty() && blendTableBlending == parameters.blending) return;
+    std::array<uint8_t, 256> ramp{};
+    std::iota(ramp.begin(), ramp.end(), 0);
+    blendTable.resize(256 * 256);
+    const auto values = imgproc::ConstImageView::wrap(ramp.data(), ramp.size(), 256, 1, 256, imgproc::Elem::U8, 1);
+    for(int color = 0; color < 256; ++color) {
+        const auto row = imgproc::ImageView::wrap(blendTable.data() + color * 256, 256, 256, 1, 256, imgproc::Elem::U8, 1);
+        imgproc::convertScale(values, row, 1.0 - parameters.blending, parameters.blending * color);
     }
-    return mask;
+    blendTableBlending = parameters.blending;
 }
 
-void VppImpl::drawPatch(cv::Mat& img, const UniformPatch& patch) {
+void VppImpl::drawPatch(const imgproc::ImageView& img, const UniformPatch& patch) {
     int startXnonzero = std::max(patch.startX, 0);
-    int endX = std::min(patch.startX + patch.width, img.cols);
+    int endX = std::min(patch.startX + patch.width, img.width());
     int width = endX - startXnonzero;
 
     if(width <= 0) return;
 
-    const auto scale = static_cast<float>(1.0 - parameters.blending);
-    const float offset = parameters.blending * patch.color;
-    for(int y = patch.startY; y < patch.startY + patch.height; ++y) {
-        uint8_t* row = img.ptr<uint8_t>(y);
-        for(int x = startXnonzero; x < endX; ++x) row[x] = cv::saturate_cast<uint8_t>(row[x] * scale + offset);
+    const auto imgROI = img.roi({startXnonzero, patch.startY, width, static_cast<int>(patch.height)});
+    const uint8_t* table = blendTable.data() + static_cast<size_t>(patch.color) * 256;
+    for(int y = 0; y < imgROI.height(); ++y) {
+        auto* row = imgROI.row<uint8_t>(y);
+        for(int x = 0; x < imgROI.width(); ++x) row[x] = table[row[x]];
     }
 }
 
-void VppImpl::drawPatch(cv::Mat& img, const UniformPatch& patch, float subpixelShift) {
-    CV_Assert(img.type() == CV_8UC1);
-    CV_Assert(subpixelShift >= 0.f && subpixelShift <= 1.f);
+void VppImpl::drawPatch(const imgproc::ImageView& img, const UniformPatch& patch, float subpixelShift) {
+    if(!(subpixelShift >= 0.f && subpixelShift <= 1.f)) throw std::runtime_error("VppImpl::drawPatch: subpixel shift outside [0, 1]");
 
-    const int imgRows = img.rows;
-    const int imgCols = img.cols;
-    const int patchRows = patch.height;
+    const int imgRows = img.height();
+    const int imgCols = img.width();
     const int patchCols = patch.width;
     const float blendWeightA = parameters.blending;
     const float blendWeightB = (1. - parameters.blending);
@@ -200,7 +224,7 @@ void VppImpl::drawPatch(cv::Mat& img, const UniformPatch& patch, float subpixelS
         const int iy = patch.startY + y;
         if(iy < 0 || iy >= imgRows) continue;
 
-        uint8_t* imgRow = img.ptr<uint8_t>(iy);
+        uint8_t* imgRow = img.row<uint8_t>(iy);
         int ix = patch.startX;
         if((ix >= 0 && ix < imgCols)) {
             uint8_t& imgPixel = imgRow[ix];
@@ -223,14 +247,13 @@ void VppImpl::drawPatch(cv::Mat& img, const UniformPatch& patch, float subpixelS
     }
 }
 
-void VppImpl::drawPatch(cv::Mat& img, const NonuniformPatch& patch, float subpixelShift) {
-    CV_Assert(img.type() == CV_8UC1);
-    CV_Assert(subpixelShift >= 0.f && subpixelShift < 1.f);
+void VppImpl::drawPatch(const imgproc::ImageView& img, const NonuniformPatch& patch, float subpixelShift) {
+    if(!(subpixelShift >= 0.f && subpixelShift < 1.f)) throw std::runtime_error("VppImpl::drawPatch: subpixel shift outside [0, 1)");
 
-    const int imgRows = img.rows;
-    const int imgCols = img.cols;
-    const int patchRows = patch.colors.rows;
-    const int patchCols = patch.colors.cols;
+    const int imgRows = img.height();
+    const int imgCols = img.width();
+    const int patchRows = patch.rows;
+    const int patchCols = patch.cols;
     const float blendWeightA = parameters.blending;
     const float blendWeightB = (1. - parameters.blending);
     const float subpixelWeightA = subpixelShift;
@@ -240,8 +263,8 @@ void VppImpl::drawPatch(cv::Mat& img, const NonuniformPatch& patch, float subpix
         const int iy = patch.startY + y;
         if(iy < 0 || iy >= imgRows) continue;
 
-        uint8_t* imgRow = img.ptr<uint8_t>(iy);
-        const uint8_t* patchRow = patch.colors.ptr<uint8_t>(y);
+        uint8_t* imgRow = img.row<uint8_t>(iy);
+        const uint8_t* patchRow = patch.colors + static_cast<size_t>(y) * patchCols;
         int ix = patch.startX;
         if((ix >= 0 && ix < imgCols)) {
             uint8_t& imgPixel = imgRow[ix];
@@ -265,15 +288,13 @@ void VppImpl::drawPatch(cv::Mat& img, const NonuniformPatch& patch, float subpix
     }
 }
 
-void VppImpl::drawPatch(cv::Mat& img, const NonuniformPatch& patch) {
-    CV_Assert(img.type() == CV_8UC1);
-    CV_Assert(patch.colors.type() == CV_8UC1);
-    CV_Assert(patch.colors.rows > 0 && patch.colors.cols > 0);
+void VppImpl::drawPatch(const imgproc::ImageView& img, const NonuniformPatch& patch) {
+    if(patch.rows <= 0 || patch.cols <= 0) throw std::runtime_error("VppImpl::drawPatch: empty patch");
 
-    const int imgRows = img.rows;
-    const int imgCols = img.cols;
-    const int patchRows = patch.colors.rows;
-    const int patchCols = patch.colors.cols;
+    const int imgRows = img.height();
+    const int imgCols = img.width();
+    const int patchRows = patch.rows;
+    const int patchCols = patch.cols;
 
     const float blendWeightA = parameters.blending;
     const float blendWeightB = (1.0f - parameters.blending);
@@ -282,8 +303,8 @@ void VppImpl::drawPatch(cv::Mat& img, const NonuniformPatch& patch) {
         const int iy = patch.startY + y;
         if(iy < 0 || iy >= imgRows) continue;
 
-        uint8_t* imgRow = img.ptr<uint8_t>(iy);
-        const uint8_t* patchRow = patch.colors.ptr<uint8_t>(y);
+        uint8_t* imgRow = img.row<uint8_t>(iy);
+        const uint8_t* patchRow = patch.colors + static_cast<size_t>(y) * patchCols;
 
         for(int x = 0; x < patchCols; ++x) {
             const int ix = patch.startX + x;
@@ -321,79 +342,71 @@ void VppImpl::drawSinglePixel(uint8_t& left, uint8_t* right, int width, int star
     }
 }
 
-void VppImpl::processSinglePixel(cv::Mat& imgLeft, cv::Mat& imgRight, const cv::Mat& disparity, const cv::Mat& mask) {
-    cv::Mat usedRight = cv::Mat::zeros(imgRight.size(), CV_8UC1);
-    cv::parallel_for_(cv::Range(0, disparity.rows), [&](const cv::Range& range) {
-        for(int y = range.start; y < range.end; ++y) {
-            auto* leftRow = imgLeft.ptr<uint8_t>(y);
-            auto* rightRow = imgRight.ptr<uint8_t>(y);
-            auto* occupied = usedRight.ptr<uint8_t>(y);
-            const auto* dispRow = disparity.ptr<float>(y);
-            const auto* maskRow = mask.ptr<uint8_t>(y);
-            for(int x = 0; x < disparity.cols; ++x) {
+void VppImpl::processSinglePixel(const imgproc::ImageView& imgLeft,
+                                 const imgproc::ImageView& imgRight,
+                                 const imgproc::ConstImageView& disparity,
+                                 const imgproc::ConstImageView& mask) {
+    forEachRowRange(disparity.height(), parameters.maxNumThreads, [&](int begin, int end) {
+        for(int y = begin; y < end; ++y) {
+            auto* leftRow = imgLeft.row<uint8_t>(y);
+            auto* rightRow = imgRight.row<uint8_t>(y);
+            auto* occupied = usedRight.view().row<uint8_t>(y);
+            const auto* dispRow = disparity.row<float>(y);
+            const auto* maskRow = mask.row<uint8_t>(y);
+            for(int x = 0; x < disparity.width(); ++x) {
                 const float disp = dispRow[x];
                 if(disp <= 0.0f || maskRow[x] == 0) continue;
                 const int rounded = std::ceil(disp);
                 const float subpixelShift = static_cast<float>(rounded) - disp;
                 const int rightX = x - rounded;
-                if(markSinglePixelOccupied(occupied, imgRight.cols, rightX, subpixelShift)) continue;
-                drawSinglePixel(leftRow[x], rightRow, imgRight.cols, rightX, subpixelShift, getRandomGrayValue());
+                if(markSinglePixelOccupied(occupied, imgRight.width(), rightX, subpixelShift)) continue;
+                drawSinglePixel(leftRow[x], rightRow, imgRight.width(), rightX, subpixelShift, getRandomGrayValue());
             }
         }
     });
 }
 
-void VppImpl::process(cv::Mat& imgLeft, cv::Mat& imgRight, const cv::Mat& disparity, const cv::Mat& confidence) {
+void VppImpl::process(const imgproc::ImageView& imgLeft,
+                      const imgproc::ImageView& imgRight,
+                      const imgproc::ConstImageView& disparity,
+                      const imgproc::ConstImageView& confidence) {
     if(imgLeft.empty() || imgRight.empty() || disparity.empty()) {
         throw std::runtime_error("VPP node: Error: One or more input matrices are empty.\n");
     }
 
-    CV_Assert(imgLeft.channels() == 1);
-    CV_Assert(imgRight.channels() == 1);
-    CV_Assert(disparity.channels() == 1);
-    if(!confidence.empty()) {
-        CV_Assert(confidence.channels() == 1);
+    const auto isGray = [](const imgproc::ConstImageView& v) { return v.elem() == imgproc::Elem::U8 && v.channels() == 1; };
+    const auto isFloat = [](const imgproc::ConstImageView& v) { return v.elem() == imgproc::Elem::F32 && v.channels() == 1; };
+    if(!isGray(imgLeft) || !isGray(imgRight) || !isFloat(disparity) || (!confidence.empty() && !isFloat(confidence))) {
+        throw std::runtime_error("VPP node: the images must be U8 x 1, the disparity and the confidence F32 x 1");
     }
-
-    CV_Assert(disparity.type() == CV_32F);
-    if(!confidence.empty()) {
-        CV_Assert(confidence.type() == CV_32F);
-    }
-    CV_Assert(imgLeft.type() == CV_8UC1);
-    CV_Assert(imgRight.type() == CV_8UC1);
-    const float ratioX = static_cast<float>(imgLeft.cols) / disparity.cols;
-    const float ratioY = static_cast<float>(imgLeft.rows) / disparity.rows;
+    const float ratioX = static_cast<float>(imgLeft.width()) / disparity.width();
+    const float ratioY = static_cast<float>(imgLeft.height()) / disparity.height();
 
     const uint8_t patchSizeX = std::min(parameters.maxPatchSize, uint8_t(ratioX));
     const uint8_t patchSizeY = std::min(parameters.maxPatchSize, uint8_t(ratioY));
 
-    const float blending = parameters.blending;
     const auto mask = getDisparityMask(disparity, imgLeft, confidence);
 
-    tbb::global_control c(tbb::global_control::max_allowed_parallelism, parameters.maxNumThreads);
+    imgproc::ensureImage(usedRight, imgRight.width(), imgRight.height(), imgproc::Elem::U8, 1);
+    std::memset(usedRight.view().data(), 0, static_cast<size_t>(imgRight.width()) * imgRight.height());
     if(disparity.size() == imgLeft.size() && imgLeft.size() == imgRight.size() && parameters.maxPatchSize > 0 && !parameters.uniformPatch) {
         processSinglePixel(imgLeft, imgRight, disparity, mask);  // Full-res nonuniform priors give 1x1 patches: no ROI, same mask and scan order
         return;
     }
+    if(parameters.uniformPatch) updateBlendTable();
 
-    cv::Mat usedRight = cv::Mat::zeros(imgRight.size(), CV_8UC1);
-    cv::parallel_for_(cv::Range(0, disparity.rows), [&](const cv::Range& range) {
+    const auto occupancy = usedRight.view();
+    forEachRowRange(disparity.height(), parameters.maxNumThreads, [&](int begin, int end) {
         UniformPatch uniformPatch;
-        std::vector<NonuniformPatch> patches;
-        patches.reserve(parameters.maxPatchSize * parameters.maxPatchSize);
-        for(int j = 1; j <= parameters.maxPatchSize; ++j) {
-            for(int i = 1; i <= parameters.maxPatchSize; ++i) {
-                NonuniformPatch patch;
-                patch.colors = cv::Mat(j, i, CV_8UC1);
-                patches.push_back(patch);
-            }
-        }
-        for(int y = range.start; y < range.end; ++y) {
-            const float* dispRow = disparity.ptr<float>(y);
-            const uint8_t* maskRow = mask.ptr<uint8_t>(y);
+        Bins bins{};
+        std::vector<uint8_t> colors(static_cast<size_t>(parameters.maxPatchSize) * parameters.maxPatchSize);
+        NonuniformPatch patch{colors.data(), 0, 0, 0, 0};
+        for(int y = begin; y < end; ++y) {
+            const float* dispRow = disparity.row<float>(y);
+            const uint8_t* maskRow = mask.row<uint8_t>(y);
             const int startDisparityPixelY = std::ceil(y * ratioY);
             const int endDisparityPixelY = int((y + 1) * ratioY);
-            for(int x = 0; x < disparity.cols; ++x) {
+            for(int x = 0; x < disparity.width(); ++x) {
                 const float disp = dispRow[x];
                 if(disp <= 0.0f || maskRow[x] == 0) {
                     continue;
@@ -416,7 +429,7 @@ void VppImpl::process(cv::Mat& imgLeft, cv::Mat& imgRight, const cv::Mat& dispar
                 if(startX - dispRounded + patchWidthX < 0 || patchWidthX <= 0 || patchWidthY <= 0) {
                     continue;
                 }
-                if(markOccupied(usedRight, startX - dispRounded, startY, patchWidthX, patchWidthY, dispDiff)) {
+                if(markOccupied(occupancy, startX - dispRounded, startY, patchWidthX, patchWidthY, dispDiff)) {
                     continue;
                 }
                 if(parameters.uniformPatch) {
@@ -424,7 +437,7 @@ void VppImpl::process(cv::Mat& imgLeft, cv::Mat& imgRight, const cv::Mat& dispar
                     uniformPatch.height = patchWidthY;
                     uniformPatch.startY = startY;
                     uniformPatch.startX = startX;
-                    uniformPatch.color = getPatchColor(imgLeft, uniformPatch, parameters.patchColoringType);
+                    uniformPatch.color = getPatchColor(imgLeft, uniformPatch, parameters.patchColoringType, bins);
 
                     drawPatch(imgLeft, uniformPatch);
 
@@ -432,8 +445,8 @@ void VppImpl::process(cv::Mat& imgLeft, cv::Mat& imgRight, const cv::Mat& dispar
                     drawPatch(imgRight, uniformPatch, dispDiff);
 
                 } else {
-                    auto& patch = patches[(patchWidthY - 1) * (parameters.maxPatchSize) + (patchWidthX - 1)];
-
+                    patch.rows = patchWidthY;
+                    patch.cols = patchWidthX;
                     patch.startY = startY;
                     patch.startX = startX;
                     randomColorPatch(patch);
