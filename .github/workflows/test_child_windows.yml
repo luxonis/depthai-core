@@ -49,8 +49,10 @@ jobs:
     - name: Decide kind of test (long/short)
       id: kind
       shell: pwsh
+      env:
+        EVENT_NAME: ${{ github.event_name }}
       run: |
-        if ("${{ github.event_name }}" -eq "pull_request") {
+        if ($env:EVENT_NAME -eq "pull_request") {
           "test_kind=short" >> $env:GITHUB_OUTPUT
         } else {
           "test_kind=long" >> $env:GITHUB_OUTPUT
@@ -128,6 +130,8 @@ jobs:
 
     - name: Configure and Build
       if: steps.reuse.outputs.skip_build != 'true'
+      env:
+        HEAD_REF: ${{ github.head_ref }}
       run: |
         cd C:\depthai-core
         Invoke-WebRequest `
@@ -143,7 +147,7 @@ jobs:
         pip install numpy pytest pytest-html
         $buildDir = 'C:/depthai-core/build'
         $overlay  = 'C:/depthai-core/cmake/triplets/release'
-        $isPR = "${{ github.head_ref }}" -ne ""
+        $isPR = -not [string]::IsNullOrEmpty($env:HEAD_REF)
         $extraFlags = ""
 
         # Base args
@@ -210,11 +214,18 @@ jobs:
     runs-on: ['self-hosted', 'testbed-runner']
     steps:
       - name: Run RVC4 tests
+        env:
+          HIL_PAT_TOKEN: ${{ secrets.HIL_PAT_TOKEN }}
+          CI_TELEMETRY_URL: ${{ secrets.CI_TELEMETRY_URL }}
+          CI_TELEMETRY_API_KEY: ${{ secrets.CI_TELEMETRY_API_KEY }}
+          RVC4_OS: ${{ matrix.rvc4os }}
+          ARTIFACT_ID: ${{ needs.build_windows_tests.outputs.artifact_id }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          source scripts/hil/prepare_hil_framework.sh ${{ secrets.HIL_PAT_TOKEN }}
-          export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#rvc4-windows-${{ matrix.rvc4os }}"
+          source scripts/hil/prepare_hil_framework.sh "$HIL_PAT_TOKEN"
+          export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#rvc4-windows-$RVC4_OS"
           set -o pipefail
-          hil --models "oak4_pro or oak4_d" -os windows --no-shell --reservation-name $RESERVATION_NAME --wait --rvc4-os-version ${{ matrix.rvc4os }} --commands "set \"DEPTHAI_TELEMETRY_URL=${{ secrets.CI_TELEMETRY_URL }}\" && set \"DEPTHAI_TELEMETRY_API_KEY=${{ secrets.CI_TELEMETRY_API_KEY }}\" && rmdir /S /Q depthai-core & git clone https://github.com/luxonis/depthai-core.git && cd depthai-core && git fetch origin ${{ github.sha }} && git checkout ${{ github.sha }} && scripts\hil\get_artifacts_and_run_tests.cmd \"${{ github.repository }}\" \"${{ github.token }}\" \"C:\depthai-core\" \"${{ needs.build_windows_tests.outputs.artifact_id }}\" \"rvc4\"" 2>&1 | tee windows_rvc4_test_output.log
+          hil --models "oak4_pro or oak4_d" -os windows --no-shell --reservation-name "$RESERVATION_NAME" --wait --rvc4-os-version "$RVC4_OS" --commands "set \"DEPTHAI_TELEMETRY_URL=$CI_TELEMETRY_URL\" && set \"DEPTHAI_TELEMETRY_API_KEY=$CI_TELEMETRY_API_KEY\" && rmdir /S /Q depthai-core & git clone https://github.com/luxonis/depthai-core.git && cd depthai-core && git fetch origin $GITHUB_SHA && git checkout $GITHUB_SHA && scripts\hil\get_artifacts_and_run_tests.cmd \"$GITHUB_REPOSITORY\" \"$GH_TOKEN\" \"C:\depthai-core\" \"$ARTIFACT_ID\" \"rvc4\"" 2>&1 | tee windows_rvc4_test_output.log
 
       - name: Upload test log
         if: always()
@@ -233,11 +244,18 @@ jobs:
     runs-on: ['self-hosted', 'testbed-runner']
     steps:
       - name: Run RVC4 tests
+        env:
+          HIL_PAT_TOKEN: ${{ secrets.HIL_PAT_TOKEN }}
+          CI_TELEMETRY_URL: ${{ secrets.CI_TELEMETRY_URL }}
+          CI_TELEMETRY_API_KEY: ${{ secrets.CI_TELEMETRY_API_KEY }}
+          RVC4_OS: ${{ matrix.rvc4os }}
+          ARTIFACT_ID: ${{ needs.build_windows_tests.outputs.artifact_id }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          source scripts/hil/prepare_hil_framework.sh ${{ secrets.HIL_PAT_TOKEN }}
-          export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#rvc4-windows-${{ matrix.rvc4os }}-usb"
+          source scripts/hil/prepare_hil_framework.sh "$HIL_PAT_TOKEN"
+          export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#rvc4-windows-$RVC4_OS-usb"
           set -o pipefail
-          hil --models "oak4_pro or oak4_d" -os windows --no-shell --reservation-name $RESERVATION_NAME --wait --rvc4-os-version ${{ matrix.rvc4os }} --commands "set \"DEPTHAI_TELEMETRY_URL=${{ secrets.CI_TELEMETRY_URL }}\" && set \"DEPTHAI_TELEMETRY_API_KEY=${{ secrets.CI_TELEMETRY_API_KEY }}\" && rmdir /S /Q depthai-core & git clone https://github.com/luxonis/depthai-core.git && cd depthai-core && git fetch origin ${{ github.sha }} && git checkout ${{ github.sha }} && scripts\hil\get_artifacts_and_run_tests.cmd \"${{ github.repository }}\" \"${{ github.token }}\" \"C:\depthai-core\" \"${{ needs.build_windows_tests.outputs.artifact_id }}\" \"rvc4usb\"" 2>&1 | tee windows_rvc4_usb_test_output.log
+          hil --models "oak4_pro or oak4_d" -os windows --no-shell --reservation-name "$RESERVATION_NAME" --wait --rvc4-os-version "$RVC4_OS" --commands "set \"DEPTHAI_TELEMETRY_URL=$CI_TELEMETRY_URL\" && set \"DEPTHAI_TELEMETRY_API_KEY=$CI_TELEMETRY_API_KEY\" && rmdir /S /Q depthai-core & git clone https://github.com/luxonis/depthai-core.git && cd depthai-core && git fetch origin $GITHUB_SHA && git checkout $GITHUB_SHA && scripts\hil\get_artifacts_and_run_tests.cmd \"$GITHUB_REPOSITORY\" \"$GH_TOKEN\" \"C:\depthai-core\" \"$ARTIFACT_ID\" \"rvc4usb\"" 2>&1 | tee windows_rvc4_usb_test_output.log
 
       - name: Upload test log
         if: always()
