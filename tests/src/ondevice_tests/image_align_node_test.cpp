@@ -90,21 +90,30 @@ void runImageAlignTest(bool useDepth, bool runOnHost, dai::ImgResizeMode resizeM
         align->setRunOnHost(true);
     }
 
-    auto alignedQueue = align->outputAligned.createOutputQueue();
-    auto passthroughQueue = align->passthroughInput.createOutputQueue();
+    auto alignedQueue = align->outputAligned.createOutputQueue(16, true);
+    auto passthroughQueue = align->passthroughInput.createOutputQueue(16, true);
     auto alignToQueue = rgbOut->createOutputQueue();
     p.start();
 
-    auto alignToFrame = alignToQueue->get<dai::ImgFrame>();
+    constexpr auto frameTimeout = std::chrono::seconds(10);
+    bool timedOut = false;
+    auto alignToFrame = alignToQueue->get<dai::ImgFrame>(frameTimeout, timedOut);
+    UNSCOPED_INFO("Timed out waiting for the RGB reference frame on alignToQueue");
+    REQUIRE_FALSE(timedOut);
     REQUIRE(alignToFrame != nullptr);
     const auto alignToIntrinsics = alignToFrame->transformation.getIntrinsicMatrix();
 
     constexpr size_t N = 20;
-    for(size_t i = 0; i < N; ++i) {
-        auto aligned = alignedQueue->get<dai::ImgFrame>();
+    for(size_t pairIndex = 0; pairIndex < N; ++pairIndex) {
+        CAPTURE(pairIndex);
+        auto aligned = alignedQueue->get<dai::ImgFrame>(frameTimeout, timedOut);
+        UNSCOPED_INFO("Timed out waiting for an aligned frame on alignedQueue");
+        REQUIRE_FALSE(timedOut);
         REQUIRE(aligned != nullptr);
         requireAlignedFrameMetadata(*aligned, *alignToFrame);
-        auto inputFrame = passthroughQueue->get<dai::ImgFrame>();
+        auto inputFrame = passthroughQueue->get<dai::ImgFrame>(frameTimeout, timedOut);
+        UNSCOPED_INFO("Timed out waiting for a passthrough frame on passthroughQueue");
+        REQUIRE_FALSE(timedOut);
         REQUIRE(inputFrame != nullptr);
         requireInputMetadata(*aligned, *inputFrame);
         REQUIRE(aligned->transformation.isAlignedTo(alignToFrame->transformation));
@@ -1013,6 +1022,37 @@ TEST_CASE("ImageAlign refreshes stride and static-depth caches on host") {
     pipeline.stop();
 }
 
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+TEST_CASE("ImageAlign keeps the colors of NV12 and YUV420p images on host") {
+    constexpr int width = 320, height = 240;
+    const std::array<std::array<float, 3>, 3> intrinsics = {{{250, 0, 160}, {0, 250, 120}, {0, 0, 1}}};
+    const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    const auto transformation = [&](float x) {
+        const dai::Extrinsics extrinsics(identity, {x, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+        return dai::ImgTransformation(width, height, intrinsics, dai::CameraModel::Perspective, {}, extrinsics);
+    };
+
+    cv::Mat bgr(height, width, CV_8UC3, cv::Scalar(0, 0, 255));
+    bgr.colRange(width / 2, width).setTo(cv::Scalar(255, 0, 0));
+
+    for(const auto type : {dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::YUV420p}) {
+        CAPTURE(type);
+        auto input = makeRuntimeTransformationFrame(transformation(75), dai::CameraBoardSocket::CAM_B, dai::ImgFrame::Type::GRAY8, 1);
+        input->setCvFrame(bgr, type);
+        const auto image = makeRuntimeTransformationFrame(transformation(0), dai::CameraBoardSocket::CAM_A, dai::ImgFrame::Type::GRAY8, 1);
+
+        const cv::Mat expected = input->getCvFrame();
+        const cv::Mat output = alignSyntheticFrame(true, input, image)->getCvFrame();
+
+        REQUIRE(output.size() == expected.size());
+        for(const auto& point : {cv::Point(40, 40), cv::Point(80, 200), cv::Point(240, 40), cv::Point(280, 200)}) {
+            CAPTURE(point.x, point.y, expected.at<cv::Vec3b>(point), output.at<cv::Vec3b>(point));
+            REQUIRE(cv::norm(output.at<cv::Vec3b>(point), expected.at<cv::Vec3b>(point), cv::NORM_INF) <= 3);
+        }
+    }
+}
+#endif
+
 TEST_CASE("ImageAlign backend preferences serialize on host") {
     dai::Pipeline pipeline(false);
     auto align = pipeline.create<dai::node::ImageAlign>();
@@ -1056,8 +1096,14 @@ TEST_CASE("Fused ImageAlign depth matches staged remaps with padded input") {
                 x2.at<float>(y, x) = x * 2 + .3f;
                 y2.at<float>(y, x) = y * 2 - 1.4f;
             }
-        const auto first = dai::detail::nearestDepthOffsets(x1, y1, input.size(), input.step1());
-        const auto second = dai::detail::nearestDepthOffsets(x2, y2, rectifiedSize, rectifiedSize.width);
+        const auto view = [](const cv::Mat& m, dai::imgproc::Elem elem) {
+            return dai::imgproc::ImageView::wrap(
+                m.data, m.step[0] * (m.rows - 1) + m.cols * m.elemSize(), m.cols, m.rows, static_cast<std::int64_t>(m.step[0]), elem, 1);
+        };
+        const auto first = dai::imgproc::GatherMap::fromFloat(
+            view(x1, dai::imgproc::Elem::F32), view(y1, dai::imgproc::Elem::F32), {input.cols, input.rows}, static_cast<int>(input.step1()), 1);
+        const auto second = dai::imgproc::GatherMap::fromFloat(
+            view(x2, dai::imgproc::Elem::F32), view(y2, dai::imgproc::Elem::F32), {rectifiedSize.width, rectifiedSize.height}, rectifiedSize.width, 1);
         std::vector<float> rays(x1.total()), scales(x2.total());
         for(size_t i = 0; i < rays.size(); ++i) rays[i] = i % 31 ? 1.0f + (i % x1.cols) * .0001f : 0;
         for(size_t i = 0; i < scales.size(); ++i) scales[i] = i % 47 ? 1.01f : 0;
@@ -1084,10 +1130,16 @@ TEST_CASE("Fused ImageAlign depth matches staged remaps with padded input") {
                 }
             cv::remap(shifted, expected, x2, y2, cv::INTER_NEAREST, cv::BORDER_CONSTANT);
             dai::impl::imageAlignConvertDepth(expected.data, expected.cols, expected.rows, expected.step, scales.data(), -30);
-            cv::Mat fusedShift, outputStorage(targetSize.height, targetSize.width + 4, CV_16UC1, cv::Scalar(123));
+            cv::Mat fusedShift(rectifiedSize, CV_16UC1), outputStorage(targetSize.height, targetSize.width + 4, CV_16UC1, cv::Scalar(123));
             auto actual = outputStorage.colRange(0, targetSize.width);
-            dai::detail::remapAndShiftDepth(input, fusedShift, rectifiedSize, first, lut, shift > 0, rays);
-            dai::detail::remapAndConvertDepth(fusedShift, actual, second, scales, -30);
+            dai::detail::remapAndShiftDepth(view(input, dai::imgproc::Elem::U16),
+                                            view(fusedShift, dai::imgproc::Elem::U16),
+                                            first.view().offsets.row<int32_t>(0),
+                                            lut,
+                                            shift > 0,
+                                            rays.data());
+            dai::detail::remapAndConvertDepth(
+                view(fusedShift, dai::imgproc::Elem::U16), view(actual, dai::imgproc::Elem::U16), second.view().offsets.row<int32_t>(0), scales.data(), -30.0f);
             REQUIRE(cv::countNonZero(fusedShift != shifted) == 0);
             REQUIRE(cv::countNonZero(actual != expected) == 0);
             REQUIRE(cv::countNonZero(outputStorage.colRange(targetSize.width, outputStorage.cols) != 123) == 0);

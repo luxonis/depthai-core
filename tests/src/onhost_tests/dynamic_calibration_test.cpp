@@ -428,3 +428,22 @@ TEST_CASE("DynamicCalibrationControl commands survive serialization", "[DynamicC
     requireControlRoundTrips<dai::SerializationType::JSON>();
     requireControlRoundTrips<dai::SerializationType::JSON_MSGPACK>();
 }
+
+TEST_CASE("DynamicCalibration keeps the distortion refinements of the current calibration", "[DynamicCalibrationTransforms]") {
+    auto current = factoryRig(Socket::CAM_A);
+    dai::DistortionRefinement refinement;
+    refinement.nx = 4;
+    refinement.ny = 4;
+    refinement.gridBounds = {-0.5, -0.4, 0.5, 0.4};
+    refinement.coefficients.assign(2 * refinement.nx * refinement.ny, 0.001);
+    current.setDistortionRefinement(Socket::CAM_B, refinement);
+    const std::map<Socket, Transform> dclPoses = {{Socket::CAM_B, pose(0.4f, 0.02f, 0.03f, -0.01f)}, {Socket::CAM_C, pose(-0.3f, 0.09f, -0.02f, 0.04f)}};
+    for(const bool housingBase : {false, true}) {
+        const auto result = dai::node::detail::assembleDynamicCalibration(
+            current, current, {Socket::CAM_A, Socket::CAM_B, Socket::CAM_C}, dclPoses, housingBase, stereoPairs, dai::Platform::RVC2);
+        const auto kept = result.getDistortionRefinement(Socket::CAM_B);
+        REQUIRE(kept.has_value());
+        CHECK(kept->coefficients == refinement.coefficients);
+        CHECK_FALSE(result.getDistortionRefinement(Socket::CAM_C).has_value());
+    }
+}

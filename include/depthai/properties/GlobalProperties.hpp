@@ -23,6 +23,11 @@ struct GlobalProperties : PropertiesSerializable<Properties, GlobalProperties> {
      * build, validate and resolve it.
      */
     std::optional<std::vector<MultiDeviceExtrinsics>> multiDeviceCalibration;
+    /**
+     * Apply the cameras' distortion refinements when images are rectified.
+     * Set it with Pipeline::enableDistortionRefinement.
+     */
+    bool distortionRefinement = false;
     ~GlobalProperties() override;
 };
 
@@ -120,7 +125,7 @@ struct DeviceProperties : PropertiesSerializable<Properties, DeviceProperties> {
 
 DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
 
-DEPTHAI_SERIALIZE_EXT_DECL(GlobalProperties, pipelineName, pipelineVersion, multiDeviceCalibration);
+DEPTHAI_SERIALIZE_EXT_DECL(GlobalProperties, pipelineName, pipelineVersion, multiDeviceCalibration, distortionRefinement);
 
 DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
 

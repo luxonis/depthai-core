@@ -5,7 +5,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <functional>
 #include <memory>
 #include <numeric>
@@ -711,7 +713,7 @@ TEST_CASE("setCvFrame stores the same bytes as plain OpenCV conversions", "[ImgF
     };
     for(const auto& c : cases) {
         for(int inputType : c.inputTypes) {
-            for(auto size : {cv::Size(18, 12), cv::Size(17, 15)}) {
+            for(auto size : {cv::Size(18, 12), cv::Size(17, 15), cv::Size(131, 15)}) {
                 if(size.width % 2 != 0 && !c.oddSizes) continue;
                 for(bool continuous : {true, false}) {
                     CAPTURE(c.type, inputType, size.width, size.height, continuous);
@@ -728,6 +730,18 @@ TEST_CASE("setCvFrame stores the same bytes as plain OpenCV conversions", "[ImgF
                 }
             }
         }
+    }
+}
+TEST_CASE("setCvFrame data can be resized and keeps its bytes", "[ImgFrame][OpenCV]") {
+    const cv::Mat src(4, 6, CV_8UC3, cv::Scalar(1, 2, 3));
+    dai::ImgFrame frame;
+    frame.setCvFrame(src, dai::ImgFrame::Type::RGB888i);
+    std::vector<uint8_t> expected(frame.getData().begin(), frame.getData().end());
+    for(size_t size : {expected.size() + 100, size_t{10}, size_t{0}}) {
+        expected.resize(size);
+        frame.data->setSize(size);
+        const auto data = frame.getData();
+        REQUIRE(std::vector<uint8_t>(data.begin(), data.end()) == expected);
     }
 }
 TEST_CASE("getFrame(false) views the frame data and keeps it alive", "[ImgFrame][OpenCV]") {
@@ -779,6 +793,45 @@ TEST_CASE("getFrame(false) rejects data that is shorter than the strided view", 
     REQUIRE(copy.data != view.data);
     REQUIRE(cv::norm(copy, view, cv::NORM_INF) == 0);
 }
+TEST_CASE("getFrame starts at the offset of the first plane", "[ImgFrame][OpenCV]") {
+    using Type = dai::ImgFrame::Type;
+    constexpr size_t prefix = 100;
+    const auto type = GENERATE(Type::RAW8, Type::GRAY8, Type::RAW16, Type::GRAYF16, Type::BGR888i, Type::RGB888i, Type::YUV420p, Type::NV12);
+    CAPTURE(static_cast<int>(type));
+    cv::Mat image(8, 32, type == Type::RAW16 || type == Type::GRAYF16 ? CV_16UC1 : CV_8UC3);
+    cv::RNG(3).fill(image, cv::RNG::UNIFORM, 0, 256);
+    dai::ImgFrame packed;
+    packed.setCvFrame(image, type);
+    std::vector<uint8_t> data(prefix, 0);
+    data.insert(data.end(), packed.getData().begin(), packed.getData().end());
+
+    dai::ImgFrame shifted;
+    shifted.setMetadata(packed);
+    for(auto* offset : {&shifted.fb.p1Offset, &shifted.fb.p2Offset, &shifted.fb.p3Offset}) *offset += prefix;
+    shifted.setData(std::vector<uint8_t>(data));
+    const auto bytes = [](const cv::Mat& mat) { return std::vector<uint8_t>(mat.datastart, mat.dataend); };
+    REQUIRE(bytes(shifted.getFrame(true)) == bytes(packed.getFrame(true)));
+    REQUIRE(bytes(shifted.getCvFrame()) == bytes(packed.getCvFrame()));
+
+    data.pop_back();
+    shifted.setData(std::move(data));
+    REQUIRE_THROWS_AS(shifted.getFrame(false), std::runtime_error);
+
+    dai::ImgFrame reused = shifted;
+    reused.setFrame(packed.getFrame());
+    REQUIRE(bytes(reused.getFrame(true)) == bytes(packed.getFrame(true)));
+    REQUIRE(bytes(reused.getCvFrame()) == bytes(packed.getCvFrame()));
+
+    shifted.setCvFrame(image, type);
+    REQUIRE(bytes(shifted.getFrame(true)) == bytes(packed.getFrame(true)));
+
+    if(type != Type::NV12) {
+        shifted.fb.p1Offset = 1916859264;  // Seen in a frame from a Script node on RVC2
+        shifted.fb.p2Offset = shifted.fb.p3Offset = 0;
+        REQUIRE(bytes(shifted.getFrame(true)) == bytes(packed.getFrame(true)));
+        REQUIRE(bytes(shifted.getCvFrame()) == bytes(packed.getCvFrame()));
+    }
+}
 TEST_CASE("getFrame with a stride smaller than a row", "[ImgFrame][OpenCV]") {
     const auto data = makeSequential(8 * 3 * 4);
     const auto type = GENERATE(dai::ImgFrame::Type::BITSTREAM, dai::ImgFrame::Type::RGB888i);
@@ -825,6 +878,97 @@ TEST_CASE("getCvFrame reads NV12 with a padded Y plane and no padding after the 
     data.pop_back();
     padded.setData(std::move(data));
     REQUIRE_THROWS_AS(padded.getCvFrame(), std::runtime_error);
+}
+TEST_CASE("getCvFrame reads NV12 planes at their offsets and checks that both fit in the data", "[ImgFrame][OpenCV]") {
+    constexpr int width = 32, height = 8;
+    const auto type = GENERATE(dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::NV21);
+    cv::Mat image(height, width, CV_8UC3);
+    cv::RNG(2).fill(image, cv::RNG::UNIFORM, 0, 256);
+    dai::ImgFrame packed;
+    packed.setCvFrame(image, type);
+
+    SECTION("planes after a prefix") {
+        constexpr size_t prefix = 100;
+        std::vector<uint8_t> data(prefix, 0);
+        data.insert(data.end(), packed.getData().begin(), packed.getData().end());
+        dai::ImgFrame shifted;
+        shifted.setType(type).setSize(width, height).setStride(width);
+        shifted.fb.p1Offset = prefix;
+        shifted.fb.p2Offset = shifted.fb.p3Offset = prefix + width * height;
+        shifted.setData(std::move(data));
+        REQUIRE(cv::norm(shifted.getCvFrame(), packed.getCvFrame(), cv::NORM_INF) == 0);
+    }
+    SECTION("chroma plane that starts inside the Y plane") {
+        const unsigned planeStride = GENERATE(1U, 16U, 32U);
+        dai::ImgFrame frame;
+        frame.setType(type).setSize(width, height).setStride(width);
+        frame.fb.p1Offset = 0;
+        frame.fb.p2Offset = frame.fb.p3Offset = planeStride;
+        frame.setData(makeSequential(planeStride + width * (height / 2 - 1) + width));  // fits the chroma rows only
+        REQUIRE_THROWS_AS(frame.getCvFrame(), std::runtime_error);
+    }
+    SECTION("stride that does not fit in an int") {
+        dai::ImgFrame frame;
+        frame.setType(type).setSize(width, 2).setStride(1U << 31);
+        frame.setData(makeSequential(width * 3));
+        REQUIRE_THROWS_AS(frame.getCvFrame(), std::runtime_error);
+    }
+}
+
+TEST_CASE("getCvFrame reads padded YUV420p planes at their offsets and returns frame width x height", "[ImgFrame][OpenCV]") {
+    constexpr int width = 34, height = 38, stride = 44, planeHeight = 44;
+    cv::Mat image(height, width, CV_8UC3);
+    cv::RNG(7).fill(image, cv::RNG::UNIFORM, 0, 256);
+    dai::ImgFrame packed;
+    packed.setCvFrame(image, dai::ImgFrame::Type::YUV420p);
+    const auto packedData = packed.getData();
+
+    constexpr size_t prefix = 32;
+    const size_t yPlane = static_cast<size_t>(stride) * planeHeight;
+    const size_t cStride = static_cast<size_t>(stride) / 2;
+    const size_t uPlane = cStride * (planeHeight / 2);
+    std::vector<uint8_t> data(prefix + yPlane + uPlane + cStride * (height / 2 - 1) + width / 2, 0xCC);
+    for(int y = 0; y < height; ++y) std::copy_n(packedData.data() + y * width, width, data.data() + prefix + y * stride);
+    const size_t packedU = static_cast<size_t>(width) * height;
+    const size_t packedV = packedU + static_cast<size_t>(width / 2) * (height / 2);
+    for(int y = 0; y < height / 2; ++y) {
+        std::copy_n(packedData.data() + packedU + y * (width / 2), width / 2, data.data() + prefix + yPlane + y * cStride);
+        std::copy_n(packedData.data() + packedV + y * (width / 2), width / 2, data.data() + prefix + yPlane + uPlane + y * cStride);
+    }
+
+    dai::ImgFrame padded;
+    padded.setType(dai::ImgFrame::Type::YUV420p).setSize(width, height).setStride(stride);
+    padded.fb.p1Offset = prefix;
+    padded.fb.p2Offset = prefix + yPlane;
+    padded.fb.p3Offset = prefix + yPlane + uPlane;
+    padded.setData(std::move(data));
+
+    const cv::Mat actual = padded.getCvFrame();
+    REQUIRE(actual.cols == width);
+    REQUIRE(actual.rows == height);
+    REQUIRE(cv::norm(actual, packed.getCvFrame(), cv::NORM_INF) == 0);
+}
+
+TEST_CASE("setCvFrame RGB888i swaps BGR to RGB across SIMD boundary widths and strided ROIs", "[ImgFrame][OpenCV]") {
+    cv::RNG rng(99);
+    for(const int w : {1, 15, 31, 32, 33, 65, 192}) {
+        cv::Mat parent(8, w + 11, CV_8UC3);
+        rng.fill(parent, cv::RNG::UNIFORM, 0, 256);
+        const cv::Mat roi = parent(cv::Rect(3, 2, w, 5));
+        dai::ImgFrame frame;
+        frame.setCvFrame(roi, dai::ImgFrame::Type::RGB888i);
+        const auto bytes = frame.getData();
+        REQUIRE(bytes.size() == static_cast<size_t>(w) * 5 * 3);
+        for(int y = 0; y < 5; ++y) {
+            for(int x = 0; x < w; ++x) {
+                const auto bgr = roi.at<cv::Vec3b>(y, x);
+                const size_t pos = static_cast<size_t>(y * w + x) * 3;
+                REQUIRE(bytes[pos] == bgr[2]);
+                REQUIRE(bytes[pos + 1] == bgr[1]);
+                REQUIRE(bytes[pos + 2] == bgr[0]);
+            }
+        }
+    }
 }
 TEST_CASE("ImgFrame setters copy only the selected ROI and retain independent storage", "[ImgFrame][OpenCV][Copy]") {
     using Type = dai::ImgFrame::Type;
@@ -880,7 +1024,38 @@ TEST_CASE("Depth colorization preserves shared input and matches Mat colorizatio
         auto colored = dai::utility::colorizeDepthFrame(frame, 1, 100, cv::COLORMAP_TURBO, false);
         REQUIRE(cv::norm(colored.getFrame(), expected, cv::NORM_INF) == 0);
         REQUIRE(std::equal(original.begin(), original.end(), frame.getData().begin()));
+
+        std::vector<uint8_t> moved(16, 0);
+        moved.insert(moved.end(), original.begin(), original.end());
+        frame.setData(std::move(moved));
+        frame.fb.p1Offset = 16;
+        colored = dai::utility::colorizeDepthFrame(frame, 1, 100, cv::COLORMAP_TURBO, false);
+        REQUIRE(cv::norm(colored.getFrame(), expected, cv::NORM_INF) == 0);
     }
+}
+
+TEST_CASE("colorizeDepthFrame gives integer depth the colors of the same depth in float", "[ImgFrame][OpenCV]") {
+    const auto type = GENERATE(CV_16UC1, CV_8UC1);
+    const auto range = GENERATE(std::pair{300.0f, 12000.0f},
+                                std::pair{0.0f, 0.0f},  // From the depth itself
+                                std::pair{20.0f, 200.5f},
+                                std::pair{-5.0f, 3000.0f},
+                                std::pair{-5.0f, -3.0f},
+                                std::pair{100.0f, 70000.0f});
+    const auto colormap = GENERATE(cv::COLORMAP_JET, cv::COLORMAP_TURBO);
+    const bool useLog = GENERATE(true, false);
+    CAPTURE(type, range.first, range.second, colormap, useLog);
+    cv::Mat depth(400, 641, type);
+    cv::RNG rng(1);
+    rng.fill(depth, cv::RNG::UNIFORM, 0, type == CV_16UC1 ? 14000 : 256);
+    depth.colRange(0, 100).setTo(0);
+    cv::Mat depthFloat;
+    depth.convertTo(depthFloat, CV_32F);
+
+    const auto expected = dai::utility::colorizeDepthFrame(depthFloat, range.first, range.second, colormap, useLog);
+    const auto colored = dai::utility::colorizeDepthFrame(depth, range.first, range.second, colormap, useLog);
+    REQUIRE(cv::norm(colored, expected, cv::NORM_INF) == 0);
+    REQUIRE(cv::countNonZero(colored.colRange(0, 100).clone().reshape(1)) == 0);
 }
 
 TEST_CASE("Borrowed frame views are used read-only and preserve padded inputs", "[ImgFrame][OpenCV][copy]") {
@@ -1102,12 +1277,10 @@ TEST_CASE("ImgFrame getCvFrame NV12/NV21 matches OpenCV across supported resolut
         }
     }
 
-    // Padded input stride + padded custom allocator output for NV12, NV21, and BGR888i.
+    // Padded input stride + padded custom allocator output for NV12, NV21, and BGR888i. The larger size is converted in several bands.
     PaddedAllocator paddedAlloc;
-    {
-        const int w = 302;
-        const int h = 64;
-        const size_t stride = static_cast<size_t>(w) + 66;
+    for(const auto& [w, h] : {std::pair{302, 64}, std::pair{2594, 1946}}) {
+        const size_t stride = static_cast<size_t>(w) + 67;
         const size_t yPlane = stride * h;
         const size_t uvPlane = stride * (h / 2);
         std::vector<uint8_t> raw(yPlane + uvPlane, 0xCC);
@@ -1117,7 +1290,7 @@ TEST_CASE("ImgFrame getCvFrame NV12/NV21 matches OpenCV across supported resolut
         rng.fill(uvMat, cv::RNG::UNIFORM, 0, 256);
 
         for(auto type : {Type::NV12, Type::NV21}) {
-            CAPTURE(type);
+            CAPTURE(w, h, type);
             const int code = type == Type::NV21 ? cv::COLOR_YUV2BGR_NV21 : cv::COLOR_YUV2BGR_NV12;
             cv::Mat expected;
             cv::cvtColorTwoPlane(yMat, uvMat, expected, code);
@@ -1143,5 +1316,96 @@ TEST_CASE("ImgFrame getCvFrame NV12/NV21 matches OpenCV across supported resolut
     }
 
     REQUIRE(cv::getNumThreads() == threadsBefore);
+}
+
+TEST_CASE("Benchmark ImgFrame getCvFrame NV12/NV21 vs OpenCV", "[.][ImgFrame][OpenCV][NV12][benchmark]") {
+    using Type = dai::ImgFrame::Type;
+
+    auto procCpuMs = []() -> double {
+#if defined(CLOCK_PROCESS_CPUTIME_ID)
+        timespec ts{};
+        clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
+        return static_cast<double>(ts.tv_sec) * 1e3 + static_cast<double>(ts.tv_nsec) * 1e-6;
+#else
+        return 0.0;
+#endif
+    };
+
+    struct BenchCase {
+        const char* name;
+        int w;
+        int h;
+        int iters;
+    };
+    const BenchCase cases[] = {
+        {"1080p NV12", 1920, 1080, 100},
+        {"4K NV12", 3840, 2160, 60},
+    };
+
+    const int origThreads = cv::getNumThreads();
+    std::printf("OpenCV %s, default numThreads=%d\n", CV_VERSION, origThreads);
+
+    cv::RNG rng(42);
+    for(const auto& cs : cases) {
+        const size_t yBytes = static_cast<size_t>(cs.w) * static_cast<size_t>(cs.h);
+        const size_t uvBytes = static_cast<size_t>(cs.w) * static_cast<size_t>(cs.h / 2);
+        std::vector<uint8_t> raw(yBytes + uvBytes);
+        cv::Mat rawView(1, static_cast<int>(raw.size()), CV_8UC1, raw.data());
+        rng.fill(rawView, cv::RNG::UNIFORM, 0, 256);
+
+        cv::Mat frameY(cs.h, cs.w, CV_8UC1, raw.data(), static_cast<size_t>(cs.w));
+        cv::Mat frameUV(cs.h / 2, cs.w / 2, CV_8UC2, raw.data() + yBytes, static_cast<size_t>(cs.w));
+
+        dai::ImgFrame img;
+        img.setSize(cs.w, cs.h);
+        img.setType(Type::NV12);
+        img.setData(raw);
+
+        cv::Mat expected;
+        cv::cvtColorTwoPlane(frameY, frameUV, expected, cv::COLOR_YUV2BGR_NV12);
+        cv::Mat actual = img.getCvFrame();
+        REQUIRE(cv::norm(actual, expected, cv::NORM_INF) == 0);
+
+        struct Result {
+            double wallMs;
+            double cpuMs;
+        };
+        auto measure = [&](auto&& fn) -> Result {
+            for(int i = 0; i < 5; ++i) fn();
+            const double c0 = procCpuMs();
+            const auto t0 = std::chrono::steady_clock::now();
+            for(int i = 0; i < cs.iters; ++i) fn();
+            const auto t1 = std::chrono::steady_clock::now();
+            const double c1 = procCpuMs();
+            return {
+                std::chrono::duration<double, std::milli>(t1 - t0).count() / cs.iters,
+                (c1 - c0) / cs.iters,
+            };
+        };
+
+        cv::Mat cvOut;
+        cv::setNumThreads(origThreads);
+        const Result cvDefault = measure([&] { cv::cvtColorTwoPlane(frameY, frameUV, cvOut, cv::COLOR_YUV2BGR_NV12); });
+        cv::setNumThreads(1);
+        const Result cvSingle = measure([&] { cv::cvtColorTwoPlane(frameY, frameUV, cvOut, cv::COLOR_YUV2BGR_NV12); });
+        cv::setNumThreads(origThreads);
+        const Result fastPath = measure([&] {
+            cv::Mat out = img.getCvFrame();
+            (void)out;
+        });
+
+        REQUIRE(cv::getNumThreads() == origThreads);
+
+        const double cpuDeltaDefaultPct = cvDefault.cpuMs > 0.0 ? (fastPath.cpuMs - cvDefault.cpuMs) / cvDefault.cpuMs * 100.0 : 0.0;
+        const double cpuDeltaSinglePct = cvSingle.cpuMs > 0.0 ? (fastPath.cpuMs - cvSingle.cpuMs) / cvSingle.cpuMs * 100.0 : 0.0;
+        std::printf("  %-12s cv default (%2dT)  wall=%.3f ms  cpu=%.3f ms\n", cs.name, origThreads, cvDefault.wallMs, cvDefault.cpuMs);
+        std::printf("  %-12s cv single  ( 1T)  wall=%.3f ms  cpu=%.3f ms\n", cs.name, cvSingle.wallMs, cvSingle.cpuMs);
+        std::printf("  %-12s getCvFrame (SIMD) wall=%.3f ms  cpu=%.3f ms  (cpu vs default: %+.1f%%, vs 1T: %+.1f%%)\n",
+                    cs.name,
+                    fastPath.wallMs,
+                    fastPath.cpuMs,
+                    cpuDeltaDefaultPct,
+                    cpuDeltaSinglePct);
+    }
 }
 #endif

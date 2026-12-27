@@ -9,6 +9,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -20,6 +21,7 @@
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/IMUData.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
+#include "depthai/utility/JoiningThread.hpp"
 #include "depthai/utility/LockingQueue.hpp"
 #include "pipeline/NodeTiming.hpp"
 #include "utilities/ClockOffset.hpp"
@@ -561,7 +563,8 @@ void IMU::run() {
 
     int batchReportThreshold = properties.batchReportThreshold;
     int maxBatchReports = std::max(properties.batchReportThreshold, properties.maxBatchReports);
-    std::vector<std::thread> activeProducerThreads;
+    std::vector<JoiningThread> activeProducerThreads;
+    const std::unique_ptr<IMU, void (*)(IMU*)> stopProducersOnExit(this, [](IMU* imu) { imu->stop(); });
     auto imuDataOut = std::make_shared<dai::IMUData>();
     bool accelerometerEnabled = false;
     bool gyroscopeEnabled = false;

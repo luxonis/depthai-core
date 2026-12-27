@@ -63,6 +63,7 @@
 #include "utility/PimplImpl.hpp"
 #include "utility/Platform.hpp"
 #include "utility/RecordingStoreInternal.hpp"
+#include "utility/ReplayArchive.hpp"
 #include "utility/Resources.hpp"
 #include "utility/StartupNotifications.hpp"
 #include "utility/Telemetry.hpp"
@@ -2181,7 +2182,18 @@ bool DeviceBase::tryFlashCBACalibration(const CBACalibrationHandler& calibration
     return true;
 }
 
+namespace {
+void requireNoDistortionRefinements(const EepromData& eepromData) {
+    if(!eepromData.distortionRefinements.empty()) {
+        throw EepromError(
+            "Only an RVC4 device can store distortion refinements, not RVC2 or a camera module. Remove them with "
+            "CalibrationHandler::clearDistortionRefinement before flashing, and pass them to the pipeline with Pipeline::setCalibrationData");
+    }
+}
+}  // namespace
+
 void DeviceBase::flashCalibration(const CalibrationHandler& calibrationDataHandler) {
+    if(getPlatform() != Platform::RVC4) requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
     bool factoryPermissions = false;
     bool protectedPermissions = false;
     getFlashingPermissions(factoryPermissions, protectedPermissions);
@@ -2198,6 +2210,7 @@ void DeviceBase::flashCalibration(const CalibrationHandler& calibrationDataHandl
 }
 
 void DeviceBase::flashCBACalibration(const CBACalibrationHandler& calibrationDataHandler, CameraBoardSocket camSocket) {
+    requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
     camSocket = validatePhysicalCBASocket(camSocket);
     if(!validateCBACalibrationData(calibrationDataHandler)) {
         throw std::runtime_error("CBA calibration data must contain exactly one CameraBoardSocket::CBA cameraData entry.");
@@ -2315,6 +2328,7 @@ CBACalibrationHandler DeviceBase::readCBACalibrationOrDefault(CameraBoardSocket 
 }
 
 void DeviceBase::flashFactoryCalibration(const CalibrationHandler& calibrationDataHandler) {
+    if(getPlatform() != Platform::RVC4) requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
     bool factoryPermissions = false;
     bool protectedPermissions = false;
     getFlashingPermissions(factoryPermissions, protectedPermissions);
@@ -2334,6 +2348,7 @@ void DeviceBase::flashFactoryCalibration(const CalibrationHandler& calibrationDa
 }
 
 void DeviceBase::flashFactoryCBACalibration(const CBACalibrationHandler& calibrationDataHandler, CameraBoardSocket camSocket) {
+    requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
     camSocket = validatePhysicalCBASocket(camSocket);
     if(!validateCBACalibrationData(calibrationDataHandler)) {
         throw std::runtime_error("CBA calibration data must contain exactly one CameraBoardSocket::CBA cameraData entry.");
@@ -2737,15 +2752,6 @@ void writeUploadStream(XLinkStream& stream, const std::vector<std::uint8_t>& byt
     }
 }
 
-bool rejectedStorePath(const std::string& relative) {
-    const std::filesystem::path path(relative);
-    if(path.is_absolute()) return true;
-    for(const auto& part : path) {
-        if(part == "..") return true;
-    }
-    return false;
-}
-
 }  // namespace
 
 std::vector<RecordingInfo> DeviceBase::listRecordings() {
@@ -2814,7 +2820,7 @@ void DeviceBase::downloadRecording(const std::string& name, const std::filesyste
         for(const auto& file : files) {
             const auto& relative = std::get<0>(file);
             const auto size = std::get<1>(file);
-            if(rejectedStorePath(relative)) {
+            if(replay::escapesArchive(relative)) {
                 throw std::runtime_error("Record download rejected path: " + relative);
             }
             const auto outputPath = destination / relative;

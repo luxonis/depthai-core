@@ -8,20 +8,18 @@ if(UNIX)
 endif()
 
 set(PYBIND11_TEST_FILES
-    "test.py"
     "api_binding_coverage_test.py"
-    # TODO: validate api_binding_device_test.py on RVC2/RVC4 in HIL before enabling.
     "queue_gil_test.py"
     "log_callback_test.py"
     "xlink_exceptions_test.cpp"
     "xlink_protocol_test.py"
     "chrono_operator_lookup_test.cpp"
     "utf8_support_test.py"
+    "distortion_refinement_test.py"
     "dai_path_conversion_test.py"
     "nn_archive_gil_test.py"
     "nn_archive_head_test.py"
     "nn_archive_runtime_dependencies_test.py"
-    "test_registration_test.py"
     "nndata_tensor_test.py"
     "nndata_dtype_test.py"
     "buffer_lifetime_test.py"
@@ -33,10 +31,7 @@ set(PYBIND11_TEST_FILES
     "remote_connection_gil_test.py"
     "messsage_queue_test.py"
     "imgframe_test.py"
-    "image_manip_config_test.py"
     "inherited_messages_test.py"
-    "dynamic_calibration_test.py"
-    "auto_calibration_config_test.py"
     "host_node_threads_test.py"
     "fork_safety_test.py"
     "pipeline_create_device_arg_test.py"

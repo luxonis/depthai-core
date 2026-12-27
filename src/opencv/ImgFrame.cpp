@@ -1,171 +1,24 @@
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 
 #include <algorithm>
-#include <cmath>
+#include <array>
+#include <cstdint>
 #include <memory>
 #include <opencv2/core/base.hpp>
 #include <opencv2/core/mat.hpp>
 #include <opencv2/core/types.hpp>
-#include <opencv2/imgproc.hpp>
+#include <stdexcept>
+#include <string>
 #include <utility>
 
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
-    #include <immintrin.h>
-    #define DEPTHAI_HAVE_NV12_AVX2 1
-#endif
+#include "imgproc/Color.hpp"
+#include "imgproc/Convert.hpp"
+#include "imgproc/FrameViews.hpp"
+#include "imgproc/Image.hpp"
+#include "utility/CvMatViews.hpp"
+#include "utility/ImgFrameView.hpp"
 
 namespace dai {
-namespace {
-#ifdef DEPTHAI_HAVE_NV12_AVX2
-constexpr int kBt601Cy = 1220542;
-constexpr int kBt601Cub = 2116026;
-constexpr int kBt601Cug = -409993;
-constexpr int kBt601Cvg = -852492;
-constexpr int kBt601Cvr = 1673527;
-constexpr int kBt601Shift = 20;
-constexpr int kBt601Round = 1 << (kBt601Shift - 1);
-
-__attribute__((target("avx2"))) inline void convertNv12RowAvx2(const uint8_t* yRow,
-                                                               const __m256i& ruvLo,
-                                                               const __m256i& ruvHi,
-                                                               const __m256i& guvLo,
-                                                               const __m256i& guvHi,
-                                                               const __m256i& buvLo,
-                                                               const __m256i& buvHi,
-                                                               uint8_t* dst) {
-    const __m256i vCy = _mm256_set1_epi32(kBt601Cy);
-    const __m128i ySub = _mm_subs_epu8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(yRow)), _mm_set1_epi8(16));
-
-    const __m256i cyLo = _mm256_mullo_epi32(_mm256_cvtepu8_epi32(ySub), vCy);
-    const __m256i cyHi = _mm256_mullo_epi32(_mm256_cvtepu8_epi32(_mm_srli_si128(ySub, 8)), vCy);
-
-    const __m256i bLo = _mm256_srai_epi32(_mm256_add_epi32(cyLo, buvLo), kBt601Shift);
-    const __m256i gLo = _mm256_srai_epi32(_mm256_add_epi32(cyLo, guvLo), kBt601Shift);
-    const __m256i rLo = _mm256_srai_epi32(_mm256_add_epi32(cyLo, ruvLo), kBt601Shift);
-    const __m256i bHi = _mm256_srai_epi32(_mm256_add_epi32(cyHi, buvHi), kBt601Shift);
-    const __m256i gHi = _mm256_srai_epi32(_mm256_add_epi32(cyHi, guvHi), kBt601Shift);
-    const __m256i rHi = _mm256_srai_epi32(_mm256_add_epi32(cyHi, ruvHi), kBt601Shift);
-
-    const __m256i b16 = _mm256_permute4x64_epi64(_mm256_packs_epi32(bLo, bHi), 0xD8);
-    const __m256i g16 = _mm256_permute4x64_epi64(_mm256_packs_epi32(gLo, gHi), 0xD8);
-    const __m256i r16 = _mm256_permute4x64_epi64(_mm256_packs_epi32(rLo, rHi), 0xD8);
-
-    const __m128i b8 = _mm_packus_epi16(_mm256_castsi256_si128(b16), _mm256_extracti128_si256(b16, 1));
-    const __m128i g8 = _mm_packus_epi16(_mm256_castsi256_si128(g16), _mm256_extracti128_si256(g16, 1));
-    const __m128i r8 = _mm_packus_epi16(_mm256_castsi256_si128(r16), _mm256_extracti128_si256(r16, 1));
-
-    const __m128i shufB0 = _mm_setr_epi8(0, -1, -1, 1, -1, -1, 2, -1, -1, 3, -1, -1, 4, -1, -1, 5);
-    const __m128i shufG0 = _mm_setr_epi8(-1, 0, -1, -1, 1, -1, -1, 2, -1, -1, 3, -1, -1, 4, -1, -1);
-    const __m128i shufR0 = _mm_setr_epi8(-1, -1, 0, -1, -1, 1, -1, -1, 2, -1, -1, 3, -1, -1, 4, -1);
-    const __m128i shufB1 = _mm_setr_epi8(-1, -1, 6, -1, -1, 7, -1, -1, 8, -1, -1, 9, -1, -1, 10, -1);
-    const __m128i shufG1 = _mm_setr_epi8(5, -1, -1, 6, -1, -1, 7, -1, -1, 8, -1, -1, 9, -1, -1, 10);
-    const __m128i shufR1 = _mm_setr_epi8(-1, 5, -1, -1, 6, -1, -1, 7, -1, -1, 8, -1, -1, 9, -1, -1);
-    const __m128i shufB2 = _mm_setr_epi8(-1, 11, -1, -1, 12, -1, -1, 13, -1, -1, 14, -1, -1, 15, -1, -1);
-    const __m128i shufG2 = _mm_setr_epi8(-1, -1, 11, -1, -1, 12, -1, -1, 13, -1, -1, 14, -1, -1, 15, -1);
-    const __m128i shufR2 = _mm_setr_epi8(10, -1, -1, 11, -1, -1, 12, -1, -1, 13, -1, -1, 14, -1, -1, 15);
-
-    const __m128i out0 = _mm_or_si128(_mm_or_si128(_mm_shuffle_epi8(b8, shufB0), _mm_shuffle_epi8(g8, shufG0)), _mm_shuffle_epi8(r8, shufR0));
-    const __m128i out1 = _mm_or_si128(_mm_or_si128(_mm_shuffle_epi8(b8, shufB1), _mm_shuffle_epi8(g8, shufG1)), _mm_shuffle_epi8(r8, shufR1));
-    const __m128i out2 = _mm_or_si128(_mm_or_si128(_mm_shuffle_epi8(b8, shufB2), _mm_shuffle_epi8(g8, shufG2)), _mm_shuffle_epi8(r8, shufR2));
-
-    _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + 0), out0);
-    _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + 16), out1);
-    _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + 32), out2);
-}
-
-inline void convertNv12TailBlock(const uint8_t* y0, const uint8_t* y1, uint8_t* d0, uint8_t* d1, int col, int u, int v) {
-    const int ruv = kBt601Cvr * v + kBt601Round;
-    const int guv = kBt601Cug * u + kBt601Cvg * v + kBt601Round;
-    const int buv = kBt601Cub * u + kBt601Round;
-    for(int dr = 0; dr < 2; ++dr) {
-        const uint8_t* yr = dr == 0 ? y0 : y1;
-        uint8_t* d = dr == 0 ? d0 : d1;
-        for(int dc = 0; dc < 2; ++dc) {
-            const int yy = std::max(0, static_cast<int>(yr[col + dc]) - 16) * kBt601Cy;
-            d[(col + dc) * 3 + 0] = static_cast<uint8_t>(std::clamp((yy + buv) >> kBt601Shift, 0, 255));
-            d[(col + dc) * 3 + 1] = static_cast<uint8_t>(std::clamp((yy + guv) >> kBt601Shift, 0, 255));
-            d[(col + dc) * 3 + 2] = static_cast<uint8_t>(std::clamp((yy + ruv) >> kBt601Shift, 0, 255));
-        }
-    }
-}
-
-template <bool IsNv21>
-__attribute__((target("avx2"))) void convertTwoPlaneAvx2Impl(
-    const uint8_t* yPtr, size_t yStep, const uint8_t* uvPtr, size_t uvStep, uint8_t* dstPtr, size_t dstStep, int width, int height) {
-    const __m256i vCub = _mm256_set1_epi32(kBt601Cub);
-    const __m256i vCug = _mm256_set1_epi32(kBt601Cug);
-    const __m256i vCvg = _mm256_set1_epi32(kBt601Cvg);
-    const __m256i vCvr = _mm256_set1_epi32(kBt601Cvr);
-    const __m256i vRnd = _mm256_set1_epi32(kBt601Round);
-    const __m128i v128 = _mm_set1_epi8(static_cast<char>(128));
-    const __m128i shufU =
-        IsNv21 ? _mm_setr_epi8(1, 1, 3, 3, 5, 5, 7, 7, 9, 9, 11, 11, 13, 13, 15, 15) : _mm_setr_epi8(0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 10, 10, 12, 12, 14, 14);
-    const __m128i shufV =
-        IsNv21 ? _mm_setr_epi8(0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 10, 10, 12, 12, 14, 14) : _mm_setr_epi8(1, 1, 3, 3, 5, 5, 7, 7, 9, 9, 11, 11, 13, 13, 15, 15);
-
-    for(int r = 0; r < height; r += 2) {
-        const uint8_t* y0 = yPtr + static_cast<size_t>(r) * yStep;
-        const uint8_t* y1 = y0 + yStep;
-        const uint8_t* uv = uvPtr + static_cast<size_t>(r >> 1) * uvStep;
-        uint8_t* d0 = dstPtr + static_cast<size_t>(r) * dstStep;
-        uint8_t* d1 = d0 + dstStep;
-
-        int c = 0;
-        for(; c + 16 <= width; c += 16) {
-            const __m128i uvSigned = _mm_sub_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(uv + c)), v128);
-            const __m128i u8 = _mm_shuffle_epi8(uvSigned, shufU);
-            const __m128i v8 = _mm_shuffle_epi8(uvSigned, shufV);
-
-            const __m256i uLo = _mm256_cvtepi8_epi32(u8);
-            const __m256i vLo = _mm256_cvtepi8_epi32(v8);
-            const __m256i uHi = _mm256_cvtepi8_epi32(_mm_srli_si128(u8, 8));
-            const __m256i vHi = _mm256_cvtepi8_epi32(_mm_srli_si128(v8, 8));
-
-            const __m256i ruvLo = _mm256_add_epi32(_mm256_mullo_epi32(vCvr, vLo), vRnd);
-            const __m256i ruvHi = _mm256_add_epi32(_mm256_mullo_epi32(vCvr, vHi), vRnd);
-            const __m256i guvLo = _mm256_add_epi32(_mm256_add_epi32(_mm256_mullo_epi32(vCug, uLo), _mm256_mullo_epi32(vCvg, vLo)), vRnd);
-            const __m256i guvHi = _mm256_add_epi32(_mm256_add_epi32(_mm256_mullo_epi32(vCug, uHi), _mm256_mullo_epi32(vCvg, vHi)), vRnd);
-            const __m256i buvLo = _mm256_add_epi32(_mm256_mullo_epi32(vCub, uLo), vRnd);
-            const __m256i buvHi = _mm256_add_epi32(_mm256_mullo_epi32(vCub, uHi), vRnd);
-
-            convertNv12RowAvx2(y0 + c, ruvLo, ruvHi, guvLo, guvHi, buvLo, buvHi, d0 + static_cast<size_t>(c) * 3);
-            convertNv12RowAvx2(y1 + c, ruvLo, ruvHi, guvLo, guvHi, buvLo, buvHi, d1 + static_cast<size_t>(c) * 3);
-        }
-        for(; c < width; c += 2) {
-            const int u = (IsNv21 ? uv[c + 1] : uv[c]) - 128;
-            const int v = (IsNv21 ? uv[c] : uv[c + 1]) - 128;
-            convertNv12TailBlock(y0, y1, d0, d1, c, u, v);
-        }
-    }
-}
-#endif
-
-bool tryConvertTwoPlaneAvx2(const uint8_t* yPtr, size_t yStep, const uint8_t* uvPtr, size_t uvStep, int width, int height, bool isNv21, cv::Mat& output) {
-#ifdef DEPTHAI_HAVE_NV12_AVX2
-    static const bool hasAvx2 = __builtin_cpu_supports("avx2");
-    if(!hasAvx2 || width < 16 || height < 2 || (width % 2 != 0) || (height % 2 != 0)) {
-        return false;
-    }
-    output.create(height, width, CV_8UC3);
-    if(isNv21) {
-        convertTwoPlaneAvx2Impl<true>(yPtr, yStep, uvPtr, uvStep, output.data, output.step[0], width, height);
-    } else {
-        convertTwoPlaneAvx2Impl<false>(yPtr, yStep, uvPtr, uvStep, output.data, output.step[0], width, height);
-    }
-    return true;
-#else
-    (void)yPtr;
-    (void)yStep;
-    (void)uvPtr;
-    (void)uvStep;
-    (void)width;
-    (void)height;
-    (void)isNv21;
-    (void)output;
-    return false;
-#endif
-}
-}  // namespace
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wswitch-enum"
 ImgFrame& ImgFrame::setFrame(const cv::Mat frame) {
@@ -179,10 +32,16 @@ ImgFrame& ImgFrame::setFrame(const cv::Mat frame) {
         dataVec.insert(dataVec.begin(), frame.data, frame.data + frame.total() * frame.elemSize());
     }
     setData(std::move(dataVec));
+    const auto start = fb.p1Offset;
+    for(auto* offset : {&fb.p1Offset, &fb.p2Offset, &fb.p3Offset}) *offset -= std::min(*offset, start);  // The first plane is now at the start of the data
     return *this;
 }
 
 namespace {
+using imgproc::ConstImageView;
+using imgproc::Elem;
+using imgproc::ImageView;
+
 class FrameMemoryHolder : public cv::MatAllocator {  // keeps the frame Memory until the last cv::Mat header of the view is gone
    public:
     explicit FrameMemoryHolder(std::shared_ptr<Memory> memory) : memory(std::move(memory)) {}
@@ -220,11 +79,47 @@ void requireData(const ImgFrame& frame, int64_t requiredSize) {
         throw std::runtime_error("ImgFrame metadata not valid (width or height = 0)");
     }
 }
+
+using utility::constView;
+using utility::elemOfDepth;
+using utility::mutableView;
+
+class NewFrameData {
+   public:
+    explicit NewFrameData(std::size_t bytes) : memory(std::make_shared<imgproc::UninitMemory>(bytes)) {}
+    ImageView plane(std::size_t offset, int width, int height, std::int64_t stride, Elem elem, int channels) const {
+        const auto data = memory->getData();
+        return ImageView::wrap(data.data() + offset, data.size() - offset, width, height, stride, elem, channels);
+    }
+    std::shared_ptr<Memory> take() {
+        return std::move(memory);
+    }
+
+   private:
+    std::shared_ptr<imgproc::UninitMemory> memory;
+};
+
+ConstImageView inputAs(const cv::Mat& mat, Elem elem, imgproc::Image& converted) {
+    imgproc::Image unaligned;
+    const ConstImageView in = imgproc::alignedView(constView(mat), elemOfDepth(mat.depth()) == elem ? converted : unaligned);
+    if(in.elem() == elem) return in;
+    converted = imgproc::Image(mat.cols, mat.rows, elem, mat.channels());
+    imgproc::convertScale(in, converted.view());
+    return converted.view();
+}
+
+template <typename Kernel>
+void writeInto(cv::Mat& output, Kernel&& kernel) {
+    const imgproc::AlignedTarget target(mutableView(output));
+    kernel(target.view());
+    target.commit();
+}
 }  // namespace
 
 cv::Mat ImgFrame::getFrame(bool deepCopy) {
     cv::Size size = {0, 0};
     int type = 0;
+    int64_t offset = fb.p1Offset;
     switch(getType()) {
         case Type::RGB888i:
         case Type::BGR888i:
@@ -235,6 +130,7 @@ cv::Mat ImgFrame::getFrame(bool deepCopy) {
         case Type::RGB888p:
             size = cv::Size(getWidth(), getHeight() * 3);
             type = CV_8UC1;
+            offset = 0;  // The first color plane is not always the first one in memory
             break;
         case Type::YUV420p:
         case Type::NV12:
@@ -284,45 +180,64 @@ cv::Mat ImgFrame::getFrame(bool deepCopy) {
         case Type::BGRF16F16F16p:
             size = cv::Size(getWidth(), getHeight() * 3);
             type = CV_16FC1;
+            offset = 0;
             break;
 
         case Type::BITSTREAM:
         default:
             size = cv::Size(static_cast<int>(getData().size()), 1);
             type = CV_8UC1;
+            offset = 0;
             break;
     }
 
+    if(offset >= static_cast<int64_t>(data->getSize())) offset = 0;  // RVC2 sends an invalid offset with frames made in a Script node
     const int64_t rowBytes = static_cast<int64_t>(CV_ELEM_SIZE(type)) * size.width;
     const bool ignoreShortStride = deepCopy || getType() == Type::BITSTREAM;  // BITSTREAM frames keep the stride of the encoder input
     const int64_t step = fb.stride == 0 || (ignoreShortStride && fb.stride < rowBytes) ? rowBytes : fb.stride;
-    requireData(*this, step * (size.height - 1) + rowBytes);  // the last row needs no padding
+    requireData(*this, offset + step * (size.height - 1) + rowBytes);  // the last row needs no padding
 
-    cv::Mat mat(size, type, data->getData().data(), step);
+    cv::Mat mat(size, type, data->getData().data() + offset, step);
     if(deepCopy) return mat.clone();
     holdMemory(mat, data);
     return mat;
 }
 
 cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
-    auto mergePlanarChannels = [&](int cvType, cv::Mat& output, size_t offset0, size_t offset1, size_t offset2) -> void {
-        cv::Size s(getWidth(), getHeight());
-        std::vector<cv::Mat> channels;
-        channels.push_back(cv::Mat(s, cvType, (uint8_t*)getData().data() + offset0, getStride()));
-        channels.push_back(cv::Mat(s, cvType, (uint8_t*)getData().data() + offset1, getStride()));
-        channels.push_back(cv::Mat(s, cvType, (uint8_t*)getData().data() + offset2, getStride()));
-        cv::merge(channels, output);
-    };
-    const bool twoPlane = getType() == Type::NV12 || getType() == Type::NV21;
-    cv::Mat frame = twoPlane ? cv::Mat() : getFrame();
     cv::Mat output;
     if(allocator != nullptr) {
         output.allocator = allocator;
     }
 
+    const int width = static_cast<int>(getWidth());
+    const int height = static_cast<int>(getHeight());
+    if(getType() == Type::NV12 || getType() == Type::NV21 || getType() == Type::YUV420p) {
+        const bool yuv420p = getType() == Type::YUV420p;
+        if(width <= 0 || height <= 0 || width % 2 != 0 || height % 2 != 0) {
+            const int64_t yStride = static_cast<int64_t>(getStride());
+            const int64_t cStride = yuv420p ? yStride / 2 : yStride;
+            const int64_t cWidth = yuv420p ? width / 2 : width;
+            const int64_t cBase = static_cast<int64_t>(fb.p1Offset) + static_cast<int64_t>(getPlaneStride())
+                                  + (yuv420p ? (fb.p3Offset > fb.p2Offset ? static_cast<int64_t>(fb.p3Offset - fb.p2Offset) : cStride * (height / 2)) : 0);
+            requireData(*this, cBase + cStride * (height / 2 - 1) + cWidth);
+            CV_Assert(width % 2 == 0 && height % 2 == 0);
+        }
+        imgproc::planeView(static_cast<const ImgFrame&>(*this), yuv420p ? 2 : 1);
+        output.create(height, width, CV_8UC3);
+        utility::convertFramePixels(*this, utility::FramePixels::Bgr, mutableView(output));
+        return output;
+    }
+
+    const cv::Mat frame = getFrame();
+    imgproc::Image unaligned;
+    const ConstImageView src = frame.empty() ? ConstImageView() : imgproc::alignedView(constView(frame), unaligned);
+
     switch(getType()) {
         case Type::RGB888i:
-            cv::cvtColor(frame, output, cv::ColorConversionCodes::COLOR_RGB2BGR);
+        case Type::RGB888p:
+        case Type::BGR888p:
+            output.create(height, width, CV_8UC3);
+            utility::convertFramePixels(*this, utility::FramePixels::Bgr, mutableView(output));
             break;
 
         case Type::BGR888i:
@@ -330,88 +245,23 @@ cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
             break;
 
         case Type::RGBF16F16F16i:
-            frame.convertTo(frame, CV_32FC3);  // opencv does not support color conversions from FP16 to RGB. Need to convert to FP32 first
-            cv::cvtColor(frame, output, cv::ColorConversionCodes::COLOR_RGB2BGR);
-            output.convertTo(output, CV_16FC3);
+            output.create(frame.size(), CV_16FC3);
+            writeInto(output, [&](const ImageView& dst) { imgproc::convertScale(src, dst, 1.0, 0.0, imgproc::ChannelSwap::Reverse); });
             break;
 
-        case Type::RGB888p: {
-            cv::Size s(getWidth(), getHeight());
-            std::vector<cv::Mat> channels;
-            size_t offset0 = 0;
-            size_t offset1 = s.area();
-            size_t offset2 = s.area() * 2;
-            if(fb.p1Offset != 0 || fb.p2Offset != 0 || fb.p3Offset != 0) {  // If any of the offsets are set, use all of them
-                offset0 = fb.p1Offset;
-                offset1 = fb.p2Offset;
-                offset2 = fb.p3Offset;
-            }
-            mergePlanarChannels(CV_8UC1, output, offset2, offset1, offset0);  // RGB -> BGR
-        } break;
-
-        case Type::BGR888p: {
-            cv::Size s(getWidth(), getHeight());
-            std::vector<cv::Mat> channels;
-            size_t offset0 = 0;
-            size_t offset1 = s.area();
-            size_t offset2 = s.area() * 2;
-            if(fb.p1Offset != 0 || fb.p2Offset != 0 || fb.p3Offset != 0) {  // If any of the offsets are set, use all of them
-                offset0 = fb.p1Offset;
-                offset1 = fb.p2Offset;
-                offset2 = fb.p3Offset;
-            }
-            mergePlanarChannels(CV_8UC1, output, offset0, offset1, offset2);  //  BGR
-        } break;
-
-        case Type::RGBF16F16F16p: {
-            cv::Size s(getWidth(), getHeight());
-            std::vector<cv::Mat> channels;
-            size_t offset0 = 0;
-            size_t offset1 = s.area() * 2;
-            size_t offset2 = s.area() * 4;
-            if(fb.p1Offset != 0 || fb.p2Offset != 0 || fb.p3Offset != 0) {
-                offset0 = fb.p1Offset;
-                offset1 = fb.p2Offset;
-                offset2 = fb.p3Offset;
-            }
-            mergePlanarChannels(CV_16FC1, output, offset2, offset1, offset0);  // RGB -> BGR
-        } break;
-
+        case Type::RGBF16F16F16p:
         case Type::BGRF16F16F16p: {
-            cv::Size s(getWidth(), getHeight());
-            std::vector<cv::Mat> channels;
-            size_t offset0 = 0;
-            size_t offset1 = s.area() * 2;
-            size_t offset2 = s.area() * 4;
-            if(fb.p1Offset != 0 || fb.p2Offset != 0 || fb.p3Offset != 0) {
-                offset0 = fb.p1Offset;
-                offset1 = fb.p2Offset;
-                offset2 = fb.p3Offset;
-            }
-            mergePlanarChannels(CV_16FC1, output, offset0, offset1, offset2);  // BGR
+            const auto p = imgproc::planes(static_cast<const ImgFrame&>(*this));
+            const bool rgb = getType() == Type::RGBF16F16F16p;
+            output.create(height, width, CV_16FC3);
+            writeInto(output, [&](const ImageView& dst) { imgproc::merge({p.view[rgb ? 2 : 0], p.view[1], p.view[rgb ? 0 : 2]}, dst); });
         } break;
-
-        case Type::YUV420p:
-            cv::cvtColor(frame, output, cv::ColorConversionCodes::COLOR_YUV2BGR_IYUV);
-            break;
 
         case Type::YUV422i:
-            cv::cvtColor(frame, output, cv::ColorConversionCodes::COLOR_YUV2BGR_YUYV);
+            CV_Assert(frame.cols % 2 == 0);
+            output.create(frame.size(), CV_8UC3);
+            utility::convertFramePixels(*this, utility::FramePixels::Bgr, mutableView(output));
             break;
-
-        case Type::NV12:
-        case Type::NV21: {
-            const bool isNv21 = getType() == Type::NV21;
-            int code = isNv21 ? cv::ColorConversionCodes::COLOR_YUV2BGR_NV21 : cv::ColorConversionCodes::COLOR_YUV2BGR_NV12;
-            cv::Size s(getWidth(), getHeight());
-            int step = getStride();
-            requireData(*this, static_cast<int64_t>(getPlaneStride()) + static_cast<int64_t>(step) * (s.height / 2 - 1) + s.width);
-            cv::Mat frameY(s, CV_8UC1, getData().data(), step);
-            cv::Mat frameUV(s / 2, CV_8UC2, getData().data() + getPlaneStride(), step);
-            if(!tryConvertTwoPlaneAvx2(frameY.data, static_cast<size_t>(step), frameUV.data, static_cast<size_t>(step), s.width, s.height, isNv21, output)) {
-                cv::cvtColorTwoPlane(frameY, frameUV, output, code);
-            }
-        } break;
 
         case Type::RAW8:
         case Type::RAW16:
@@ -434,184 +284,175 @@ cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
 ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
     setType(type);
     setSize(mat.cols, mat.rows);
+    fb.p1Offset = fb.p2Offset = fb.p3Offset = 0;
     unsigned int size = mat.cols * mat.rows;
+    imgproc::Image converted;
 
-    auto convertInputDepth = [&](int depth) {
-        if(mat.depth() == depth) return mat;
-        cv::Mat converted;
-        mat.convertTo(converted, depth);
-        return converted;
+    auto writeInterleaved = [&](Elem elem, imgproc::ChannelSwap swap) {
+        CV_Assert(!mat.empty() || swap == imgproc::ChannelSwap::None);
+        if(mat.empty()) {
+            setData(std::vector<uint8_t>{});
+            return;
+        }
+        const auto rowBytes = static_cast<std::int64_t>(mat.cols) * mat.channels() * static_cast<std::int64_t>(imgproc::elemSize(elem));
+        NewFrameData out(static_cast<size_t>(rowBytes) * mat.rows);
+        const auto dst = out.plane(0, mat.cols, mat.rows, rowBytes, elem, mat.channels());
+        if(swap == imgproc::ChannelSwap::Reverse && elem == Elem::U8 && mat.depth() == CV_8U && mat.channels() == 3) {
+            imgproc::swapRb(constView(mat), dst);
+        } else {
+            imgproc::convertScale(imgproc::alignedView(constView(mat), converted), dst, 1.0, 0.0, swap);
+        }
+        data = out.take();
     };
 
-    auto writeData = [&](int rows, int cols, int cvType, auto&& write) {  // write into the new buffer directly instead of copying a temporary
-        std::vector<uint8_t> dataVec(static_cast<size_t>(rows) * cols * CV_ELEM_SIZE(cvType));
-        cv::Mat dst(rows, cols, cvType, dataVec.data());
-        write(dst);
-        CV_Assert(dst.data == dataVec.data());  // OpenCV reallocates dst on a size or type mismatch
-        setData(std::move(dataVec));
+    auto writePlanar = [&](Elem elem, bool rgb) {
+        const std::size_t planeBytes = static_cast<std::size_t>(fb.p2Offset);
+        NewFrameData out(planeBytes * 3);
+        if(mat.empty()) {
+            data = out.take();
+            return;
+        }
+        const ConstImageView input = inputAs(mat, elem, converted);
+        std::array<ImageView, 3> planes{out.plane(0, mat.cols, mat.rows, fb.stride, elem, 1),
+                                        out.plane(planeBytes, mat.cols, mat.rows, fb.stride, elem, 1),
+                                        out.plane(planeBytes * 2, mat.cols, mat.rows, fb.stride, elem, 1)};
+        if(rgb) std::swap(planes[0], planes[2]);
+        if(input.channels() == 3) {
+            imgproc::split(input, {planes[0], planes[1], planes[2]});
+        } else if(input.channels() > 4) {
+            for(std::size_t p = 0; p < 3; ++p)
+                for(int r = 0; r < input.height(); ++r)
+                    for(int x = 0; x < input.width(); ++x)
+                        planes[p].row<std::uint8_t>(r)[x] = input.row<std::uint8_t>(r)[x * input.channels() + static_cast<int>(p)];
+        } else {
+            static constexpr std::array<int, 3> identity{0, 1, 2};
+            const int count = std::min(input.channels(), 3);
+            for(int p = count; p < 3; ++p) {
+                const auto& plane = planes[static_cast<std::size_t>(p)];
+                for(int r = 0; r < plane.height(); ++r) std::fill_n(plane.row<std::uint8_t>(r), plane.rowBytes(), std::uint8_t{0});
+            }
+            imgproc::moveChannels(&input, 1, planes.data(), count, identity.data());
+        }
+        data = out.take();
     };
-
-    auto setPlanarDataVec =
-        [size](const cv::Mat& input, std::vector<uint8_t>& dataVec, size_t offsetB, size_t offsetG, size_t offsetR, size_t stride, int cvType) {
-            cv::Mat chB(input.rows, input.cols, cvType, dataVec.data() + size * offsetB, stride);
-            cv::Mat chG(input.rows, input.cols, cvType, dataVec.data() + size * offsetG, stride);
-            cv::Mat chR(input.rows, input.cols, cvType, dataVec.data() + size * offsetR, stride);
-            std::vector<cv::Mat> channels = {chB, chG, chR};  // assumes mat is BGR
-            cv::split(input, channels);
-        };
 
     switch(type) {
         case Type::RGB888i: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols * 3;
-            writeData(mat.rows, mat.cols, CV_8UC3, [&](cv::Mat& dst) { cv::cvtColor(convertInputDepth(CV_8U), dst, cv::ColorConversionCodes::COLOR_BGR2RGB); });
+            writeInterleaved(Elem::U8, imgproc::ChannelSwap::Reverse);
         } break;
 
         case Type::BGR888i: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols * 3;
-            const cv::Mat input = convertInputDepth(CV_8U);
-            setFrame(input);
+            writeInterleaved(Elem::U8, imgproc::ChannelSwap::None);
         } break;
 
         case Type::RGB161616: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols * 6;
-            writeData(
-                mat.rows, mat.cols, CV_16UC3, [&](cv::Mat& dst) { cv::cvtColor(convertInputDepth(CV_16U), dst, cv::ColorConversionCodes::COLOR_BGR2RGB); });
+            writeInterleaved(Elem::U16, imgproc::ChannelSwap::Reverse);
         } break;
 
         case Type::RGBF16F16F16i: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols * 6;
-            cv::Mat rgb;
-            cv::cvtColor(convertInputDepth(CV_32F), rgb, cv::ColorConversionCodes::COLOR_BGR2RGB);  // opencv has no FP16 color conversions
-            writeData(mat.rows, mat.cols, CV_16FC3, [&](cv::Mat& dst) { rgb.convertTo(dst, CV_16F); });
+            writeInterleaved(Elem::F16, imgproc::ChannelSwap::Reverse);
         } break;
 
         case Type::BGRF16F16F16i: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols * 3 * 2;
-            const cv::Mat input = convertInputDepth(CV_16F);
-            setFrame(input);
+            writeInterleaved(Elem::F16, imgproc::ChannelSwap::None);
         } break;
 
         case Type::RGB888p: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols;
-            fb.p1Offset = 0;
             fb.p2Offset = size;
             fb.p3Offset = size * 2;
-            const cv::Mat input = convertInputDepth(CV_8U);
-            std::vector<uint8_t> dataVec(size * 3);
-            setPlanarDataVec(input, dataVec, 2, 1, 0, fb.stride, CV_8UC1);  // R channel is first == 0 offset
-            setData(std::move(dataVec));
+            writePlanar(Elem::U8, true);  // R channel is first == 0 offset
         } break;
 
         case Type::RGBF16F16F16p: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols * 2;
-            fb.p1Offset = 0;
             fb.p2Offset = size * 2;
             fb.p3Offset = size * 4;
-            std::vector<uint8_t> dataVec(size * 3 * 2);
-            const cv::Mat input = convertInputDepth(CV_16F);
-            setPlanarDataVec(input, dataVec, 2 * 2, 1 * 2, 0, fb.stride, CV_16FC1);  // R channel is first == 0 offset
-            setData(std::move(dataVec));
+            writePlanar(Elem::F16, true);  // R channel is first == 0 offset
         } break;
 
         case Type::BGR888p: {
             fb.stride = mat.cols;
-            fb.p1Offset = 0;
             fb.p2Offset = size;
             fb.p3Offset = size * 2;
-
-            std::vector<uint8_t> dataVec(size * 3);
-            const cv::Mat input = convertInputDepth(CV_8U);
-            setPlanarDataVec(input, dataVec, 0, 1, 2, fb.stride, CV_8UC1);  // B channel is first
-            setData(std::move(dataVec));
+            writePlanar(Elem::U8, false);  // B channel is first
         } break;
 
         case Type::BGRF16F16F16p: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols * 2;
-            fb.p1Offset = 0;
             fb.p2Offset = size * 2;
             fb.p3Offset = size * 4;
-            std::vector<uint8_t> dataVec(size * 3 * 2);
-            const cv::Mat input = convertInputDepth(CV_16F);
-            setPlanarDataVec(input, dataVec, 0, 1 * 2, 2 * 2, fb.stride, CV_16FC1);  // B channel is first
-            setData(std::move(dataVec));
+            writePlanar(Elem::F16, false);  // B channel is first
         } break;
 
         case Type::YUV420p: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols;
-            fb.p1Offset = 0;
             fb.p2Offset = size;
             fb.p3Offset = fb.p2Offset + size / 4;
-            writeData(mat.rows * 3 / 2, mat.cols, CV_8UC1, [&](cv::Mat& dst) { cv::cvtColor(mat, dst, cv::ColorConversionCodes::COLOR_BGR2YUV_I420); });
+            CV_Assert(!mat.empty() && mat.depth() == CV_8U && mat.cols % 2 == 0 && mat.rows % 2 == 0);
+            NewFrameData out(static_cast<size_t>(size) * 3 / 2);
+            const int cw = mat.cols / 2;
+            const int ch = mat.rows / 2;
+            imgproc::bgrToYuv420p({constView(mat)},
+                                  out.plane(0, mat.cols, mat.rows, mat.cols, Elem::U8, 1),
+                                  out.plane(fb.p2Offset, cw, ch, cw, Elem::U8, 1),
+                                  out.plane(fb.p3Offset, cw, ch, cw, Elem::U8, 1));
+            data = out.take();
         } break;
 
         case Type::NV12:
         case Type::NV21: {
             CV_Assert(mat.channels() == 3);
             fb.stride = mat.cols;
-            fb.p1Offset = 0;
             fb.p2Offset = size;
             fb.p3Offset = size;
-            auto code = type == Type::NV12 ? cv::COLOR_BGR2YUV_I420 : cv::COLOR_BGR2YUV_YV12;
-            writeData(mat.rows * 3 / 2, mat.cols, CV_8UC1, [&](cv::Mat& dst) {
-                cv::cvtColor(mat, dst, code);  // Y plane lands in place, the planar chroma below it is interleaved next
-                int chromaRows = mat.rows / 2;
-                int chromaCols = mat.cols / 2;
-                const cv::Mat planar = dst.rowRange(mat.rows, dst.rows).clone();
-                const size_t uvSize = planar.total() / 2;
-                cv::Mat uvDest(chromaRows, chromaCols, CV_8UC2, dst.ptr(mat.rows));
-                cv::Mat chromaPlane1(chromaRows, chromaCols, CV_8UC1, planar.data);           // if NV12: U plane, if NV21: V plane
-                cv::Mat chromaPlane2(chromaRows, chromaCols, CV_8UC1, planar.data + uvSize);  // if NV12: V plane, if NV21: U plane
-                cv::merge(std::vector<cv::Mat>{chromaPlane1, chromaPlane2}, uvDest);
-            });
+            CV_Assert(!mat.empty() && mat.depth() == CV_8U && mat.cols % 2 == 0 && mat.rows % 2 == 0);
+            NewFrameData out(static_cast<size_t>(size) * 3 / 2);
+            imgproc::bgrToYuv420sp({constView(mat)},
+                                   out.plane(0, mat.cols, mat.rows, mat.cols, Elem::U8, 1),
+                                   out.plane(size, mat.cols / 2, mat.rows / 2, mat.cols, Elem::U8, 2),
+                                   type == Type::NV12 ? imgproc::ChromaOrder::UV : imgproc::ChromaOrder::VU);
+            data = out.take();
         } break;
 
         case Type::YUV422i: {
             CV_Assert(mat.cols % 2 == 0);
             fb.stride = mat.cols * 2;
-            fb.p1Offset = fb.p2Offset = fb.p3Offset = 0;
             if(mat.channels() == 2) {
                 CV_Assert(mat.depth() == CV_8U);
                 setFrame(mat);
                 break;
             }
             CV_Assert(mat.channels() == 3);
-            const cv::Mat input = convertInputDepth(CV_8U);
-            std::vector<uint8_t> dataVec(static_cast<size_t>(fb.stride) * mat.rows);
-            for(int y = 0; y < input.rows; ++y) {
-                const auto* src = input.ptr<cv::Vec3b>(y);
-                uint8_t* dst = dataVec.data() + static_cast<size_t>(y) * fb.stride;
-                for(int x = 0; x < input.cols; x += 2) {
-                    int u = 0, v = 0;
-                    for(int i = 0; i < 2; ++i) {
-                        const int b = src[x + i][0], g = src[x + i][1], r = src[x + i][2];
-                        dst[2 * (x + i)] = cv::saturate_cast<uint8_t>(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
-                        u += -38 * r - 74 * g + 112 * b;
-                        v += 112 * r - 94 * g - 18 * b;
-                    }
-                    dst[2 * x + 1] = cv::saturate_cast<uint8_t>(((u / 2 + 128) >> 8) + 128);
-                    dst[2 * x + 3] = cv::saturate_cast<uint8_t>(((v / 2 + 128) >> 8) + 128);
-                }
-            }
-            setData(std::move(dataVec));
+            NewFrameData out(static_cast<size_t>(fb.stride) * mat.rows);
+            if(!mat.empty()) imgproc::bgrToYuyv(inputAs(mat, Elem::U8, converted), out.plane(0, mat.cols, mat.rows, fb.stride, Elem::U8, 2));
+            data = out.take();
         } break;
 
         case Type::RAW8:
         case Type::GRAY8: {
             fb.stride = mat.cols;
-            const cv::Mat input = convertInputDepth(CV_8U);
-            if(input.channels() == 3) {
-                writeData(mat.rows, mat.cols, CV_8UC1, [&](cv::Mat& dst) { cv::cvtColor(input, dst, cv::ColorConversionCodes::COLOR_BGR2GRAY); });
+            if(mat.channels() == 3 && !(mat.empty() && mat.depth() != CV_8U)) {
+                CV_Assert(!mat.empty());
+                NewFrameData out(static_cast<size_t>(size));
+                imgproc::bgrToGray(inputAs(mat, Elem::U8, converted), out.plane(0, mat.cols, mat.rows, mat.cols, Elem::U8, 1));
+                data = out.take();
             } else {
-                setFrame(input);
+                writeInterleaved(Elem::U8, imgproc::ChannelSwap::None);
             }
         } break;
         case Type::RAW14:
@@ -619,26 +460,26 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
         case Type::RAW10:
         case Type::RAW16: {
             fb.stride = mat.cols * 2;
-            const cv::Mat input = convertInputDepth(CV_16U);
-            if(input.channels() == 3) {
-                writeData(mat.rows, mat.cols, CV_16UC1, [&](cv::Mat& dst) { cv::cvtColor(input, dst, cv::ColorConversionCodes::COLOR_BGR2GRAY); });
+            if(mat.channels() == 3 && !(mat.empty() && mat.depth() != CV_16U)) {
+                CV_Assert(!mat.empty());
+                NewFrameData out(static_cast<size_t>(size) * 2);
+                imgproc::bgrToGray(inputAs(mat, Elem::U16, converted), out.plane(0, mat.cols, mat.rows, mat.cols * 2, Elem::U16, 1));
+                data = out.take();
             } else {
-                setFrame(input);
+                writeInterleaved(Elem::U16, imgproc::ChannelSwap::None);
             }
         } break;
 
         case Type::RAW32: {
             CV_Assert(mat.channels() == 1);
             fb.stride = mat.cols * 4;
-            const cv::Mat input = convertInputDepth(CV_32S);
-            setFrame(input);
+            writeInterleaved(Elem::S32, imgproc::ChannelSwap::None);
         } break;
 
         case Type::GRAYF16: {
             CV_Assert(mat.channels() == 1);
             fb.stride = mat.cols * 2;
-            const cv::Mat input = convertInputDepth(CV_16F);
-            setFrame(input);
+            writeInterleaved(Elem::F16, imgproc::ChannelSwap::None);
         } break;
 
         default:

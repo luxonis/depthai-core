@@ -630,8 +630,12 @@ std::function<std::tuple<bool, std::string>()> buildPipeline = []() -> std::tupl
         bool success = true;
         pipelineBuilder.build(pipelineSchema, pipeline);
         parseAssetsToAssetManager(pipeline, assets);
+        assets = {};
+        assetStorageVector.reset();
         spdlog::info("Time taken to build the pipeline: {}ms", duration_cast<milliseconds>(steady_clock::now() - t1).count());
     } catch(const std::exception& ex) {
+        assets = {};
+        assetStorageVector.reset();
         return {false, ex.what()};
     }
 

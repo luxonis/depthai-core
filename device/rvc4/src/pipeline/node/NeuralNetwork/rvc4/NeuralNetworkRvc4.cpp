@@ -1,5 +1,3 @@
-#include <fp16/fp16.h>
-
 #include "../CreateUserBuffer.hpp"
 #include "../NeuralNetwork.hpp"
 
@@ -37,6 +35,8 @@
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
 #include "depthai/utility/VectorMemory.hpp"
+#include "imgproc/Convert.hpp"
+#include "imgproc/Tensor.hpp"
 #include "pipeline/NodeTiming.hpp"
 #include "spdlog/fmt/ostr.h"
 #include "utilities/fmtUtils.hpp"
@@ -360,9 +360,7 @@ void NeuralNetwork::buildStage1() {
         auto modelType = properties.deviceModel.value();
         selectedModelPath = NeuralNetwork::resolveModelPath(modelType);
         logger->info("Loading device model {} from {}", magic_enum::enum_name(modelType), selectedModelPath);
-        auto decoded = xor_file_with_seed(selectedModelPath);
-
-        setModelData(decoded);
+        modelData = xor_file_with_seed(selectedModelPath);
     } else if(modelDataView == nullptr && !properties.modelUri.empty()) {
         modelData = moveResource(properties.modelUri);
     }
@@ -382,11 +380,7 @@ void NeuralNetwork::buildStage1() {
         UdoRuntime::get().registerArchivePackages(
             properties.udoPackages, properties.udoLibraryUris, [this](const std::string& uri) { return loadResource(uri); });
     }
-    if(modelDataView != nullptr) {
-        SNPEBackendBuild(modelDataView, modelDataViewSize);
-    } else {
-        SNPEBackendBuild(modelData.data(), modelData.size());
-    }
+    auto container = modelDataView != nullptr ? SNPEBackendBuild(modelDataView, modelDataViewSize) : SNPEBackendBuild(modelData.data(), modelData.size());
     // TODO: Expose all this, think a bit more on the defaults, etc
     int numInferenceThreads = getNumInferenceThreads();
     if(numInferenceThreads < 1) {
@@ -410,6 +404,7 @@ void NeuralNetwork::buildStage1() {
         models.push_back(std::move(model));
     }
 
+    container.reset();
     modelData.clear();
     modelData.shrink_to_fit();
     modelDataView = nullptr;
@@ -646,6 +641,25 @@ static void addUserBuffer(const std::string& name,
     snpeUserBackedBuffers.push_back(std::move(buffer));
 }
 
+static void convertBytes(dai::span<const uint8_t> src, imgproc::Elem elem, std::vector<uint8_t>& dst) {
+    constexpr int rowLength = 4096;
+    const size_t size = imgproc::elemSize(elem);
+    dst.resize(src.size() * size);
+    const size_t rows = src.size() / rowLength;
+    const size_t tail = src.size() % rowLength;
+    const auto convert = [&](size_t start, int width, int height) {
+        const size_t count = static_cast<size_t>(width) * static_cast<size_t>(height);
+        imgproc::convertScale(imgproc::ConstImageView::wrap(src.data() + start, count, width, height, width, imgproc::Elem::U8, 1),
+                              imgproc::ImageView::wrap(dst.data() + start * size, count * size, width, height, static_cast<int64_t>(width * size), elem, 1));
+    };
+    if(rows > 0) {
+        convert(0, rowLength, static_cast<int>(rows));
+    }
+    if(tail > 0) {
+        convert(rows * rowLength, static_cast<int>(tail), 1);
+    }
+}
+
 std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std::shared_ptr<ImgFrame>& input,
                                                                       std::vector<uint8_t>& conversionBuffer,
                                                                       const DlSystem::IBufferAttributes& bufferAtributes) {
@@ -725,16 +739,14 @@ std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std:
 
             const auto tBeforeConversion = std::chrono::steady_clock::now();
             conversionBuffer.resize(dataSpan.size() * sizeof(uint16_t));
-            auto* const conversionPtr = reinterpret_cast<uint16_t*>(conversionBuffer.data());  // SNPE takes native-endian TF16 words
-            if(stepExactly0 == 0 && quantizedStepSize == 255 / 65535.0f) {
-                for(size_t i = 0; i < dataSpan.size(); ++i) {
-                    conversionPtr[i] = static_cast<uint16_t>(dataSpan[i] * 257u);
-                }
-            } else {
-                for(size_t i = 0; i < dataSpan.size(); ++i) {
-                    conversionPtr[i] = static_cast<uint16_t>(std::round((static_cast<float>(dataSpan[i]) / quantizedStepSize) + stepExactly0));
-                }
-            }
+            imgproc::quantize(dataSpan.data(),
+                              dataSpan.size(),
+                              imgproc::Elem::U8,
+                              quantizedStepSize,
+                              static_cast<float>(stepExactly0),
+                              conversionBuffer.data(),
+                              conversionBuffer.size(),
+                              imgproc::Elem::U16);
             const auto tAfterConversion = std::chrono::steady_clock::now();
             logger->debug("Converting the image to uint16 took: {} ms",
                           std::chrono::duration_cast<std::chrono::microseconds>(tAfterConversion - tBeforeConversion).count() / 1000.0);
@@ -746,12 +758,7 @@ std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std:
                 return std::nullopt;
             }
             auto tBeforeConversion = std::chrono::steady_clock::now();
-            conversionBuffer.resize(dataSpan.size() * sizeof(uint16_t));
-            auto conversionPtr = reinterpret_cast<uint16_t*>(conversionBuffer.data());
-            auto numPixels = dataSpan.size();
-            for(size_t i = 0; i < numPixels; i++) {
-                conversionPtr[i] = fp16_ieee_from_fp32_value(static_cast<float>(dataSpan[i]));
-            }
+            convertBytes(dataSpan, imgproc::Elem::F16, conversionBuffer);
             auto tAfterConversion = std::chrono::steady_clock::now();
             logger->debug("Converting the image to float16 took: {} ms",
                           std::chrono::duration_cast<std::chrono::microseconds>(tAfterConversion - tBeforeConversion).count() / 1000.0);
@@ -764,12 +771,7 @@ std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std:
                 return std::nullopt;
             }
             auto tBeforeConversion = std::chrono::steady_clock::now();
-            conversionBuffer.resize(dataSpan.size() * sizeof(float));
-            auto conversionPtr = reinterpret_cast<float*>(conversionBuffer.data());
-            auto numPixels = dataSpan.size();
-            for(size_t i = 0; i < numPixels; i++) {
-                conversionPtr[i] = static_cast<float>(dataSpan[i]);
-            }
+            convertBytes(dataSpan, imgproc::Elem::F32, conversionBuffer);
             auto tAfterConversion = std::chrono::steady_clock::now();
             logger->debug("Converting the image to float took: {} ms",
                           std::chrono::duration_cast<std::chrono::microseconds>(tAfterConversion - tBeforeConversion).count() / 1000.0);
@@ -868,25 +870,15 @@ static dai::span<uint8_t> quantizeToTfN(const std::string& name,
     }
 
     const bool tf16 = encoding->getElementType() == zdl::DlSystem::UserBufferEncoding::ElementType_t::TF16;
-    const float maxValue = tf16 ? 65535.0f : 255.0f;
     out.resize(numElements * (tf16 ? sizeof(uint16_t) : sizeof(uint8_t)));
-    for(size_t i = 0; i < numElements; ++i) {
-        float value = 0.0f;
-        if(fp16) {
-            uint16_t half = 0;
-            std::memcpy(&half, src.data() + i * sizeof(uint16_t), sizeof(uint16_t));
-            value = fp16_ieee_to_fp32_value(half);
-        } else {
-            std::memcpy(&value, src.data() + i * sizeof(float), sizeof(float));
-        }
-        const float quantized = std::fmin(std::fmax(std::round(value / scale + zeroPoint), 0.0f), maxValue);
-        if(tf16) {
-            const auto word = static_cast<uint16_t>(quantized);
-            std::memcpy(out.data() + i * sizeof(uint16_t), &word, sizeof(uint16_t));
-        } else {
-            out[i] = static_cast<uint8_t>(quantized);
-        }
-    }
+    imgproc::quantize(src.data(),
+                      numElements * srcElementSize,
+                      fp16 ? imgproc::Elem::F16 : imgproc::Elem::F32,
+                      scale,
+                      zeroPoint,
+                      out.data(),
+                      out.size(),
+                      tf16 ? imgproc::Elem::U16 : imgproc::Elem::U8);
     return out;
 }
 
@@ -1347,7 +1339,7 @@ bool NeuralNetwork::getInputs(InputVariant& inputVariant) {
     return true;
 }
 
-void NeuralNetwork::SNPEBackendBuild(const uint8_t* modelData, std::size_t modelDataSize) {
+std::unique_ptr<zdl::DlContainer::IDlContainer> NeuralNetwork::SNPEBackendBuild(const uint8_t* modelData, std::size_t modelDataSize) {
     logger->debug("Building SNPE backend");
     logger->info("SNPE version is {}", zdl::SNPE::SNPEFactory::getLibraryVersion().toString());
     try {
@@ -1355,7 +1347,7 @@ void NeuralNetwork::SNPEBackendBuild(const uint8_t* modelData, std::size_t model
 
         logger->info("Using the xml interface to get the model");
 
-        container = zdl::DlContainer::IDlContainer::open(modelData, modelDataSize);
+        auto container = zdl::DlContainer::IDlContainer::open(modelData, modelDataSize);
         if(!container) {
             logger->error("Could not load the container!");
             throw std::runtime_error("ERROR: Could not load the container!");
@@ -1392,6 +1384,7 @@ void NeuralNetwork::SNPEBackendBuild(const uint8_t* modelData, std::size_t model
                 logger->debug("Invalid execution priority hint setting. Defaulting to normal");
             }
         }
+        return container;
     } catch(const std::exception& ex) {
         logger->info("Crash exception: {}", ex.what());
         throw;

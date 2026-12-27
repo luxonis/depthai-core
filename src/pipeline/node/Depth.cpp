@@ -418,6 +418,12 @@ std::optional<std::pair<uint32_t, uint32_t>> sizeFromDeviceFeatures(const std::s
     return std::make_pair(std::min(leftSize->first, rightSize->first), std::min(leftSize->second, rightSize->second));
 }
 
+std::pair<uint32_t, uint32_t> neuralCameraSize(std::optional<std::pair<uint32_t, uint32_t>> sensorSize, std::pair<uint32_t, uint32_t> modelSize) {
+    const bool rectificationCanScale =
+        sensorSize && sensorSize->first >= modelSize.first && uint64_t(sensorSize->first) * modelSize.second == uint64_t(sensorSize->second) * modelSize.first;
+    return rectificationCanScale ? *sensorSize : modelSize;
+}
+
 StereoPair requireFirstStereoPair(const std::shared_ptr<Device>& device) {
     const auto pairs = device->getStereoPairs();
     DAI_CHECK_V(!pairs.empty(), "Device has no stereo camera pair for Depth node.");
@@ -911,7 +917,8 @@ std::pair<uint32_t, uint32_t> Depth::nasCameraSize(std::pair<uint32_t, uint32_t>
 Depth::StereoWiring Depth::ensureStereoOutputs(Pipeline& pipeline,
                                                const StereoPair& pair,
                                                std::optional<std::pair<uint32_t, uint32_t>> frameSize,
-                                               const std::optional<float>& fps) {
+                                               const std::optional<float>& fps,
+                                               std::optional<ImgFrame::Type> type) {
     auto [left, right] = findCamerasForPair(pipeline, pair, device);
     const bool stereoCamerasPreexist = left && right;
 
@@ -933,12 +940,12 @@ Depth::StereoWiring Depth::ensureStereoOutputs(Pipeline& pipeline,
     Node::Output* lo = nullptr;
     Node::Output* ro = nullptr;
     if(outputSize) {
-        lo = left->requestOutput(*outputSize, std::nullopt, ImgResizeMode::CROP, outputFps);
-        ro = right->requestOutput(*outputSize, std::nullopt, ImgResizeMode::CROP, outputFps);
+        lo = left->requestOutput(*outputSize, type, ImgResizeMode::CROP, outputFps);
+        ro = right->requestOutput(*outputSize, type, ImgResizeMode::CROP, outputFps);
         DAI_CHECK_V(lo != nullptr && ro != nullptr, "Camera stereo output request failed.");
     } else {
-        lo = left->requestFullResolutionOutput(std::nullopt, outputFps, false);
-        ro = right->requestFullResolutionOutput(std::nullopt, outputFps, false);
+        lo = left->requestFullResolutionOutput(type, outputFps, false);
+        ro = right->requestFullResolutionOutput(type, outputFps, false);
         DAI_CHECK_V(lo != nullptr && ro != nullptr, "Camera full-resolution stereo output request failed.");
     }
 
@@ -1133,8 +1140,10 @@ void Depth::buildInternal() {
             const auto model = neuralModelFromConfig(resolved_.config);
             const auto is = NeuralDepth::getInputSize(model);
             const std::pair<uint32_t, uint32_t> monoSize{static_cast<uint32_t>(is.first), static_cast<uint32_t>(is.second)};
+            const auto [leftCamera, rightCamera] = findCamerasForPair(pipeline, *stereoPair, device);
             neuralBackend_ = std::make_unique<Subnode<NeuralDepth>>(*this, "neuralDepth");
-            const auto stereo = ensureStereoOutputs(pipeline, *stereoPair, monoSize, stereoOutputFps_);
+            const auto cameraSize = neuralCameraSize(sizeFromDeviceFeatures(device, *stereoPair, leftCamera, rightCamera), monoSize);
+            const auto stereo = ensureStereoOutputs(pipeline, *stereoPair, cameraSize, stereoOutputFps_, ImgFrame::Type::GRAY8);
             (*neuralBackend_)->build(*stereo.left, *stereo.right, model);
             depthOut_ = &(**neuralBackend_).depth;
             confidenceOut_ = &(**neuralBackend_).confidence;
