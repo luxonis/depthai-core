@@ -771,6 +771,14 @@ dai_set_test_labels(imu_failure_telemetry_test onhost ci)
 dai_add_test(circular_buffer_test src/onhost_tests/utility/circular_buffer_test.cpp)
 dai_set_test_labels(circular_buffer_test onhost ci)
 
+# Serialization macros and nlohmann compat test
+dai_add_test(serialization_macros_test src/onhost_tests/utility/serialization_macros_test.cpp)
+dai_set_test_labels(serialization_macros_test onhost ci)
+if(MSVC)
+    dai_add_test(serialization_macros_conforming_test src/onhost_tests/utility/serialization_macros_test.cpp CONFORMING)
+    dai_set_test_labels(serialization_macros_conforming_test onhost ci)
+endif()
+
 # EventsManager test
 if(DEPTHAI_ENABLE_EVENTS_MANAGER)
     dai_add_test(events_manager_test src/onhost_tests/utility/events_manager_test.cpp)

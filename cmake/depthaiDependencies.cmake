@@ -138,7 +138,7 @@ if(NOT DEPTHAI_JSON_EXTERNAL)
     FetchContent_MakeAvailable(nlohmann_json)
     list(APPEND targets_to_export nlohmann_json)
 else()
-    find_package(nlohmann_json CONFIG REQUIRED)
+    find_package(nlohmann_json 3.9.0 CONFIG REQUIRED)
 endif()
 
 if(NOT DEPTHAI_LIBNOP_EXTERNAL)

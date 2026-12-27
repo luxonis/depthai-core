@@ -1681,10 +1681,6 @@ if (DEPTHAI_BUILD_EXAMPLES)
     add_subdirectory(examples)
 endif()
 
-if (EMSCRIPTEN)
-    add_subdirectory(bindings/js)
-endif()
-
 if (DEPTHAI_BUILD_PYTHON)
   add_subdirectory(bindings/python)
 endif()
