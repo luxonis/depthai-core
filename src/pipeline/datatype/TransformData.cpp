@@ -1,15 +1,7 @@
 #include "depthai/pipeline/datatype/TransformData.hpp"
 
-#include <algorithm>
 #include <cmath>
 #include <stdexcept>
-
-#define _USE_MATH_DEFINES
-#include <math.h>
-
-#ifndef M_PI
-    #define M_PI 3.14159265358979323846
-#endif
 
 namespace dai {
 
@@ -48,20 +40,12 @@ Point3d TransformData::getTranslation() const {
     return Point3d(x, y, z);
 }
 Point3d TransformData::getRotationEuler() const {
-    constexpr double GIMBAL_LOCK_EPS = 1e-12;
-    const double m20 = std::clamp(transform.matrix[2][0], -1.0, 1.0);
-    const double p = -std::asin(m20);
-    double r = 0.0;
-    double yw = 0.0;
-    if(1.0 - std::abs(m20) > GIMBAL_LOCK_EPS) {
-        r = std::atan2(transform.matrix[2][1], transform.matrix[2][2]);
-        yw = std::atan2(transform.matrix[1][0], transform.matrix[0][0]);
-    } else if(p > 0.0) {
-        r = std::atan2(transform.matrix[0][1], transform.matrix[1][1]);
-    } else {
-        r = std::atan2(-transform.matrix[0][1], transform.matrix[1][1]);
-    }
-    return Point3d(r, p, yw);
+    const auto& m = transform.matrix;
+    const double pitch = std::atan2(-m[2][0], std::hypot(m[0][0], m[1][0]));
+    const double yaw = std::atan2(m[1][0], m[0][0]);
+    const double cy = std::cos(yaw), sy = std::sin(yaw);
+    const double roll = std::atan2(sy * m[0][2] - cy * m[1][2], cy * m[1][1] - sy * m[0][1]);
+    return Point3d(roll, pitch, yaw);
 }
 Quaterniond TransformData::getQuaternion() const {
     double qx, qy, qz, qw;
