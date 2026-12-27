@@ -293,8 +293,8 @@ TEST_CASE("ImageManip rotations of BGR frames keep their exact pixel values on R
     // The checksums come from cv::warpAffine on the camera
     const std::vector<Case> cases = {
         {{1280, 800}, {1280, 800}, 10.f, 0xd747a3d1},
-        {{641, 479}, {333, 250}, -37.f, 0x01f98d1e},
-        {{640, 400}, {320, 48}, 180.f, 0xea1988d2},
+        {{641, 479}, {333, 250}, -37.f, 0x838531f3},
+        {{640, 400}, {320, 48}, 180.f, 0xfc8db49e},
     };
     auto manip = pipeline.create<dai::node::ImageManip>();
     manip->setBackend(dai::ImageManipProperties::Backend::CPU);
@@ -305,9 +305,9 @@ TEST_CASE("ImageManip rotations of BGR frames keep their exact pixel values on R
     auto outputQueue = manip->out.createOutputQueue();
     pipeline.start();
 
-    cv::RNG rng(2669);
     for(const auto& [inputSize, outputSize, degrees, expected] : cases) {
         CAPTURE(inputSize, outputSize, degrees);
+        cv::RNG rng(2669);
         cv::Mat image(inputSize, CV_8UC3);
         rng.fill(image, cv::RNG::UNIFORM, 0, 256);
         auto input = std::make_shared<dai::ImgFrame>();
