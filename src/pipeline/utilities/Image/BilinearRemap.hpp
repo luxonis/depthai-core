@@ -83,6 +83,36 @@ inline void remapEightInside2(const RemapSource& source, const uint32_t* upperLe
     const uint16x8_t high = blendRowsAndRound(upper.val[1], lower.val[1], vzip2q_u16(up, up), vzip2q_u16(down, down));
     vst1q_u8(output, vmovn_high_u16(vmovn_u16(low), high));
 }
+
+inline void remapEightInside3(const RemapSource& source, const uint32_t* upperLeftOffsets, uint16x8_t right, uint16x8_t down, uint8_t* output) {
+    const auto fourTimes = [](uint16x8_t values) {  // One vector for two pixels: 3 channels and one unused lane each
+        const uint16x8_t low = vzip1q_u16(values, values), high = vzip2q_u16(values, values);
+        const uint32x4_t low32 = vreinterpretq_u32_u16(low), high32 = vreinterpretq_u32_u16(high);
+        return uint16x8x4_t{{vreinterpretq_u16_u32(vzip1q_u32(low32, low32)),
+                             vreinterpretq_u16_u32(vzip2q_u32(low32, low32)),
+                             vreinterpretq_u16_u32(vzip1q_u32(high32, high32)),
+                             vreinterpretq_u16_u32(vzip2q_u32(high32, high32))}};
+    };
+    const uint16x8_t k32 = vdupq_n_u16(32);
+    const uint16x8x4_t columnWeights = fourTimes(vorrq_u16(vsubq_u16(k32, right), vshlq_n_u16(right, 8))), lowerWeights = fourTimes(down);
+    static const uint8_t kNeighbours[16] = {0, 3, 1, 4, 2, 5, 6, 7, 8, 11, 9, 12, 10, 13, 14, 15};  // Left and right value of each channel side by side
+    const uint8x16_t neighbours = vld1q_u8(kNeighbours);
+    const auto blendTwo = [&](int pair) {
+        const uint32_t* offsets = upperLeftOffsets + 2 * pair;
+        const uint8x16_t weights = vreinterpretq_u8_u16(columnWeights.val[pair]);
+        const auto blendColumns = [&](const uint8_t* row) {
+            const uint8x16_t values = vqtbl1q_u8(vcombine_u8(vld1_u8(row + offsets[0]), vld1_u8(row + offsets[1])), neighbours);
+            return vpaddq_u16(vmull_u8(vget_low_u8(values), vget_low_u8(weights)), vmull_high_u8(values, weights));
+        };
+        const uint16x8_t upper = blendColumns(source.data), lower = blendColumns(source.data + source.stride);
+        return blendRowsAndRound(upper, lower, vsubq_u16(k32, lowerWeights.val[pair]), lowerWeights.val[pair]);
+    };
+    const uint8x16_t first = vmovn_high_u16(vmovn_u16(blendTwo(0)), blendTwo(1)), second = vmovn_high_u16(vmovn_u16(blendTwo(2)), blendTwo(3));
+    static const uint8_t kUsed[24] = {0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30};
+    const uint8x16x2_t pixels{{first, second}};
+    vst1q_u8(output, vqtbl2q_u8(pixels, vld1q_u8(kUsed)));
+    vst1_u8(output + 16, vqtbl2_u8(pixels, vld1_u8(kUsed + 16)));
+}
 #endif
 
 template <int CHANNELS>
@@ -91,10 +121,11 @@ void remapRow(const RemapSource& source,
               const uint16_t* fractions,  // y << 5 | x, CV_16UC1 of cv::convertMaps
               uint8_t* output,
               int count) {
-    static_assert(CHANNELS == 1 || CHANNELS == 2);
+    static_assert(CHANNELS >= 1 && CHANNELS <= 3);
     int i = 0;
 #ifdef __aarch64__
-    const uint16x8_t limitX = vdupq_n_u16(std::clamp(source.width - 1, 0, 32768)), limitY = vdupq_n_u16(std::clamp(source.height - 1, 0, 32768));
+    constexpr int kColumns = CHANNELS == 3 ? 3 : 2;  // Columns that one load reads: with 3 channels it is 8 bytes
+    const uint16x8_t limitX = vdupq_n_u16(std::clamp(source.width + 1 - kColumns, 0, 32768)), limitY = vdupq_n_u16(std::clamp(source.height - 1, 0, 32768));
     const uint16x8_t width = vdupq_n_u16(std::min(source.width, 32768)), height = vdupq_n_u16(std::min(source.height, 32768)), one = vdupq_n_u16(1);
     for(; i + 8 <= count; i += 8) {
         const uint16x8x2_t xy = vld2q_u16((const uint16_t*)positions + 2 * i);
@@ -115,8 +146,10 @@ void remapRow(const RemapSource& source,
         const uint16x8_t fraction = vld1q_u16(fractions + i), right = vandq_u16(fraction, vdupq_n_u16(31)), down = vshrq_n_u16(fraction, 5);
         if constexpr(CHANNELS == 1) {
             remapEightInside1(source, offsets, right, down, output + i);
-        } else {
+        } else if constexpr(CHANNELS == 2) {
             remapEightInside2(source, offsets, right, down, output + 2 * i);
+        } else {
+            remapEightInside3(source, offsets, right, down, output + 3 * i);
         }
     }
 #endif
@@ -124,7 +157,13 @@ void remapRow(const RemapSource& source,
 }
 
 inline void remapRow(int channels, const RemapSource& source, const int16_t* positions, const uint16_t* fractions, uint8_t* output, int count) {
-    channels == 1 ? remapRow<1>(source, positions, fractions, output, count) : remapRow<2>(source, positions, fractions, output, count);
+    if(channels == 1) {
+        remapRow<1>(source, positions, fractions, output, count);
+    } else if(channels == 2) {
+        remapRow<2>(source, positions, fractions, output, count);
+    } else {
+        remapRow<3>(source, positions, fractions, output, count);
+    }
 }
 
 }  // namespace detail

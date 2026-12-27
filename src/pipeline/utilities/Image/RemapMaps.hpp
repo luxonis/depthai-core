@@ -14,8 +14,8 @@ class PlaneMaps {
     void remapBilinear8(const cv::Mat& input, cv::Mat& output, const cv::Scalar& borderColor) const {
         output.create(positions.size(), input.type());
 #ifdef __aarch64__
-        const uint8_t border[2] = {cv::saturate_cast<uint8_t>(borderColor[0]), cv::saturate_cast<uint8_t>(borderColor[1])};
-        const RemapSource source{input.data, static_cast<int64_t>(input.step), input.cols, input.rows, border};
+        const cv::Vec4b border = borderColor;
+        const RemapSource source{input.data, static_cast<int64_t>(input.step), input.cols, input.rows, border.val};
         constexpr double kPixelsPerThread = 4e6;  // Below 4K a second thread adds load on the small cores and gains no latency
         cv::parallel_for_(
             cv::Range(0, output.rows),
@@ -37,7 +37,7 @@ class PlaneMaps {
     PlaneMaps(cv::Mat mapX, cv::Mat mapY) : x(std::move(mapX)), y(std::move(mapY)) {}
 
     void remap(const cv::Mat& input, cv::Mat& output, cv::InterpolationFlags interpolation, const cv::Scalar& borderColor) {
-        if(interpolation != cv::INTER_LINEAR || input.depth() != CV_8U || input.channels() > 2) {
+        if(interpolation != cv::INTER_LINEAR || input.depth() != CV_8U || input.channels() > 3) {
             cv::remap(input, output, x, y, interpolation, cv::BORDER_CONSTANT, borderColor);
             return;
         }

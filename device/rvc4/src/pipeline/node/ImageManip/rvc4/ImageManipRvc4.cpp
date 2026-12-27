@@ -1829,11 +1829,11 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
         case OptOp::AFFINE: {
             if(appliedSrcHeight == 0 || appliedSrcWidth == 0 || srcStride == 0)
                 throw std::runtime_error(fmt::format("Source dimension is zero ({}x{}, {})", appliedSrcWidth, appliedSrcHeight, srcStride));
-            if(bpp == 1 && numChannels <= 2) {
+            if(bpp == 1) {
                 const double affineMatrix[6] = {appliedMatrix[0], appliedMatrix[1], appliedMatrix[2], appliedMatrix[3], appliedMatrix[4], appliedMatrix[5]};
-                const uint8_t border[2] = {cv::saturate_cast<uint8_t>(bg[0]), cv::saturate_cast<uint8_t>(bg[1])};
+                const cv::Vec4b border = bg;
                 const detail::RemapSource source{
-                    src + srcOffset, static_cast<int64_t>(srcStride), static_cast<int>(appliedSrcWidth), static_cast<int>(appliedSrcHeight), border};
+                    src + srcOffset, static_cast<int64_t>(srcStride), static_cast<int>(appliedSrcWidth), static_cast<int>(appliedSrcHeight), border.val};
                 const int width = static_cast<int>(dstWidth);
                 const AffinePositions affine(affineMatrix, width);
                 const double outputBytes = static_cast<double>(dstWidth * dstHeight * numChannels);
