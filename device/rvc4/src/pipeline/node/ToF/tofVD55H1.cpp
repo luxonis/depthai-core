@@ -3,11 +3,11 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <opencv2/calib3d.hpp>
 #include <stdexcept>
 #include <string>
 
 #include "depthai/pipeline/datatype/ToFConfig.hpp"
+#include "imgproc/Calib.hpp"
 #include "utilities/ErrorMacros.hpp"
 #include "vendor/DeviceError.hpp"
 
@@ -87,23 +87,25 @@ void tofVD55H1::buildRadialToPerpLut(const std::array<std::array<float, 3>, 3>& 
     const uint32_t outW = sizes.depth_height;
     const uint32_t outH = sizes.depth_width;
 
-    std::vector<cv::Point2f> pts;
-    pts.reserve(static_cast<size_t>(outW) * outH);
+    const size_t count = static_cast<size_t>(outW) * outH;
+    std::vector<float> pts;
+    pts.reserve(2 * count);
     for(uint32_t v = 0; v < outH; ++v) {
         for(uint32_t u = 0; u < outW; ++u) {
-            pts.emplace_back(static_cast<float>(u), static_cast<float>(v));
+            pts.push_back(static_cast<float>(u));
+            pts.push_back(static_cast<float>(v));
         }
     }
 
-    const cv::Matx33d cvK(K[0][0], K[0][1], K[0][2], K[1][0], K[1][1], K[1][2], K[2][0], K[2][1], K[2][2]);
-    const std::vector<double> cvDist(distCoeffs.begin(), distCoeffs.end());
-    std::vector<cv::Point2f> undist;
-    cv::undistortPoints(pts, undist, cvK, cvDist);
+    const dai::imgproc::Mat3 camera({K[0][0], K[0][1], K[0][2], K[1][0], K[1][1], K[1][2], K[2][0], K[2][1], K[2][2]});
+    const std::vector<double> dist(distCoeffs.begin(), distCoeffs.end());
+    std::vector<float> undist(2 * count);
+    dai::imgproc::undistortPoints(dai::imgproc::pointsView(pts.data(), count), dai::imgproc::pointsView(undist.data(), count), camera, dist);
 
-    r2pLut.resize(static_cast<size_t>(outW) * outH);
-    for(size_t i = 0; i < undist.size(); ++i) {
-        const float xn = undist[i].x;
-        const float yn = undist[i].y;
+    r2pLut.resize(count);
+    for(size_t i = 0; i < count; ++i) {
+        const float xn = undist[2 * i];
+        const float yn = undist[2 * i + 1];
         r2pLut[i] = 1.0f / std::sqrt(1.0f + xn * xn + yn * yn);
     }
 }
@@ -156,24 +158,4 @@ tofVD55H1::Float16ToUint8Lut tofVD55H1::makeFloat16ToUint8Log1pLut(float outScal
         lut[bits] = !std::isfinite(mapped) ? 0 : static_cast<uint8_t>(mapped < 0.0f ? 0.0f : (mapped > 255.0f ? 255.0f : mapped) + 0.5f);
     }
     return lut;
-}
-
-void tofVD55H1::transposeFloat32ToUint8(const float* src, uint8_t* dst, uint32_t srcW, uint32_t srcH, const Float16ToUint8Lut& lut) {
-    for(uint32_t srcY = 0; srcY < srcH; ++srcY) {
-        for(uint32_t srcX = 0; srcX < srcW; ++srcX) {
-            const __fp16 value = static_cast<__fp16>(src[srcX + srcY * srcW]);
-            uint16_t bits;
-            std::memcpy(&bits, &value, sizeof(bits));
-            dst[srcY + srcX * srcH] = lut[bits];
-        }
-    }
-}
-
-void tofVD55H1::transposeFloat16ToUint8(const void* src, uint8_t* dst, uint32_t srcW, uint32_t srcH, const Float16ToUint8Lut& lut) {
-    const auto* in = static_cast<const uint16_t*>(src);
-    for(uint32_t srcY = 0; srcY < srcH; ++srcY) {
-        for(uint32_t srcX = 0; srcX < srcW; ++srcX) {
-            dst[srcY + srcX * srcH] = lut[in[srcX + srcY * srcW]];
-        }
-    }
 }

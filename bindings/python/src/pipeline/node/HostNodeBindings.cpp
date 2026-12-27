@@ -209,11 +209,14 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
 
             def link_args(self, *args):
                 assert len(args) == len(cls.input_desc), "Number of arguments doesn't match the `process` method" 
-                for (name, type), arg in zip(cls.input_desc.items(), args):
-                    if type is not None:
-                        assert type.__name__.isalpha(), "Security check failed"
-                        type_enum = eval(f"DatatypeEnum.{type.__name__}")
-                        for hierarchy in arg.getPossibleDatatypes():
+                for (name, param_type), arg in zip(cls.input_desc.items(), args):
+                    if param_type is not None:
+                        type_name = param_type.__name__ if isinstance(param_type, type) else None
+                        type_enum = getattr(DatatypeEnum, type_name, None) if isinstance(type_name, str) else None
+                        if not isinstance(type_enum, DatatypeEnum) or type_enum == DatatypeEnum.COUNT:
+                            raise TypeError(f"Input '{name}' has unsupported message type annotation: {param_type!r}")
+                        possible_datatypes = arg.getPossibleDatatypes()
+                        for hierarchy in possible_datatypes:
                             # I believe this check isn't sound nor complete
                             # However, nether does the original in canConnect
                             # I belive it would be more confusing to have two
@@ -221,7 +224,8 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
                             if type_enum == hierarchy.datatype: break
                             if isDatatypeSubclassOf(type_enum, hierarchy.datatype): break
                         else:
-                            raise TypeError(f"Input '{name}' cannot be linked due to incompatible message types. Input type: {type_enum} Output type: {hierarchy.datatype}")
+                            output_types = [h.datatype for h in possible_datatypes]
+                            raise TypeError(f"Input '{name}' cannot be linked due to incompatible message types. Input type: {type_enum} Output types: {output_types}")
                     arg.link(self.inputs[name])
                 return self
             link_args.__doc__ = node.HostNode.link_args.__doc__

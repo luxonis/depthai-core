@@ -5,7 +5,6 @@
 #include <vector>
 #include <array>
 #include <cmath>
-#include <opencv2/core/mat.hpp>
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 
 namespace dai2
@@ -18,10 +17,7 @@ namespace dai2
         ~MedianFilter();
         int Init();
 
-        void process(std::shared_ptr<dai::ImgFrame>& disparityFrame, int medianSize);
-
-    private:
-        cv::Mat padded;
+        void process(const dai::ImgFrame& disparityFrame, dai::ImgFrame& outFrame, int medianSize);
     };
 
 }
