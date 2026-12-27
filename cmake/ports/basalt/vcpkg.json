@@ -1,4 +1,3 @@
-
 {
   "name": "basalt",
   "version-string": "0.1.0",
@@ -12,16 +11,25 @@
       "name": "vcpkg-cmake-config",
       "host": true
     },
-	{
-		"name": "opencv4",
-		"default-features": false,
-    "features": [
-      "calib3d",
-      "highgui"
-    ]
-	},
 	"basalt-headers",
 	"magic-enum",
-	"tbb"
-]
+	"nlohmann-json"
+  ],
+  "default-features": ["opencv-tbb"],
+  "features": {
+    "opencv-tbb": {
+      "description": "Build OpenCV and TBB with vcpkg. Off for the RVC4 firmware: it links the OpenCV and TBB of the OS sysroot.",
+      "dependencies": [
+        {
+          "name": "opencv4",
+          "default-features": false,
+          "features": [
+            "calib3d",
+            "highgui"
+          ]
+        },
+        "tbb"
+      ]
+    }
+  }
 }
