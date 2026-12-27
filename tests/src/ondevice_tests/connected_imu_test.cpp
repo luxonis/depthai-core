@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <fstream>
 #include <nlohmann/json.hpp>
+#include <random>
 
 #include "depthai/depthai.hpp"
 #include "depthai/utility/Compression.hpp"
@@ -16,9 +17,19 @@ TEST_CASE("getConnectedIMU reports a device without an IMU as an empty string") 
 }
 
 #ifdef HOLISTIC_RECORDING_PATH
-static std::filesystem::path extractRecording() {
-    const std::filesystem::path recording = std::filesystem::temp_directory_path() / "connected_imu_test_replay";
-    std::filesystem::remove_all(recording);
+struct TempFolder {  // Its own for each run: this test can run for two devices of one host at the same time
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / ("connected_imu_test_" + std::to_string(std::random_device{}()));
+    TempFolder() {
+        std::filesystem::create_directories(path);
+    }
+    ~TempFolder() {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+    }
+};
+
+static std::filesystem::path extractRecording(const TempFolder& folder) {
+    const auto recording = folder.path / "recording";
     std::filesystem::create_directories(recording);
     auto files = dai::utility::filenamesInArchive(HOLISTIC_RECORDING_PATH);
     std::vector<std::filesystem::path> outFiles;
@@ -28,7 +39,8 @@ static std::filesystem::path extractRecording() {
 }
 
 TEST_CASE("Holistic replay keeps the IMU when camera_info has no IMU name but the recording has IMU data") {
-    const auto recording = extractRecording();
+    const TempFolder folder;
+    const auto recording = extractRecording(folder);
 
     nlohmann::json cameraInfo;
     std::ifstream(recording / "camera_info.json") >> cameraInfo;
@@ -60,12 +72,12 @@ static void setTempDirectory(const std::filesystem::path& path) {
 TEST_CASE("Holistic replay removes its temporary files and keeps the recording") {
     const bool fromFolder = GENERATE(false, true);
     CAPTURE(fromFolder);
-    const auto countFiles = [](const std::filesystem::path& folder) { return std::distance(std::filesystem::recursive_directory_iterator(folder), {}); };
-    const auto recording = extractRecording();
+    const auto countFiles = [](const std::filesystem::path& path) { return std::distance(std::filesystem::recursive_directory_iterator(path), {}); };
+    const TempFolder folder;
+    const auto recording = extractRecording(folder);
     const auto recordedFiles = countFiles(recording);
     const auto systemTemp = std::filesystem::temp_directory_path();
-    const auto temporary = systemTemp / "connected_imu_test_tmp";
-    std::filesystem::remove_all(temporary);
+    const auto temporary = folder.path / "tmp";
     std::filesystem::create_directories(temporary);
     setTempDirectory(temporary);
     {
