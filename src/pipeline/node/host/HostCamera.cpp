@@ -21,16 +21,9 @@ void HostCamera::run() {
         cv::Mat frameResized;
         cv::resize(frame, frameResized, cv::Size(640, 480));
         auto imgFrame = std::make_shared<ImgFrame>();
-        imgFrame->setFrame(frameResized);
+        imgFrame->setCvFrame(frameResized, ImgFrame::Type::BGR888i);
         imgFrame->setTimestamp(std::chrono::steady_clock::now());
         imgFrame->setSequenceNum(seqNum++);
-        imgFrame->setType(ImgFrame::Type::RGB888i);
-        imgFrame->setWidth(frameResized.cols);
-        imgFrame->setHeight(frameResized.rows);
-
-        cv::Mat preview;
-        cv::cvtColor(frameResized, preview, cv::COLOR_RGB2BGR);
-        cv::imshow("HostCameraPreview", preview);
         out.send(imgFrame);
     }
 }
