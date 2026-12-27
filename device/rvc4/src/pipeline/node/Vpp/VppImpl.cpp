@@ -3,6 +3,8 @@
 
 #include <tbb/global_control.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <opencv2/opencv.hpp>
@@ -28,7 +30,7 @@ void VppImpl::randomColorPatch(NonuniformPatch& patch) {
     }
 }
 
-uint8_t VppImpl::getPatchColor(const cv::Mat& img, const UniformPatch& patch, VppConfig::PatchColoringType coloringType, cv::Mat& hist) {
+uint8_t VppImpl::getPatchColor(const cv::Mat& img, const UniformPatch& patch, VppConfig::PatchColoringType coloringType) {
     uint8_t color;
     switch(coloringType) {
         case VppConfig::RANDOM: {
@@ -44,9 +46,7 @@ uint8_t VppImpl::getPatchColor(const cv::Mat& img, const UniformPatch& patch, Vp
             if(endY < 0 || endX < 0) {
                 return 0;
             }
-            cv::Mat patchROI = img(cv::Range(startY, endY), cv::Range(startX, endX));
-
-            color = findFarthestColor(patchROI, hist);
+            color = findFarthestColor(img, startX, startY, endX, endY);
             break;
         }
 
@@ -70,41 +70,33 @@ bool VppImpl::markOccupied(cv::Mat& occupancyMask, int startX, int startY, int w
     if(endX <= 0 || endY <= 0 || startX >= occupancyMask.cols || startY >= occupancyMask.rows) return true;
 
     if(endX <= startX || endY <= startY) return true;
-    auto region = occupancyMask(cv::Rect(startX, startY, endX - startX, endY - startY));
-    if(cv::countNonZero(region) != 0) return true;
-
-    region.setTo(255);
+    for(int y = startY; y < endY; ++y) {
+        const uint8_t* row = occupancyMask.ptr<uint8_t>(y);
+        if(std::any_of(row + startX, row + endX, [](uint8_t value) { return value != 0; })) return true;
+    }
+    for(int y = startY; y < endY; ++y) {
+        uint8_t* row = occupancyMask.ptr<uint8_t>(y);
+        std::fill(row + startX, row + endX, uint8_t{255});
+    }
     return false;
 }
 
-uint8_t VppImpl::findFarthestColor(const cv::Mat& img, cv::Mat& hist, float sigma) {
-    CV_Assert(img.type() == CV_8UC1);
-
-    hist.setTo(0);
-
-    uint16_t bins[256] = {};  // Manual histogram: faster than calcHist on small ROIs
-    for(int y = 0; y < img.rows; ++y) {
+uint8_t VppImpl::findFarthestColor(const cv::Mat& img, int startX, int startY, int endX, int endY) {
+    std::array<uint16_t, 256> bins{};
+    uint16_t maxCount = 0;
+    uint8_t dominant = 0;
+    for(int y = startY; y < endY; ++y) {
         const uint8_t* row = img.ptr<uint8_t>(y);
-        for(int x = 0; x < img.cols; ++x) ++bins[row[x]];
+        for(int x = startX; x < endX; ++x) {
+            const uint8_t value = row[x];
+            const uint16_t count = ++bins[value];
+            if(count > maxCount || (count == maxCount && value < dominant)) {
+                maxCount = count;
+                dominant = value;
+            }
+        }
     }
-    const float invN = 1.0f / static_cast<float>(img.total());
-    float* h = hist.ptr<float>(0);
-    for(int i = 0; i < 256; ++i) h[i] = bins[i] * invN;
-
-    const int kernelSize = (int(6 * sigma + 1) | 1);
-    cv::GaussianBlur(hist, hist, cv::Size(kernelSize, 1), sigma, 0, cv::BORDER_REPLICATE);
-
-    double maxVal;
-    int maxIdx[2];
-    float dominant;
-    if(cv::countNonZero(hist) == 0) {
-        dominant = 0;
-    } else {
-        cv::minMaxIdx(hist, nullptr, &maxVal, nullptr, maxIdx);
-        dominant = float(maxIdx[0]);
-    }
-
-    return static_cast<uint8_t>(dominant < 128.f ? 255 : 0);
+    return dominant < 128 ? 255 : 0;
 }
 
 cv::Mat VppImpl::getDisparityMask(const cv::Mat& disparity, const cv::Mat& img, const cv::Mat& confidence) {
@@ -115,23 +107,12 @@ cv::Mat VppImpl::getDisparityMask(const cv::Mat& disparity, const cv::Mat& img, 
         }
         return allValidMask;
     }
-    const cv::Mat energyMap = getEnergyMap(img);
-
-    cv::Mat highTextureMask;
-    cv::Mat lowConfidenceMask;
-    cv::threshold(energyMap, highTextureMask, parameters.injectionParameters.textureThreshold, 255, cv::THRESH_BINARY_INV);
-    cv::resize(highTextureMask, highTextureMask, disparity.size(), 0, 0, cv::INTER_NEAREST);
-    highTextureMask.convertTo(highTextureMask, CV_8U);
-
+    cv::Mat combinedMask = getLowTextureMask(img, disparity.size());
     if(!confidence.empty()) {
-        cv::threshold(confidence, lowConfidenceMask, parameters.injectionParameters.confidenceThreshold, 255, cv::THRESH_BINARY);
-        lowConfidenceMask.convertTo(lowConfidenceMask, CV_8U);
-    } else {
-        lowConfidenceMask = cv::Mat::ones(energyMap.size(), CV_8U) * 255;
+        cv::Mat highConfidenceMask;
+        cv::compare(confidence, parameters.injectionParameters.confidenceThreshold, highConfidenceMask, cv::CMP_GT);
+        cv::bitwise_and(combinedMask, highConfidenceMask, combinedMask);
     }
-
-    cv::Mat combinedMask;
-    cv::bitwise_and(highTextureMask, lowConfidenceMask, combinedMask);
 
     if(parameters.injectionParameters.useMorphology) {
         cv::Mat kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, {3, 3});
@@ -141,18 +122,51 @@ cv::Mat VppImpl::getDisparityMask(const cv::Mat& disparity, const cv::Mat& img, 
             combinedMask, combinedMask, cv::MORPH_OPEN, kernel, cv::Point(-1, -1), std::max(1, parameters.injectionParameters.morphologyIterations / 2));
     }
 
-    if(combinedMask.size() != disparity.size()) {
-        cv::resize(combinedMask, combinedMask, disparity.size(), 0, 0, cv::INTER_NEAREST);
-    }
     return combinedMask;
 }
 
-cv::Mat VppImpl::getEnergyMap(const cv::Mat& img) {
-    cv::Mat sobelx, sobely, energyMap;
-    cv::Sobel(img, sobelx, CV_32F, 1, 0, parameters.injectionParameters.kernelSize);
-    cv::Sobel(img, sobely, CV_32F, 0, 1, parameters.injectionParameters.kernelSize);
-    cv::magnitude(sobelx, sobely, energyMap);
-    return energyMap;
+cv::Mat VppImpl::getLowTextureMask(const cv::Mat& img, const cv::Size& size) {  // Sobel magnitude, only at the pixels a nearest resize to size keeps
+    cv::Mat derivative, smoothing;
+    cv::getDerivKernels(derivative, smoothing, 1, 0, parameters.injectionParameters.kernelSize);
+    const int radius = std::max(derivative.rows, smoothing.rows) / 2;
+    const double stepX = 1.0 / (static_cast<double>(size.width) / img.cols);
+    const double stepY = 1.0 / (static_cast<double>(size.height) / img.rows);
+
+    std::vector<float> columns(img.cols + 2 * radius);
+    std::vector<float> gradientX(img.cols), gradientY(img.cols);
+    const auto filterRow = [&](const cv::Mat& columnKernel, const cv::Mat& rowKernel, int y, std::vector<float>& out) {
+        std::fill(columns.begin(), columns.end(), 0.0f);
+        std::fill(out.begin(), out.end(), 0.0f);
+        float* column = columns.data() + radius;
+        for(int k = 0; k < columnKernel.rows; ++k) {
+            const uint8_t* row = img.ptr<uint8_t>(cv::borderInterpolate(y + k - columnKernel.rows / 2, img.rows, cv::BORDER_REFLECT_101));
+            const float weight = columnKernel.at<float>(k);
+            for(int x = 0; x < img.cols; ++x) column[x] += weight * row[x];
+        }
+        for(int x = 1; x <= radius; ++x) {
+            column[-x] = column[cv::borderInterpolate(-x, img.cols, cv::BORDER_REFLECT_101)];
+            column[img.cols - 1 + x] = column[cv::borderInterpolate(img.cols - 1 + x, img.cols, cv::BORDER_REFLECT_101)];
+        }
+        for(int k = 0; k < rowKernel.rows; ++k) {
+            const float* source = column + k - rowKernel.rows / 2;
+            const float weight = rowKernel.at<float>(k);
+            for(int x = 0; x < img.cols; ++x) out[x] += weight * source[x];
+        }
+    };
+
+    cv::Mat mask(size, CV_8UC1);
+    for(int y = 0; y < size.height; ++y) {
+        const int imgY = std::min(cvFloor(y * stepY), img.rows - 1);
+        filterRow(smoothing, derivative, imgY, gradientX);
+        filterRow(derivative, smoothing, imgY, gradientY);
+        uint8_t* maskRow = mask.ptr<uint8_t>(y);
+        for(int x = 0; x < size.width; ++x) {
+            const int imgX = std::min(cvFloor(x * stepX), img.cols - 1);
+            const float energy = std::sqrt(gradientX[imgX] * gradientX[imgX] + gradientY[imgX] * gradientY[imgX]);
+            maskRow[x] = energy > parameters.injectionParameters.textureThreshold ? 0 : 255;
+        }
+    }
+    return mask;
 }
 
 void VppImpl::drawPatch(cv::Mat& img, const UniformPatch& patch) {
@@ -162,9 +176,12 @@ void VppImpl::drawPatch(cv::Mat& img, const UniformPatch& patch) {
 
     if(width <= 0) return;
 
-    cv::Rect roi(startXnonzero, patch.startY, width, static_cast<int>(patch.height));
-    cv::Mat imgROI = img(roi);
-    imgROI.convertTo(imgROI, -1, 1.0 - parameters.blending, parameters.blending * patch.color);
+    const auto scale = static_cast<float>(1.0 - parameters.blending);
+    const float offset = parameters.blending * patch.color;
+    for(int y = patch.startY; y < patch.startY + patch.height; ++y) {
+        uint8_t* row = img.ptr<uint8_t>(y);
+        for(int x = startXnonzero; x < endX; ++x) row[x] = cv::saturate_cast<uint8_t>(row[x] * scale + offset);
+    }
 }
 
 void VppImpl::drawPatch(cv::Mat& img, const UniformPatch& patch, float subpixelShift) {
@@ -363,7 +380,6 @@ void VppImpl::process(cv::Mat& imgLeft, cv::Mat& imgRight, const cv::Mat& dispar
     cv::Mat usedRight = cv::Mat::zeros(imgRight.size(), CV_8UC1);
     cv::parallel_for_(cv::Range(0, disparity.rows), [&](const cv::Range& range) {
         UniformPatch uniformPatch;
-        cv::Mat hist = cv::Mat::zeros(256, 1, CV_32F);
         std::vector<NonuniformPatch> patches;
         patches.reserve(parameters.maxPatchSize * parameters.maxPatchSize);
         for(int j = 1; j <= parameters.maxPatchSize; ++j) {
@@ -409,7 +425,7 @@ void VppImpl::process(cv::Mat& imgLeft, cv::Mat& imgRight, const cv::Mat& dispar
                     uniformPatch.height = patchWidthY;
                     uniformPatch.startY = startY;
                     uniformPatch.startX = startX;
-                    uniformPatch.color = getPatchColor(imgLeft, uniformPatch, parameters.patchColoringType, hist);
+                    uniformPatch.color = getPatchColor(imgLeft, uniformPatch, parameters.patchColoringType);
 
                     drawPatch(imgLeft, uniformPatch);
 

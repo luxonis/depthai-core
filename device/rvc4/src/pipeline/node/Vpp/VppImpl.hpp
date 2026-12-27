@@ -38,11 +38,11 @@ class VppImpl {
         int startY;
     };
 
-    static uint8_t findFarthestColor(const cv::Mat& img, cv::Mat& hist, float sigma = 1.0);
+    static uint8_t findFarthestColor(const cv::Mat& img, int startX, int startY, int endX, int endY);
 
     uint8_t getRandomGrayValue();
 
-    uint8_t getPatchColor(const cv::Mat& img, const UniformPatch& patch, VppConfig::PatchColoringType coloringType, cv::Mat& hist);
+    uint8_t getPatchColor(const cv::Mat& img, const UniformPatch& patch, VppConfig::PatchColoringType coloringType);
 
     void randomColorPatch(NonuniformPatch& patch);
 
@@ -62,7 +62,7 @@ class VppImpl {
 
     cv::Mat getDisparityMask(const cv::Mat& disparity, const cv::Mat& img, const cv::Mat& neuralConfidence);
 
-    virtual cv::Mat getEnergyMap(const cv::Mat& img);
+    cv::Mat getLowTextureMask(const cv::Mat& img, const cv::Size& size);
 
     cv::Mat allValidMask;
     VppConfig parameters;
