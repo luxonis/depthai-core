@@ -102,14 +102,11 @@ void PipelineImplHelper::setupHolisticRecordAndReplay(const std::weak_ptr<Pipeli
                                                             replayPath,
                                                             pipeline->defaultDeviceId,
                                                             pipeline->recordConfig,
-                                                            pipeline->recordReplayFilenames,
+                                                            pipeline->replayScratch,
                                                             pipeline->defaultDevice->getDeviceInfo().platform == XLinkPlatform_t::X_LINK_MYRIAD_2
                                                                 || pipeline->defaultDevice->getDeviceInfo().platform == XLinkPlatform_t::X_LINK_MYRIAD_X,
                                                             onEnd)) {
                                 pipeline->recordConfig.state = RecordConfig::RecordReplayState::REPLAY;
-                                if(platform::checkPathExists(replayPath, true)) {
-                                    pipeline->removeRecordReplayFiles = false;
-                                }
                                 Logging::getInstance().logger.info("Replay enabled.");
                             } else {
                                 Logging::getInstance().logger.warn("Could not set up holistic replay. Record and replay disabled.");
@@ -209,18 +206,16 @@ bool PipelineImplHelper::packHolisticRecording(PipelineImpl* pipeline) {
     }
 
     pipeline->holisticRecordPacked = true;
-    if(pipeline->removeRecordReplayFiles) {
-        Logging::getInstance().logger.info("Record and Replay: Removing temporary files");
-        for(const auto& entry : pipeline->recordReplayFilenames) {
-            std::error_code error;
-            if(entry.first == "holistic_recording") {
-                std::filesystem::remove_all(entry.second, error);
-            } else if(entry.first == "record_config" || entry.first == "camera_info") {
-                std::filesystem::remove(entry.second, error);
-            } else {
-                std::filesystem::remove(std::filesystem::path(entry.second).concat(".mcap"), error);
-                std::filesystem::remove(std::filesystem::path(entry.second).concat(pipeline->recordConfig.videoEncoding.enabled ? ".mp4" : ".avi"), error);
-            }
+    Logging::getInstance().logger.info("Record and Replay: Removing temporary files");
+    for(const auto& entry : pipeline->recordReplayFilenames) {
+        std::error_code error;
+        if(entry.first == "holistic_recording") {
+            std::filesystem::remove_all(entry.second, error);
+        } else if(entry.first == "record_config" || entry.first == "camera_info") {
+            std::filesystem::remove(entry.second, error);
+        } else {
+            std::filesystem::remove(std::filesystem::path(entry.second).concat(".mcap"), error);
+            std::filesystem::remove(std::filesystem::path(entry.second).concat(pipeline->recordConfig.videoEncoding.enabled ? ".mp4" : ".avi"), error);
         }
     }
     return true;
@@ -230,21 +225,13 @@ void PipelineImplHelper::finishHolisticRecordAndReplay(PipelineImpl* pipeline) {
     if(pipeline->buildingOnHost) {
         if(pipeline->recordConfig.state == RecordConfig::RecordReplayState::RECORD) {
             packHolisticRecording(pipeline);
-        } else if(pipeline->removeRecordReplayFiles && pipeline->recordConfig.state != RecordConfig::RecordReplayState::NONE) {
+        }
+        if(!pipeline->replayScratch.empty()) {
+            pipeline->waitForReplayNodes();  // Closes the files after a failed start(): Windows does not remove open files
             Logging::getInstance().logger.info("Record and Replay: Removing temporary files");
-            for(const auto& entry : pipeline->recordReplayFilenames) {
-                std::error_code error;
-                if(entry.first == "record_config" || entry.first == "camera_info" || entry.first == "holistic_recording") {
-                    if(entry.first == "holistic_recording") {
-                        std::filesystem::remove_all(entry.second, error);
-                    } else {
-                        std::filesystem::remove(entry.second, error);
-                    }
-                } else {
-                    std::filesystem::remove(std::filesystem::path(entry.second).concat(".mcap"), error);
-                    std::filesystem::remove(std::filesystem::path(entry.second).concat(pipeline->recordConfig.videoEncoding.enabled ? ".mp4" : ".avi"), error);
-                }
-            }
+            std::error_code error;
+            std::filesystem::remove_all(pipeline->replayScratch, error);
+            if(error) Logging::getInstance().logger.warn("Could not remove {}: {}", pipeline->replayScratch, error.message());
         }
         pipeline->recordConfig.state = RecordConfig::RecordReplayState::NONE;
     }
