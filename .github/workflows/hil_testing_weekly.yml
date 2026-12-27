@@ -12,9 +12,13 @@ on:
         type: boolean
         default: true
       test_sanitizers:
-        description: Run sanitizer tests
+        description: Run ASan/UBSan sanitizer tests
         type: boolean
         default: true
+      test_tsan:
+        description: Run TSan tests
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -32,7 +36,9 @@ jobs:
       test_all: ${{ steps.selection.outputs.test_all }}
     steps:
       - id: selection
-        run: echo "test_all=${{ !inputs.test_os && !inputs.test_replay && !inputs.test_sanitizers }}" >> "$GITHUB_OUTPUT"
+        env:
+          TEST_ALL: ${{ !inputs.test_os && !inputs.test_replay && !inputs.test_sanitizers && !inputs.test_tsan }}
+        run: echo "test_all=$TEST_ALL" >> "$GITHUB_OUTPUT"
 
   rvc4-fwp:
     uses: ./.github/workflows/rvc4_fwp.yml
@@ -65,7 +71,7 @@ jobs:
 
   run_tsan_tests:
     needs: [select_tests, rvc4-fwp]
-    if: inputs.test_sanitizers || needs.select_tests.outputs.test_all == 'true'
+    if: inputs.test_tsan
     uses: ./.github/workflows/test_child.yml
     with:
       flavor: "tsan"

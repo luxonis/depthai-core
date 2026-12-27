@@ -78,6 +78,15 @@ function(add_python_example example_name python_script_path)
 
     if(DEPTHAI_PYTHON_TEST_EXAMPLES)
 
+        set(_python_sanitizer_cmd "")
+        set(_outer_sanitizer_env ${ASAN_ENVIRONMENT_VARS})
+        if(UNIX AND ASAN_ENVIRONMENT_VARS)
+            # Apply sanitizer preload directly to Python via POSIX `env` (which execs in-place so
+            # test_wrapper's SIGINT reaches Python) instead of wrapping `cmake -P`, which deadlocks under TSan.
+            set(_python_sanitizer_cmd env ${ASAN_ENVIRONMENT_VARS})
+            set(_outer_sanitizer_env "")
+        endif()
+
         # Adds test with 5 seconds timeout and bumps all python warnings to errors
         add_test(NAME ${example_name} COMMAND
             ${CMAKE_COMMAND} -E env
@@ -86,7 +95,7 @@ function(add_python_example example_name python_script_path)
             "DEPTHAI_SEARCH_TIMEOUT=20000"
             "DEPTHAI_CONNECT_TIMEOUT=10000"
             "DEPTHAI_RECONNECT_TIMEOUT=0"
-            ${ASAN_ENVIRONMENT_VARS}
+            ${_outer_sanitizer_env}
             ${DEPTHAI_PYTHON_TEST_ENVIRONMENT}
 
             ${CMAKE_COMMAND}
@@ -95,6 +104,7 @@ function(add_python_example example_name python_script_path)
             --
             $<TARGET_FILE:test_wrapper>
             40 # A timeout to terminate the test when sucessful
+            ${_python_sanitizer_cmd}
             ${PYTHON_EXECUTABLE}
             -Werror
             ${DEPTHAI_PYTHON_EXAMPLE_RUNNER}
@@ -143,6 +153,13 @@ endfunction()
 
 if(DEPTHAI_PYTHON_TEST_EXAMPLES AND DEPTHAI_PYTHON_INSTALL_EXAMPLE_REQUIREMENTS)
 
+    set(_install_req_sanitizer_cmd "")
+    set(_install_req_outer_sanitizer_env ${ASAN_ENVIRONMENT_VARS})
+    if(UNIX AND ASAN_ENVIRONMENT_VARS)
+        set(_install_req_sanitizer_cmd env ${ASAN_ENVIRONMENT_VARS})
+        set(_install_req_outer_sanitizer_env "")
+    endif()
+
     # Adds install requirements test with 5 minute timeout
     add_test(NAME install_requirements COMMAND
         ${CMAKE_COMMAND} -E env
@@ -150,11 +167,12 @@ if(DEPTHAI_PYTHON_TEST_EXAMPLES AND DEPTHAI_PYTHON_INSTALL_EXAMPLE_REQUIREMENTS)
         "PATH=${HUNTER_INSTALL_PREFIX}/bin${SYS_PATH_SEPARATOR}$ENV{PATH}"
         # Python path (to find compiled module)
         "PYTHONPATH=$<TARGET_FILE_DIR:${TARGET_NAME}>${SYS_PATH_SEPARATOR}$ENV{PYTHONPATH}"
-        # ASAN in case of sanitizers
-        ${ASAN_ENVIRONMENT_VARS}
+        # Sanitizer env vars (applied directly to Python on Unix to avoid wrapping cmake -P)
+        ${_install_req_outer_sanitizer_env}
         ${CMAKE_COMMAND} -DFORCE_TIMEOUT_SECONDS=300 -P ${CMAKE_CURRENT_LIST_DIR}/../cpp/cmake/ExecuteTestTimeout.cmake --
 
         # Actual script to run
+        ${_install_req_sanitizer_cmd}
         ${PYTHON_EXECUTABLE} "${CMAKE_CURRENT_LIST_DIR}/install_requirements.py" "--skip_depthai"
     )
 
