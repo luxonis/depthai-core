@@ -40,7 +40,7 @@ namespace node {
  * projection formulas), the focal length is the radius of the projection surface in pixels and the principal point is the
  * pixel the panorama Z axis projects to. A dai::CameraModel names a projection surface together with a distortion model;
  * the panorama is rendered straight onto its surface, so the output never carries distortion coefficients and
- * getDistortionModel() on it reports the surface, not a lens. See src/pipeline/utilities/Stitching/README.md for the details.
+ * getDistortionModel() on it reports the surface, not a lens.
  * A panorama composed from the input calibration is expressed in the destination
  * coordinate system of the inputs, centered at the mean of their camera centers. A visually registered panorama is only
  * known relative to its inputs, so it is expressed through the first contributing input: in the destination coordinate
