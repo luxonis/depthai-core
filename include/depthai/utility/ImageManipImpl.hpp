@@ -16,6 +16,7 @@
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/properties/ImageManipProperties.hpp"
+#include "depthai/utility/ColorizeDepthFrame.hpp"
 #include "depthai/utility/OffsetMemory.hpp"
 #include "depthai/utility/matrixOps.hpp"
 
@@ -857,12 +858,12 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
 
         warpEngine.build(srcSpecs, getOutputFrameSpecs(type), type, matrix, srcCorners);
         warpEngine.setBackgroundColor(base.backgroundR, base.backgroundG, base.backgroundB);
-        clrChange.build(getOutputFrameSpecs(type), getOutputFrameSpecs(outputFrameType), type, outputFrameType);
     }
+    const auto drawnType = mode & MODE_COLORMAP ? VALID_TYPE_COLOR : type;
+    if(mode != MODE_CONVERT) clrChange.build(getOutputFrameSpecs(drawnType), getOutputFrameSpecs(outputFrameType), drawnType, outputFrameType);
     size_t newConvertedSize = getAlignedOutputFrameSize(type, inputWidth, inputHeight);
     size_t newColormapSize = getAlignedOutputFrameSize(type, base.outputWidth, base.outputHeight);
-    size_t newWarpedSize =
-        getAlignedOutputFrameSize(isSingleChannelu8(type) && base.colormap != Colormap::NONE ? VALID_TYPE_COLOR : type, base.outputWidth, base.outputHeight);
+    size_t newWarpedSize = getAlignedOutputFrameSize(drawnType, base.outputWidth, base.outputHeight);
 
     if(!convertedFrame || convertedFrame->getOffsetSize() < newConvertedSize) convertedFrame = std::make_shared<ImageManipData>(newConvertedSize);
     if(!colormapFrame || colormapFrame->getOffsetSize() < newColormapSize) colormapFrame = std::make_shared<ImageManipData>(newColormapSize);
@@ -906,12 +907,10 @@ bool ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::appl
         }
         if(mode & MODE_COLORMAP) {
             uint8_t* colormapDst = outputFrameType == VALID_TYPE_COLOR ? dst->getOffsetData().data() : warpedFrame->getOffsetData().data();
-            size_t colormapDstStride = outputFrameType == VALID_TYPE_COLOR ? getOutputStride() : ALIGN_UP(base.outputWidth, DEPTHAI_STRIDE_ALIGNMENT);
+            size_t colormapDstStride = getOutputFrameSpecs(VALID_TYPE_COLOR).p1Stride;
             uint8_t* colormapSrc = mode & MODE_WARP ? colormapFrame->getOffsetData().data()
                                                     : (convertInput ? convertedFrame->getOffsetData().data() : src->getOffsetData().data());
             size_t colormapSrcStride = !(mode & MODE_WARP) && !convertInput ? srcSpecs.p1Stride : ALIGN_UP(base.outputWidth, DEPTHAI_STRIDE_ALIGNMENT);
-            cv::Mat gray(base.outputHeight, base.outputWidth, CV_8UC1, colormapSrc, colormapSrcStride);
-            cv::Mat color(base.outputHeight, base.outputWidth, CV_8UC3, colormapDst, colormapDstStride);
             cv::ColormapTypes cvColormap = cv::COLORMAP_JET;
             switch(base.colormap) {  // TODO(asahtik): set correct stereo colormaps
                 case Colormap::TURBO:
@@ -923,10 +922,18 @@ bool ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::appl
                 case Colormap::NONE:
                     break;
             }
-            cv::applyColorMap(gray, color, cvColormap);
-            cv::cvtColor(color, color, cv::COLOR_BGR2RGB);  // applyColorMap writes BGR, VALID_TYPE_COLOR is RGB888i
+            std::array<uint32_t, 256> colors;  // Bytes R, G, B, 0 in memory: VALID_TYPE_COLOR is RGB888i
+            const auto& bgrColors = utility::detail::packedColormap(cvColormap);
+            for(size_t i = 0; i < colors.size(); ++i) colors[i] = (bgrColors[i] >> 16 & 0xFF) | (bgrColors[i] & 0xFF00) | (bgrColors[i] & 0xFF) << 16;
+            const size_t width = base.outputWidth, height = base.outputHeight;
+            for(size_t y = 0; y < height; ++y) {
+                const uint8_t* levels = colormapSrc + y * colormapSrcStride;
+                uint8_t* rgb = colormapDst + y * colormapDstStride;
+                for(size_t x = 0; x + 1 < width; ++x) std::memcpy(rgb + 3 * x, &colors[levels[x]], 4);  // The next pixel overwrites the fourth byte
+                std::memcpy(rgb + 3 * (width - 1), &colors[levels[width - 1]], 3);
+            }
         }
-        if(type != outputFrameType && !(isSingleChannelu8(type) && base.colormap != Colormap::NONE && outputFrameType == VALID_TYPE_COLOR)) {
+        if((mode & MODE_COLORMAP ? VALID_TYPE_COLOR : type) != outputFrameType) {
             clrChange.apply(warpedFrame, dst);
         }
     }
