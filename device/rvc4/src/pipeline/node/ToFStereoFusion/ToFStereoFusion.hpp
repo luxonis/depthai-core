@@ -42,7 +42,7 @@ class ToFStereoFusion : public dai::beta::node::ToFStereoFusion {
     std::shared_ptr<NNData> nnData;
     std::shared_ptr<Pool<ImgFrame>> depthFrames;
     std::shared_ptr<Pool<ImgFrame>> confidenceFrames;
-    cv::Mat neuralRectificationMapX, neuralRectificationMapY, tofRectificationMapX, tofRectificationMapY;
+    std::vector<int32_t> neuralRectificationOffsets, tofRectificationOffsets;  // Source pixel of each rectified pixel
     std::array<std::array<float, 3>, 3> neuralToTofRotation{};
     std::array<float, 3> neuralToTofTranslation{};
     cv::Size previousTofSize, previousNeuralSize;

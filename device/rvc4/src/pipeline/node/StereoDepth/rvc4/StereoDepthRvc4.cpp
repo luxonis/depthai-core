@@ -29,6 +29,7 @@
 #include "hexagon/utilities/utilities.hpp"
 #include "pipeline/PipelineBuilder.hpp"
 #include "pipeline/Pool.hpp"
+#include "pipeline/utilities/Alignment/ImageAlignCpu.hpp"
 #include "spdlog/spdlog.h"
 #include "utilities/AcceleratorMemory.hpp"
 #include "utility/DistortionRefinementUtils.hpp"
@@ -990,14 +991,10 @@ void StereoDepth::_ThreadStereo() {
         }
 
         if((disparityConnected || depthConnected) && !usesRectifiedOutputAlignment(effectiveAlignment)) {
-            if(!map_x_reverse.empty() && !map_y_reverse.empty()) {
-                cv::remap(disparityFrame->getFrame(),
-                          disparityFrame->getFrame(),
-                          map_x_reverse,
-                          map_y_reverse,
-                          cv::INTER_NEAREST,
-                          cv::BORDER_CONSTANT,
-                          cv::Scalar(0, 0, 0));
+            auto disparity = disparityFrame->getFrame();
+            if(reverseOffsets.size() == disparity.total()) {
+                disparity.copyTo(rectifiedDisparity);
+                detail::gatherImage(rectifiedDisparity, disparity, reverseOffsets);
             }
         }
 
@@ -1577,8 +1574,7 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
     leftRawGridY.clear();
     rightRawGridX.clear();
     rightRawGridY.clear();
-    map_x_reverse.release();
-    map_y_reverse.release();
+    reverseOffsets.clear();
     cv_R_left.release();
     cv_R_right.release();
     cv_KRect_left.release();
@@ -1667,11 +1663,13 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
             cv_KRect_right = cv_targetCamMatrix.clone();
 
             if(!usesRectifiedOutputAlignment(requestedAlignment)) {
+                cv::Mat map_x_reverse, map_y_reverse;
                 if(requestedAlignment == dai::StereoDepthConfig::AlgorithmControl::DepthAlign::LEFT) {
                     cv::initUndistortRectifyMap(cv_targetCamMatrix, cv::noArray(), cv_R1.inv(), cv_M1, cv_meshSize, CV_32FC1, map_x_reverse, map_y_reverse);
                 } else if(requestedAlignment == dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RIGHT) {
                     cv::initUndistortRectifyMap(cv_targetCamMatrix, cv::noArray(), cv_R2.inv(), cv_M2, cv_meshSize, CV_32FC1, map_x_reverse, map_y_reverse);
                 }
+                if(!map_x_reverse.empty()) reverseOffsets = detail::nearestOffsets(map_x_reverse, map_y_reverse, cv_meshSize, cv_meshSize.width);
             }
 
             cv::initUndistortRectifyMap(cv_M1, cv_d1, cv_R1, cv_targetCamMatrix, cv_meshSize, CV_32FC1, map_x_l, map_y_l);

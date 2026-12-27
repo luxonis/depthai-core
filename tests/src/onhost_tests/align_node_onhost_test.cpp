@@ -597,6 +597,56 @@ void runAlignUnusableBoundsTest(bool runOnHost) {
 }
 }  // namespace
 
+TEST_CASE("Test Align uses a new static depth plane for gray and depth frames on host") {
+    constexpr int W = 320, H = 200;
+    const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    const std::array<std::array<float, 3>, 3> k = {{{200, 0, W / 2}, {0, 200, H / 2}, {0, 0, 1}}};
+    const auto transformation = [&](float x) {
+        const dai::Extrinsics extrinsics(identity, {x, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+        return dai::ImgTransformation(W, H, k, dai::CameraModel::Perspective, {}, extrinsics);
+    };
+    const auto lastFrame = [&](dai::ImgFrame::Type type, const std::vector<uint16_t>& planes) {
+        cv::Mat image(H, W, type == dai::ImgFrame::Type::RAW16 ? CV_16UC1 : CV_8UC1);
+        cv::RNG(5).fill(image, cv::RNG::UNIFORM, 1, 250);
+        dai::Pipeline pipeline(false);
+        auto align = pipeline.create<dai::node::Align>();
+        align->setRunOnHost(true);
+        align->inputConfig.setWaitForMessage(true);
+        auto configQueue = align->inputConfig.createInputQueue();
+        auto inputQueue = align->input.createInputQueue();
+        auto targetQueue = align->inputAlignTo.createInputQueue();
+        auto outputQueue = align->outputAligned.createOutputQueue();
+        pipeline.start();
+        cv::Mat aligned;
+        for(const uint16_t plane : planes) {
+            auto config = std::make_shared<dai::AlignConfig>();
+            config->staticDepthPlane = plane;
+            configQueue->send(config);
+            auto input = std::make_shared<dai::ImgFrame>();
+            input->setCvFrame(image, type);
+            input->setTransformation(transformation(75.0f));
+            auto target = std::make_shared<dai::ImgFrame>();
+            target->setType(dai::ImgFrame::Type::GRAY8);
+            target->setSize(W, H);
+            target->setTransformation(transformation(0.0f));
+            target->setData(std::vector<uint8_t>(W * H));
+            targetQueue->send(target);
+            inputQueue->send(input);
+            bool timedOut = false;
+            auto output = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+            REQUIRE_FALSE(timedOut);
+            aligned = output->getFrame(true);
+        }
+        return aligned;
+    };
+    for(const auto type : {dai::ImgFrame::Type::GRAY8, dai::ImgFrame::Type::RAW16}) {
+        CAPTURE(static_cast<int>(type));
+        const cv::Mat expected = lastFrame(type, {600});
+        CHECK(cv::norm(lastFrame(type, {1000}), expected, cv::NORM_INF) > 0);
+        CHECK(cv::norm(lastFrame(type, {1000, 600}), expected, cv::NORM_INF) == 0);
+    }
+}
+
 TEST_CASE("Test Align falls back to the input canvas for unusable rectified bounds on host") {
     runAlignUnusableBoundsTest(true);
 }

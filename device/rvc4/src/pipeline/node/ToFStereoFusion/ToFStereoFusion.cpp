@@ -14,6 +14,7 @@
 
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
+#include "pipeline/utilities/Alignment/ImageAlignCpu.hpp"
 
 namespace dai::gate {
 
@@ -193,8 +194,9 @@ void ToFStereoFusion::alignNeural(const ImgFrame& tofImage, const ImgFrame& dept
         cv::Mat r1, r2, p1, p2, q;
         cv::stereoRectify(
             neuralK, neuralDist, tofK, tofDist, {static_cast<int>(width), static_cast<int>(height)}, rotation, translation.t(), r1, r2, p1, p2, q);
-        cv::initUndistortRectifyMap(
-            neuralK, neuralDist, r1, neuralK, {static_cast<int>(width), static_cast<int>(height)}, CV_32FC1, neuralRectificationMapX, neuralRectificationMapY);
+        cv::Mat mapX, mapY;
+        cv::initUndistortRectifyMap(neuralK, neuralDist, r1, neuralK, neuralSize, CV_32FC1, mapX, mapY);
+        neuralRectificationOffsets = detail::nearestOffsets(mapX, mapY, neuralSize, neuralSize.width);
         cv::Mat newRotation = r2 * (rotation * r1.t());
         cv::Mat newTranslation = r2 * translation.t();
         newRotation.convertTo(newRotation, CV_32F);
@@ -203,12 +205,12 @@ void ToFStereoFusion::alignNeural(const ImgFrame& tofImage, const ImgFrame& dept
         newTranslation.copyTo(translation);
         std::memcpy(neuralToTofRotation.data(), rotation.data, sizeof(neuralToTofRotation));
         std::memcpy(neuralToTofTranslation.data(), translation.data, sizeof(neuralToTofTranslation));
-        cv::initUndistortRectifyMap(
-            neuralK, tofDist, r2.t(), tofK, {static_cast<int>(tofWidth), static_cast<int>(tofHeight)}, CV_32FC1, tofRectificationMapX, tofRectificationMapY);
+        cv::initUndistortRectifyMap(neuralK, tofDist, r2.t(), tofK, tofSize, CV_32FC1, mapX, mapY);
+        tofRectificationOffsets = detail::nearestOffsets(mapX, mapY, neuralSize, neuralSize.width);
         if(initialConfig->cropToOverlap) {
-            cv::Mat support(neuralSize, CV_8UC1, cv::Scalar(255)), rectifiedSupport, overlap;
-            cv::remap(support, rectifiedSupport, neuralRectificationMapX, neuralRectificationMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
-            cv::remap(rectifiedSupport, overlap, tofRectificationMapX, tofRectificationMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
+            cv::Mat support(neuralSize, CV_8UC1, cv::Scalar(255)), rectifiedSupport(neuralSize, CV_8UC1), overlap(tofSize, CV_8UC1);
+            detail::gatherImage(support, rectifiedSupport, neuralRectificationOffsets);
+            detail::gatherImage(rectifiedSupport, overlap, tofRectificationOffsets);
             overlapCrop = largestOverlapRectangle(overlap);
             if(overlapCrop.empty()) throw std::runtime_error("ToFStereoFusion: ToF and NeuralDepth images have no geometric overlap");
             croppedTransformation = tofTransform;
@@ -220,11 +222,11 @@ void ToFStereoFusion::alignNeural(const ImgFrame& tofImage, const ImgFrame& dept
         previousNeuralTransformation = depthNeural.transformation;
         alignmentInitialized = true;
     }
-    cv::Mat rectifiedDepth, rectifiedConfidence;
+    cv::Mat rectifiedDepth(height, width, CV_16UC1), rectifiedConfidence(height, width, CV_8UC1);
     const cv::Mat neuralDepthImage(height, width, CV_16UC1, const_cast<uint8_t*>(depthNeural.getData().data()));
     const cv::Mat neuralConfidenceImage(height, width, CV_8UC1, const_cast<uint8_t*>(confidenceNeural.getData().data()));
-    cv::remap(neuralDepthImage, rectifiedDepth, neuralRectificationMapX, neuralRectificationMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
-    cv::remap(neuralConfidenceImage, rectifiedConfidence, neuralRectificationMapX, neuralRectificationMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
+    detail::gatherImage(neuralDepthImage, rectifiedDepth, neuralRectificationOffsets);
+    detail::gatherImage(neuralConfidenceImage, rectifiedConfidence, neuralRectificationOffsets);
     cv::Mat shiftedDepth = cv::Mat::zeros(height, width, CV_16UC1);
     cv::Mat shiftedConfidence = cv::Mat::zeros(height, width, CV_8UC1);
     const auto shift = neuralToTofTranslation[0] * depthNeural.transformation.getIntrinsicMatrix()[0][0];
@@ -243,8 +245,8 @@ void ToFStereoFusion::alignNeural(const ImgFrame& tofImage, const ImgFrame& dept
     alignedNeuralConfidence.resize(static_cast<size_t>(tofHeight) * tofWidth);
     cv::Mat outputDepth(tofHeight, tofWidth, CV_16UC1, alignedNeuralDepth.data());
     cv::Mat outputConfidence(tofHeight, tofWidth, CV_8UC1, alignedNeuralConfidence.data());
-    cv::remap(shiftedDepth, outputDepth, tofRectificationMapX, tofRectificationMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
-    cv::remap(shiftedConfidence, outputConfidence, tofRectificationMapX, tofRectificationMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
+    detail::gatherImage(shiftedDepth, outputDepth, tofRectificationOffsets);
+    detail::gatherImage(shiftedConfidence, outputConfidence, tofRectificationOffsets);
 }
 
 ToFStereoFusion::FusionOutputs ToFStereoFusion::alphaNetwork(MessageGroup& group, bool confidenceConnected) {

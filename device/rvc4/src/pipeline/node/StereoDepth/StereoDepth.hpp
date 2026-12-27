@@ -144,7 +144,8 @@ class StereoDepth : public dai::node::StereoDepth {
 
     cv::Mat map_x_l, map_y_l;
     cv::Mat map_x_r, map_y_r;
-    cv::Mat map_x_reverse, map_y_reverse;
+    std::vector<int32_t> reverseOffsets;  // Source pixel of each pixel of the unrectified output
+    cv::Mat rectifiedDisparity;
     bool rectifiedTransformValid = false;
     cv::Mat cv_R_left, cv_R_right;          // rectified extrinsic rotations
     cv::Mat cv_KRect_left, cv_KRect_right;  // rectified intrinsics
