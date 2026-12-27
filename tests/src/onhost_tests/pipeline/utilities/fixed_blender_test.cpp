@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdlib>
+#include <opencv2/imgproc.hpp>
 #include <vector>
 
 #include "pipeline/utilities/Stitching/FixedBlender.hpp"
@@ -85,4 +86,34 @@ TEST_CASE("Fixed blender follows the exposure after a first group captured befor
     for(int frame = 0; frame < 60; ++frame) result = blender.blend(settled);
     REQUIRE(std::abs(result.at<cv::Vec3b>(4, 0)[0] - 120) <= 2);
     REQUIRE(std::abs(result.at<cv::Vec3b>(4, 149)[0] - 120) <= 2);
+}
+
+TEST_CASE("Fixed blender gives the bytes of cv::remap and cv::multiply, also where the maps leave the image", "[Stitching]") {
+    const cv::Size size(97, 71);
+    cv::RNG rng(3);
+    cv::Mat padded(30, 47, CV_8UC3);
+    rng.fill(padded, cv::RNG::UNIFORM, 0, 256);
+    const cv::Mat image = padded(cv::Rect(0, 0, 40, 30));
+    cv::Mat map(size, CV_32FC2);  // From (-12, -26) to (82, 54): past every side of the image, on the right by more than its width
+    map.forEach<cv::Vec2f>([](cv::Vec2f& value, const int* position) {
+        value = cv::Vec2f(0.83f * position[1] + 0.21f * position[0] - 12.3f, 0.91f * position[0] - 0.17f * position[1] - 9.7f);
+    });
+    cv::Mat positions, fractions;
+    cv::convertMaps(map, cv::noArray(), positions, fractions, CV_16SC2);
+    const cv::Mat full(size, CV_8U, cv::Scalar(255));
+
+    for(const int border : {cv::BORDER_CONSTANT, cv::BORDER_REFLECT}) {
+        for(const auto& gain : {cv::Scalar::all(1.0), cv::Scalar(0.7, 1.3, 1.9, 1.0)}) {
+            cv::Mat expected;
+            cv::remap(image, expected, map, cv::noArray(), cv::INTER_LINEAR, border);
+            cv::multiply(expected, gain, expected);
+            for(const bool fixedPoint : {false, true}) {
+                const dai::utilities::FixedBlender::Source source{{0, 0}, full, full, gain, fixedPoint ? positions : map, fixedPoint ? fractions : cv::Mat()};
+                dai::utilities::FixedBlender blender;
+                blender.prepare(cv::Rect(cv::Point(0, 0), size), {source}, 0, border);
+                CAPTURE(border, gain[0], fixedPoint);
+                REQUIRE(cv::norm(blender.blend({image}), expected, cv::NORM_INF) == 0);
+            }
+        }
+    }
 }

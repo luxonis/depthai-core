@@ -5,7 +5,7 @@
 
 #include "pipeline/utilities/Image/RemapMaps.hpp"
 
-// Random pictures, sizes and maps, also with positions far outside of the picture
+// Random pictures, sizes and maps, also with positions far outside of the picture, for both borders
 TEST_CASE("RVC4 bilinear remap gives the same bytes as OpenCV", "[BilinearRemap]") {
     cv::RNG rng(1);
     for(int round = 0; round < 3000; ++round) {
@@ -30,14 +30,23 @@ TEST_CASE("RVC4 bilinear remap gives the same bytes as OpenCV", "[BilinearRemap]
             }
         }
 
-        cv::Mat expected, output(outHeight, outWidth, input.type());
-        cv::remap(input, expected, xy, frac, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(border[0], border[1], border[2]));
-        const dai::detail::RemapSource source{input.data, int64_t(input.step), width, height, border};
-        for(int y = 0; y < outHeight; ++y) {
-            dai::detail::remapRow(channels, source, xy.ptr<int16_t>(y), frac.ptr<uint16_t>(y), output.ptr(y), outWidth);
+        for(const bool reflect : {false, true}) {
+            if(reflect && channels != 3) continue;
+            cv::Mat expected, output(outHeight, outWidth, input.type());
+            cv::remap(
+                input, expected, xy, frac, cv::INTER_LINEAR, reflect ? cv::BORDER_REFLECT : cv::BORDER_CONSTANT, cv::Scalar(border[0], border[1], border[2]));
+            const dai::detail::RemapSource source{input.data, int64_t(input.step), width, height, border};
+            for(int y = 0; y < outHeight; ++y) {
+                if(reflect) {
+                    dai::detail::remapRow<3, true>(source, xy.ptr<int16_t>(y), frac.ptr<uint16_t>(y), output.ptr(y), outWidth);
+                } else {
+                    dai::detail::remapRow(channels, source, xy.ptr<int16_t>(y), frac.ptr<uint16_t>(y), output.ptr(y), outWidth);
+                }
+            }
+            INFO("round " << round << ": " << width << "x" << height << " to " << outWidth << "x" << outHeight << ", channels " << channels << ", reflect "
+                          << reflect);
+            REQUIRE(cv::norm(expected, output, cv::NORM_INF) == 0);
         }
-        INFO("round " << round << ": " << width << "x" << height << " to " << outWidth << "x" << outHeight << ", channels " << channels);
-        REQUIRE(cv::norm(expected, output, cv::NORM_INF) == 0);
     }
 }
 

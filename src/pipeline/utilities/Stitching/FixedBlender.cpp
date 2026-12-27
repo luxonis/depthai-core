@@ -5,6 +5,7 @@
 #include <opencv2/imgproc.hpp>
 
 #include "StitchingCompositing.hpp"
+#include "pipeline/utilities/Image/BilinearRemap.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -15,6 +16,7 @@ namespace {
 constexpr float MIN_WEIGHT = 1.0f / 256.0f;
 constexpr int STRIP_ROWS = 32;
 constexpr int MIN_PIECE_GAP = 32;
+constexpr double PIXELS_PER_THREAD = 65536;
 
 std::vector<cv::Range> pieceColumns(const cv::Mat& used) {
     cv::Mat columns;
@@ -202,6 +204,7 @@ std::vector<cv::Mat> FixedBlender::prepareBlended(const cv::Rect& canvasRect,
 void FixedBlender::prepare(const cv::Rect& canvasRect, const std::vector<Source>& input, int bandWidth, int border) {
     DAI_CHECK_V(!input.empty(), "The fixed blender needs at least one source");
     DAI_CHECK_V(canvasRect.area() > 0, "The fixed blender needs a non-empty canvas");
+    DAI_CHECK_V(border == cv::BORDER_CONSTANT || border == cv::BORDER_REFLECT, "The fixed blender needs BORDER_CONSTANT or BORDER_REFLECT, got {}", border);
     canvas = canvasRect;
     sourceCount = input.size();
     borderMode = border;
@@ -269,8 +272,7 @@ void FixedBlender::prepare(const cv::Rect& canvasRect, const std::vector<Source>
             piece.source = i;
             piece.used = rect + regions[i].tl();
             const cv::Rect inSource = piece.used - (input[i].tl - canvas.tl());
-            piece.map1 = input[i].map1(inSource).clone();
-            if(!input[i].map2.empty()) piece.map2 = input[i].map2(inSource).clone();
+            cv::convertMaps(input[i].map1(inSource), input[i].map2.empty() ? cv::Mat() : input[i].map2(inSource), piece.map1, piece.map2, CV_16SC2);
             pieceWeights.push_back(weights[i](rect).clone());
             piece.own = pieceWeights.back() >= 1.0f - MIN_WEIGHT;
             blended(piece.used) |= (pieceWeights.back() > 0) & ~piece.own;
@@ -310,17 +312,40 @@ void FixedBlender::prepare(const cv::Rect& canvasRect, const std::vector<Source>
 cv::Mat FixedBlender::blend(const std::vector<cv::Mat>& images) {
     DAI_CHECK_V(images.size() == sourceCount, "Expected {} images to blend, got {}", sourceCount, images.size());
     for(size_t i = 0; i < images.size(); ++i) {
-        DAI_CHECK_V(images[i].type() == CV_8UC3, "Blender input {} must be CV_8UC3, got type {}", i, images[i].type());
+        DAI_CHECK_V(images[i].type() == CV_8UC3 && !images[i].empty(), "Blender input {} must be a CV_8UC3 image, got type {}", i, images[i].type());
     }
     updateGains(images, GAIN_UPDATE_RATE);
     cv::Mat result = cv::Mat::zeros(canvas.size(), CV_8UC3);
     std::vector<cv::Mat> exposed(pieces.size());
     for(size_t i = 0; i < pieces.size(); ++i) {
         const auto& piece = pieces[i];
-        cv::remap(images[piece.source], exposed[i], piece.map1, piece.map2, cv::INTER_LINEAR, borderMode);
-        const auto& gain = gains[piece.source];
-        if(gain != cv::Scalar::all(1.0)) cv::multiply(exposed[i], gain, exposed[i]);
-        exposed[i].copyTo(result(piece.used), piece.own);
+        const cv::Mat& image = images[piece.source];
+        cv::Mat exposure;  // The exposed value of every input value, empty without a gain
+        if(gains[piece.source] != cv::Scalar::all(1.0)) {
+            exposure.create(1, 256, CV_8UC3);
+            for(int value = 0; value < 256; ++value) exposure.at<cv::Vec3b>(value) = cv::Vec3b::all(static_cast<uint8_t>(value));
+            cv::multiply(exposure, gains[piece.source], exposure);
+        }
+        exposed[i].create(piece.map1.size(), CV_8UC3);
+        cv::Mat target = result(piece.used);
+        cv::parallel_for_(
+            cv::Range(0, exposed[i].rows),
+            [&](const cv::Range& rows) {
+                cv::Mat output = exposed[i].rowRange(rows);
+#ifdef __aarch64__
+                static const uint8_t black[3] = {};
+                const detail::RemapSource source{image.data, static_cast<int64_t>(image.step), image.cols, image.rows, black};
+                const auto remapRow = borderMode == cv::BORDER_REFLECT ? detail::remapRow<3, true> : detail::remapRow<3, false>;
+                for(int y = rows.start; y < rows.end; ++y) {
+                    remapRow(source, piece.map1.ptr<int16_t>(y), piece.map2.ptr<uint16_t>(y), exposed[i].ptr(y), exposed[i].cols);
+                }
+#else  // Same values as remapRow, which is slower without NEON
+                cv::remap(image, output, piece.map1.rowRange(rows), piece.map2.rowRange(rows), cv::INTER_LINEAR, borderMode);
+#endif
+                if(!exposure.empty()) cv::LUT(output, exposure, output);
+                output.copyTo(target.rowRange(rows), piece.own.rowRange(rows));
+            },
+            static_cast<double>(exposed[i].total()) / PIXELS_PER_THREAD);
     }
 
     for(const auto& strip : strips) {

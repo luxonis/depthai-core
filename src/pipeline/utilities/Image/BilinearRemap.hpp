@@ -18,10 +18,19 @@ struct RemapSource {
     const uint8_t* border;  // One value per channel
 };
 
-template <int CHANNELS>
+inline int reflectedPosition(int position, int size) {
+    while(unsigned(position) >= unsigned(size)) position = position < 0 ? -position - 1 : 2 * size - 1 - position;
+    return position;
+}
+
+template <int CHANNELS, bool REFLECT>
 inline void remapPixel(const RemapSource& source, int x, int y, int fraction, uint8_t* output) {
     const int right = fraction & 31, down = fraction >> 5;
     const auto at = [&](int column, int row, int channel) -> int {
+        if constexpr(REFLECT) {
+            column = reflectedPosition(column, source.width);
+            row = reflectedPosition(row, source.height);
+        }
         const bool inside = unsigned(column) < unsigned(source.width) && unsigned(row) < unsigned(source.height);
         return inside ? source.data[row * source.stride + column * CHANNELS + channel] : source.border[channel];
     };
@@ -115,7 +124,7 @@ inline void remapEightInside3(const RemapSource& source, const uint32_t* upperLe
 }
 #endif
 
-template <int CHANNELS>
+template <int CHANNELS, bool REFLECT = false>  // REFLECT: mirrors positions outside of the picture as cv::BORDER_REFLECT, without it they get the border
 void remapRow(const RemapSource& source,
               const int16_t* positions,   // x and y, CV_16SC2 of cv::convertMaps
               const uint16_t* fractions,  // y << 5 | x, CV_16UC1 of cv::convertMaps
@@ -133,11 +142,11 @@ void remapRow(const RemapSource& source,
         const uint16x8_t inside = vandq_u16(vcltq_u16(x, limitX), vcltq_u16(y, limitY));  // Unsigned: negative positions are above every limit
         if(vminvq_u16(inside) == 0) {
             const uint16x8_t outside = vorrq_u16(vcgtq_u16(vaddq_u16(x, one), width), vcgtq_u16(vaddq_u16(y, one), height));  // -1 still blends with the edge
-            if(vminvq_u16(outside) != 0) {
+            if(!REFLECT && vminvq_u16(outside) != 0) {
                 for(int k = i; k < i + 8; ++k) std::copy_n(source.border, CHANNELS, output + CHANNELS * k);
                 continue;
             }
-            for(int k = i; k < i + 8; ++k) remapPixel<CHANNELS>(source, positions[2 * k], positions[2 * k + 1], fractions[k], output + CHANNELS * k);
+            for(int k = i; k < i + 8; ++k) remapPixel<CHANNELS, REFLECT>(source, positions[2 * k], positions[2 * k + 1], fractions[k], output + CHANNELS * k);
             continue;
         }
         uint32_t offsets[8];
@@ -153,7 +162,7 @@ void remapRow(const RemapSource& source,
         }
     }
 #endif
-    for(; i < count; ++i) remapPixel<CHANNELS>(source, positions[2 * i], positions[2 * i + 1], fractions[i], output + CHANNELS * i);
+    for(; i < count; ++i) remapPixel<CHANNELS, REFLECT>(source, positions[2 * i], positions[2 * i + 1], fractions[i], output + CHANNELS * i);
 }
 
 inline void remapRow(int channels, const RemapSource& source, const int16_t* positions, const uint16_t* fractions, uint8_t* output, int count) {
