@@ -295,4 +295,9 @@ TEST_CASE("ImageFilters on the host gives the median of OpenCV", "[onhost]") {
     cv::Mat expected;
     cv::medianBlur(disparity, expected, static_cast<int>(kernel));
     CHECK(runStaticFilter(kernel, disparity, dai::ImgFrame::Type::RAW16) == bytesOf(expected));
+
+    cv::Mat disparity8;
+    disparity.convertTo(disparity8, CV_8U, 0.125);
+    cv::medianBlur(disparity8, expected, static_cast<int>(kernel));
+    CHECK(runStaticFilter(kernel, disparity8, dai::ImgFrame::Type::RAW8) == bytesOf(expected));
 }
