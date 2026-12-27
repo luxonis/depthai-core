@@ -375,7 +375,6 @@ set(TARGET_CORE_SOURCES
     src/device/Device.cpp
     src/device/DeviceBase.cpp
     src/device/HealthCheck.cpp
-    # src/device/CallbackHandler.cpp
     src/device/CalibrationHandler.cpp
     src/pipeline/Pipeline.cpp
     src/pipeline/PipelineStateApi.cpp
