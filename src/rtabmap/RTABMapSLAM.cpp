@@ -123,7 +123,7 @@ class RTABMapSLAM::Impl {
     rtabmap::StereoCameraModel model;
     rtabmap::Rtabmap rtabmap;
     rtabmap::Transform odomCorr = rtabmap::Transform::getIdentity();  // a default Transform is null, not identity
-    rtabmap::Transform lastKeyframePose;  // odometry pose of the last processed frame; null before the first
+    rtabmap::Transform lastKeyframePose;                              // odometry pose of the last processed frame; null before the first
     std::chrono::steady_clock::time_point lastProcessTime;
     std::chrono::steady_clock::time_point startTime;
     rtabmap::Transform imuLocalTransform;
@@ -161,7 +161,7 @@ class RTABMapSLAM::Impl {
 
     // Guards odomCorr, mapStatus, odomBuffer and pendingData, which the input callbacks and run() share.
     std::mutex mtx;
-    std::mutex rtabmapMtx;  // serializes rtabmap between run() and saveDatabase()/triggerNewMap()
+    std::mutex rtabmapMtx;   // serializes rtabmap between run() and saveDatabase()/triggerNewMap()
     int referenceMaxId = 0;  // nodes with id <= this are the reference map; 0 = none (new map)
     Odometry::MapStatus mapStatus = Odometry::MapStatus::SEARCHING;
     std::condition_variable dataReady;
@@ -420,7 +420,8 @@ void RTABMapSLAM::run() {
             impl.publishPointClouds(optimizedPoses, obstaclePCL, groundPCL);
         }
 
-        if(saveDatabasePeriodically && !localizationMode && std::chrono::duration<double>(std::chrono::steady_clock::now() - impl.startTime).count() > databaseSaveInterval) {
+        if(saveDatabasePeriodically && !localizationMode
+           && std::chrono::duration<double>(std::chrono::steady_clock::now() - impl.startTime).count() > databaseSaveInterval) {
             {
                 std::lock_guard<std::mutex> rtabmapLock(impl.rtabmapMtx);
                 impl.save(rtabParams, databasePath);

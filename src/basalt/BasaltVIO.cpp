@@ -3,11 +3,11 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <limits>
 #include <cmath>
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <sstream>
 #ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
@@ -106,12 +106,12 @@ int64_t toNs(std::chrono::time_point<std::chrono::steady_clock, std::chrono::ste
     return std::chrono::time_point_cast<std::chrono::nanoseconds>(t).time_since_epoch().count();
 }
 
-constexpr size_t MIN_KEYPOINTS = 15;          // fewer tracked in the left image: DEGRADED
-constexpr double MAX_SPEED = 10.0;            // m/s; faster: diverged
-constexpr double MAX_ACCEL_BIAS = 0.5;        // m/s^2; larger: restart from the current motion (indoor runs peak at 0.3)
-constexpr double MAX_GYRO_BIAS = 0.2;         // rad/s
+constexpr size_t MIN_KEYPOINTS = 15;                // fewer tracked in the left image: DEGRADED
+constexpr double MAX_SPEED = 10.0;                  // m/s; faster: diverged
+constexpr double MAX_ACCEL_BIAS = 0.5;              // m/s^2; larger: restart from the current motion (indoor runs peak at 0.3)
+constexpr double MAX_GYRO_BIAS = 0.2;               // rad/s
 constexpr int64_t RESTART_LOOP_NS = 2'000'000'000;  // accel bias high again this soon after a restart: diverged
-constexpr size_t MAX_FRAMES_IN_FLIGHT = 100;  // bound if the estimator stops producing poses
+constexpr size_t MAX_FRAMES_IN_FLIGHT = 100;        // bound if the estimator stops producing poses
 #ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
 constexpr int DEFAULT_DETECTION_RETRY_FRAMES = 8;  // fits 60 FPS in about one RVC4 core
 #else
@@ -484,14 +484,19 @@ void BasaltVIO::initialize(std::vector<std::shared_ptr<ImgFrame>> frames) {
         // frame without one falls back to the calibration scaled to the frame size.
         const auto& transformation = frame->getTransformation();
         const bool fromFrame = transformation.isValid();
-        auto intrinsics = fromFrame ? transformation.getIntrinsicMatrix()
-                                    : toMatrix3(calibHandler.getCameraIntrinsics(camID, frame->getWidth(), frame->getHeight()));
+        auto intrinsics =
+            fromFrame ? transformation.getIntrinsicMatrix() : toMatrix3(calibHandler.getCameraIntrinsics(camID, frame->getWidth(), frame->getHeight()));
         auto model = fromFrame ? transformation.getDistortionModel() : calibHandler.getDistortionModel(camID);
         auto distCoeffs = fromFrame ? transformation.getDistortionCoefficients() : calibHandler.getDistortionCoefficients(camID);
         distCoeffs.resize(std::max<size_t>(distCoeffs.size(), 8), 0.0f);  // an undistorted frame may carry no coefficients
         ThreadedNode::pimpl->logger->debug("BasaltVIO camera {} {}x{}: fx={} fy={} cx={} cy={} ({})",
-                                           static_cast<int>(camID), frame->getWidth(), frame->getHeight(),
-                                           intrinsics[0][0], intrinsics[1][1], intrinsics[0][2], intrinsics[1][2],
+                                           static_cast<int>(camID),
+                                           frame->getWidth(),
+                                           frame->getHeight(),
+                                           intrinsics[0][0],
+                                           intrinsics[1][1],
+                                           intrinsics[0][2],
+                                           intrinsics[1][2],
                                            fromFrame ? "frame transformation" : "calibration");
         basalt::GenericCamera<Scalar> camera;
         if(model == CameraModel::Perspective) {
