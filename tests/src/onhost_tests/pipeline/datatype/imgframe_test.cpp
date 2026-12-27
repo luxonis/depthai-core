@@ -807,9 +807,7 @@ TEST_CASE("getFrame starts at the offset of the first plane", "[ImgFrame][OpenCV
 
     dai::ImgFrame shifted;
     shifted.setMetadata(packed);
-    shifted.fb.p1Offset += prefix;
-    if(shifted.fb.p2Offset > 0) shifted.fb.p2Offset += prefix;
-    if(shifted.fb.p3Offset > 0) shifted.fb.p3Offset += prefix;
+    for(auto* offset : {&shifted.fb.p1Offset, &shifted.fb.p2Offset, &shifted.fb.p3Offset}) *offset += prefix;
     shifted.setData(std::vector<uint8_t>(data));
     const auto bytes = [](const cv::Mat& mat) { return std::vector<uint8_t>(mat.datastart, mat.dataend); };
     REQUIRE(bytes(shifted.getFrame(true)) == bytes(packed.getFrame(true)));
@@ -818,6 +816,11 @@ TEST_CASE("getFrame starts at the offset of the first plane", "[ImgFrame][OpenCV
     data.pop_back();
     shifted.setData(std::move(data));
     REQUIRE_THROWS_AS(shifted.getFrame(false), std::runtime_error);
+
+    dai::ImgFrame reused = shifted;
+    reused.setFrame(packed.getFrame());
+    REQUIRE(bytes(reused.getFrame(true)) == bytes(packed.getFrame(true)));
+    REQUIRE(bytes(reused.getCvFrame()) == bytes(packed.getCvFrame()));
 
     shifted.setCvFrame(image, type);
     REQUIRE(bytes(shifted.getFrame(true)) == bytes(packed.getFrame(true)));

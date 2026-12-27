@@ -381,6 +381,8 @@ ImgFrame& ImgFrame::setFrame(const cv::Mat frame) {
         dataVec.insert(dataVec.begin(), frame.data, frame.data + frame.total() * frame.elemSize());
     }
     setData(std::move(dataVec));
+    const auto start = fb.p1Offset;
+    for(auto* offset : {&fb.p1Offset, &fb.p2Offset, &fb.p3Offset}) *offset -= std::min(*offset, start);  // The first plane is now at the start of the data
     return *this;
 }
 

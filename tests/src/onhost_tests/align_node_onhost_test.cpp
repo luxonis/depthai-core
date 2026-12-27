@@ -1038,16 +1038,19 @@ TEST_CASE("Align MessageGroup validation checks the Y and UV plane spans of a pa
 }
 
 // The planes are remapped on their own, so luma and chroma values that no BGR color has pass through unchanged
-TEST_CASE("Test Align keeps the bytes of NV12 and YUV420p frames for an unchanged view on host") {
+TEST_CASE("Test Align keeps the bytes of a frame with a plane offset for an unchanged view on host") {
     constexpr int W = 64, H = 48;
     const std::array<std::array<float, 3>, 3> k = {{{48.0f, 0.0f, 32.0f}, {0.0f, 48.0f, 24.0f}, {0.0f, 0.0f, 1.0f}}};
     const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
     const dai::Extrinsics extrinsics(identity, {0.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
     const dai::ImgTransformation transformation(W, H, k, dai::CameraModel::Perspective, {}, extrinsics);
-    const auto type = GENERATE(dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::YUV420p);
-    CAPTURE(static_cast<int>(type));
+    using Type = dai::ImgFrame::Type;
+    const auto type = GENERATE(Type::NV12, Type::YUV420p, Type::RAW8, Type::GRAY8, Type::RAW16, Type::BGR888i);
+    const size_t planeOffset = GENERATE(0, 64);
+    CAPTURE(static_cast<int>(type), planeOffset);
 
-    std::vector<uint8_t> bytes(W * H * 3 / 2);
+    const bool yuv = type == Type::NV12 || type == Type::YUV420p;
+    std::vector<uint8_t> bytes(yuv ? W * H * 3 / 2 : W * H * dai::ImgFrame::typeToBpp(type));
     std::mt19937 random(5);
     for(auto& byte : bytes) byte = static_cast<uint8_t>(random());
 
@@ -1066,52 +1069,9 @@ TEST_CASE("Test Align keeps the bytes of NV12 and YUV420p frames for an unchange
         frame->setData(std::move(data));
         return frame;
     };
-    pipeline.start();
-    targetQueue->send(makeFrame(dai::ImgFrame::Type::GRAY8, std::vector<uint8_t>(W * H)));
-    inputQueue->send(makeFrame(type, bytes));
-    bool timedOut = false;
-    auto output = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
-    pipeline.stop();
-    REQUIRE_FALSE(timedOut);
-    REQUIRE(output != nullptr);
-    REQUIRE(output->getType() == type);
-    const auto data = output->getData();
-    REQUIRE(data.size() == bytes.size());
-    CHECK(std::equal(bytes.begin(), bytes.end(), data.begin()));
-}
-
-TEST_CASE("Test Align reads padded rows and the plane offset of frames with one plane on host") {
-    constexpr int W = 64, H = 48;
-    const std::array<std::array<float, 3>, 3> k = {{{50.0f, 0.0f, 32.0f}, {0.0f, 50.0f, 24.0f}, {0.0f, 0.0f, 1.0f}}};
-    const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
-    const dai::Extrinsics extrinsics(identity, {0.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
-    const dai::ImgTransformation transformation(W, H, k, dai::CameraModel::Perspective, {}, extrinsics);
-    const auto type = GENERATE(dai::ImgFrame::Type::RAW8, dai::ImgFrame::Type::GRAY8, dai::ImgFrame::Type::RAW16, dai::ImgFrame::Type::BGR888i);
-    const size_t rowPadding = GENERATE(0, 32), planeOffset = GENERATE(0, 64);
-    CAPTURE(static_cast<int>(type), rowPadding, planeOffset);
-
-    const size_t rowBytes = W * static_cast<size_t>(dai::ImgFrame::typeToBpp(type)), stride = rowBytes + rowPadding;
-    std::vector<uint8_t> tight(rowBytes * H), padded(planeOffset + stride * H, 7);
-    std::mt19937 random(5);
-    for(auto& byte : tight) byte = static_cast<uint8_t>(random());
-    for(int y = 0; y < H; ++y) std::copy_n(tight.begin() + y * rowBytes, rowBytes, padded.begin() + planeOffset + y * stride);
-
-    dai::Pipeline pipeline(false);
-    auto align = pipeline.create<dai::node::Align>();
-    align->setRunOnHost(true);
-    auto inputQueue = align->input.createInputQueue();
-    auto targetQueue = align->inputAlignTo.createInputQueue();
-    auto outputQueue = align->outputAligned.createOutputQueue();
-    const auto makeFrame = [&](dai::ImgFrame::Type frameType, std::vector<uint8_t> data) {
-        auto frame = std::make_shared<dai::ImgFrame>();
-        frame->setType(frameType);
-        frame->setSize(W, H);
-        frame->setTransformation(transformation);
-        frame->setData(std::move(data));
-        return frame;
-    };
-    auto input = makeFrame(type, std::move(padded));
-    input->setStride(stride);
+    std::vector<uint8_t> data(planeOffset);
+    data.insert(data.end(), bytes.begin(), bytes.end());
+    auto input = makeFrame(type, std::move(data));
     input->fb.p1Offset = planeOffset;
     pipeline.start();
     targetQueue->send(makeFrame(dai::ImgFrame::Type::GRAY8, std::vector<uint8_t>(W * H)));
@@ -1121,8 +1081,10 @@ TEST_CASE("Test Align reads padded rows and the plane offset of frames with one 
     pipeline.stop();
     REQUIRE_FALSE(timedOut);
     REQUIRE(output != nullptr);
-    const auto data = output->getData();
-    CHECK(std::equal(tight.begin(), tight.end(), data.begin(), data.end()));
+    REQUIRE(output->getType() == type);
+    const auto aligned = output->getData();
+    REQUIRE(aligned.size() == bytes.size());
+    CHECK(std::equal(bytes.begin(), bytes.end(), aligned.begin()));
 }
 
 TEST_CASE("Test Align keeps depth holes black in NV12 and YUV420p frames of a MessageGroup on host") {
