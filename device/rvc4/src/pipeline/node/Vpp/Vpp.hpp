@@ -5,16 +5,16 @@
 #include <thread>
 #include <vector>
 
-#include "depthai/pipeline/datatype/VppConfig.hpp"
-#include "depthai/properties/VppProperties.hpp"
-#include "pipeline/ThreadedNodeImpl.hpp"
-
 #include "VppImpl.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/datatype/VppConfig.hpp"
 #include "depthai/pipeline/node/Vpp.hpp"
+#include "depthai/properties/VppProperties.hpp"
+#include "imgproc/Image.hpp"
+#include "imgproc/ImageView.hpp"
+#include "pipeline/ThreadedNodeImpl.hpp"
 
 namespace dai {
 namespace gate {
@@ -25,29 +25,31 @@ class Vpp : public ::dai::node::Vpp {
     std::shared_ptr<spdlog::async_logger>& logger = ThreadedNode::pimpl->logger;
     std::unique_ptr<VppImpl> vppImpl;
 
-    bool loadData(cv::Mat& leftImg,
-                  cv::Mat& rightImg,
-                  cv::Mat& disparity,
-                  cv::Mat& confidence,
+    bool loadData(imgproc::ImageView& leftImg,
+                  imgproc::ImageView& rightImg,
+                  imgproc::ConstImageView& disparity,
+                  imgproc::ConstImageView& confidence,
                   std::shared_ptr<dai::ImgFrame>& leftOutFrame,
                   std::shared_ptr<dai::ImgFrame>& rightOutFrame);
 
-    cv::Mat buildDisparityPrior(const cv::Mat& depth, float focalLength, float baselineMm);
+    imgproc::ConstImageView buildDisparityPrior(const imgproc::ConstImageView& depth, float focalLength, float baselineMm);
 
     void updateDepthToDisparityLut(double scale);
 
     std::vector<float> depthToDisparityLut;
+    imgproc::Image disparityImage;
+    imgproc::Image confidenceImage;
     double cachedDepthToDisparityScale = 0.0;
 
     float resolveBaselineMm(const std::shared_ptr<dai::ImgFrame>& leftIn, const std::shared_ptr<dai::ImgFrame>& rightIn);
 
     float baselineMm = 0.0f;
 
-    static cv::Mat convertUintMatToFloat(const cv::Mat& matUint);
+    static imgproc::ConstImageView convertUintMatToFloat(const ImgFrame& frame, imgproc::Image& matFloat);
 
-    static void copyFrameToGray(cv::Mat& dst, const cv::Mat& src);
+    static void copyFrameToGray(const imgproc::ImageView& dst, const ImgFrame& src);
 
-    static cv::Mat prepareGrayOutputFrame(std::shared_ptr<dai::ImgFrame>& outputFrame, const std::shared_ptr<dai::ImgFrame>& inputFrame);
+    static imgproc::ImageView prepareGrayOutputFrame(std::shared_ptr<dai::ImgFrame>& outputFrame, const std::shared_ptr<dai::ImgFrame>& inputFrame);
 
     void sendData(const std::shared_ptr<dai::ImgFrame>& leftOutFrame, const std::shared_ptr<dai::ImgFrame>& rightOutFrame);
 
