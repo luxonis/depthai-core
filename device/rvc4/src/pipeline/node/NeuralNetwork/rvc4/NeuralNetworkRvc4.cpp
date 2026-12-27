@@ -19,7 +19,6 @@
 #include <variant>
 #include <vector>
 
-#include "../CreateUserBuffer.hpp"
 #include "../NeuralNetwork.hpp"
 #include "DlSystem/DlError.hpp"
 #include "DlSystem/IBufferAttributes.hpp"

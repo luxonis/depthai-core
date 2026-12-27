@@ -647,87 +647,6 @@ std::function<void(void)> watchdogKeepalive = []() {
     watchdogResetTimer();
 };
 
-/*
-
-// TODO(themarpe) - use IPC Ping to detect if LeonRT crashed (timeout/etc..) and
-call shutdown
-// Shutdown and reset. Graceful specifies whether it was intentional or not
-(error or not) auto shutdownReset = [](bool graceful, bool stayInBootloader){
-
-    printf("About to shutdown and reset the device. Is this a graceful shutdown:
-%d, xlink_allow_soft_reset: %d\n", (int) graceful, xlink_allow_soft_reset);
-
-    if(stayInBootloader){
-        // Else sets stay in bootloader flag
-        *bootFlags = (*bootFlags) | STAY_IN_BOOTLOADER;
-    } else {
-        // disable STAY_IN_BOOTLOADER flag
-        *bootFlags = (*bootFlags) &~ STAY_IN_BOOTLOADER;
-    }
-
-    // Do easy to do things first
-    if(graceful){
-
-        // Set previous BL CMX config
-        // Modify with any additional found DHCPd settings
-        {
-            auto& op1 = parsedBootloaderConfig.options1.config;
-            // Apply IP options
-            uint32_t ipv4Gateway = 0;
-            std::tie(op1.ipv4, op1.ipv4Mask, ipv4Gateway) =
-network::getIpConfiguration();
-            // If gateway was not set by DHCP (either static or prevCmxConfig)
-            // No re0.lease will be available to parse it from, just use
-prevCmxConfig if(ipv4Gateway) parsedBootloaderConfig.options2.config.ipv4Gateway
-= ipv4Gateway;
-            // Set config direction flag
-            parsedBootloaderConfig.options2.config.flags |=
-BootloaderConfig::Options2::DIRECTION_CONFIG_APP_TO_BL;
-            // Finalize Config structure
-            BootloaderConfig::finalize(parsedBootloaderConfig);
-
-            printf("Finalized following bootloader config:\n");
-            printf("ipv4: %08X mask: %08X, gateway: %08X\n", op1.ipv4,
-op1.ipv4Mask, parsedBootloaderConfig.options2.config.ipv4Gateway);
-
-            // Apply BL config
-            cmxBootloaderConfig = parsedBootloaderConfig;
-        }
-
-        // Shutdown XLink connection
-        XLinkDisconnect(0);
-
-        // Checks if usb inited, and stop the device (lets OS know it was
-removed, allows for cleaner consecutive reconnects))
-        if(UsbPumpDataPumpRtemsApi_GetDevice() != nullptr){
-            printf("Disconnecting USB\n");
-            UsbPumpDataPumpRtemsApi_DeviceStop();
-        } else {
-            printf("USB not preset (inited), no need to disconnect\n");
-        }
-
-        // TODO(themarpe) - shutdown other things like volatile storage, etc..
-(SDCard, ...) } else {
-        // Reset as soon as possible
-        // TODO(themarpe) - shutdown other things like volatile storage, etc..
-(SDCard, ...)
-    }
-
-    printf("Graceful shutdown finished...\n");
-
-    // if (xlink_allow_soft_reset) {
-    //     // Reset afterwards
-    //     SET_REG_WORD(CPR_MAS_RESET_ADR, 0);
-    // } else {
-    //     printf("Ignoring soft reset request. Halting!\n");
-    //     asm("ta 1");
-    // }
-    // while(1);
-
-};
-
-*/
-
 std::atomic<bool> isRunning{true};
 
 static std::string appFullPath = "";
@@ -814,22 +733,7 @@ int main(int argc, char** args) {
         std::cout << "App full path: " << appFullPath << std::endl;
         std::cout << "App parent folder full path: " << appParentFolderFullPath << std::endl;
 
-        const char* env_p;
-
-        if(0) {
-            env_p = std::getenv("DSP_LIBRARY_PATH");
-
-            if(env_p) {
-                std::string newPath = std::string(env_p) + ";" + appParentFolderFullPath;
-                setenv("DSP_LIBRARY_PATH", newPath.c_str(), 1);
-                std::cout << "Updated DSP_LIBRARY_PATH: " << newPath << '\n';
-            } else {
-                setenv("DSP_LIBRARY_PATH", appParentFolderFullPath.c_str(), 1);
-                std::cout << "Set DSP_LIBRARY_PATH to: " << appParentFolderFullPath << '\n';
-            }
-        }
-
-        env_p = std::getenv("ADSP_LIBRARY_PATH");
+        const char* env_p = std::getenv("ADSP_LIBRARY_PATH");
 
         if(env_p) {
             std::string newPath = std::string(env_p) + ";" + appParentFolderFullPath;
@@ -1017,13 +921,6 @@ int main(int argc, char** args) {
         // TODO(themarpe) - expose implementation
         timesync = std::make_unique<Timesync>(dai::device::XLINK_CHANNEL_TIMESYNC, Timesync::DEFAULT);
 
-        // auto actualUsbSpeed = dai::UsbSpeed::UNKNOWN;
-        // // TODO - fix getUSBSpeed instead
-        // if(!networkAvailable){
-        //     // After logging is active, check usb speed set explicitly and actual
-        //     actualUsbSpeed = getUSBSpeed();
-        // }
-
         mainRpc = std::make_unique<XLinkRpc>(dai::device::XLINK_CHANNEL_MAIN_RPC, pipelineBuilder.getSystemLogger());
         dai::DeviceTelemetry::getInstance().start();
 
@@ -1150,11 +1047,6 @@ int main(int argc, char** args) {
         rpcHandle(*mainRpc, "getEthernetLinkSpeed", [](std::string address) { return dai::gate::getEthernetLinkSpeed(address); });
         rpcHandle(*mainRpc, "getOSVersion", []() { return dai::gate::getOSVersionString(); });
         rpcHandle(*mainRpc, "onInit", onInit);
-
-        // TODO(themarpe) - deprecate
-        // rpcHandle(*mainRpc, "memAlloc", [](uint32_t size){
-        //     return (std::uint32_t) lpb::Ddr::malloc(size);
-        // });
 
         std::function<void(std::string, std::uint32_t)> readAssetStorageFromXLink = [](std::string streamName, std::uint32_t size) {
             if(size == 0) {
@@ -1374,14 +1266,6 @@ int main(int argc, char** args) {
         });
         rpcHandle(*mainRpc, "hasGPU", []() { return dai::utils::hasGPU(); });
 
-#if 0  // Note: these are no longer exposed in depthai-core !!!
-        rpcHandle(*mainRpc, "irWriteReg", [](int reg, int value){
-            ir_write(reg, value);
-        });
-        rpcHandle(*mainRpc, "irReadReg", [](int reg){
-            return ir_read(reg);
-        });
-#endif
         rpcHandle(*mainRpc, "setIrLaserDotProjectorBrightness", [](float mAOrIntensity, int mask, bool useIntensity) {
             auto systemLogger = pipelineBuilder.getSystemLogger();
             float max = (useIntensity ? 1 : 1200);
@@ -1538,148 +1422,6 @@ int main(int argc, char** args) {
                                    pSysInfo.processCpuAvgUsage.average * 100.0f);
             }
         });
-
-        //  TODO(themarpe) - add get LEDs which describe each individual LED
-        //  rpcHandle(*mainRpc, "getLeds", []() { return getLeds(); });
-
-        /*
-        rpcHandle(*mainRpc, "setSystemInformationLoggingRate", [](float rateHz) {
-            // TODO(themarpe) - port
-        });
-
-                // Create a measurement logging thread
-                auto loggingRateHz = std::make_shared<std::atomic<float>>(0);
-                auto loggingRateHzMtx = std::make_shared<std::mutex>();
-                auto loggingRateHzCv = std::make_shared<std::condition_variable>();
-                rpcHandle(*mainRpc, "setSystemInformationLoggingRate",
-           [loggingRateHz, loggingRateHzMtx, loggingRateHzCv](float rateHz){
-                    // Notifies logging thread about the rate change
-                    std::unique_lock<std::mutex> l(*loggingRateHzMtx);
-                    *loggingRateHz = rateHz;
-                    loggingRateHzCv->notify_all();
-                });
-                rpcHandle(*mainRpc, "getSystemInformationLoggingRate",
-           [loggingRateHz](){ return loggingRateHz->load();
-                });
-                auto systemLogger = pipelineBuilder.getSystemLogger();
-                if(eeprom_found()){
-                    if (eeprom_version == EEPROM_VERSION_UNPROGRAMMED)
-                    {
-                        systemLogger->warn("Calibration Data on device is empty");
-                    }
-                    else if (eeprom_version >= EEPROM_VERSION_LAST){
-                        systemLogger->warn("Device contains calibration data of
-           version {} which is not supported in this version of depthai",
-           eeprom_version);
-                    }
-                } else {
-                    // Some OAK-1 don't have an EEPROM. Show the error only if at
-           least one of L/R are connected if (detected_cams[1] || detected_cams[2])
-           { systemLogger->error("EEPROM chip not detected");
-                    }
-                }
-                measurementThread = std::thread([systemLogger, loggingRateHz,
-           loggingRateHzMtx, loggingRateHzCv](){
-                    // Get measurement instance
-                    auto& measurementInstance = Measurements::getInstance();
-
-                    while(true){
-
-                        // Retrieve current set rate
-                        float rateHz = *loggingRateHz;
-
-                        // if rate <= 0 - block until new change
-                        if(rateHz <= 0) {
-                            // get lock and wait until a new change happens (rate >
-           0, predicate) std::unique_lock<std::mutex> lock(*loggingRateHzMtx);
-                            loggingRateHzCv->wait(lock, [&loggingRateHz](){ return
-           *loggingRateHz > 0; });
-
-                            // set new rate (guranteed to be > 0)
-                            float rateHz = *loggingRateHz;
-                        }
-
-                        // rate is now guranteed > 0, so below sleep function is
-           okay to call
-                        std::this_thread::sleep_for(std::chrono::duration<float>(1.0f
-           / rateHz));
-
-                        auto ddr = measurementInstance.getMemoryInfoDdr();
-                        auto cmx = measurementInstance.getMemoryInfoCmx();
-                        auto leonOs = measurementInstance.getMemoryInfoLeonOs();
-                        auto leonRt = measurementInstance.getMemoryInfoLeonRt();
-                        auto temp = measurementInstance.getChipTemperature();
-                        auto cpuLeonOs = measurementInstance.getCpuUsageLeonOs();
-                        auto cpuLeonRt = measurementInstance.getCpuUsageLeonRt();
-
-                        float ddrUsed = ddr.used / (float(1024*1024));
-                        float ddrTotal = ddr.total / (float(1024*1024));
-
-                        float cmxUsed = cmx.used / (float(1024*1024));
-                        float cmxTotal = cmx.total / (float(1024*1024));
-
-                        float leonOsUsed = leonOs.used / (float(1024*1024));
-                        float leonOsTotal = leonOs.total / (float(1024*1024));
-
-                        float leonRtUsed = leonRt.used / (float(1024*1024));
-                        float leonRtTotal = leonRt.total / (float(1024*1024));
-
-                        systemLogger->info(
-                            "Memory Usage - DDR: {:.2f} / {:.2f} MiB, CMX: {:.2f} /
-           {:.2f} MiB, LeonOS Heap: {:.2f} / {:.2f} MiB, LeonRT Heap: {:.2f} /
-           {:.2f} MiB", ddrUsed, ddrTotal, cmxUsed, cmxTotal, leonOsUsed,
-           leonOsTotal, leonRtUsed, leonRtTotal);
-
-                        systemLogger->info(
-                            "Temperatures - Average: {:.2f} °C, CSS: {:.2f} °C, MSS
-           {:.2f} °C, UPA: {:.2f} °C, DSS: {:.2f} °C", temp.average, temp.css,
-           temp.mss, temp.upa, temp.dss);
-
-                        systemLogger->info(
-                            "Cpu Usage - LeonOS {:.2f}%, LeonRT: {:.2f}%",
-           cpuLeonOs.average * 100, cpuLeonRt.average * 100);
-
-                    }
-                });
-
-                // Add a warning and graceful shutdown when temperature goes beyond
-           junction temperatureProtectionThread = std::thread([systemLogger](){
-
-                    // Get measurement instance
-                    auto& measurementInstance = Measurements::getInstance();
-                    int maxCounter = 0;
-                    while(true){
-                        // 1s pooling interval
-                        std::this_thread::sleep_for(1s);
-
-                        auto chipTemp = measurementInstance.getChipTemperature();
-
-                        // MAX temperature 105C
-                        // Maximum 4s (3 x critical -> shutdown)
-                        bool overMax = false;
-                        constexpr auto MAXIMUM_CHIP_TEMPERATURE = 105.0;
-                        const auto& readings = {chipTemp.css, chipTemp.mss,
-           chipTemp.upa, chipTemp.dss}; for(const auto& temp : readings){ if(temp >
-           MAXIMUM_CHIP_TEMPERATURE){ overMax = true; break;
-                            }
-                        }
-                        if(overMax) {
-                            maxCounter++;
-                            systemLogger->critical("Temperature above {}C. Device
-           will shutdown if not reduced. Note: If this is unexpected please reach
-           out to support@luxonis.com to discuss/debug.", MAXIMUM_CHIP_TEMPERATURE);
-                        } else {
-                            maxCounter = 0;
-                        }
-
-                        if(maxCounter >= 4){
-                            shutdownReset(true, true);
-                        }
-                    }
-
-                });
-
-                */
         {
             try {
                 for(const auto& camera : dai::gate::CameraDiscovery::getInstance().getConnectedCameraFeatures()) {
@@ -1702,109 +1444,6 @@ int main(int argc, char** args) {
         }
 
         mainRpc->start();
-
-        // TODO(themarpe) - port
-        // // Start timesync (sync every 5s)
-        // timesync.startSync(std::chrono::milliseconds(5000), true);
-
-        // TODO(themarpe) - port
-        // // Issue a warning if watchdog was capped
-        // if(actualWatchdogTimeout != WATCHDOG_TIMEOUT){
-        //     pipelineBuilder.getSystemLogger()->warn("Watchdog was capped from {}
-        //     to {}", WATCHDOG_TIMEOUT, actualWatchdogTimeout);
-        // }
-
-    } else {
-        /*
-
-        // Start watchdog thread, which checks both LeonOS and LeonRT are still
-        alive watchdogThread = std::thread([](){ if(actualWatchdogTimeout > 0ms){
-                while(true){
-                    watchdogKeepalive();
-                    std::this_thread::sleep_for(actualWatchdogTimeout / 2);
-                }
-            }
-        });
-        sched_param priority_param;
-        priority_param.sched_priority = 254;
-        pthread_setschedparam(watchdogThread.native_handle(), SCHED_RR,
-        &priority_param);
-
-        // Steps to start depthai when flashed
-
-        // Read raw SBR
-        uint8_t rawSbr[SBR_RAW_SIZE];
-        read_spi_flash(flashFd, rawSbr, SBR_RAW_SIZE, sbrOffset);
-
-        // Parse SBR
-        SBR sbr;
-        sbr_parse(rawSbr, SBR_RAW_SIZE, &sbr);
-
-        // TODO(themarpe) - depthai can define the section names
-        (pipeline/assets/asset_storage)
-        // Find all required sections
-        SBR_SECTION *pPipelineSection = nullptr, *pAssetsSection = nullptr,
-        *pAssetStorageSection = nullptr; for(int i = 0; i < SBR_MAX_NUM_SECTIONS;
-        i++){ std::string n(sbr.sections[i].name);
-            if(sbr_section_is_valid(&sbr.sections[i])){
-                if(n == "pipeline"){
-                    pPipelineSection = &sbr.sections[i];
-                } else if(n == "assets"){
-                    pAssetsSection = &sbr.sections[i];
-                } else if(n == "asset_storage"){
-                    pAssetStorageSection = &sbr.sections[i];
-                }
-            }
-        }
-
-        // One of the sections wasn't found (all are required even assetStorage if
-        size = 0) if(pPipelineSection == nullptr || pAssetsSection == nullptr ||
-        pAssetStorageSection == nullptr){
-            // Graceful shutdown and stay in bootloader as this is an exception case
-            printf("One of sections is a nullptr - pipeline: %08X, assets: %08X,
-        assetStorage: %08X\n", pPipelineSection, pAssetsSection,
-        pAssetStorageSection); shutdownReset(true, true);
-        }
-
-        // Read data
-        // Pipeline description msgpack
-        std::vector<std::uint8_t> pipelineDescMsgpack;
-        pipelineDescMsgpack.resize(pPipelineSection->size);
-        watchdog_enable(false);
-        read_spi_flash(flashFd, pipelineDescMsgpack.data(), pPipelineSection->size,
-        sbrOffset + pPipelineSection->offset); watchdog_enable(true);
-
-        // Assets msgpack
-        std::vector<std::uint8_t> assetsMsgpack;
-        assetsMsgpack.resize(pAssetsSection->size);
-        watchdog_enable(false);
-        read_spi_flash(flashFd, assetsMsgpack.data(), assetsMsgpack.size(),
-        sbrOffset + pAssetsSection->offset); watchdog_enable(true);
-
-        // Allocate space for asset storage (if assets storage size > 0)
-        std::uint8_t* assetStorage = nullptr;
-        std::uint32_t assetStorageSize = pAssetStorageSection->size;
-        if(pAssetStorageSection->size > 0){
-            assetStorage = (std::uint8_t*)
-        lpb::Ddr::malloc(pAssetStorageSection->size); watchdog_enable(false);
-            read_spi_flash(flashFd, assetStorage, assetStorageSize, sbrOffset +
-        pAssetStorageSection->offset); watchdog_enable(true);
-        }
-
-        // Parse msgpack binary data
-        parsePipeline(pipelineDescMsgpack);
-        parseAssets(assetsMsgpack);
-        setAssetStorage((std::uint32_t) assetStorage, assetStorageSize);
-
-        // Build and start pipeline
-        bool success;
-        std::string errorMsg;
-        std::tie(success, errorMsg) = buildPipeline();
-        if(success) startPipeline();
-        else printf("Couldn't build pipeline, error message: %s\n",
-        errorMsg.c_str());
-
-        */
     }
 
     while(isRunning) {
@@ -1841,31 +1480,3 @@ int main(int argc, char** args) {
     fflush(stdout);
     _exit(0);
 }
-
-/*
-bool checkBootAndInitFlash(int& flashFd, uint32_t& sbrOffset){
-
-    // check if booted from bootloader
-    flashFd = -1;
-    sbrOffset = 0;
-
-    bool bootedByBootloader = *bootFlags & BOOTED_BY_BOOTLOADER;
-
-    if(bootedByBootloader){
-        // Booted from bootloader = false (TODO, SBR location: flash / emmc /
-...)
-        // Init SPI device, and read from SBR
-        flashFd = init_spi_flash();
-        sbrOffset = GET_REG_WORD_VAL(AON_RETENTION7_ADR);
-        printf("Initing flash... (sbrOffset = 0x%08X)\n", (unsigned) sbrOffset);
-
-        // if init failed
-        if(flashFd < 0){
-            bootedByBootloader = false;
-        }
-    }
-
-    return bootedByBootloader;
-
-}
-*/

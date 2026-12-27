@@ -26,8 +26,6 @@ enum Kind {
 struct Projector {
     kind: Kind,
     scale: f32,
-    k: [f32; 9],
-    rinv: [f32; 9],
     r_kinv: [f32; 9],
     k_rinv: [f32; 9],
 }
@@ -45,7 +43,7 @@ impl Projector {
         }
         let kinv = Mat3::from_f32(&k).inverse().ok_or(Error::Arg)?.to_f32();
         let rinv = Mat3::from_f32(&r).transpose().to_f32();
-        Ok(Projector { kind, scale, k, rinv, r_kinv: mul_f32(&r, &kinv), k_rinv: mul_f32(&k, &rinv) })
+        Ok(Projector { kind, scale, r_kinv: mul_f32(&r, &kinv), k_rinv: mul_f32(&k, &rinv) })
     }
 
     #[inline(always)]
@@ -137,13 +135,15 @@ impl Projector {
     }
 
     fn pole_rule(&self, w: i32, h: i32, b: &mut Bounds) {
-        let (k, x, z) = (&self.k, self.rinv[1], self.rinv[7]);
-        for (y, v) in [(self.rinv[4], (std::f64::consts::PI * self.scale as f64) as f32), (-self.rinv[4], 0.0)] {
-            if y > 0.0 {
-                let x_ = (k[0] * x + k[1] * y) / z + k[2];
-                let y_ = k[4] * y / z + k[5];
-                if x_ > 0.0 && x_ < w as f32 && y_ > 0.0 && y_ < h as f32 {
-                    b.add((0.0, v));
+        let (mut px, mut py) = ([0.0f32], [0.0f32]);
+        for pole in [0.0f32, (std::f64::consts::PI * self.scale as f64) as f32] {
+            self.backward_row(pole, &[0.0], &[1.0], &mut px, &mut py);
+            if px[0] >= 0.0 && px[0] < w as f32 && py[0] >= 0.0 && py[0] < h as f32 {
+                if pole < b.tl.1 {
+                    b.tl.1 = pole;
+                }
+                if pole > b.br.1 {
+                    b.br.1 = pole;
                 }
             }
         }

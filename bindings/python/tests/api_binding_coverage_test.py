@@ -602,3 +602,14 @@ def test_host_node_link_args_rejects_invalid_annotations_and_empty_possible_data
         empty_source = pipeline.create(EmptySource)
         with pytest.raises(TypeError, match="Input 'frame' cannot be linked"):
             pipeline.create(FrameSink).build(empty_source.out)
+
+
+def test_auto_calibration_config_field_names_and_defaults():
+    cfg = dai.AutoCalibrationConfig()
+    assert cfg.mode == dai.AutoCalibrationConfig.Mode.ON_START
+    assert cfg.maxImagesPerRecalibration == 10
+    assert not hasattr(cfg, "maxImagesPerReacalibration")
+    cfg.mode = dai.AutoCalibrationConfig.Mode.CONTINUOUS
+    cfg.maxImagesPerRecalibration = 7
+    assert cfg.mode == dai.AutoCalibrationConfig.Mode.CONTINUOUS
+    assert cfg.maxImagesPerRecalibration == 7

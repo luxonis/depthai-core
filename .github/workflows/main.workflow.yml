@@ -498,15 +498,16 @@ jobs:
         path: sbom-source
 
     - name: Create release assets
+      env:
+        RELEASE_VERSION: ${{ steps.tag.outputs.version }}
       run: |
-        git-archive-all depthai-core-${{ steps.tag.outputs.version }}.tar.gz
-        git-archive-all depthai-core-${{ steps.tag.outputs.version }}.zip
-        zip -r depthai-core-${{ steps.tag.outputs.version }}-win64.zip depthai-core-${{ steps.tag.outputs.version }}-win64
+        git-archive-all "depthai-core-$RELEASE_VERSION.tar.gz"
+        git-archive-all "depthai-core-$RELEASE_VERSION.zip"
+        zip -r "depthai-core-$RELEASE_VERSION-win64.zip" "depthai-core-$RELEASE_VERSION-win64"
         for format in spdx cdx; do
-          cp sbom-source/depthai-core.$format.json depthai-core-${{ steps.tag.outputs.version }}.$format.json
-          cp depthai-core-${{ steps.tag.outputs.version }}-win64/share/depthai/sbom/depthai-core.$format.json depthai-core-${{ steps.tag.outputs.version }}-win64.$format.json
+          cp "sbom-source/depthai-core.$format.json" "depthai-core-$RELEASE_VERSION.$format.json"
+          cp "depthai-core-$RELEASE_VERSION-win64/share/depthai/sbom/depthai-core.$format.json" "depthai-core-$RELEASE_VERSION-win64.$format.json"
         done
-        # zip -r depthai-core-${{ steps.tag.outputs.version }}-win32-no-opencv.zip depthai-core-${{ steps.tag.outputs.version }}-win32-no-opencv
 
     - name: Create draft release and upload assets
       env:
