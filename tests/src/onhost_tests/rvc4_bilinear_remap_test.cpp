@@ -66,7 +66,9 @@ TEST_CASE("RVC4 frame maps give the same bytes as OpenCV with float maps", "[Bil
         cv::Matx33d rotation;
         cv::Rodrigues(cv::Vec3d(rng.uniform(-.3, .3), rng.uniform(-.3, .3), rng.uniform(-.3, .3)), rotation);
         cv::initUndistortRectifyMap(camera, cv::Vec4d(-.2, .05, .001, .001), rotation, target, size, CV_32FC1, mapX, mapY);
-        maps = dai::detail::FrameMaps(mapX, mapY);
+        mapX.copyTo(maps.full.x);
+        mapY.copyTo(maps.full.y);
+        maps.valuesChanged();
 
         cv::Mat chromaX, chromaY;
         cv::resize(mapX, chromaX, size / 2, 0, 0, cv::INTER_NEAREST);
