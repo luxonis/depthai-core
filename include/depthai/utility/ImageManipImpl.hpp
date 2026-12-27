@@ -860,7 +860,10 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
 
         warpEngine.build(srcSpecs, getOutputFrameSpecs(type), type, matrix, srcCorners);
         warpEngine.setBackgroundColor(base.backgroundR, base.backgroundG, base.backgroundB);
-        clrChange.build(getOutputFrameSpecs(type), getOutputFrameSpecs(outputFrameType), type, outputFrameType);
+    }
+    if(mode & (MODE_WARP | MODE_COLORMAP)) {
+        const auto drawnType = mode & MODE_COLORMAP ? VALID_TYPE_COLOR : type;
+        clrChange.build(getOutputFrameSpecs(drawnType), getOutputFrameSpecs(outputFrameType), drawnType, outputFrameType);
     }
     size_t newConvertedSize = getAlignedOutputFrameSize(type, inputWidth, inputHeight);
     size_t newColormapSize = getAlignedOutputFrameSize(type, base.outputWidth, base.outputHeight);
@@ -909,7 +912,7 @@ bool ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::appl
         }
         if(mode & MODE_COLORMAP) {
             uint8_t* colormapDst = outputFrameType == VALID_TYPE_COLOR ? dst->getOffsetData().data() : warpedFrame->getOffsetData().data();
-            size_t colormapDstStride = outputFrameType == VALID_TYPE_COLOR ? getOutputStride() : ALIGN_UP(base.outputWidth, DEPTHAI_STRIDE_ALIGNMENT);
+            size_t colormapDstStride = getOutputFrameSpecs(VALID_TYPE_COLOR).p1Stride;
             uint8_t* colormapSrc = mode & MODE_WARP ? colormapFrame->getOffsetData().data()
                                                     : (convertInput ? convertedFrame->getOffsetData().data() : src->getOffsetData().data());
             size_t colormapSrcStride = !(mode & MODE_WARP) && !convertInput ? srcSpecs.p1Stride : ALIGN_UP(base.outputWidth, DEPTHAI_STRIDE_ALIGNMENT);
@@ -935,7 +938,7 @@ bool ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::appl
                 std::memcpy(rgb + 3 * (width - 1), &colors[levels[width - 1]], 3);
             }
         }
-        if(type != outputFrameType && !(isSingleChannelu8(type) && base.colormap != Colormap::NONE && outputFrameType == VALID_TYPE_COLOR)) {
+        if((mode & MODE_COLORMAP ? VALID_TYPE_COLOR : type) != outputFrameType) {
             clrChange.apply(warpedFrame, dst);
         }
     }
