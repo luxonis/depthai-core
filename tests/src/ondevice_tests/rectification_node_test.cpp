@@ -3,6 +3,8 @@
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 
 #include "depthai/depthai.hpp"
 #include "depthai/utility/RectificationAlpha.hpp"
@@ -301,6 +303,52 @@ TEST_CASE("RVC4 GPU Rectification matches CPU Rectification exactly", "[Rectific
             if(inputWidth != outputWidth) requireCloseToCpu(automatic, cpu);
         }
     }
+}
+
+TEST_CASE("RVC4 GPU nodes that share a frame release its memory", "[Rectification][ondevice]") {
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("Requires the RVC4 GPU");
+    if(!pipeline.getDefaultDevice()->isGpuStereoSupported()) SKIP("Requires a device OS with the GPU enabled");
+    auto rectify = pipeline.create<dai::node::Rectification>();
+    rectify->setBackend(dai::Backend::GPU);
+    pipeline.create<dai::node::Camera>()
+        ->build(dai::CameraBoardSocket::CAM_B)
+        ->requestOutput({640, 400}, dai::ImgFrame::Type::GRAY8, dai::ImgResizeMode::CROP, 30.0f)
+        ->link(rectify->input1);
+    pipeline.create<dai::node::Camera>()
+        ->build(dai::CameraBoardSocket::CAM_C)
+        ->requestOutput({640, 400}, dai::ImgFrame::Type::GRAY8, dai::ImgResizeMode::CROP, 30.0f)
+        ->link(rectify->input2);
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setBackend(dai::ImageManipProperties::Backend::GPU);
+    manip->initialConfig->setOutputSize(320, 200, dai::ImageManipConfig::ResizeMode::STRETCH);
+    rectify->output1.link(manip->inputImage);
+    auto script = pipeline.create<dai::node::Script>();
+    manip->out.link(script->inputs["in"]);
+    script->setScript(R"(
+import os
+while True:
+    for i in range(60):
+        node.inputs['in'].get()
+    message = Buffer(4)
+    message.setData(list(len(os.listdir('/proc/self/fd')).to_bytes(4, 'little')))
+    node.outputs['out'].send(message)
+)");
+    const auto counts = script->outputs["out"].createOutputQueue();
+    pipeline.start();
+    const auto openFiles = [&]() {
+        bool timedOut = false;
+        const auto message = counts->get<dai::Buffer>(std::chrono::seconds(20), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(message != nullptr);
+        std::uint32_t count = 0;
+        std::memcpy(&count, message->getData().data(), sizeof(count));
+        return count;
+    };
+    openFiles();
+    const auto first = openFiles();
+    openFiles();
+    CHECK(openFiles() < first + 30);
 }
 
 TEST_CASE("RVC4 Rectification AUTO uses the hardware warp", "[Rectification][ondevice]") {

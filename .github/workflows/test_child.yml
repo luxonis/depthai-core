@@ -147,6 +147,10 @@ jobs:
         set -o pipefail
         hil_runner --capabilities depthai-core-hil --platforms 'rvc2 and rvc2' --reservation-name "$RESERVATION_NAME" --wait --docker-image "$CONTAINER_REGISTRY/depthai-core-hil:$IMAGE_TAG" --commands "$REMOTE_CMD" 2>&1 | tee rvc2_test_output.log
 
+    - name: Stop hil_runner
+      if: always()
+      run: scripts/hil/stop_hil_runner.sh
+
     - name: Upload test log
       if: always()
       uses: actions/upload-artifact@v7
@@ -188,6 +192,10 @@ jobs:
           printf -v REMOTE_CMD 'export DEPTHAI_TELEMETRY_URL=%q; export DEPTHAI_TELEMETRY_API_KEY=%q; ./tests/run_tests_entrypoint.sh %q --test-label %q' "$CI_TELEMETRY_URL" "$CI_TELEMETRY_API_KEY" "$TEST_ARG" "$TEST_LABEL"
           set -o pipefail
           hil_runner --models "oak4_pro or oak4_d" --reservation-name "$RESERVATION_NAME" --wait --rvc4-os-version "$RVC4_OS" --docker-image "$CONTAINER_REGISTRY/depthai-core-hil:$IMAGE_TAG" --commands "$REMOTE_CMD" 2>&1 | tee rvc4_test_output.log
+
+      - name: Stop hil_runner
+        if: always()
+        run: scripts/hil/stop_hil_runner.sh
 
       - name: Upload test log
         if: always()
@@ -231,6 +239,10 @@ jobs:
           set -o pipefail
           hil_runner --models "oak4_pro or oak4_d" "${SANITY_ARGS[@]}" --reservation-name "$RESERVATION_NAME" --wait --rvc4-os-version "$RVC4_OS" --docker-image "$CONTAINER_REGISTRY/depthai-core-hil:$IMAGE_TAG" --commands "$REMOTE_CMD" 2>&1 | tee rvc4_usb_test_output.log
 
+      - name: Stop hil_runner
+        if: always()
+        run: scripts/hil/stop_hil_runner.sh
+
       - name: Upload test log
         if: always()
         uses: actions/upload-artifact@v7
@@ -267,6 +279,10 @@ jobs:
           set -o pipefail
           hil_runner --models "oak4_s" --reservation-name "$RESERVATION_NAME" --wait --rvc4-os-version "$RVC4_OS" --docker-image "$CONTAINER_REGISTRY/depthai-core-hil:$IMAGE_TAG" --commands "$REMOTE_CMD" 2>&1 | tee rvc4_rgb_test_output.log
 
+      - name: Stop hil_runner
+        if: always()
+        run: scripts/hil/stop_hil_runner.sh
+
       - name: Upload test log
         if: always()
         uses: actions/upload-artifact@v7
@@ -302,6 +318,10 @@ jobs:
           printf -v REMOTE_CMD 'export DEPTHAI_TELEMETRY_URL=%q; export DEPTHAI_TELEMETRY_API_KEY=%q; ./tests/run_tests_entrypoint.sh rvc4ffc --test-label %q' "$CI_TELEMETRY_URL" "$CI_TELEMETRY_API_KEY" "$TEST_LABEL"
           set -o pipefail
           hil_runner --models "oak4_ffc" --scope 4ffc --sanity no-usb-link-speed --reservation-name "$RESERVATION_NAME" --wait --rvc4-os-version "$RVC4_OS" --docker-image "$CONTAINER_REGISTRY/depthai-core-hil:$IMAGE_TAG" --commands "$REMOTE_CMD" 2>&1 | tee rvc4_ffc_test_output.log
+
+      - name: Stop hil_runner
+        if: always()
+        run: scripts/hil/stop_hil_runner.sh
 
       - name: Upload test log
         if: always()

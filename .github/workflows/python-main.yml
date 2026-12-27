@@ -200,6 +200,8 @@ jobs:
         with:
           family: py-pytest
 
+      - uses: ./.github/actions/rust-cache
+
       - uses: actions/download-artifact@v8
         with:
           name: 'docstrings'
@@ -341,6 +343,8 @@ jobs:
         with:
           family: wheel
           artifact: vcpkg-ports-wheel
+
+      - uses: ./.github/actions/rust-cache
 
       - uses: actions/download-artifact@v8
         with:
@@ -489,6 +493,8 @@ jobs:
         with:
           family: wheel-${{ matrix.os }}
           artifact: vcpkg-ports-wheel-${{ matrix.os }}
+
+      - uses: ./.github/actions/rust-cache
 
       - uses: actions/download-artifact@v8
         with:
@@ -663,6 +669,7 @@ jobs:
         with:
           family: wheel-manylinux-x86_64
           artifact: vcpkg-ports-wheel-manylinux-x86_64
+      - uses: ./.github/actions/rust-cache
       - name: Installing libusb1-devel dependency
         run: yum install -y libusb1-devel perl-core curl zip unzip tar ninja-build  zlib-devel curl-devel xcb-util-renderutil-devel xcb-util-devel xcb-util-image-devel xcb-util-keysyms-devel xcb-util-wm-devel mesa-libGL-devel libxkbcommon-devel libxkbcommon-x11-devel libXi-devel libXrandr-devel libXtst-devel libudev-devel lapack-devel nasm libtool autoconf automake
       - name: Create folder structure
@@ -832,6 +839,7 @@ jobs:
         with:
           family: wheel-manylinux-arm64
           artifact: vcpkg-ports-wheel-manylinux-arm64
+      - uses: ./.github/actions/rust-cache
       - name: Installing libusb1-devel dependency
         run: yum install -y libusb1-devel perl-core curl zip unzip tar zlib-devel curl-devel libxcb-devel xcb-util-renderutil-devel xcb-util-devel xcb-util-image-devel xcb-util-keysyms-devel xcb-util-wm-devel mesa-libGL-devel libxkbcommon-devel libxkbcommon-x11-devel libXi-devel libXrandr-devel libXtst-devel libudev-devel lapack-devel nasm libtool autoconf automake libX11-devel pkgconfig 
       - name: Setup ninja required for arm64 builds

@@ -1,0 +1,26 @@
+# std only (no external crates): CMake invokes rustc directly without Cargo.
+[package]
+name = "dai_imgproc"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT AND Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[features]
+default = ["gpu"]
+gpu = []
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+
+# Fast local iteration (cargo test --profile quick); use --release for timings.
+[profile.quick]
+inherits = "release"
+codegen-units = 16
+lto = "thin"
+incremental = true
