@@ -78,6 +78,7 @@ pub struct Runtime {
 unsafe impl Sync for Runtime {}
 unsafe impl Send for Runtime {}
 
+// One OpenCL context per thread slot: Adreno fair-shares the GPU across contexts, not queues or threads.
 pub const RUNTIMES: usize = 16;
 
 static RUNTIME: [OnceLock<Option<&'static Runtime>>; RUNTIMES] = [const { OnceLock::new() }; RUNTIMES];

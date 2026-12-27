@@ -196,6 +196,7 @@ pub fn import(c: &mut Ctx, fd: i32, host: *mut u8, bytes: usize, copy: bool) -> 
         (m, bytes)
     } else {
         let size = bytes.saturating_sub(info.ext_padding);
+        // IO-coherent dma-bufs need no per-frame map/unmap (mapping doubles latency for small submissions).
         if fd < 0 || size == 0 || host as usize % info.page_size.max(4096) != 0 || !info.has("cl_qcom_ext_host_ptr_iocoherent") {
             return Err(Error::Gpu);
         }

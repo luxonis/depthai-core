@@ -1,5 +1,7 @@
 #pragma OPENCL FP_CONTRACT OFF
 
+// Adreno compiler (E031.42.20.00): 8-lane u8/u16 vector arithmetic can abort the compiler and poison later builds
+// in the same process (widen to uint8/int8 as below); verify new kernels on device, not only PoCL.
 kernel void d_prep(global const ushort* s, int soff, int sstride, global const uchar* r, int roff, int rstride, int useref,
                    global ushort* d, int w, int h, int bmin, int bmax, uint scale) {
     int x0 = get_global_id(0) * 8, y = get_global_id(1);
@@ -70,6 +72,7 @@ inline ulong sticky_shr(ulong v, int s) {
     return s >= 64 ? (ulong)(v != 0) : (v >> s) | (ulong)((v & ((1UL << s) - 1UL)) != 0);
 }
 
+// Adreno emulates OpenCL fma() (~13x slower than mul+add); compute exact fused rounding in integer math.
 inline float fma_cq(uint c, uint ma, int ea, float q) {
     ulong a = (ulong)c * ma;
     uint qb = as_uint(q);

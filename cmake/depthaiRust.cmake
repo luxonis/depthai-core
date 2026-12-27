@@ -142,6 +142,8 @@ add_custom_target(depthai-imgproc-rust-build DEPENDS "${DEPTHAI_RUST_ARCHIVE}")
 
 add_library(depthai-imgproc-rust INTERFACE)
 if(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+    # Keep RVC4 Rust kernels in a separate .so: stable Rust objects lack AArch64 BTI notes, and statically linking one
+    # non-BTI object disables branch target identification for the entire depthai-device-rvc4 binary.
     set(_rust_exports "${CMAKE_CURRENT_LIST_DIR}/../rust/imgproc/exports.map")
     add_library(dai_imgproc SHARED "${CMAKE_CURRENT_LIST_DIR}/../rust/imgproc/include/dai_imgproc.h")
     set_target_properties(dai_imgproc PROPERTIES LINKER_LANGUAGE CXX LINK_DEPENDS "${DEPTHAI_RUST_ARCHIVE};${_rust_exports}")

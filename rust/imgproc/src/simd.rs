@@ -48,6 +48,7 @@ fn detected() -> u8 {
     BASE
 }
 
+// Helpers called inside the closure must be #[inline(always)], otherwise they stay compiled at baseline SSE2.
 #[inline(always)]
 pub fn dispatch<R>(f: impl FnOnce() -> R) -> R {
     #[cfg(target_arch = "x86_64")]

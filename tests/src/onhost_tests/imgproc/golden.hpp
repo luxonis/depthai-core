@@ -17,6 +17,7 @@
     #define GOLDEN_GLIBC_MATH
 #endif
 
+// Golden hashes in data/<module>.tsv are recorded from OpenCV 4.11.0 (x86-64 scalar) and checked at every CPU SIMD cap.
 namespace golden {
 
 using dai::imgproc::Elem;
