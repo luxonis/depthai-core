@@ -96,6 +96,12 @@ class EventsManager {
      */
     explicit EventsManager(std::string apiKey = "", bool uploadCachedOnStart = false);
     explicit EventsManager(bool uploadCachedOnStart) : EventsManager("", uploadCachedOnStart) {}
+    /**
+     * Same as the constructor with a std::string. Without it, EventsManager("key") would select the constructor with a bool.
+     * A null pointer is an empty key.
+     */
+    explicit EventsManager(const char* apiKey, bool uploadCachedOnStart = false)
+        : EventsManager(std::string(apiKey == nullptr ? "" : apiKey), uploadCachedOnStart) {}
     ~EventsManager();
 
     /**
