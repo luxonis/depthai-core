@@ -86,6 +86,37 @@ TEST_CASE("Test StereoDepth node DSP backend") {
     testStereoDepthPreset(dai::node::StereoDepth::PresetMode::DEFAULT, dai::ProcessorType::DSP);
 }
 
+TEST_CASE("Test StereoDepth node DSP backend with extended disparity and left-right check") {
+    dai::Pipeline p;
+    if(p.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) {
+        SKIP("RVC4-only Hexagon DSP stereo backend test");
+    }
+    auto left = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
+    auto right = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
+    auto stereo = p.create<dai::node::StereoDepth>()->build(*left->requestOutput(std::make_pair(640, 400)), *right->requestOutput(std::make_pair(640, 400)));
+
+    stereo->setExtendedDisparity(true);
+    stereo->setLeftRightCheck(true);
+    stereo->initialConfig->setConfidenceThreshold(200);
+    stereo->initialConfig->setFiltersComputeBackend(dai::ProcessorType::DSP);
+
+    auto disparityQueue = stereo->disparity.createOutputQueue();
+    auto depthQueue = stereo->depth.createOutputQueue();
+
+    p.start();
+    for(size_t i = 0; i < 15; ++i) {
+        bool timedOut = false;
+        auto disparity = disparityQueue->get<dai::ImgFrame>(std::chrono::seconds(15), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(disparity != nullptr);
+        auto depth = depthQueue->get<dai::ImgFrame>(std::chrono::seconds(15), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(depth != nullptr);
+    }
+    p.stop();
+    p.wait();
+}
+
 TEST_CASE("StereoDepth running while repeatedly setting calibration does not crash device") {
     dai::Pipeline pipeline;
 
