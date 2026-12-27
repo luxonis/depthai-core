@@ -135,8 +135,12 @@ void MedianFilter::process(std::shared_ptr<dai::ImgFrame>& frame, int medianSize
     DAI_CHECK_V(medianSize <= 5, "Median filter size must be <= 5, got %d", medianSize);
 
     cv::Mat cvFrame = cv::Mat(frame->getHeight(), frame->getWidth(), opencvType, frame->data->getData().data());
-    if(medianSize == 5 && frameType == ImgFrame::Type::RAW16) {
-        detail::median5x5(cvFrame, padded);
+    if(medianSize == 5) {
+        if(frameType == ImgFrame::Type::RAW8) {
+            detail::median5x5<uint8_t>(cvFrame, padded);
+        } else {
+            detail::median5x5<uint16_t>(cvFrame, padded);
+        }
         return;
     }
 

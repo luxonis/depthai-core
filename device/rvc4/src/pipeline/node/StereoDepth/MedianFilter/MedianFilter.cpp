@@ -27,7 +27,7 @@ void MedianFilter::process(std::shared_ptr<dai::ImgFrame>& disparityFrame, int m
 
     cv::Mat disparity(disparityFrame->getHeight(), disparityFrame->getWidth(), CV_16UC1, disparityFrame->data->getData().data());
     if(medianSize == 5) {
-        dai::detail::median5x5(disparity, padded);
+        dai::detail::median5x5<uint16_t>(disparity, padded);
     } else {
         cv::medianBlur(disparity, disparity, medianSize);
     }
