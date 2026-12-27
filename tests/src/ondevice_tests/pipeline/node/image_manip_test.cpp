@@ -315,10 +315,12 @@ TEST_CASE("ImageManip converts NV12 to the same gray values as OpenCV on RVC4", 
         cv::cvtColor(bgr, expected, cv::COLOR_BGR2GRAY);
         const cv::Mat gray = output->getFrame();
         REQUIRE(gray.size() == size);
-        // OpenCV versions round the gray value of a colored pixel differently
-        const cv::Rect coloredPixels(size.width - 2, size.height - 2, 2, 2);
-        CHECK(cv::norm(gray(coloredPixels), expected(coloredPixels), cv::NORM_INF) <= 1);
-        gray(coloredPixels).copyTo(expected(coloredPixels));
+        if(color) {
+            // OpenCV versions round the gray value of a colored pixel differently
+            const cv::Rect coloredPixels(size.width - 2, size.height - 2, 2, 2);
+            CHECK(cv::norm(gray(coloredPixels), expected(coloredPixels), cv::NORM_INF) <= 1);
+            gray(coloredPixels).copyTo(expected(coloredPixels));
+        }
         CHECK(cv::norm(gray, expected, cv::NORM_INF) == 0);
     }
     pipeline.stop();
