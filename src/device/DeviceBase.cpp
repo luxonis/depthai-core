@@ -384,6 +384,9 @@ HealthCheckMetrics DeviceBase::performHealthCheck(const DeviceInfo& devInfo, con
     return DeviceHealthCheck::run(devInfo, config, shouldStop);
 }
 
+unsigned int getRPCReadTimeout();
+unsigned int getRPCWriteTimeout();
+
 class DeviceBase::Impl {
    public:
     Impl() = default;
@@ -426,9 +429,14 @@ class DeviceBase::Impl {
     mutable std::mutex osVersionMtx;
     std::optional<std::string> osVersion;
 
+    struct RpcSession {
+        std::shared_ptr<XLinkStream> stream;
+        RpcExchange exchange;
+        std::unique_ptr<nanorpc::core::client<nanorpc::packer::nlohmann_msgpack>> client;
+    };
+
     std::mutex rpcMutex;
-    std::shared_ptr<XLinkStream> rpcStream;
-    std::shared_ptr<nanorpc::core::client<nanorpc::packer::nlohmann_msgpack>> rpcClient;
+    std::shared_ptr<RpcSession> rpcSession;
 
     std::mutex replayUploadMtx;  // One upload stream: each RPC reads exactly the bytes that one call writes
     std::shared_ptr<XLinkConnection> replayUploadConnection;
@@ -447,18 +455,74 @@ class DeviceBase::Impl {
     LogLevel getLogLevel();
     void setPattern(const std::string& pattern);
 
+    template <typename Fn>
+    auto runRpcExchange(RpcSession& session, Fn&& fn) {
+        std::unique_lock<std::mutex> lock(rpcMutex);  // Held for the whole call, so the responses of threads do not mix
+
+        bool writeTimedOut = false;
+        const auto write = [&](const RpcExchange::Buffer& data) {
+            if(getLogLevel() == LogLevel::TRACE) {
+                logger.trace("RPC: {}", nlohmann::json::from_msgpack(data).dump());
+            }
+
+            const auto writeTimeout = getRPCWriteTimeout();
+            if(writeTimeout > 0) {
+                const auto success = session.stream->write(data, std::chrono::milliseconds(writeTimeout));
+                if(!success) {
+                    writeTimedOut = true;
+                    throw std::runtime_error("RPC write timed out in " + std::to_string(writeTimeout) + "ms");
+                }
+            } else {
+                session.stream->write(data);
+            }
+        };
+
+        const auto readTimeoutMs = getRPCReadTimeout();
+        std::optional<std::chrono::steady_clock::time_point> deadline;
+        const auto read = [&]() {
+            if(readTimeoutMs == 0) {
+                dai::logger::trace("Endless wait for RPC client.");
+                return session.stream->read();  // endless wait
+            }
+            const auto now = std::chrono::steady_clock::now();
+            if(!deadline) {
+                deadline = now + std::chrono::milliseconds(readTimeoutMs);
+            }
+            if(now >= *deadline) {
+                throw XLinkReadError(X_LINK_TIMEOUT, session.stream->getStreamName());
+            }
+            return session.stream->read(std::chrono::ceil<std::chrono::milliseconds>(*deadline - now));
+        };
+
+        try {
+            return std::forward<Fn>(fn)(session.exchange, write, read);
+        } catch(const std::exception& e) {
+            logger.debug("RPC error: {}", e.what());
+            if(writeTimedOut) {  // A write timeout does not mean that the link dropped
+                throw std::system_error(std::make_error_code(std::errc::timed_out), e.what());
+            }
+            throw std::system_error(std::make_error_code(std::errc::io_error), "Device already closed or disconnected");
+        }
+    }
+
+    bool syncRpc() {
+        auto session = std::atomic_load(&rpcSession);
+        if(!session) throw std::system_error(std::make_error_code(std::errc::not_connected), "Device already closed or disconnected");
+        return runRpcExchange(*session, [](RpcExchange& exchange, const auto& write, const auto& read) { return exchange.sync(write, read); });
+    }
+
     template <typename... Args>  // timeout 0 = wait forever
-    auto rpcCall(std::chrono::milliseconds timeout, std::string name, Args&&... args) -> decltype(rpcClient->call(std::string(name),
-                                                                                                                  std::forward<Args>(args)...)) {
+    auto rpcCall(std::chrono::milliseconds timeout, std::string name, Args&&... args) -> decltype(rpcSession->client->call(std::string(name),
+                                                                                                                           std::forward<Args>(args)...)) {
         ScopedRpcTimeout guard(timeout);
         return rpcCall(std::move(name), std::forward<Args>(args)...);
     }
 
     template <typename... Args>
-    auto rpcCall(std::string name, Args&&... args) -> decltype(rpcClient->call(std::string(name), std::forward<Args>(args)...)) {
-        auto client = std::atomic_load(&rpcClient);
-        if(!client) throw std::system_error(std::make_error_code(std::errc::not_connected), "Device already closed or disconnected");
-        return client->call(name, nanorpc::core::hash_id(name), std::forward<Args>(args)...);
+    auto rpcCall(std::string name, Args&&... args) -> decltype(rpcSession->client->call(std::string(name), std::forward<Args>(args)...)) {
+        auto session = std::atomic_load(&rpcSession);
+        if(!session) throw std::system_error(std::make_error_code(std::errc::not_connected), "Device already closed or disconnected");
+        return session->client->call(name, nanorpc::core::hash_id(name), std::forward<Args>(args)...);
     }
 
     template <typename Ret, typename... Args>
@@ -972,7 +1036,6 @@ void DeviceBase::closeImpl() {
         }
     }
 
-    pimpl->rpcStream = nullptr;
     {
         std::lock_guard<std::mutex> lock(pimpl->replayUploadMtx);
         pimpl->replayUploadStream.reset();
@@ -983,7 +1046,7 @@ void DeviceBase::closeImpl() {
         pimpl->recordDownloadStream.reset();
         pimpl->recordDownloadConnection.reset();
     }
-    std::atomic_store(&pimpl->rpcClient, decltype(pimpl->rpcClient){});
+    std::atomic_store(&pimpl->rpcSession, decltype(pimpl->rpcSession){});
     {
         std::lock_guard<std::mutex> lock(telemetryEventStreamMtx);
         telemetryEventStream = nullptr;
@@ -1250,53 +1313,19 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
         deviceInfo.platform = connectedDeviceInfo.protocol == X_LINK_LOCAL_SHDMEM ? X_LINK_RVC4 : connectedDeviceInfo.platform;
     }
 
-    pimpl->rpcStream = std::make_shared<XLinkStream>(connection, device::XLINK_CHANNEL_MAIN_RPC, device::XLINK_USB_BUFFER_MAX_SIZE);
+    auto rpcSession = std::make_shared<DeviceBase::Impl::RpcSession>();
+    rpcSession->stream = std::make_shared<XLinkStream>(connection, device::XLINK_CHANNEL_MAIN_RPC, device::XLINK_USB_BUFFER_MAX_SIZE);
     {
         std::lock_guard<std::mutex> lock(telemetryEventStreamMtx);
         telemetryEventStream = std::make_shared<XLinkStream>(connection, device::XLINK_CHANNEL_TELEMETRY, device::XLINK_USB_BUFFER_MAX_SIZE);
     }
-    auto rpcStream = pimpl->rpcStream;
 
-    auto exchange = std::make_shared<RpcExchange>();
-    auto rpcClient = std::make_shared<nanorpc::core::client<nanorpc::packer::nlohmann_msgpack>>([this, rpcStream, exchange](RpcExchange::Buffer request) {
-        std::unique_lock<std::mutex> lock(pimpl->rpcMutex);  // Held for the whole call, so the responses of threads do not mix
-
-        bool writeTimedOut = false;
-        const auto write = [&](RpcExchange::Buffer data) {
-            if(getLogOutputLevel() == LogLevel::TRACE) {
-                pimpl->logger.trace("RPC: {}", nlohmann::json::from_msgpack(data).dump());
-            }
-
-            auto writeTimeout = getRPCWriteTimeout();
-            if(writeTimeout > 0) {
-                auto success = rpcStream->write(std::move(data), std::chrono::milliseconds(writeTimeout));
-                if(!success) {
-                    writeTimedOut = true;
-                    throw std::runtime_error("RPC write timed out in " + std::to_string(writeTimeout) + "ms");
-                }
-            } else {
-                rpcStream->write(std::move(data));
-            }
-        };
-        const auto read = [&]() {
-            auto timeout = getRPCReadTimeout();
-            if(timeout > 0) {
-                return rpcStream->read(std::chrono::milliseconds(timeout));
-            }
-            logger::trace("Endless wait for RPC client.");
-            return rpcStream->read();  // endless wait
-        };
-        try {
-            return exchange->call(std::move(request), write, read);
-        } catch(const std::exception& e) {
-            pimpl->logger.debug("RPC error: {}", e.what());
-            if(writeTimedOut) {  // A write timeout does not mean that the link dropped
-                throw std::system_error(std::make_error_code(std::errc::timed_out), e.what());
-            }
-            throw std::system_error(std::make_error_code(std::errc::io_error), "Device already closed or disconnected");
-        }
-    });
-    std::atomic_store(&pimpl->rpcClient, std::move(rpcClient));
+    rpcSession->client =
+        std::make_unique<nanorpc::core::client<nanorpc::packer::nlohmann_msgpack>>([this, session = rpcSession.get()](const RpcExchange::Buffer& request) {
+            return pimpl->runRpcExchange(*session,
+                                         [&](RpcExchange& exchange, const auto& write, const auto& read) { return exchange.call(request, write, read); });
+        });
+    std::atomic_store(&pimpl->rpcSession, std::move(rpcSession));
 
     if(watchdogTimeout > std::chrono::milliseconds(0)) {  // Own stream, so long RPC calls do not delay the watchdog pings
         {
@@ -2627,6 +2656,7 @@ bool DeviceBase::startPipelineImpl(const Pipeline& pipeline) {
             return false;
         }
 
+        pimpl->syncRpc();
         const std::string streamAssetStorage = device::XLINK_CHANNEL_ASSET_STORAGE;
         std::exception_ptr writeError;  // An exception leaving a std::thread terminates: the writer stores it, we rethrow
         std::thread t1([this, &streamAssetStorage, &assetStorage, &writeError]() {
@@ -2810,10 +2840,16 @@ void DeviceBase::downloadRecording(const std::string& name, const std::filesyste
                 pimpl->recordDownloadConnection = connection;
             }
             if(!pimpl->recordDownloadStream) pimpl->recordDownloadStream = std::make_unique<XLinkStream>(connection, RECORD_DOWNLOAD_STREAM, 1);
-            std::vector<std::uint8_t> bytes;
-            while(pimpl->recordDownloadStream->read(bytes, std::chrono::milliseconds(0))) {
+            auto drainDownloadStream = [&]() {
+                std::vector<std::uint8_t> stale;
+                while(pimpl->recordDownloadStream->read(stale, std::chrono::milliseconds(0))) {
+                }
+            };
+            drainDownloadStream();
+            if(pimpl->syncRpc()) {
+                drainDownloadStream();
             }
-            bytes.clear();
+            std::vector<std::uint8_t> bytes;
             const auto count =
                 pimpl->rpcCallChecked<std::uint64_t>("recordStoreReadChunkStream", name, relative, offset, length, std::string(RECORD_DOWNLOAD_STREAM));
             if(count == 0 || count > length) throw std::runtime_error("Record download returned an invalid chunk");
@@ -2925,6 +2961,7 @@ void DeviceReplayCache::write(
     auto& pimpl = device.pimpl;
     std::lock_guard<std::mutex> lock(pimpl->replayUploadMtx);
     if(bytes.empty()) return;
+    pimpl->syncRpc();
     if(pimpl->replayUploadConnection != device.connection) {
         pimpl->replayUploadStream.reset();
         pimpl->replayUploadConnection = device.connection;

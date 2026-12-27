@@ -1052,7 +1052,7 @@ int main(int argc, char** args) {
             return "Hello World!";
         });
 
-        rpcHandle(*mainRpc, "sum", [](std::vector<int> numbers) {  // The host uses it as an echo after a call that hit its read limit
+        rpcHandle(*mainRpc, "sum", [](std::vector<int> numbers) {
             printf("sum called!\n");
             int sum = 0;
             for(const auto& i : numbers) sum += i;
