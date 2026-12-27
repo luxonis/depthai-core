@@ -966,7 +966,7 @@ if(DEPTHAI_HAVE_BASALT_SUPPORT)
     if(NOT DEPTHAI_MERGED_TARGET)
         target_link_libraries(basalt_vio_test PRIVATE ${PROJECT_NAME}::${TARGET_BASALT_ALIAS})
     endif()
-    dai_set_test_labels(basalt_vio_test ondevice rvc2 rvc4 vio)
+    dai_set_test_labels(basalt_vio_test ondevice rvc2 rvc4 vio manual)
 endif()
 
 # VIO regression tests. No CI job selects the `vio` label (CI runs `ci` and `ci_nightly`).
@@ -976,7 +976,7 @@ if(DEPTHAI_HAVE_BASALT_SUPPORT AND DEPTHAI_HAVE_RTABMAP_SUPPORT)
     if(NOT DEPTHAI_MERGED_TARGET)
         target_link_libraries(vio_regression_test PRIVATE ${PROJECT_NAME}::${TARGET_BASALT_ALIAS} ${PROJECT_NAME}::${TARGET_RTABMAP_ALIAS})
     endif()
-    dai_set_test_labels(vio_regression_test ondevice rvc2 rvc4 vio)
+    dai_set_test_labels(vio_regression_test ondevice rvc2 rvc4 vio manual)
 endif()
 
 if(DEPTHAI_HAVE_BASALT_SUPPORT AND DEPTHAI_HAVE_RTABMAP_SUPPORT)
