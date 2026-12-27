@@ -101,7 +101,6 @@ void checkColormapAfterTransform(dai::ImageManipConfig::ResizeMode mode, int out
 
 // The reference converts the RGB888i colormap picture with a second ImageManip
 void checkColormapConverted(dai::ImgFrame::Type outputType, bool resize) {
-    using Type = dai::ImgFrame::Type;
     cv::Mat gray(400, 640, CV_8UC1);
     cv::randu(gray, 0, 256);
 
@@ -123,7 +122,7 @@ void checkColormapConverted(dai::ImgFrame::Type outputType, bool resize) {
     pipeline.start();
 
     auto frame = std::make_shared<dai::ImgFrame>();
-    frame->setCvFrame(gray, Type::GRAY8);
+    frame->setCvFrame(gray, dai::ImgFrame::Type::GRAY8);
     oneStepInput->send(frame);
     colormapInput->send(frame);
     bool timedOut = false;
@@ -131,8 +130,6 @@ void checkColormapConverted(dai::ImgFrame::Type outputType, bool resize) {
     REQUIRE_FALSE(timedOut);
     auto expected = convertOutput->get<dai::ImgFrame>(std::chrono::seconds(3), timedOut);
     REQUIRE_FALSE(timedOut);
-    REQUIRE(result != nullptr);
-    REQUIRE(expected != nullptr);
     REQUIRE(result->getType() == outputType);
     REQUIRE(cv::norm(result->getCvFrame(), expected->getCvFrame(), cv::NORM_INF) == 0);
     pipeline.stop();

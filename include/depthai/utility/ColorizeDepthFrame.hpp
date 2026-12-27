@@ -4,6 +4,8 @@
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
 
+    #include <array>
+    #include <cstdint>
     #include <opencv2/opencv.hpp>
 
     #include "depthai/pipeline/datatype/ImgFrame.hpp"
@@ -46,6 +48,9 @@ ImgFrame colorizeDepthFrame(
  */
 cv::Mat colorizeDepthFrame(
     const cv::Mat& frame, float minDepth = 300.0f, float maxDepth = 12000.0f, cv::ColormapTypes colormap = cv::COLORMAP_JET, bool useLog = true);
+
+/// The 256 colors of an OpenCV colormap, each as B | G << 8 | R << 16
+const std::array<uint32_t, 256>& packedColormap(cv::ColormapTypes colormap);
 
 }  // namespace utility
 }  // namespace dai

@@ -16,6 +16,7 @@
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/properties/ImageManipProperties.hpp"
+#include "depthai/utility/ColorizeDepthFrame.hpp"
 #include "depthai/utility/OffsetMemory.hpp"
 #include "depthai/utility/matrixOps.hpp"
 
@@ -306,9 +307,6 @@ class Undistort {
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
 /// Moves each source pixel of the CV_32FC1 maps by the refinement; intrinsicMatrix is that of the source image
 void refineMaps(const DistortionRefinement& refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix, cv::Mat& mapX, cv::Mat& mapY);
-
-/// The 256 colors of an OpenCV colormap, each as B | G << 8 | R << 16
-const std::array<uint32_t, 256>& packedColormap(cv::ColormapTypes colormap);
 
 class UndistortOpenCvImpl : public Undistort {
     cv::Mat undistortMap1;
@@ -861,14 +859,11 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
         warpEngine.build(srcSpecs, getOutputFrameSpecs(type), type, matrix, srcCorners);
         warpEngine.setBackgroundColor(base.backgroundR, base.backgroundG, base.backgroundB);
     }
-    if(mode & (MODE_WARP | MODE_COLORMAP)) {
-        const auto drawnType = mode & MODE_COLORMAP ? VALID_TYPE_COLOR : type;
-        clrChange.build(getOutputFrameSpecs(drawnType), getOutputFrameSpecs(outputFrameType), drawnType, outputFrameType);
-    }
+    const auto drawnType = mode & MODE_COLORMAP ? VALID_TYPE_COLOR : type;
+    if(mode != MODE_CONVERT) clrChange.build(getOutputFrameSpecs(drawnType), getOutputFrameSpecs(outputFrameType), drawnType, outputFrameType);
     size_t newConvertedSize = getAlignedOutputFrameSize(type, inputWidth, inputHeight);
     size_t newColormapSize = getAlignedOutputFrameSize(type, base.outputWidth, base.outputHeight);
-    size_t newWarpedSize =
-        getAlignedOutputFrameSize(isSingleChannelu8(type) && base.colormap != Colormap::NONE ? VALID_TYPE_COLOR : type, base.outputWidth, base.outputHeight);
+    size_t newWarpedSize = getAlignedOutputFrameSize(drawnType, base.outputWidth, base.outputHeight);
 
     if(!convertedFrame || convertedFrame->getOffsetSize() < newConvertedSize) convertedFrame = std::make_shared<ImageManipData>(newConvertedSize);
     if(!colormapFrame || colormapFrame->getOffsetSize() < newColormapSize) colormapFrame = std::make_shared<ImageManipData>(newColormapSize);
@@ -928,7 +923,7 @@ bool ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::appl
                     break;
             }
             std::array<uint32_t, 256> colors;  // Bytes R, G, B, 0 in memory: VALID_TYPE_COLOR is RGB888i
-            const auto& bgrColors = packedColormap(cvColormap);
+            const auto& bgrColors = utility::packedColormap(cvColormap);
             for(size_t i = 0; i < colors.size(); ++i) colors[i] = (bgrColors[i] >> 16 & 0xFF) | (bgrColors[i] & 0xFF00) | (bgrColors[i] & 0xFF) << 16;
             const size_t width = base.outputWidth, height = base.outputHeight;
             for(size_t y = 0; y < height; ++y) {
