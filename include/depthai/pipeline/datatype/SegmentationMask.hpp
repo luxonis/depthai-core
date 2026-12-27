@@ -197,8 +197,8 @@ class SegmentationMask : public Buffer, public ProtoSerializable, public Transfo
      */
     cv::Mat getCvMaskByIndex(uint8_t index, cv::MatAllocator* allocator = nullptr);
     /**
-     * Calls the opencv findContours function and filters the results based on the provided index. Returns filtered contour as a vector of vectors of
-     * non-normalized points. If mask data is not set, returns an empty vector.
+     * Finds the outer contours of the regions with the provided index (as OpenCV findContours with RETR_EXTERNAL and CHAIN_APPROX_SIMPLE). Returns
+     * the contours as a vector of vectors of non-normalized points. If mask data is not set, returns an empty vector.
      * @param index class index
      */
     std::vector<std::vector<dai::Point2f>> getContour(uint8_t index);

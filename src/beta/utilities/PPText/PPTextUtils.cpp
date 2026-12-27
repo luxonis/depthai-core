@@ -12,10 +12,12 @@
     #include <cstddef>
     #include <cstring>
     #include <numeric>
-    #include <opencv2/core.hpp>
-    #include <opencv2/imgproc.hpp>
     #include <utility>
     #include <vector>
+
+    #include "imgproc/Contour.hpp"
+    #include "imgproc/Filter.hpp"
+    #include "imgproc/Image.hpp"
 #endif
 
 namespace dai {
@@ -257,7 +259,10 @@ float pairwiseSum(const float* a, std::ptrdiff_t n) {
     }
 }
 
-std::array<float, 5> cornersToRotatedBbox(const std::array<cv::Point2f, 4>& corners) {  // Returns [xCenter, yCenter, width, height, angle]
+using imgproc::PointF;
+using imgproc::PointI;
+
+std::array<float, 5> cornersToRotatedBbox(const std::array<PointF, 4>& corners) {  // Returns [xCenter, yCenter, width, height, angle]
     if(corners[0].x >= corners[1].x) {
         throw std::runtime_error("Corners must be ordered by top-left, top-right, bottom-right, bottom-left. Got top-right corner before top-left.");
     }
@@ -301,14 +306,12 @@ std::array<float, 5> cornersToRotatedBbox(const std::array<cv::Point2f, 4>& corn
 
 struct MiniBox {
     std::array<float, 5> bbox;
-    std::array<cv::Point2f, 4> corners;  // Ordered top-left, top-right, bottom-right, bottom-left
+    std::array<PointF, 4> corners;  // Ordered top-left, top-right, bottom-right, bottom-left
 };
 
-MiniBox getMiniBoxes(const std::vector<cv::Point>& contour) {
-    const cv::RotatedRect boundingBox = cv::minAreaRect(contour);
-    std::array<cv::Point2f, 4> points;
-    boundingBox.points(points.data());  // cv2.boxPoints
-    std::stable_sort(points.begin(), points.end(), [](const cv::Point2f& a, const cv::Point2f& b) { return a.x < b.x; });
+MiniBox getMiniBoxes(const PointI* contour, std::size_t count) {
+    std::array<PointF, 4> points = imgproc::boxPoints(imgproc::minAreaRect(contour, count));  // cv2.boxPoints
+    std::stable_sort(points.begin(), points.end(), [](const PointF& a, const PointF& b) { return a.x < b.x; });
 
     int index1 = 0;
     int index2 = 1;
@@ -329,11 +332,11 @@ MiniBox getMiniBoxes(const std::vector<cv::Point>& contour) {
         index3 = 2;
     }
 
-    const std::array<cv::Point2f, 4> corners{points[index1], points[index2], points[index3], points[index4]};
+    const std::array<PointF, 4> corners{points[index1], points[index2], points[index3], points[index4]};
     return MiniBox{cornersToRotatedBbox(corners), corners};
 }
 
-void dilateBox(std::array<cv::Point2f, 4>& corners, int pixels) {
+void dilateBox(std::array<PointF, 4>& corners, int pixels) {
     const float offset = static_cast<float>(pixels);
     corners[0].x -= offset;
     corners[0].y -= offset;
@@ -345,24 +348,25 @@ void dilateBox(std::array<cv::Point2f, 4>& corners, int pixels) {
     corners[3].y += offset;
 }
 
-double boxScore(const cv::Mat& predictions, std::array<cv::Point2f, 4> corners) {
-    const int height = predictions.rows;
-    const int width = predictions.cols;
+double boxScore(const imgproc::ConstImageView& predictions, std::array<PointF, 4> corners) {
+    const int height = predictions.height();
+    const int width = predictions.width();
     dilateBox(corners, -2);
 
-    cv::Mat mask = cv::Mat::zeros(height, width, CV_8U);
-    std::vector<std::vector<cv::Point>> polygon(1);
-    polygon[0].reserve(corners.size());
-    for(const auto& corner : corners) {
-        polygon[0].emplace_back(static_cast<int>(corner.x), static_cast<int>(corner.y));
+    imgproc::Image maskImage(width, height, imgproc::Elem::U8, 1);
+    const imgproc::ImageView mask = maskImage.view();
+    std::fill_n(mask.data(), static_cast<std::size_t>(width) * static_cast<std::size_t>(height), std::uint8_t{0});
+    std::array<PointI, 4> polygon;
+    for(std::size_t k = 0; k < corners.size(); k++) {
+        polygon[k] = {static_cast<int>(corners[k].x), static_cast<int>(corners[k].y)};
     }
-    cv::fillPoly(mask, polygon, cv::Scalar(1));
+    imgproc::fillPoly(mask, polygon.data(), polygon.size(), 1);
 
     std::vector<float> masked(static_cast<std::size_t>(height) * static_cast<std::size_t>(width));
     std::uint64_t maskSum = 0;
     for(int row = 0; row < height; row++) {
-        const float* predictionsRow = predictions.ptr<float>(row);
-        const std::uint8_t* maskRow = mask.ptr<std::uint8_t>(row);
+        const float* predictionsRow = predictions.row<float>(row);
+        const std::uint8_t* maskRow = mask.row<std::uint8_t>(row);
         float* maskedRow = masked.data() + static_cast<std::size_t>(row) * static_cast<std::size_t>(width);
         for(int col = 0; col < width; col++) {
             maskedRow[col] = predictionsRow[col] * static_cast<float>(maskRow[col]);
@@ -393,27 +397,31 @@ PPTextDetections parsePaddleDetectionOutputs(
     DAI_CHECK_V(
         predictions.size() == height * width, "Cannot interpret {} prediction values as a probability map of shape {}.", predictions.size(), formatShape(dims));
 
-    const cv::Mat predictionsMat(static_cast<int>(height), static_cast<int>(width), CV_32F, const_cast<float*>(predictions.data()));
+    const int rows = static_cast<int>(height);
+    const int cols = static_cast<int>(width);
+    const auto predictionsView = imgproc::ConstImageView::wrap(
+        predictions.data(), predictions.size() * sizeof(float), cols, rows, static_cast<std::int64_t>(width * sizeof(float)), imgproc::Elem::F32, 1);
 
-    cv::Mat mask(static_cast<int>(height), static_cast<int>(width), CV_8U);
-    for(int row = 0; row < static_cast<int>(height); row++) {
-        const float* predictionsRow = predictionsMat.ptr<float>(row);
-        std::uint8_t* maskRow = mask.ptr<std::uint8_t>(row);
-        for(int col = 0; col < static_cast<int>(width); col++) {
+    imgproc::Image mask(cols, rows, imgproc::Elem::U8, 1);
+    for(int row = 0; row < rows; row++) {
+        const float* predictionsRow = predictionsView.row<float>(row);
+        std::uint8_t* maskRow = mask.view().row<std::uint8_t>(row);
+        for(int col = 0; col < cols; col++) {
             maskRow[col] = predictionsRow[col] > maskThreshold ? 1 : 0;
         }
     }
-    const cv::Mat kernel = cv::Mat::ones(3, 3, CV_8U);
-    cv::dilate(mask, mask, kernel);
+    imgproc::Image dilated(cols, rows, imgproc::Elem::U8, 1);
+    imgproc::morphologyEx(mask.view(), dilated.view(), imgproc::MorphOp::Dilate, imgproc::MorphShape::Rect);
 
-    std::vector<std::vector<cv::Point>> contours;
-    cv::findContours(mask, contours, cv::RETR_LIST, cv::CHAIN_APPROX_SIMPLE);
+    imgproc::Contours contours;
+    imgproc::findContours(dilated.view(), imgproc::ContourMode::List, contours);
 
-    std::vector<std::vector<cv::Point>> filtered;
+    const auto contourArea = [&](std::size_t i) { return imgproc::contourArea(contours.points(i), contours.pointCount(i)); };
+    std::vector<std::size_t> filtered;
     filtered.reserve(contours.size());
-    for(auto& contour : contours) {
-        if(cv::contourArea(contour) > 8.0) {
-            filtered.push_back(std::move(contour));
+    for(std::size_t i = 0; i < contours.size(); i++) {
+        if(contourArea(i) > 8.0) {
+            filtered.push_back(i);
         }
     }
 
@@ -421,7 +429,7 @@ PPTextDetections parsePaddleDetectionOutputs(
     if(num > static_cast<std::int64_t>(maxDetections)) {
         std::vector<double> negAreas(num);
         for(std::int64_t i = 0; i < num; i++) {
-            negAreas[i] = -cv::contourArea(filtered[i]);
+            negAreas[i] = -contourArea(filtered[i]);
         }
         std::int64_t kth = maxDetections;
         if(kth < 0) {
@@ -433,21 +441,21 @@ PPTextDetections parsePaddleDetectionOutputs(
         argIntroSelect(negAreas.data(), tosort.data(), num, kth);
 
         const std::int64_t sliceEnd = maxDetections >= 0 ? static_cast<std::int64_t>(maxDetections) : std::max<std::int64_t>(0, num + maxDetections);
-        std::vector<std::vector<cv::Point>> selected;
+        std::vector<std::size_t> selected;
         selected.reserve(sliceEnd);
         for(std::int64_t i = 0; i < sliceEnd; i++) {
-            selected.push_back(std::move(filtered[tosort[i]]));
+            selected.push_back(filtered[tosort[i]]);
         }
         filtered = std::move(selected);
     }
 
     PPTextDetections result;
-    for(const auto& contour : filtered) {
-        const MiniBox miniBox = getMiniBoxes(contour);
+    for(const std::size_t contour : filtered) {
+        const MiniBox miniBox = getMiniBoxes(contours.points(contour), contours.pointCount(contour));
         if(std::min(miniBox.bbox[2], miniBox.bbox[3]) < 8.0f) {  // Skip tiny boxes
             continue;
         }
-        const double score = boxScore(predictionsMat, miniBox.corners);
+        const double score = boxScore(predictionsView, miniBox.corners);
         if(score < static_cast<double>(bboxThreshold)) {
             continue;
         }

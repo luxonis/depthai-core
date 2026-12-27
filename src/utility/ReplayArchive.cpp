@@ -10,18 +10,17 @@
 #include <vector>
 
 #include "utility/ArchiveSession.hpp"
+#include "utility/Platform.hpp"
 
 #ifndef _WIN32
     #include <unistd.h>
-#else
-    #include <stdio.h>
 #endif
 
 namespace dai {
 namespace replay {
 
 bool escapesArchive(const std::filesystem::path& path) {
-    if(path.empty() || path.is_absolute() || path.has_root_name()) return true;
+    if(path.empty() || path.has_root_path()) return true;
     for(const auto& part : path) {
         if(part == "..") return true;
     }
@@ -77,8 +76,9 @@ std::optional<FrameFileName> classifyFrameFileName(const std::string& filename) 
 namespace {
 
 std::filesystem::path memberPath(const char* name) {
-    if(name == nullptr || escapesArchive(name)) throw std::runtime_error("ReplayVideo archive entry escapes: " + std::string(name == nullptr ? "" : name));
-    return std::filesystem::path(name).lexically_normal();
+    const std::filesystem::path path(name == nullptr ? "" : name);
+    if(escapesArchive(path) || escapesArchive(path.lexically_normal())) throw std::runtime_error("ReplayVideo archive entry escapes: " + path.string());
+    return path.lexically_normal();
 }
 
 void checkOutputPath(const std::filesystem::path& destination, const std::filesystem::path& relative) {
@@ -349,12 +349,7 @@ void rejectOpenDaiRecording(const std::filesystem::path& directory, const std::s
 
 std::filesystem::path uniqueReplayTempDirectory() {
 #if defined(_WIN32)
-    auto basePath = std::filesystem::temp_directory_path() / L"depthai_XXXXXX";
-    auto baseStr = basePath.wstring();
-    if(_wmktemp_s(baseStr.data(), baseStr.size() + 1) != 0 || !std::filesystem::create_directories(baseStr)) {
-        throw std::runtime_error("Failed to create a unique temporary directory");
-    }
-    return std::filesystem::path(baseStr);
+    return platform::getTempPath();
 #else
     auto pattern = (std::filesystem::temp_directory_path() / "depthai_XXXXXX").string();
     std::vector<char> storage(pattern.begin(), pattern.end());

@@ -234,14 +234,14 @@ TEST_CASE("ImageManip resizes keep their exact pixel values on RVC4", "[imageman
         cv::Size input, output;
         std::array<uint32_t, 2> checksums;  // Y and UV
     };
-    // The firmware rounds in another way for each of these scales. The checksums come from cv::resize on the camera.
+    // The checksums come from cv::resize of OpenCV 4.11.0
     const std::vector<Case> cases = {
-        {{1280, 720}, {1280, 730}, {0x54fdadea, 0x5e2ee5b4}},
-        {{640, 400}, {900, 800}, {0x692eaea1, 0x10e2888e}},
-        {{1280, 720}, {854, 480}, {0x1206ea71, 0x2a87b85f}},
+        {{1280, 720}, {1280, 730}, {0x5b5218fa, 0x5e2ee5b4}},
+        {{640, 400}, {900, 800}, {0x8e38023f, 0x10e2888e}},
+        {{1280, 720}, {854, 480}, {0x3af687d8, 0x2a87b85f}},
         {{640, 400}, {320, 200}, {0x19b4e7be, 0x3dae3980}},
-        {{640, 400}, {250, 250}, {0x6e7826dc, 0xb0eda37b}},
-        {{640, 400}, {60, 40}, {0xdd9b63b8, 0x6dff5ad8}},
+        {{640, 400}, {250, 250}, {0x2b663e1f, 0xb0eda37b}},
+        {{640, 400}, {60, 40}, {0xa02e065b, 0x6dff5ad8}},
     };
     auto manip = pipeline.create<dai::node::ImageManip>();
     manip->setBackend(dai::ImageManipProperties::Backend::CPU);
@@ -643,6 +643,8 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[im
     auto outputQueue = manip->out.createOutputQueue();
     pipeline.start();
 
+    auto undistort = std::make_shared<dai::ImageManipConfig>();
+    undistort->setUndistort(true);
     auto crop = std::make_shared<dai::ImageManipConfig>();
     crop->addCrop(cropRect.x, cropRect.y, cropRect.width, cropRect.height);
     auto convert = std::make_shared<dai::ImageManipConfig>();
@@ -653,6 +655,8 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[im
     auto process = [&](const std::shared_ptr<dai::ImageManipConfig>& config) {
         auto input = std::make_shared<dai::ImgFrame>();
         input->setCvFrame(image, dai::ImgFrame::Type::BGR888i);
+        input->transformation = dai::ImgTransformation(
+            inputWidth, inputHeight, {{{50, 0, 32}, {0, 50, 24}, {0, 0, 1}}}, dai::CameraModel::Perspective, std::vector<float>{-0.2F, 0.05F, 0, 0, 0});
         input->setSequenceNum(sequence);
         configQueue->send(config);
         inputQueue->send(input);
@@ -663,6 +667,7 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[im
 
     for(int round = 0; round < 2; ++round) {
         CAPTURE(round);
+        process(undistort);
         auto cropped = process(crop);
         REQUIRE(cropped->getType() == dai::ImgFrame::Type::BGR888i);
         REQUIRE(cropped->getWidth() == cropRect.width);
