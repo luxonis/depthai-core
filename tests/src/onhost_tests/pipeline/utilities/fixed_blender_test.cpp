@@ -89,12 +89,12 @@ TEST_CASE("Fixed blender follows the exposure after a first group captured befor
 }
 
 TEST_CASE("Fixed blender gives the bytes of cv::remap and cv::multiply, also where the maps leave the image", "[Stitching]") {
-    const cv::Size size(97, 71);
+    const cv::Size size(397, 371);  // Large enough for more than one thread
     cv::RNG rng(3);
-    cv::Mat padded(30, 47, CV_8UC3);
+    cv::Mat padded(120, 167, CV_8UC3);
     rng.fill(padded, cv::RNG::UNIFORM, 0, 256);
-    const cv::Mat image = padded(cv::Rect(0, 0, 40, 30));
-    cv::Mat map(size, CV_32FC2);  // From (-12, -26) to (82, 54): past every side of the image, on the right by more than its width
+    const cv::Mat image = padded(cv::Rect(0, 0, 160, 120));
+    cv::Mat map(size, CV_32FC2);  // From (-12, -77) to (394, 327): past every side of the image, on the right by more than its width
     map.forEach<cv::Vec2f>([](cv::Vec2f& value, const int* position) {
         value = cv::Vec2f(0.83f * position[1] + 0.21f * position[0] - 12.3f, 0.91f * position[0] - 0.17f * position[1] - 9.7f);
     });
