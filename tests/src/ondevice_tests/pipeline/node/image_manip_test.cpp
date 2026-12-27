@@ -280,6 +280,56 @@ TEST_CASE("ImageManip resizes keep their exact pixel values on RVC4", "[imageman
     pipeline.stop();
 }
 
+TEST_CASE("ImageManip rotations of BGR frames keep their exact pixel values on RVC4", "[imagemanip][rotate][rvc4]") {
+    const auto deviceInfo = availableDevice();
+    if(deviceInfo.platform != X_LINK_RVC4) SKIP("The checksums are those of the RVC4 firmware");
+    dai::Pipeline pipeline(std::make_shared<dai::Device>(deviceInfo));
+
+    struct Case {
+        cv::Size input, output;
+        float degrees;
+        uint32_t checksum;
+    };
+    // The checksums come from cv::warpAffine on the camera
+    const std::vector<Case> cases = {
+        {{1280, 800}, {1280, 800}, 10.f, 0xd747a3d1},
+        {{641, 479}, {333, 250}, -37.f, 0x01f98d1e},
+        {{640, 400}, {320, 48}, 180.f, 0xea1988d2},
+    };
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setBackend(dai::ImageManipProperties::Backend::CPU);
+    manip->setMaxOutputFrameSize(1280 * 800 * 3);
+    manip->inputConfig.setWaitForMessage(true);
+    auto inputQueue = manip->inputImage.createInputQueue();
+    auto configQueue = manip->inputConfig.createInputQueue();
+    auto outputQueue = manip->out.createOutputQueue();
+    pipeline.start();
+
+    cv::RNG rng(2669);
+    for(const auto& [inputSize, outputSize, degrees, expected] : cases) {
+        CAPTURE(inputSize, outputSize, degrees);
+        cv::Mat image(inputSize, CV_8UC3);
+        rng.fill(image, cv::RNG::UNIFORM, 0, 256);
+        auto input = std::make_shared<dai::ImgFrame>();
+        input->setType(dai::ImgFrame::Type::BGR888i);
+        input->setSize(inputSize.width, inputSize.height);
+        input->setData(std::vector<uint8_t>(image.datastart, image.dataend));
+        auto config = std::make_shared<dai::ImageManipConfig>();
+        config->addRotateDeg(degrees);
+        config->setOutputSize(outputSize.width, outputSize.height);
+        config->setBackgroundColor(200, 30, 90);
+        configQueue->send(config);
+        inputQueue->send(input);
+        const cv::Mat output = nextFrame(*outputQueue)->getFrame(true);
+        REQUIRE(output.size() == outputSize);
+        REQUIRE(output.type() == CV_8UC3);
+        uint32_t checksum = 2166136261u;  // FNV-1a
+        std::for_each(output.datastart, output.dataend, [&](uint8_t value) { checksum = (checksum ^ value) * 16777619u; });
+        CHECK(checksum == expected);
+    }
+    pipeline.stop();
+}
+
 TEST_CASE("ImageManip rotated crops retain boundary pixels", "[imagemanip][crop-boundary][rvc4]") {
     const auto deviceInfo = availableDevice();
     if(deviceInfo.platform != X_LINK_RVC4) SKIP("RVC4 warp source-boundary regression");
