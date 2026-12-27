@@ -47,6 +47,8 @@ VENDORED_COMPONENTS = (
     ("foxglove-ws-protocol", "3rdparty/foxglove/ws-protocol/LICENSE.md"),
     ("depthai-bootloader-shared", "shared/depthai-bootloader-shared/LICENSE"),
     ("mcap", "include/3rdparty/mcap/LICENSE"),
+    ("Rust standard library", "notices/rust-std-LICENSE"),
+    ("OpenCV (ported code)", "notices/opencv-derived-LICENSE"),
 )
 
 FETCHED_COMPONENTS = (  # (name, FetchContent name, cache key of a local source, cache key that makes it a vcpkg package)

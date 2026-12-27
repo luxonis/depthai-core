@@ -38,6 +38,7 @@ export VCPKG_DEFAULT_BINARY_CACHE=${VCPKG_DEFAULT_BINARY_CACHE:-$BUILD_DIR/vcpkg
 export X_VCPKG_REGISTRIES_CACHE="$VCPKG_DEFAULT_BINARY_CACHE/registries"
 mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE" "$X_VCPKG_REGISTRIES_CACHE"
 export CCACHE_DIR=${CCACHE_DIR:-$BUILD_DIR/ccache}
+export X_VCPKG_ASSET_SOURCES=${X_VCPKG_ASSET_SOURCES:-'x-script,curl -fsSL --create-dirs --connect-timeout 30 --retry 5 {url} -o {dst}'}
 
 if [[ "$1" == *"rvc4"* ]]; then
     BUILD_DIR="$PWD/build_docker_arm64_$1"

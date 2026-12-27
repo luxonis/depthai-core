@@ -562,8 +562,6 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/pipeline/node/Sync/Sync.cpp
     src/pipeline/node/ImageManip/rvc4/ImageManipRvc4.cpp
     src/pipeline/node/ImageManip/rvc4/gpu/ImageManipGPU.cpp
-    src/pipeline/node/ImageManip/rvc4/gpu/ImageManipGPUMat.cpp
-    src/pipeline/node/ImageManip/rvc4/gpu/ImageManipGPUMesh.cpp
     src/pipeline/node/PointCloud/PointCloudGpu.cpp
     src/pipeline/node/SystemLogger.cpp
     src/pipeline/node/Measurements.cpp
@@ -903,8 +901,6 @@ target_link_libraries(depthai-device-core
     # eigen
     Eigen3::Eigen
     SNPE
-    opencv_core
-    opencv_calib3d
     fastcvopt
 
     # HAL usage dependencies
@@ -1042,7 +1038,7 @@ DepthaiModelsKbDownload(
 set(TARGET_DEVICE_EXECUTABLE depthai-device-rvc4)
 
 add_executable(${TARGET_DEVICE_EXECUTABLE} src/main.cpp)
-# Finds libdynamic_calibration.so next to the executable
+# Finds libdynamic_calibration.so and libdai_imgproc.so next to the executable
 set_target_properties(${TARGET_DEVICE_EXECUTABLE} PROPERTIES BUILD_RPATH "$ORIGIN")
 target_sources(${TARGET_DEVICE_EXECUTABLE}
     PRIVATE
@@ -1128,11 +1124,12 @@ if(DEPTHAI_DEVICE_RVC4_VENDOR_SOURCE_DIR)
     list(APPEND DEPTHAI_DEVICE_LICENSE_PRIVATE_MODULE_ARGS --private-module-root "${DEPTHAI_DEVICE_RVC4_VENDOR_SOURCE_DIR}")
 endif()
 # The firmware package itself contains its license (LICENSE.fwp) and the Luxonis DepthAI Vendor Module EULA of the
-# vendor module that it links (legal/DEPTHAI-EULA.txt of the legal files of the module), and the license of the
-# dynamic calibration library that it ships (legal/dynamic_calibration-LICENSE). The full license bundle, with
-# the third-party notices, stays next to the package.
+# vendor module that it links (legal/DEPTHAI-EULA.txt of the legal files of the module), and the licenses of the
+# dynamic calibration library, the Rust standard library and the code ported from OpenCV (legal/*-LICENSE). The full
+# license bundle, with the third-party notices, stays next to the package.
 set(DEPTHAI_DEVICE_FWP_LEGAL_FILES "${DEPTHAI_DEVICE_BINARY_DIR}/LICENSE.fwp" "${DEPTHAI_DEVICE_BINARY_DIR}/legal/DEPTHAI-EULA.txt"
-    "${DEPTHAI_DEVICE_BINARY_DIR}/legal/dynamic_calibration-LICENSE")
+    "${DEPTHAI_DEVICE_BINARY_DIR}/legal/dynamic_calibration-LICENSE" "${DEPTHAI_DEVICE_BINARY_DIR}/legal/rust-std-LICENSE"
+    "${DEPTHAI_DEVICE_BINARY_DIR}/legal/opencv-derived-LICENSE")
 add_custom_command(TARGET ${TARGET_DEVICE_EXECUTABLE} POST_BUILD
     COMMAND ${CMAKE_OBJCOPY} --only-keep-debug "$<TARGET_FILE:${TARGET_DEVICE_EXECUTABLE}>" "$<TARGET_FILE_DIR:${TARGET_DEVICE_EXECUTABLE}>/$<TARGET_FILE_BASE_NAME:${TARGET_DEVICE_EXECUTABLE}>.debug"
     COMMAND ${CMAKE_STRIP} --strip-unneeded "$<TARGET_FILE:${TARGET_DEVICE_EXECUTABLE}>"
@@ -1141,15 +1138,21 @@ add_custom_command(TARGET ${TARGET_DEVICE_EXECUTABLE} POST_BUILD
     ${DEPTHAI_DEVICE_DSP_SKEL_COPY_COMMANDS}
     ${DEPTHAI_DEVICE_SEEK_EAGLE_COMMANDS}
     COMMAND ${CMAKE_STRIP} --strip-unneeded -o "${DEPTHAI_DEVICE_BINARY_DIR}/libdynamic_calibration.so" "${DYNAMIC_CALIBRATION_RELEASE}"
+    COMMAND ${CMAKE_OBJCOPY} --only-keep-debug "$<TARGET_FILE:dai_imgproc>" "$<TARGET_FILE_DIR:${TARGET_DEVICE_EXECUTABLE}>/libdai_imgproc.so.debug"
+    COMMAND ${CMAKE_STRIP} --strip-unneeded -o "${DEPTHAI_DEVICE_BINARY_DIR}/libdai_imgproc.so" "$<TARGET_FILE:dai_imgproc>"
+    COMMAND ${CMAKE_OBJCOPY} --add-gnu-debuglink="$<TARGET_FILE_DIR:${TARGET_DEVICE_EXECUTABLE}>/libdai_imgproc.so.debug" "${DEPTHAI_DEVICE_BINARY_DIR}/libdai_imgproc.so"
     COMMAND ${CMAKE_COMMAND} -E copy "${DEPTHAI_DEVICE_SOURCE_DIR}/LICENSE.fwp" "${DEPTHAI_DEVICE_BINARY_DIR}/LICENSE.fwp"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${DEPTHAI_DEVICE_BINARY_DIR}/legal"
     COMMAND ${CMAKE_COMMAND} -E copy "${DEPTHAI_DEVICE_RVC4_VENDOR_LEGAL_DIR}/legal/DEPTHAI-EULA.txt" "${DEPTHAI_DEVICE_BINARY_DIR}/legal/DEPTHAI-EULA.txt"
     COMMAND ${CMAKE_COMMAND} -E copy "${DEPTHAI_DEVICE_KB_CORE_PATH}/notices/dynamic_calibration-LICENSE" "${DEPTHAI_DEVICE_BINARY_DIR}/legal/dynamic_calibration-LICENSE"
+    COMMAND ${CMAKE_COMMAND} -E copy "${DEPTHAI_DEVICE_KB_CORE_PATH}/notices/rust-std-LICENSE" "${DEPTHAI_DEVICE_BINARY_DIR}/legal/rust-std-LICENSE"
+    COMMAND ${CMAKE_COMMAND} -E copy "${DEPTHAI_DEVICE_KB_CORE_PATH}/notices/opencv-derived-LICENSE" "${DEPTHAI_DEVICE_BINARY_DIR}/legal/opencv-derived-LICENSE"
     COMMAND ${CMAKE_COMMAND} -E tar cfJ "$<TARGET_FILE_DIR:${TARGET_DEVICE_EXECUTABLE}>/depthai-device-rvc4-fwp.tar.xz"
         "${DEPTHAI_DEVICE_BINARY_DIR}/$<TARGET_FILE_NAME:${TARGET_DEVICE_EXECUTABLE}>"
         ${DEPTHAI_DEVICE_DSP_SKELS_IN_FWP}
         "${DEPTHAI_DEVICE_SEEK_EAGLE_DIR}"
         "${DEPTHAI_DEVICE_BINARY_DIR}/libdynamic_calibration.so"
+        "${DEPTHAI_DEVICE_BINARY_DIR}/libdai_imgproc.so"
         ${DEPTHAI_MODELS_KB_RESOURCE_LIST}
         ${DEPTHAI_CUSTOM_SCRIPTS_OUTPUT_DIR}
         ${DEPTHAI_DEVICE_FWP_LEGAL_FILES}

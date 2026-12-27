@@ -513,3 +513,92 @@ def test_host_node_link_args_links_and_checks_types():
             sink.link_args(manip.out, manip.out)
         with pytest.raises(TypeError, match="Input 'data' cannot be linked"):
             pipeline.create(NNDataSink).build(manip.out)
+
+
+def test_host_node_link_args_supports_all_bound_datatype_enum_classes():
+    class TypedSource(dai.node.ThreadedHostNode):
+        def __init__(self, dtype_enum):
+            super().__init__()
+            self.out = self.createOutput(possibleDatatypes=[dai.Node.DatatypeHierarchy(dtype_enum, True)])
+
+        def run(self):
+            pass
+
+    checked = []
+    beta_ns = getattr(dai, "beta", None)
+    for member_name, dtype_enum in dai.DatatypeEnum.__members__.items():
+        if dtype_enum == dai.DatatypeEnum.COUNT:
+            continue
+        msg_cls = getattr(dai, member_name, None)
+        if msg_cls is None and beta_ns is not None:
+            msg_cls = getattr(beta_ns, member_name, None)
+        if not isinstance(msg_cls, type) or not issubclass(msg_cls, dai.ADatatype):
+            continue
+        checked.append(member_name)
+
+        class Sink(dai.node.HostNode):
+            def build(self, src):
+                return self.link_args(src)
+
+            def process(self, msg: msg_cls):
+                pass
+
+        with dai.Pipeline(False) as pipeline:
+            source = pipeline.create(TypedSource, dtype_enum)
+            sink = pipeline.create(Sink)
+            assert sink.build(source.out) is sink
+            assert sink.inputs["msg"].isConnected()
+
+            incompatible_enum = (
+                dai.DatatypeEnum.NNData
+                if dtype_enum != dai.DatatypeEnum.NNData and not dai.isDatatypeSubclassOf(dtype_enum, dai.DatatypeEnum.NNData)
+                else dai.DatatypeEnum.ImgFrame
+            )
+            if not dai.isDatatypeSubclassOf(dtype_enum, incompatible_enum):
+                bad_source = pipeline.create(TypedSource, incompatible_enum)
+                with pytest.raises(TypeError, match="Input 'msg' cannot be linked"):
+                    pipeline.create(Sink).build(bad_source.out)
+
+    assert "SystemInformationRVC4" in checked
+    if beta_ns is not None and hasattr(beta_ns, "Map2D"):
+        assert "Map2D" in checked
+    assert len(checked) >= 20
+
+
+def test_host_node_link_args_rejects_invalid_annotations_and_empty_possible_datatypes():
+    class EmptySource(dai.node.ThreadedHostNode):
+        def __init__(self):
+            super().__init__()
+            self.out = self.createOutput(possibleDatatypes=[])
+
+        def run(self):
+            pass
+
+    class FrameSink(dai.node.HostNode):
+        def build(self, src):
+            return self.link_args(src)
+
+        def process(self, frame: dai.ImgFrame):
+            pass
+
+    AttrCollision = type("name", (), {})
+    CountSentinel = type("COUNT", (), {})
+
+    for bad_annotation in (int, AttrCollision, CountSentinel, "ImgFrame", 42):
+        class BadSink(dai.node.HostNode):
+            def build(self, src):
+                return self.link_args(src)
+
+            def process(self, msg: bad_annotation):
+                pass
+
+        with dai.Pipeline(False) as pipeline:
+            manip = pipeline.create(dai.node.ImageManip)
+            manip.setRunOnHost()
+            with pytest.raises(TypeError, match="unsupported message type annotation"):
+                pipeline.create(BadSink).build(manip.out)
+
+    with dai.Pipeline(False) as pipeline:
+        empty_source = pipeline.create(EmptySource)
+        with pytest.raises(TypeError, match="Input 'frame' cannot be linked"):
+            pipeline.create(FrameSink).build(empty_source.out)

@@ -24,3 +24,4 @@ export UBSAN_OPTIONS=handle_segv=0:handle_sigbus=0:handle_sigill=0:handle_sigfpe
 # call from the host overrides these defaults.
 export DCL_OPENCV_THREADS=5
 export DCL_THREAD_AFFINITY=0-4
+export DAI_IMGPROC_CL_CACHE=/data/depthai/cl-cache

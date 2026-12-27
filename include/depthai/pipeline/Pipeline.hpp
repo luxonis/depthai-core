@@ -466,7 +466,7 @@ class Pipeline {
      * refuses to start when a refinement is invalid, or when the calibration has refinements and StereoDepth has a custom mesh
      * or homography rectification. Align depth to an undistorted image, as without refinements.
      * ImgTransformation and the nodes that read raw images, like VIO and ToF, use the OpenCV model alone.
-     * DynamicCalibration and AutoCalibration estimate the camera poses with it too, and keep the refinements.
+     * DynamicCalibration and AutoCalibration estimate the camera poses with the refinements, and keep them.
      */
     void enableDistortionRefinement(bool enable = true) {
         impl()->enableDistortionRefinement(enable);
