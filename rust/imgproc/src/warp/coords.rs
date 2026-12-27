@@ -96,13 +96,41 @@ pub(super) fn row_term(m: &[f64; 6], k: usize, y: usize) -> i32 {
 fn affine_row(m: &[f64; 6], ad: &[i32], bd: &[i32], x0: usize, y: usize, xy: &mut [i16], frac: &mut [u16]) {
     let (ox, oy) = (row_term(m, 1, y), row_term(m, 4, y));
     let n = frac.len();
+    let (ad, bd) = (&ad[x0..x0 + n], &bd[x0..x0 + n]);
+    #[cfg(target_arch = "aarch64")]
+    let done = affine_row_neon(ox, oy, ad, bd, xy, frac);
+    #[cfg(not(target_arch = "aarch64"))]
+    let done = 0;
     let (mut xs, mut ys) = ([0i32; SEG], [0i32; SEG]);
-    let (xs, ys, ad, bd) = (&mut xs[..n], &mut ys[..n], &ad[x0..x0 + n], &bd[x0..x0 + n]);
-    for i in 0..n {
-        xs[i] = ox.wrapping_add(ad[i]) >> SHIFT;
-        ys[i] = oy.wrapping_add(bd[i]) >> SHIFT;
+    let (xs, ys) = (&mut xs[..n - done], &mut ys[..n - done]);
+    for i in 0..n - done {
+        xs[i] = ox.wrapping_add(ad[done + i]) >> SHIFT;
+        ys[i] = oy.wrapping_add(bd[done + i]) >> SHIFT;
     }
-    store(xs, ys, xy, frac);
+    store(xs, ys, &mut xy[2 * done..], &mut frac[done..]);
+}
+
+#[cfg(target_arch = "aarch64")]
+fn affine_row_neon(ox: i32, oy: i32, ad: &[i32], bd: &[i32], xy: &mut [i16], frac: &mut [u16]) -> usize {
+    use std::arch::aarch64::*;
+    let n = frac.len();
+    assert!(ad.len() >= n && bd.len() >= n && xy.len() >= 2 * n);
+    let mut i = 0;
+    while i + 8 <= n {
+        unsafe {
+            let sum = |d: &[i32], o: i32, k: usize| vaddq_s32(vld1q_s32(d.as_ptr().add(i + k)), vdupq_n_s32(o));
+            let (x0, x1, y0, y1) = (sum(ad, ox, 0), sum(ad, ox, 4), sum(bd, oy, 0), sum(bd, oy, 4));
+            let whole = |a: int32x4_t, b: int32x4_t| vcombine_s16(vqshrn_n_s32::<{ AB_BITS as i32 }>(a), vqshrn_n_s32::<{ AB_BITS as i32 }>(b));
+            let part = |a: int32x4_t, b: int32x4_t| {
+                let low = vcombine_s16(vshrn_n_s32::<{ SHIFT as i32 }>(a), vshrn_n_s32::<{ SHIFT as i32 }>(b));
+                vandq_u16(vreinterpretq_u16_s16(low), vdupq_n_u16((1 << INTER_BITS) - 1))
+            };
+            vst2q_s16(xy.as_mut_ptr().add(2 * i), int16x8x2_t(whole(x0, x1), whole(y0, y1)));
+            vst1q_u16(frac.as_mut_ptr().add(i), vorrq_u16(part(x0, x1), vshlq_n_u16::<{ INTER_BITS as i32 }>(part(y0, y1))));
+        }
+        i += 8;
+    }
+    i
 }
 
 #[inline(always)]
