@@ -83,6 +83,18 @@ TEST_CASE("warp: warpAffine and the cached maps equal the recorded OpenCV 4.11 h
     CHECK_THAT(golden::failures(goldenCases(), DAI_IMGPROC_TEST_DATA_DIR "/warp.tsv"), Catch::Matchers::IsEmpty());
 }
 
+TEST_CASE("warp: warpAffine of a rotation gives the bytes of its map and remapLinear", "[imgproc][warp]") {
+    const auto elem = GENERATE(Elem::U8, Elem::U16);
+    const int cn = elem == Elem::U8 ? GENERATE(1, 2, 3) : 1;
+    const auto size = GENERATE(std::array<int, 2>{70, 39}, std::array<int, 2>{600, 300});
+    Params p{Form::Affine, elem, cn, 61, 45, size[0], size[1], 2, rotate};
+    const auto direct = run(p);
+    p.form = Form::AffineMap;
+    const auto mapped = run(p);
+    CHECK(direct.bytes == mapped.bytes);
+    CHECK_FALSE(direct.outsideChanged);
+}
+
 TEST_CASE("warp: mixed planes and a size above 32766 throw", "[imgproc][warp]") {
     golden::Plane src(16, 8, 1, Elem::U8, 0, 1), dst(10, 6, 1, Elem::U8, 0, 2), other(11, 6, 1, Elem::U8, 0, 3);
     const ip::Affine m{1, 0, 0, 0, 1, 0};
