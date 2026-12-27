@@ -1,0 +1,27 @@
+name: CI unit tests
+
+on:
+  pull_request:
+  push:
+    branches:
+      - develop
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  ci-unit-tests:
+    name: CI unit tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: python -m pip install -r ci/requirements-binding-check.txt
+      - name: Run CI unit tests
+        run: python -m unittest discover -s ci/tests -p 'test_*.py' -v

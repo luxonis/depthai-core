@@ -119,7 +119,7 @@ RUN --mount=type=cache,target=/opt/vcpkg-downloads \
     --mount=type=cache,target=/opt/vcpkg-bincache \
     --mount=type=cache,target=/opt/ccache \
     --mount=type=cache,target=/opt/rust-cache \
-    if [ "$FLAVOR" != "vanilla" ] && [ "$FLAVOR" != "tsan" ]; then \
+    if [ "$FLAVOR" != "vanilla" ]; then \
         export CMAKE_TOOLCHAIN_FILE=/workspace/cmake/toolchain/${FLAVOR}.cmake && \
         echo "Using toolchain: $CMAKE_TOOLCHAIN_FILE"; \
     else \
