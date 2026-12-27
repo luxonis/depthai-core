@@ -59,6 +59,15 @@ fn enqueue(c: &mut Ctx, ch: &mut Chain, p: &Plane) -> Result {
 }
 
 export! {
+    fn dai_gpu_warmup_planes(ready: *mut i32) {
+        if ready.is_null() {
+            return Err(Error::Null);
+        }
+        let ok = gpu_call(|c| c.ensure(&FAMILY).then_some(()).ok_or(Error::Gpu)).is_ok();
+        unsafe { *ready = ok as i32 };
+        Ok(())
+    }
+
     fn dai_gpu_planes(count: i32, kinds: *const i32, srcs: *const DaiImage, src_bufs: *const u64, dsts: *const DaiImage, dst_bufs: *const u64,
                       maps: *const DaiImage, map_bufs: *const u64, aux: *const u64, aux_lens: *const u32, aux_bufs: *const u64,
                       values: *const f64) {

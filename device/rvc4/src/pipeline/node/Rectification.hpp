@@ -83,6 +83,7 @@ class Rectification : public dai::node::Rectification {
     bool runOnHost() const override {
         return true;
     }
+    void run() override;
 };
 
 }  // namespace gate

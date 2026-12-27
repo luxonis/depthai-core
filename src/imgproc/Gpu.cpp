@@ -33,6 +33,12 @@ bool available() {
     return ok != 0;
 }
 
+bool warmupPlanes() {
+    std::int32_t ok = 0;
+    check(dai_gpu_warmup_planes(&ok), "warmupPlanes");
+    return ok != 0;
+}
+
 Buffer Buffer::import(int fd, void* data, std::size_t bytes) {
     Buffer b;
     if(dai_gpu_import(fd, static_cast<std::uint8_t*>(data), bytes, 0, &b.id) != 0) return Buffer();

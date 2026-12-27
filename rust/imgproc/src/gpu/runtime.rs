@@ -395,6 +395,8 @@ fn release_program(api: &Api, p: Program) {
 }
 
 const CACHE_MAGIC: &[u8; 8] = b"DAICL001";
+const MAX_CACHE_FILES: usize = 16;
+const STALE_TMP_AGE: std::time::Duration = std::time::Duration::from_secs(60);
 
 fn fnv1a_update(mut h: u64, bytes: &[u8]) -> u64 {
     for &b in bytes {
@@ -432,12 +434,28 @@ fn private_dir(_: std::path::PathBuf) -> Option<std::path::PathBuf> {
     None
 }
 
-fn cache_path(key: &str) -> Option<std::path::PathBuf> {
-    Some(private_dir(std::env::temp_dir().join("dai-imgproc-cl-cache"))?.join(key))
+fn cache_dir_from(override_dir: Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
+    if let Some(dir) = override_dir.filter(|d| !d.as_os_str().is_empty()) {
+        if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Some(ok) = private_dir(dir) {
+            return Some(ok);
+        }
+    }
+    private_dir(std::env::temp_dir().join("dai-imgproc-cl-cache"))
 }
 
-fn load_cached_binary(key: &str) -> Option<Vec<u8>> {
-    let bytes = std::fs::read(cache_path(key)?).ok()?;
+fn cache_dir() -> Option<std::path::PathBuf> {
+    cache_dir_from(std::env::var_os("DAI_IMGPROC_CL_CACHE").map(std::path::PathBuf::from))
+}
+
+fn cache_path(key: &str) -> Option<std::path::PathBuf> {
+    Some(cache_dir()?.join(key))
+}
+
+fn load_cached_binary_in(dir: &std::path::Path, key: &str) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(dir.join(key)).ok()?;
     if bytes.len() <= 24 || &bytes[..8] != CACHE_MAGIC {
         return None;
     }
@@ -451,8 +469,41 @@ fn load_cached_binary(key: &str) -> Option<Vec<u8>> {
     Some(payload.to_vec())
 }
 
-fn store_cached_binary(key: &str, binary: &[u8]) {
-    let Some(path) = cache_path(key) else { return };
+fn load_cached_binary(key: &str) -> Option<Vec<u8>> {
+    load_cached_binary_in(&cache_dir()?, key)
+}
+
+fn prune_cache(dir: &std::path::Path, keep_name: &str, max_files: usize, stale_age: std::time::Duration) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let now = std::time::SystemTime::now();
+    let mut bins: Vec<(std::time::SystemTime, std::path::PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else { continue };
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if !meta.is_file() {
+            continue;
+        }
+        let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        if name.ends_with(".tmp") {
+            if now.duration_since(modified).unwrap_or_default() >= stale_age {
+                let _ = std::fs::remove_file(&path);
+            }
+        } else if name.ends_with(".bin") && name != keep_name {
+            bins.push((modified, path));
+        }
+    }
+    let keep_others = max_files.saturating_sub(1);
+    if bins.len() > keep_others {
+        bins.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_, path) in bins.into_iter().skip(keep_others) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+fn store_cached_binary_in(dir: &std::path::Path, key: &str, binary: &[u8]) {
+    let path = dir.join(key);
     let (h0, h1) = hash128(&[CACHE_MAGIC], binary);
     let mut out = Vec::with_capacity(24 + binary.len());
     out.extend_from_slice(CACHE_MAGIC);
@@ -461,14 +512,21 @@ fn store_cached_binary(key: &str, binary: &[u8]) {
     out.extend_from_slice(binary);
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = path.with_file_name(format!("{key}.{}.{seq}.tmp", std::process::id()));
+    let tmp = dir.join(format!("{key}.{}.{seq}.tmp", std::process::id()));
     if std::fs::write(&tmp, &out).is_ok() {
-        if std::fs::rename(&tmp, &path).is_err() {
+        if std::fs::rename(&tmp, &path).is_ok() {
+            prune_cache(dir, key, MAX_CACHE_FILES, STALE_TMP_AGE);
+        } else {
             let _ = std::fs::remove_file(&tmp);
         }
     } else {
         let _ = std::fs::remove_file(&tmp);
     }
+}
+
+fn store_cached_binary(key: &str, binary: &[u8]) {
+    let Some(dir) = cache_dir() else { return };
+    store_cached_binary_in(&dir, key, binary);
 }
 
 #[cfg(test)]
@@ -504,5 +562,33 @@ mod tests {
         std::os::unix::fs::symlink(std::env::temp_dir(), &dir).unwrap();
         assert!(private_dir(dir.clone()).is_none());
         std::fs::remove_file(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn binary_cache_override_and_pruning() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("dai-cache-override-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let nested = root.join("sub").join("cl-cache");
+        let dir = cache_dir_from(Some(nested.clone())).unwrap();
+        assert_eq!(dir, nested);
+        for i in 0..5 {
+            store_cached_binary_in(&dir, &format!("k{i}.bin"), b"payload");
+        }
+        std::fs::write(dir.join("stale.1.0.tmp"), b"partial").unwrap();
+        prune_cache(&dir, "k4.bin", 3, std::time::Duration::ZERO);
+        assert!(!dir.join("stale.1.0.tmp").exists());
+        assert!(dir.join("k4.bin").exists());
+        let bin_count = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_str().is_some_and(|n| n.ends_with(".bin")))
+            .count();
+        assert_eq!(bin_count, 3);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let fallback = cache_dir_from(Some(nested)).unwrap();
+        assert_eq!(fallback, std::env::temp_dir().join("dai-imgproc-cl-cache"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

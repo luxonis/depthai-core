@@ -17,6 +17,7 @@ namespace dai {
 namespace imgproc {
 namespace gpu {
 bool available();
+bool warmupPlanes();
 
 class Buffer {
    public:

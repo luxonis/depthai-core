@@ -265,3 +265,8 @@ std::vector<golden::Case> cases() {
 TEST_CASE("gpu: the GPU forms (on the GPU when there is one, else the CPU kernels) equal the recorded hashes", "[imgproc][gpu]") {
     CHECK_THAT(golden::failures(cases(), DAI_IMGPROC_TEST_DATA_DIR "/gpu.tsv"), Catch::Matchers::IsEmpty());
 }
+
+TEST_CASE("gpu: warmupPlanes matches GPU availability without throwing", "[imgproc][gpu]") {
+    const bool ready = gp::warmupPlanes();
+    if(!gp::available()) CHECK_FALSE(ready);
+}

@@ -360,6 +360,13 @@ bool Rectification::tryRemapPairHardware(const RemapFrame& left, const RemapFram
     }
 }
 
+void Rectification::run() {
+    if(properties.backend == Backend::GPU && gpuReady() && !imgproc::gpu::warmupPlanes()) {
+        markGpuUnavailable("OpenCL planes warmup failed");
+    }
+    dai::node::Rectification::run();
+}
+
 void Rectification::remapPair(const RemapFrame& left, const RemapFrame& right, bool mapsChanged) {
     if(mapsChanged) {
         warp.reset();

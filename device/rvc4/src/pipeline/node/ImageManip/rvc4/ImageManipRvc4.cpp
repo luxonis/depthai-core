@@ -393,6 +393,15 @@ class WarpQ : public Warp {
         gpuEnabled = props.backend == ImageManipProperties::Backend::GPU || props.backend == ImageManipProperties::Backend::AUTO && utils::hasGPU();
         hwScalerEnabled = props.backend == ImageManipProperties::Backend::HW;
         if(hwScalerEnabled) dsImg.registerNode();
+        const auto& base = props.initialConfig.base;
+        const bool initialNeedsGpu = props.backend == ImageManipProperties::Backend::GPU || !base.operations.empty() || base.outputWidth != 0
+                                     || base.outputHeight != 0 || base.undistort;
+        if(gpuEnabled && initialNeedsGpu) {
+            if(!dai::gate::gpu::ready() || !imgproc::gpu::warmupPlanes()) {
+                gpuEnabled = false;
+                logger->warn("ImageManip | OpenCL GPU warmup failed, falling back to CPU");
+            }
+        }
         logger->info("GPU enabled: {}, hardware accelerator enabled: {}", gpuEnabled, hwScalerEnabled);
     }
     void build(const FrameSpecs srcFrameSpecs,

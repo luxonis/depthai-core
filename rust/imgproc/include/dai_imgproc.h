@@ -108,6 +108,7 @@ int32_t dai_filter_sobel_magnitude(const DaiImage* src_img, const DaiImage* dst_
 int32_t dai_gpu_depth_chain(const int32_t* params, uint32_t params_len, const DaiImage* images, const uint64_t* bufs, const uint16_t* table, uint64_t table_buf);
 int32_t dai_gpu_median(const DaiImage* src_img, uint64_t src_buf, const DaiImage* dst_img, uint64_t dst_buf, int32_t ksize);
 int32_t dai_gpu_available(int32_t* available);
+int32_t dai_gpu_warmup_planes(int32_t* ready);
 int32_t dai_gpu_import(int32_t fd, uint8_t* host, uint64_t bytes, int32_t copy, uint64_t* handle);
 int32_t dai_gpu_release(uint64_t handle);
 int32_t dai_gpu_planes(int32_t count, const int32_t* kinds, const DaiImage* srcs, const uint64_t* src_bufs, const DaiImage* dsts, const uint64_t* dst_bufs, const DaiImage* maps, const uint64_t* map_bufs, const uint64_t* aux, const uint32_t* aux_lens, const uint64_t* aux_bufs, const double* values);
