@@ -218,6 +218,8 @@ endif()
 # Add flags helpers
 include(Flags)
 
+include(depthaiRust)
+
 ### End of dependencies
 
 set(TARGET_CORE_NAME ${PROJECT_NAME}-core)
@@ -241,10 +243,6 @@ if(DEPTHAI_OPENCV_SUPPORT)
     if(OPENCV_SUPPORT_AVAILABLE)
         # Add public compile definition indicating that OpenCV support is available
         set(DEPTHAI_HAVE_OPENCV_SUPPORT ON)
-        if("opencv_stitching" IN_LIST OpenCV_LIBS)
-            set(DEPTHAI_HAVE_OPENCV_STITCHING ON)
-            set(OPTIONAL_OPENCV_LIBRARIES "opencv_stitching")
-        endif()
 
         message(STATUS "OpenCV and required libraries (${REQUIRED_OPENCV_LIBRARIES}) found. OpenCV Support enabled")
     else()
@@ -334,10 +332,39 @@ set(DEPTHAI_SERIALIZATION_SOURCES
     src/utility/serialization/Properties.cpp
 )
 
+set(DEPTHAI_IMGPROC_SOURCES
+    src/imgproc/Arith.cpp
+    src/imgproc/Calib.cpp
+    src/imgproc/Color.cpp
+    src/imgproc/Contour.cpp
+    src/imgproc/Convert.cpp
+    src/imgproc/Depth.cpp
+    src/imgproc/Estimate.cpp
+    src/imgproc/Features.cpp
+    src/imgproc/Filter.cpp
+    src/imgproc/FrameViews.cpp
+    src/imgproc/Geometry.cpp
+    src/imgproc/Image.cpp
+    src/imgproc/ImageView.cpp
+    src/imgproc/Lut.cpp
+    src/imgproc/Points.cpp
+    src/imgproc/Region.cpp
+    src/imgproc/Remap.cpp
+    src/imgproc/Resize.cpp
+    src/imgproc/Runtime.cpp
+    src/imgproc/Stitch.cpp
+    src/imgproc/Tensor.cpp
+    src/imgproc/Warp.cpp
+)
+if(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4 OR DEPTHAI_BUILD_TESTS)
+    list(APPEND DEPTHAI_IMGPROC_SOURCES src/imgproc/Gpu.cpp)
+endif()
+
 set(TARGET_CORE_SOURCES
     # depthai-bootloader-shared sources
     "${DEPTHAI_BOOTLOADER_SHARED_SOURCES}"
     ${DEPTHAI_SERIALIZATION_SOURCES}
+    ${DEPTHAI_IMGPROC_SOURCES}
     # sources shared with depthai::device-manager
     "${DEPTHAI_DEVICE_MANAGER_SOURCES}"
     # sources
@@ -393,12 +420,20 @@ set(TARGET_CORE_SOURCES
     src/pipeline/node/Align.cpp
     src/pipeline/node/ImageAlign.cpp
     src/pipeline/node/Stitching.cpp
+    src/pipeline/utilities/Stitching/Stitching.cpp
+    src/pipeline/utilities/Stitching/FixedBlender.cpp
+    src/pipeline/utilities/Stitching/FixedPanoramaCompositor.cpp
+    src/pipeline/utilities/Stitching/PanoramaRegistration.cpp
+    src/pipeline/utilities/Stitching/PlanarStitcher.cpp
     src/pipeline/node/ToF.cpp
     src/pipeline/node/DetectionParser.cpp
     src/pipeline/node/SegmentationParser.cpp
     src/pipeline/utilities/DetectionParser/DetectionParserUtils.cpp
     src/pipeline/utilities/SpatialLocationCalculator/SpatialUtils.cpp
     src/pipeline/utilities/Alignment/AlignmentUtilities.cpp
+    src/pipeline/utilities/Alignment/FrameRemap.cpp
+    src/pipeline/utilities/Alignment/PointRemap.cpp
+    src/pipeline/utilities/Alignment/StereoMatrices.cpp
     src/pipeline/utilities/SegmentationParser/SegmentationParserUtils.cpp
     src/pipeline/node/UVC.cpp
     src/pipeline/node/internal/XLinkInHost.cpp
@@ -491,6 +526,7 @@ set(TARGET_CORE_SOURCES
     src/utility/ImuFailureTelemetry.cpp
     src/utility/Uuid.cpp
     src/utility/DistortionRefinementUtils.cpp
+    src/utility/UndistortMap.cpp
     src/utility/matrixOps.cpp
     src/utility/EepromDataParser.cpp
     src/utility/LogCollection.cpp
@@ -624,15 +660,6 @@ if(DEPTHAI_ENABLE_EVENTS_MANAGER)  # encodes ImgFrames with OpenCV
     )
 endif()
 
-if(DEPTHAI_HAVE_OPENCV_STITCHING)
-    list(APPEND TARGET_OPENCV_SOURCES
-        src/pipeline/utilities/Stitching/Stitching.cpp
-        src/pipeline/utilities/Stitching/FixedBlender.cpp
-        src/pipeline/utilities/Stitching/FixedPanoramaCompositor.cpp
-        src/pipeline/utilities/Stitching/PlanarStitcher.cpp
-    )
-endif()
-
 set(TARGET_PCL_SOURCES src/pcl/PointCloudData.cpp)
 
 set(TARGET_BASALT_SOURCES src/basalt/BasaltVIO.cpp)
@@ -695,9 +722,6 @@ add_library("${PROJECT_NAME}::${TARGET_CORE_ALIAS}" ALIAS ${TARGET_CORE_NAME})
 target_compile_definitions(${TARGET_CORE_NAME} PUBLIC DEPTHAI_TARGET_CORE)
 if(DEPTHAI_BUILD_BETA)
     target_compile_definitions(${TARGET_CORE_NAME} PUBLIC DEPTHAI_HAVE_BETA)
-endif()
-if(DEPTHAI_HAVE_OPENCV_STITCHING)
-    target_compile_definitions(${TARGET_CORE_NAME} PRIVATE DEPTHAI_HAVE_OPENCV_STITCHING)
 endif()
 # Specifies name of generated IMPORTED target (set to alias)
 set_target_properties(${TARGET_CORE_NAME} PROPERTIES EXPORT_NAME ${TARGET_CORE_ALIAS})
@@ -765,6 +789,7 @@ if(DEPTHAI_UNITY_BUILD)
         src/pipeline/node/ImageManip.cpp
         src/pipeline/node/PointCloud.cpp
         src/pipeline/utilities/Alignment/AlignmentUtilities.cpp
+        src/pipeline/utilities/Alignment/PointRemap.cpp
         src/pipeline/utilities/ImgDetectionsFilter/ImgDetectionsFilterImpl.cpp
         src/pipeline/utilities/Stitching/PlanarStitcher.cpp
         src/opencv/ReplayDecode.cpp
@@ -876,7 +901,7 @@ endif()
 # Link merged target libraries and add compile definitions
 if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_MERGED_TARGET)
     # Link to OpenCV (publicly)
-    target_link_libraries(${TARGET_CORE_NAME} PUBLIC ${REQUIRED_OPENCV_LIBRARIES} ${OPTIONAL_OPENCV_LIBRARIES} ${THIRDPARTY_OPENCV_LIBRARIES})
+    target_link_libraries(${TARGET_CORE_NAME} PUBLIC ${REQUIRED_OPENCV_LIBRARIES} ${THIRDPARTY_OPENCV_LIBRARIES})
 
     # Specify that we are building target opencv
     target_compile_definitions(${TARGET_CORE_NAME} PUBLIC DEPTHAI_TARGET_OPENCV)
@@ -1181,6 +1206,9 @@ target_link_libraries(${TARGET_CORE_NAME}
 if(NOT DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
     target_link_libraries(${TARGET_CORE_NAME} PRIVATE OpenSSL::Crypto)
 endif()
+target_link_libraries(${TARGET_CORE_NAME} PRIVATE depthai-imgproc-rust)
+add_dependencies(${TARGET_CORE_NAME} depthai-imgproc-rust-build)
+target_include_directories(${TARGET_CORE_NAME} PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/rust/imgproc/include>")
 
 if(DEPTHAI_ENABLE_MP4V2)
     message(STATUS "DepthAI recording enabled, finding the mp4v2 library!")
@@ -1428,16 +1456,13 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT AND NOT DEPTHAI_MERGED_TARGET)
     target_include_directories(${TARGET_OPENCV_NAME} PRIVATE $<TARGET_PROPERTY:${TARGET_CORE_NAME},INCLUDE_DIRECTORIES>)
 
     # Link to OpenCV (publicly)
-    target_link_libraries(${TARGET_OPENCV_NAME} PUBLIC ${REQUIRED_OPENCV_LIBRARIES} ${OPTIONAL_OPENCV_LIBRARIES} ${THIRDPARTY_OPENCV_LIBRARIES})
+    target_link_libraries(${TARGET_OPENCV_NAME} PUBLIC ${REQUIRED_OPENCV_LIBRARIES} ${THIRDPARTY_OPENCV_LIBRARIES})
 
     # Specify that we are building target opencv
     target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_TARGET_OPENCV)
     target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_HAVE_OPENCV_SUPPORT)
     if(NOT DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
         target_link_libraries(${TARGET_OPENCV_NAME} PRIVATE OpenSSL::Crypto)
-    endif()
-    if(DEPTHAI_HAVE_OPENCV_STITCHING)
-        target_compile_definitions(${TARGET_OPENCV_NAME} PUBLIC DEPTHAI_HAVE_OPENCV_STITCHING)
     endif()
     # Add public dependency to depthai::core library
     target_link_libraries(${TARGET_OPENCV_NAME} PUBLIC ${TARGET_CORE_NAME})
@@ -1751,7 +1776,7 @@ include(CMakePackageConfigHelpers)
 
 # Add additional targets to export group
 if(NOT BUILD_SHARED_LIBS)
-    list(APPEND targets_to_export XLink)
+    list(APPEND targets_to_export XLink depthai-imgproc-rust)
     if(DEPTHAI_BINARIES_RESOURCE_COMPILE)
         list(APPEND targets_to_export ${DEPTHAI_RESOURCE_LIBRARY_NAME} cmrc-base)
         if(DEPTHAI_BUILD_DEVICE_MANAGER)
@@ -1805,6 +1830,10 @@ if(DEPTHAI_INSTALL)
         LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
         ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     )
+
+    if(NOT BUILD_SHARED_LIBS)
+        install(FILES "${DEPTHAI_RUST_ARCHIVE}" DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+    endif()
 
     # Install depthai public headers
     install(DIRECTORY include/depthai DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")

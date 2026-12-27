@@ -126,6 +126,10 @@ jobs:
       with:
         family: hil-windows-${{ steps.kind.outputs.test_kind }}
 
+    - name: Cache pinned Rust toolchain
+      if: steps.reuse.outputs.skip_build != 'true'
+      uses: ./.github/actions/rust-cache
+
     - name: Configure and Build
       if: steps.reuse.outputs.skip_build != 'true'
       run: |

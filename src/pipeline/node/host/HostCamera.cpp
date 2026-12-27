@@ -1,7 +1,10 @@
 #include "depthai/pipeline/node/host/HostCamera.hpp"
 
-#include <opencv2/opencv.hpp>
+#include <opencv2/videoio.hpp>
 #include <thread>
+
+#include "imgproc/Resize.hpp"
+#include "utility/CvMatViews.hpp"
 
 namespace dai {
 namespace node {
@@ -18,8 +21,8 @@ void HostCamera::run() {
         if(frame.empty() || !success) {
             throw std::runtime_error("Couldn't capture frame");
         }
-        cv::Mat frameResized;
-        cv::resize(frame, frameResized, cv::Size(640, 480));
+        cv::Mat frameResized(480, 640, frame.type());
+        imgproc::resize(utility::constView(frame), utility::mutableView(frameResized));
         auto imgFrame = std::make_shared<ImgFrame>();
         imgFrame->setCvFrame(frameResized, ImgFrame::Type::BGR888i);
         imgFrame->setTimestamp(std::chrono::steady_clock::now());

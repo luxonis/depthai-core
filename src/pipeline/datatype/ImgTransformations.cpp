@@ -285,7 +285,7 @@ ImgTransformation& ImgTransformation::addCrop(int x, int y, int width, int heigh
     std::array<std::array<float, 3>, 4> corners = {{{0, 0, 1}, {(float)width, 0, 1}, {(float)width, (float)height, 1}, {0, (float)height, 1}}};
     std::vector<std::array<float, 2>> srcCorners(4);
     for(auto i = 0; i < 4; ++i) {
-        auto corner = matrix::dehomogenizePoint3(matrix::matVecMul(transformationMatrix, corners[i]));
+        auto corner = matrix::dehomogenizePoint3(matrix::matVecMul(transformationMatrixInv, corners[i]));
         srcCorners[i] = {corner[0], corner[1]};
     }
     auto rect = impl::getOuterRotatedRect(srcCorners);
