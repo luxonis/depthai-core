@@ -529,8 +529,13 @@ void ImageAlign::run() {
                 cpuInputStride = inputStride;
                 cpuConfigurationDirty = false;
             }
-            detail::remapAndShiftDepth(
-                inputFrame, cpuShifted.view(), cpuFirstMap.view().offsets.row<int32_t>(0), cpuDepthLut, depthToAlignExtrinsics[0][3] > 0, rectifiedRayZ.data());
+            detail::remapAndShiftDepth(inputFrame,
+                                       cpuShifted.view(),
+                                       cpuFirstMap.view().offsets.row<int32_t>(0),
+                                       cpuDepthLut,
+                                       depthToAlignExtrinsics[0][3] > 0,
+                                       rectifiedRayZ.data(),
+                                       detail::ImageAlignCpuParallelFor{2});
         };
         if(fusedDepth && !useGpu) {
             fusedCpuShift();
@@ -614,7 +619,8 @@ void ImageAlign::run() {
             const auto outputFrame = imgproc::planeView(*alignedImg, 0);
             const auto offsets = cpuSecondMap.view().offsets;
             detail::requireDepthViews(cpuShifted.view(), outputFrame, static_cast<size_t>(offsets.width()) * offsets.height(), alignedDepthScales.size());
-            detail::remapAndConvertDepth(cpuShifted.view(), outputFrame, offsets.row<int32_t>(0), alignedDepthScales.data(), alignedDepthOffset);
+            detail::remapAndConvertDepth(
+                cpuShifted.view(), outputFrame, offsets.row<int32_t>(0), alignedDepthScales.data(), alignedDepthOffset, detail::ImageAlignCpuParallelFor{2});
         };
         if(useGpu) {
             useGpu = detail::runGpuWithCpuFallback(

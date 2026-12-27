@@ -62,6 +62,26 @@ TEST_CASE("core: RectI and Mat3 follow cv::Rect and cv::invert", "[imgproc][core
 TEST_CASE("core: Image and UninitMemory have the requested size", "[imgproc][core]") {
     dai::imgproc::Image img(33, 7, Elem::F32, 2);
     REQUIRE(img.view().stride() == 33 * 2 * 4);
+    {
+        dai::imgproc::Image moved(std::move(img));
+        REQUIRE(img.view().empty());
+        REQUIRE(img.width() == 0);
+        REQUIRE(img.height() == 0);
+        REQUIRE(moved.width() == 33);
+    }
+    auto reused = dai::imgproc::ensureImage(img, 33, 7, Elem::F32, 2);
+    REQUIRE_FALSE(reused.empty());
+    reused.row<float>(0)[0] = 42.0f;
+    {
+        dai::imgproc::Image assigned;
+        assigned = std::move(img);
+        REQUIRE(img.view().empty());
+        REQUIRE(assigned.view().row<float>(0)[0] == 42.0f);
+    }
+    auto reusedAfterAssign = dai::imgproc::ensureImage(img, 33, 7, Elem::F32, 2);
+    reusedAfterAssign.row<float>(0)[0] = 7.0f;
+    REQUIRE(img.view().row<float>(0)[0] == 7.0f);
+
     dai::imgproc::UninitMemory m(1000);
     REQUIRE(m.getSize() == 1000);
     m.setSize(10);
@@ -207,6 +227,33 @@ TEST_CASE("core: planeView fallbacks of a frame without stride and offsets, and 
     bitstream.setType(Type::BITSTREAM);
     REQUIRE(dai::imgproc::planeCount(Type::BITSTREAM) == 0);
     REQUIRE_THROWS_WITH(dai::imgproc::planeView(bitstream, 0), Catch::Matchers::ContainsSubstring("has no plane view"));
+
+    constexpr unsigned prefix = 32;
+    ImgFrame yuvPrefix;
+    yuvPrefix.setType(Type::YUV420p).setSize(8, 4).setStride(12);
+    yuvPrefix.fb.p1Offset = prefix;
+    yuvPrefix.fb.p2Offset = prefix + 12 * 4;
+    yuvPrefix.fb.p3Offset = yuvPrefix.fb.p2Offset + 6 * 2;
+    yuvPrefix.setData(std::vector<std::uint8_t>(yuvPrefix.fb.p3Offset + 6 * 2));
+    const auto yuvViews = dai::imgproc::planes(yuvPrefix);
+    REQUIRE(yuvViews.view[0].data() == yuvPrefix.getData().data() + prefix);
+    REQUIRE(yuvViews.view[1].data() == yuvPrefix.getData().data() + yuvPrefix.fb.p2Offset);
+    REQUIRE(yuvViews.view[2].data() == yuvPrefix.getData().data() + yuvPrefix.fb.p3Offset);
+
+    ImgFrame bgrPrefix;
+    bgrPrefix.setType(Type::BGR888i).setSize(4, 2).setStride(16);
+    bgrPrefix.fb.p1Offset = prefix;
+    bgrPrefix.setData(std::vector<std::uint8_t>(prefix + 16 * 2));
+    REQUIRE(dai::imgproc::planeView(bgrPrefix, 0).data() == bgrPrefix.getData().data() + prefix);
+
+    ImgFrame planarPadded;
+    planarPadded.setType(Type::RGB888p).setSize(4, 2).setStride(8);
+    planarPadded.fb.p1Offset = prefix;
+    planarPadded.setData(std::vector<std::uint8_t>(prefix + 3 * 8 * 2));
+    const auto planarViews = dai::imgproc::planes(planarPadded);
+    REQUIRE(planarViews.view[0].data() == planarPadded.getData().data() + prefix);
+    REQUIRE(planarViews.view[1].data() == planarPadded.getData().data() + prefix + 16);
+    REQUIRE(planarViews.view[2].data() == planarPadded.getData().data() + prefix + 32);
 }
 
 TEST_CASE("core: prepareOutput makes the layout of setCvFrame and keeps memory that fits", "[imgproc][core]") {
@@ -254,4 +301,8 @@ TEST_CASE("core: parallelFor runs each task once, also nested, and throws the ex
     REQUIRE(done == 50);
     dai::imgproc::parallelFor(0, kHeavy, [](int) { FAIL("no task expected"); });
     REQUIRE_THROWS_AS(dai::imgproc::parallelFor(-1, 0.0, [](int) {}), std::runtime_error);
+    std::vector<std::atomic<int>> capped(64);
+    dai::imgproc::parallelFor(static_cast<int>(capped.size()), kHeavy, 2, [&](int i) { ++capped[static_cast<size_t>(i)]; });
+    REQUIRE(std::all_of(capped.begin(), capped.end(), [](const std::atomic<int>& h) { return h == 1; }));
+    REQUIRE_THROWS_AS(dai::imgproc::parallelFor(8, kHeavy, -1, [](int) {}), std::runtime_error);
 }

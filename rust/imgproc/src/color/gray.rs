@@ -47,8 +47,9 @@ fn gray16(b: u16, g: u16, r: u16) -> u16 {
 fn interleaved<T: crate::abi::Pixel>(s: Plane<T>, mut d: PlaneMut<T>, cn: usize, rgb: bool, f: impl Fn(T, T, T) -> T + Sync + Copy) -> Result {
     require(s.width() == d.width() && s.height() == d.height())?;
     no_overlap(&[d.byte_range()], &[s.byte_range()])?;
+    let bytes = d.width() * d.height() * (cn + 1) * std::mem::size_of::<T>();
     let work = (d.width() * d.height()) as f64 * NS_PER_PX * std::mem::size_of::<T>() as f64;
-    par::rows_mut(&mut d, 1, work, |mut band, r| {
+    par::rows_mem_mut(&mut d, 1, work, bytes, |mut band, r| {
         simd::dispatch(
             #[inline(always)]
             || {
@@ -77,8 +78,9 @@ fn row<T: Copy, const CN: usize, const BIDX: usize>(s: &[T], d: &mut [T], f: imp
 }
 
 fn planar(p: [Plane<u8>; 3], d: &mut PlaneMut<u8>) {
+    let bytes = d.width() * d.height() * 4;
     let work = (d.width() * d.height()) as f64 * NS_PER_PX;
-    par::rows_mut(d, 1, work, |mut band, r| {
+    par::rows_mem_mut(d, 1, work, bytes, |mut band, r| {
         simd::dispatch(
             #[inline(always)]
             || {

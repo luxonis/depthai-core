@@ -33,13 +33,14 @@ struct RowRange {
 
 struct ImageAlignCpuParallelFor {
     static constexpr double kNsPerPixel = 8.0;
+    int maxThreads = 0;
 
     template <typename Body>
     void operator()(const RowRange& range, const Body& body, double stripes) const {
         const int rows = range.end - range.start;
         if(rows <= 0) return;
         const int bands = std::max(1, std::min(rows, static_cast<int>(std::lround(stripes))));
-        imgproc::parallelFor(bands, stripes * 16384.0 * kNsPerPixel, [&](int band) {
+        imgproc::parallelFor(bands, stripes * 16384.0 * kNsPerPixel, maxThreads, [&](int band) {
             body(RowRange(range.start + static_cast<int>(static_cast<std::int64_t>(rows) * band / bands),
                           range.start + static_cast<int>(static_cast<std::int64_t>(rows) * (band + 1) / bands)));
         });

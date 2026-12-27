@@ -24,7 +24,7 @@ typedef void (*DaiTask)(void* context, int32_t index);
 int32_t dai_imgproc_set_simd_cap(int32_t cap, int32_t* level);
 int32_t dai_imgproc_mat3_mul(const double* a, const double* b, double* out);
 int32_t dai_imgproc_mat3_invert(const double* m, double* out, int32_t* invertible);
-int32_t dai_imgproc_parallel_for(int32_t count, double work_ns, DaiTask task, void* context);
+int32_t dai_imgproc_parallel_for(int32_t count, double work_ns, int32_t max_threads, DaiTask task, void* context);
 
 int32_t dai_arith_compare(const DaiImage* src_img, const DaiImage* dst_img, int32_t op, double value);
 int32_t dai_arith_neural_mask(const DaiImage* disp, const DaiImage* conf, const DaiImage* edge, float t_conf, float t_edge);

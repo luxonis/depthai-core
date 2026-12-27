@@ -14,10 +14,22 @@ const MAX_WORKERS: usize = 15;
 const MIDDLE_SLOWNESS: f64 = 2.2;
 const MIDDLE_TARGET_NS: f64 = 1_000_000.0;
 const HAND_OVER_MIN_NS: f64 = 200_000.0;
+const MEM_MAX_THREADS: usize = 4;
+const MEM_BYTES_PER_THREAD: usize = 3_000_000;
 
 pub fn threads_for(work_ns: f64) -> usize {
     let p = settings();
     rule(work_ns, work_ns >= HAND_OVER_MIN_NS && p.on_middle_cpu(), p.max_threads, p.mixed)
+}
+
+pub fn mem_threads_for(work_ns: f64, bytes: usize) -> usize {
+    let p = settings();
+    let t = threads_for(work_ns);
+    if p.mixed {
+        t
+    } else {
+        t.min((bytes / MEM_BYTES_PER_THREAD).clamp(1, MEM_MAX_THREADS))
+    }
 }
 
 fn target_ns(max: usize, mixed: bool) -> f64 {
@@ -42,9 +54,17 @@ pub fn serial(work_ns: f64) -> f64 {
 }
 
 pub fn rows(n_rows: usize, unit: usize, work_ns: f64, f: impl Fn(Range<usize>) + Sync) {
+    rows_with(n_rows, unit, work_ns, threads_for(work_ns), f);
+}
+
+pub fn rows_mem(n_rows: usize, unit: usize, work_ns: f64, bytes: usize, f: impl Fn(Range<usize>) + Sync) {
+    rows_with(n_rows, unit, work_ns, mem_threads_for(work_ns, bytes), f);
+}
+
+fn rows_with(n_rows: usize, unit: usize, work_ns: f64, threads: usize, f: impl Fn(Range<usize>) + Sync) {
     let unit = unit.max(1);
     let units = n_rows.div_ceil(unit);
-    let threads = threads_for(work_ns).min(units);
+    let threads = threads.min(units);
     let hand_over = hand_over(work_ns);
     let bands = if threads <= 1 && !hand_over { 1 } else { (threads * BANDS_PER_THREAD).min(units) };
     let band = |i: usize| (i * units / bands) * unit..(((i + 1) * units / bands) * unit).min(n_rows);
@@ -60,16 +80,25 @@ pub fn rows_mut<T: Send + Sync>(dst: &mut PlaneMut<T>, unit: usize, work_ns: f64
     rows(d.height(), unit, work_ns, |r| f(unsafe { d.band(r.clone()) }, r));
 }
 
+pub fn rows_mem_mut<T: Send + Sync>(dst: &mut PlaneMut<T>, unit: usize, work_ns: f64, bytes: usize, f: impl Fn(PlaneMut<T>, Range<usize>) + Sync) {
+    let d = &*dst;
+    rows_mem(d.height(), unit, work_ns, bytes, |r| f(unsafe { d.band(r.clone()) }, r));
+}
+
 pub type DaiTask = extern "C" fn(*mut c_void, i32);
 
 export! {
-    fn dai_imgproc_parallel_for(count: i32, work_ns: f64, task: Option<DaiTask>, context: *mut c_void) {
+    fn dai_imgproc_parallel_for(count: i32, work_ns: f64, max_threads: i32, task: Option<DaiTask>, context: *mut c_void) {
         let Some(task) = task else { return Err(Error::Null) };
-        if count < 0 {
+        if count < 0 || max_threads < 0 {
             return Err(Error::Size);
         }
         let context = Context(context);
-        run_call(count as usize, threads_for(work_ns), hand_over(work_ns), &|i| task(context.get(), i as i32));
+        let mut threads = threads_for(work_ns);
+        if max_threads > 0 {
+            threads = threads.min(max_threads as usize);
+        }
+        run_call(count as usize, threads, hand_over(work_ns), &|i| task(context.get(), i as i32));
         Ok(())
     }
 }
@@ -108,12 +137,14 @@ fn run_call(n: usize, threads: usize, hand_over: bool, f: &(dyn Fn(usize) + Sync
     if hand_over {
         pool.invite(&job, threads.min(n));
         job.work_until_helped();
+        drop(job.finished.wait_while(job.done.lock().unwrap(), |done| *done < n));
+        pool.withdraw(&job);
     } else {
         pool.invite(&job, (threads - 1).min(n - 1));
         job.work();
+        pool.withdraw(&job);
+        drop(job.finished.wait_while(job.done.lock().unwrap(), |done| *done < n));
     }
-    pool.withdraw(&job);
-    drop(job.finished.wait_while(job.done.lock().unwrap(), |done| *done < n));
     if job.panicked.load(Ordering::Relaxed) {
         panic!("dai_imgproc: a band panicked");
     }
@@ -193,7 +224,13 @@ fn pool() -> &'static Pool {
             }
         }
         let mask = affinity::of_process();
-        let cpus = mask.as_ref().map_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()), |m| m.count());
+        let avail = std::thread::available_parallelism().ok().map(|n| n.get());
+        let cpus = match (&mask, avail) {
+            (Some(m), Some(a)) => m.count().min(a),
+            (Some(m), None) => m.count(),
+            (None, Some(a)) => a,
+            (None, None) => 1,
+        };
         let new = Box::into_raw(Box::new(Pool::new(pid, mask, affinity::capacities(), cpus.saturating_sub(1).min(MAX_WORKERS))));
         if POOL.compare_exchange(p, new, Ordering::AcqRel, Ordering::Acquire).is_err() {
             drop(unsafe { Box::from_raw(new) });
@@ -205,7 +242,7 @@ impl Pool {
     fn new(pid: u32, mask: Option<affinity::Mask>, capacity: Vec<u32>, max_workers: usize) -> Pool {
         let best = mask.as_ref().map_or(0, |m| (0..capacity.len()).filter(|&c| m.has(c)).map(|c| capacity[c]).max().unwrap_or(0));
         let mask = mask.map(|m| m.without(|c| slow(&capacity, best, c)));
-        let max_threads = mask.as_ref().map_or(max_workers + 1, |m| m.count()).clamp(1, MAX_WORKERS + 1);
+        let max_threads = mask.as_ref().map_or(max_workers + 1, |m| m.count().min(max_workers + 1)).clamp(1, MAX_WORKERS + 1);
         let mixed = capacity.windows(2).any(|c| c[0] != c[1]);
         Pool {
             pid,
@@ -417,6 +454,8 @@ mod tests {
             assert!(!slow(&p.capacity, p.best, 0) && !p.on_slow_cpu() && !p.on_middle_cpu() && !p.mixed);
             assert_eq!(p.mask.as_ref().unwrap().count(), 2);
         }
+        let quota = Pool::new(1, Some(affinity::Mask::of_cpus(&(0..16).collect::<Vec<_>>())), Vec::new(), 1);
+        assert_eq!((quota.max_workers, quota.max_threads), (1, 2));
     }
 
     #[test]
@@ -453,6 +492,23 @@ mod tests {
         }));
         assert!(r.is_err());
         assert_eq!(ran.load(Ordering::Relaxed), 16);
+        if pool().max_threads >= 4 {
+            let mut max_workers_seen = 0usize;
+            for _ in 0..8 {
+                let ids = Mutex::new(std::collections::HashSet::new());
+                let me = std::thread::current().id();
+                run_call(64, 4, true, &|_| {
+                    let id = std::thread::current().id();
+                    if id != me {
+                        ids.lock().unwrap().insert(id);
+                    }
+                    let t = Instant::now();
+                    while t.elapsed() < Duration::from_micros(150) {}
+                });
+                max_workers_seen = max_workers_seen.max(ids.lock().unwrap().len());
+            }
+            assert!(max_workers_seen >= 2, "hand-over call only used {max_workers_seen} worker(s)");
+        }
     }
 
     struct Rng(u64);
@@ -487,6 +543,9 @@ mod tests {
         assert_eq!(super::rule(MIDDLE_TARGET_NS * 3.0 / MIDDLE_SLOWNESS, true, 5, true), 3);
         assert_eq!(super::rule(1e12, true, 3, true), 3);
         assert!((1..=pool().max_threads).contains(&threads_for(1e12)));
+        assert_eq!(mem_threads_for(1e12, 1_000_000), 1);
+        assert!(mem_threads_for(1e12, 9_331_200) <= 3);
+        assert!(mem_threads_for(1e12, 40_000_000) <= MEM_MAX_THREADS);
     }
 
     #[test]

@@ -67,10 +67,14 @@ extern "C" void runTask(void* context, std::int32_t index) {
 
 }  // namespace
 
-void parallelFor(int count, double workNs, const std::function<void(int)>& task) {
+void parallelFor(int count, double workNs, int maxThreads, const std::function<void(int)>& task) {
     TaskContext context{task, {}, nullptr};
-    check(dai_imgproc_parallel_for(count, workNs, &runTask, &context), "parallelFor");
+    check(dai_imgproc_parallel_for(count, workNs, maxThreads, &runTask, &context), "parallelFor");
     if(context.error) std::rethrow_exception(context.error);
+}
+
+void parallelFor(int count, double workNs, const std::function<void(int)>& task) {
+    parallelFor(count, workNs, 0, task);
 }
 
 }  // namespace imgproc

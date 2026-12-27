@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <utility>
 
 #include "depthai/utility/Memory.hpp"
 #include "imgproc/ImageView.hpp"
@@ -15,6 +16,17 @@ class Image {
    public:
     Image() = default;
     Image(int width, int height, Elem elem, int channels);
+    ~Image() = default;
+    Image(const Image&) = delete;
+    Image& operator=(const Image&) = delete;
+    Image(Image&& other) noexcept : buffer(std::move(other.buffer)), v(std::exchange(other.v, {})) {}
+    Image& operator=(Image&& other) noexcept {
+        if(this != &other) {
+            buffer = std::move(other.buffer);
+            v = std::exchange(other.v, {});
+        }
+        return *this;
+    }
 
     ImageView view() {
         return v;

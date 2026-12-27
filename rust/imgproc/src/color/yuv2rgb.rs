@@ -109,7 +109,9 @@ impl<'a> Outputs<'a> {
         let first = self.planes[0].as_ref().expect("an output");
         let (w, h) = (first.width(), first.height());
         let unit = if FMT == YUYV { 1 } else { 2 };
-        par::rows(h, unit, (w * h) as f64 * NS_PER_PX, |r| {
+        let in_bytes = if FMT == YUYV { w * h * 2 } else { w * h + (w / 2) * (h / 2) * 2 };
+        let out_bytes = w * h * if OUT == GRAY { 1 } else { 3 };
+        par::rows_mem(h, unit, (w * h) as f64 * NS_PER_PX, in_bytes + out_bytes, |r| {
             let mut o: [Option<PlaneMut<u8>>; 3] = std::array::from_fn(|k| self.planes[k].as_ref().map(|p| unsafe { p.band(r.clone()) }));
             simd::dispatch(
                 #[inline(always)]

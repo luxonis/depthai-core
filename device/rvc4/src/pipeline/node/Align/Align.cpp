@@ -84,36 +84,6 @@ void setTightFrameLayout(ImgFrame& frame, int width, int height, ImgFrame::Type 
     }
 }
 
-imgproc::FramePlanes framePlanes(ImgFrame& frame) {
-    const auto type = frame.getType();
-    if(isYuv420(type)) return yuvPlanes(frame);
-    const int width = static_cast<int>(frame.getWidth());
-    const int height = static_cast<int>(frame.getHeight());
-    const size_t stride = frame.getStride();
-    imgproc::FramePlanes planes;
-    if(isPlanarRgb(type)) {
-        const size_t planeSize = stride * frame.getHeight();
-        const std::array<size_t, 3> offsets = {frame.fb.p1Offset,
-                                               frame.fb.p2Offset > frame.fb.p1Offset ? frame.fb.p2Offset : frame.fb.p1Offset + planeSize,
-                                               frame.fb.p3Offset > frame.fb.p2Offset ? frame.fb.p3Offset : frame.fb.p1Offset + 2 * planeSize};
-        planes.count = 3;
-        for(size_t plane = 0; plane < 3; ++plane) planes.view[plane] = planeImageView(frame, offsets[plane], height, width, imgproc::Elem::U8, 1, stride);
-        return planes;
-    }
-    auto elem = imgproc::Elem::U8;
-    int channels = 1;
-    if(type == ImgFrame::Type::RAW16) {
-        elem = imgproc::Elem::U16;
-    } else if(type == ImgFrame::Type::GRAYF16) {
-        elem = imgproc::Elem::F16;
-    } else if(type == ImgFrame::Type::RGB888i || type == ImgFrame::Type::BGR888i) {
-        channels = 3;
-    }
-    planes.count = 1;
-    planes.view[0] = planeImageView(frame, frame.fb.p1Offset, height, width, elem, channels, stride);
-    return planes;
-}
-
 imgproc::ImageView asU16(const imgproc::ImageView& view) {
     return imgproc::ImageView::wrap(view.data(), view.spanBytes(), view.width(), view.height(), view.stride(), imgproc::Elem::U16, view.channels());
 }
@@ -125,7 +95,7 @@ int pitchOf(const imgproc::ConstImageView& view) {
 }
 
 void remapThrough(ImgFrame& input, ImgFrame& output, detail::FrameMap& map) {
-    detail::remapPlanes(input.getType(), constPlanes(framePlanes(input)), framePlanes(output), map);
+    detail::remapPlanes(input.getType(), imgproc::planes(static_cast<const ImgFrame&>(input)), imgproc::planes(output), map);
 }
 
 DatatypeEnum classifyInputDatatype(const std::shared_ptr<Buffer>& buffer) {
@@ -464,7 +434,7 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
     RemapMaps* maps = !fusedDepth && !gathered && !composed ? &frameMaps(interpolation, borderColor) : nullptr;
     std::shared_ptr<ImgFrame> warp2Input;
     if(fusedDepth) {
-        const auto inputFrame = framePlanes(*inputImg).view[0];
+        const auto inputFrame = imgproc::planeView(static_cast<const ImgFrame&>(*inputImg), 0);
         const std::int64_t inputStride = pitchOf(inputFrame);
         if(depthCachesDirty || cachedInputStride != inputStride) {
             const auto& floats = floatMaps();
@@ -483,7 +453,7 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
                                    depthShiftLut,
                                    depthToAlignExtrinsics[0][3] > 0,
                                    rectifiedRayZ.data(),
-                                   detail::ImageAlignCpuParallelFor{},
+                                   detail::ImageAlignCpuParallelFor{2},
                                    inputIsGroup ? &sources : nullptr);
     } else if(maps != nullptr) {
         auto depthImgRectified = intermediatePool->get();
@@ -543,10 +513,11 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
     alignedImg->transformation.setDistortionCoefficients(std::vector<float>(alignedDistortion.size(), 0.0f));
 
     if(fusedDepth) {
-        const auto alignedFrame = framePlanes(*alignedImg).view[0];
+        const auto alignedFrame = imgproc::planeView(*alignedImg, 0);
         const auto offsets = alignedOffsets.view().offsets;
         detail::requireDepthViews(shiftedDepth.view(), alignedFrame, static_cast<size_t>(offsets.width()) * offsets.height(), alignedDepthScales.size());
-        detail::remapAndConvertDepth(shiftedDepth.view(), alignedFrame, offsets.row<int32_t>(0), alignedDepthScales.data(), alignedDepthOffset);
+        detail::remapAndConvertDepth(
+            shiftedDepth.view(), alignedFrame, offsets.row<int32_t>(0), alignedDepthScales.data(), alignedDepthOffset, detail::ImageAlignCpuParallelFor{2});
     } else if(gathered) {
         gatherShiftedFrame(*inputImg, *alignedImg);
     } else if(composed) {
@@ -562,7 +533,7 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
     }
 
     if(inputIsDepth && !fusedDepth) {
-        const auto alignedFrame = framePlanes(*alignedImg).view[0];
+        const auto alignedFrame = imgproc::planeView(*alignedImg, 0);
         impl::imageAlignConvertDepth(
             alignedFrame.data(), alignedWidth, alignedHeight, static_cast<int>(alignedFrame.stride()), alignedDepthScales.data(), alignedDepthOffset);
     }
@@ -687,8 +658,8 @@ void Align::gatherComposed(ImgFrame& input, ImgFrame& output, const imgproc::Bor
     constexpr double kNeutralChroma = 128.0;
     constexpr double kGrayF16Nan = 65535.0;
     const auto type = input.getType();
-    const auto in = framePlanes(input);
-    const auto out = framePlanes(output);
+    const auto in = imgproc::planes(input);
+    const auto out = imgproc::planes(output);
     if(isYuv420(type)) {
         imgproc::gather(composedGather(in.view[0], false), in.view[0], out.view[0], {border[0]});
         const auto chroma = composedGather(in.view[1], true);
@@ -712,8 +683,8 @@ void Align::shiftRectifiedFrame(ImgFrame& input, ImgFrame& output, const imgproc
     constexpr double kGrayF16Nan = 65535.0;
     constexpr float kOutsideAlsoAtHalfResolution = -2.0f;
     const auto type = input.getType();
-    const auto in = framePlanes(input);
-    const auto out = framePlanes(output);
+    const auto in = imgproc::planes(input);
+    const auto out = imgproc::planes(output);
     const auto sources = groupDepthShiftSources.view();
     const int width = sources.width();
     const imgproc::GatherMapView shift{sources, width, 1};
@@ -795,8 +766,8 @@ const std::vector<int32_t>& Align::groupSourceOffsets(const detail::ShiftedSourc
 
 void Align::gatherShiftedFrame(ImgFrame& input, ImgFrame& output) {
     const bool nv12 = input.getType() == ImgFrame::Type::NV12;
-    const auto in = framePlanes(input);
-    const auto out = framePlanes(output);
+    const auto in = imgproc::planes(input);
+    const auto out = imgproc::planes(output);
     const auto& source = in.view[0];
     const auto& target = out.view[0];
     const std::ptrdiff_t stride = input.getStride();
@@ -818,7 +789,7 @@ void Align::gatherShiftedFrame(ImgFrame& input, ImgFrame& output) {
             composed, offsets.size() * sizeof(int32_t), target.width(), target.height(), static_cast<std::int64_t>(target.width()) * 4, imgproc::Elem::S32, 1);
         imgproc::gather({offsetView, static_cast<int>(stride), 1}, source, target);
     } else {
-        detail::gatherPlane(source.data(), target, lookup);
+        detail::gatherPlane(source.data(), target, lookup, detail::ImageAlignCpuParallelFor{2});
     }
     if(!nv12) return;
 
@@ -826,7 +797,7 @@ void Align::gatherShiftedFrame(ImgFrame& input, ImgFrame& output) {
     const auto& sourceChroma = in.view[1];
     const auto& targetChroma = out.view[1];
     const auto targetWidth = static_cast<size_t>(target.width());
-    detail::ImageAlignCpuParallelFor{}(
+    detail::ImageAlignCpuParallelFor{2}(
         detail::RowRange(0, targetChroma.height()),
         [&, lookup, composed](const detail::RowRange& rows) {
             for(int y = rows.start; y < rows.end; ++y) {
