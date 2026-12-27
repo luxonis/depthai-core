@@ -1003,12 +1003,19 @@ if(DEPTHAI_HAVE_BASALT_SUPPORT AND DEPTHAI_HAVE_RTABMAP_SUPPORT)
 endif()
 
 if(DEPTHAI_HAVE_BASALT_SUPPORT AND DEPTHAI_HAVE_RTABMAP_SUPPORT)
-    # Source compatibility of the VIO and SLAM API (T5.1)
+    # Source compatibility of the VIO and SLAM API
     dai_add_test(vio_api_compat_test src/onhost_tests/basalt/vio_api_compat_test.cpp)
     if(NOT DEPTHAI_MERGED_TARGET)
         target_link_libraries(vio_api_compat_test PRIVATE ${PROJECT_NAME}::${TARGET_BASALT_ALIAS} ${PROJECT_NAME}::${TARGET_RTABMAP_ALIAS})
     endif()
     dai_set_test_labels(vio_api_compat_test onhost ci)
+    # BasaltVIO and RTABMapSLAM on a synthetic scene
+    dai_add_test(vio_slam_host_test src/onhost_tests/basalt/vio_slam_host_test.cpp)
+    if(NOT DEPTHAI_MERGED_TARGET)
+        target_link_libraries(vio_slam_host_test PRIVATE ${PROJECT_NAME}::${TARGET_BASALT_ALIAS} ${PROJECT_NAME}::${TARGET_RTABMAP_ALIAS})
+    endif()
+    target_link_libraries(vio_slam_host_test PRIVATE ${OpenCV_LIBS})
+    dai_set_test_labels(vio_slam_host_test onhost ci)
 endif()
 
 # GPUStereo node (device execution) test
@@ -1172,6 +1179,10 @@ dai_set_test_labels(production_network_config_test ondevice rvc2 poe ci noreplay
 
 dai_add_test(board_config_serialization_test src/onhost_tests/board_config_serialization_test.cpp)
 dai_set_test_labels(board_config_serialization_test onhost ci)
+
+# Odometry and BasaltVIOProperties round trips, which need neither Basalt nor RTAB-Map
+dai_add_test(vio_serialization_test src/onhost_tests/vio_serialization_test.cpp)
+dai_set_test_labels(vio_serialization_test onhost ci)
 
 # Serialization test
 dai_add_test(serialization_test src/onhost_tests/serialization_test.cpp)
