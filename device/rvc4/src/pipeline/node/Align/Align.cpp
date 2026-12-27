@@ -758,7 +758,7 @@ const std::vector<int32_t>& Align::groupRectifiedFrameOffsets(std::ptrdiff_t fra
 const std::vector<int32_t>& Align::groupSourceOffsets(const detail::ShiftedSourceLookup<int32_t>& lookup, std::ptrdiff_t frameStride) {
     if(groupSourceStride != frameStride) {
         const auto [width, height] = alignOutputSize();
-        detail::composeSourceOffsets(lookup, {width, height}, groupOffsets);
+        detail::composeSourceOffsets(lookup, {width, height}, groupOffsets, detail::ImageAlignCpuParallelFor{2});
         groupSourceStride = frameStride;
     }
     return groupOffsets;
@@ -783,11 +783,8 @@ void Align::gatherShiftedFrame(ImgFrame& input, ImgFrame& output) {
     const bool sharesComposedMap = groupGatheredFrames > 1;
     const int32_t* composed = nullptr;
     if(sharesComposedMap) {
-        const auto& offsets = groupSourceOffsets(lookup, stride);
-        composed = offsets.data();
-        const auto offsetView = imgproc::ConstImageView::wrap(
-            composed, offsets.size() * sizeof(int32_t), target.width(), target.height(), static_cast<std::int64_t>(target.width()) * 4, imgproc::Elem::S32, 1);
-        imgproc::gather({offsetView, static_cast<int>(stride), 1}, source, target);
+        composed = groupSourceOffsets(lookup, stride).data();
+        detail::gatherPlane(source.data(), target, [composed](size_t i) { return composed[i]; }, detail::ImageAlignCpuParallelFor{2});
     } else {
         detail::gatherPlane(source.data(), target, lookup, detail::ImageAlignCpuParallelFor{2});
     }
