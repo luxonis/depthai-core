@@ -468,7 +468,6 @@ set(DEPTHAI_COMMON_SOURCES
     src/DistortionRefinementStore.cpp
     src/Timesync.cpp
     src/utilities/GpuAvailability.cpp
-    src/utilities/RectangleRemapUtils.cpp
     src/utilities/FsyncController.cpp
     src/utilities/FsyncRole.cpp
     src/utilities/AuxConnector.cpp
@@ -478,7 +477,6 @@ set(DEPTHAI_COMMON_SOURCES
     src/pipeline/node/DetectionParserNode.cpp
     src/pipeline/node/ImgDetectionsFilter.cpp
     src/pipeline/node/SegmentationParser.cpp
-    src/pipeline/node/NNDataViewer.cpp
     src/pipeline/node/SpatialLocationCalculator.cpp
     src/pipeline/node/MessageDemux/MessageDemux.cpp
     src/pipeline/node/Script/Script.cpp
@@ -521,8 +519,6 @@ endif()
 # ---------------------------------------------------------------------
 
 set(DEPTHAI_PLATFORM_SOURCES
-    src/utilities/RectangleRemapUtils.cpp
-
     # Utilities
     src/utilities/ClockOffset.cpp
     src/utilities/OSUtils.cpp
@@ -547,11 +543,9 @@ set(DEPTHAI_PLATFORM_SOURCES
 
     # Pipeline / nodes
     src/pipeline/node/NeuralNetwork/rvc4/NeuralNetworkRvc4.cpp
-    src/pipeline/node/NeuralNetwork/CreateUserBuffer.cpp
     src/pipeline/node/NeuralDepth/NeuralDepth.cpp
     src/pipeline/node/DynamicCalibration/DynamicCalibration.cpp
     src/pipeline/node/ToFStereoFusion/ToFStereoFusion.cpp
-    src/pipeline/node/GstPipelineInterface.cpp
     src/pipeline/node/rvc4/V4l2EncRvc4.cpp
     src/pipeline/node/rvc4/VideoEncoderPts.cpp
     src/pipeline/node/VideoEncoder.cpp
@@ -603,9 +597,6 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/camera/CameraSingleton.cpp
     src/camera/CameraPool.cpp
     src/camera/HalUtil.cpp
-
-    # Drivers
-    src/driver/spi/spi.c
 )
 
 # ---------------------------------------------------------------------
@@ -670,38 +661,6 @@ add_library("${PROJECT_NAME}::${TARGET_DEVICE_KB_ALIAS}" ALIAS depthai-device-co
 # SNPE library directory (SNPE_ROOT is selected at the top of this file)
 target_link_directories(depthai-device-core PRIVATE ${SNPE_ROOT}/lib/aarch64-oe-linux-gcc11.2)
 target_link_libraries(depthai-device-core PRIVATE gstqtimemorybase gstqtivideobase)
-
-# add_executable("gstMinimalExample"
-# gst_examples/gst_camera.cpp)
-
-# target_link_libraries("gstMinimalExample"
-# PRIVATE
-# ${GST_LIBRARIES}
-# gstallocators-1.0
-# gstapp-1.0
-# gstvideo-1.0
-# )
-
-# target_include_directories("gstMinimalExample"
-# PRIVATE
-# ${GST_INCLUDE_DIRS}
-# )
-
-# add_executable("gstMinimalExampleST"
-# gst_examples/gst_camera_single_thread.cpp)
-
-# target_link_libraries("gstMinimalExampleST"
-# PRIVATE
-# ${GST_LIBRARIES}
-# gstallocators-1.0
-# gstapp-1.0
-# gstvideo-1.0
-# )
-
-# target_include_directories("gstMinimalExampleST"
-# PRIVATE
-# ${GST_INCLUDE_DIRS}
-# )
 
 # Specifies name of generated IMPORTED target (set to alias)
 set_target_properties(depthai-device-core PROPERTIES EXPORT_NAME ${TARGET_DEVICE_KB_ALIAS})
