@@ -59,7 +59,7 @@ impl Disparity for i16 {
 }
 
 fn work_bytes(w: usize, h: usize) -> usize {
-    8 + 8 * w * h + 4 * (h + 1) + 4 * w + w + w + FLAG_PAD
+    8 + 8 * w * h + 4 * (h + 1) + 4 * w + w + w + FLAG_PAD + 2 * w
 }
 
 struct Work<'a> {
@@ -69,6 +69,8 @@ struct Work<'a> {
     alone: &'a mut [u32],
     lone: &'a mut [u8],
     flags: &'a mut [u8],
+    up: &'a mut [u8],
+    down: &'a mut [u8],
 }
 
 fn take<'a, T>(buf: &mut &'a mut [u8], n: usize) -> &'a mut [T] {
@@ -93,6 +95,8 @@ impl<'a> Work<'a> {
             alone: take(&mut buf, w),
             lone: take(&mut buf, w),
             flags: take(&mut buf, w + FLAG_PAD),
+            up: take(&mut buf, w),
+            down: take(&mut buf, w),
         })
     }
 }
@@ -124,6 +128,7 @@ fn label<T: Disparity>(img: &mut PlaneMut<T>, limit: T::Diff, max_size: usize, w
     let (w, h) = (img.width(), img.height());
     let mut n = 0usize;
     let mut dense = false;
+    let mut linked_above = false;
     wk.flags[w..].fill(2);
     for y in 0..h {
         wk.rows[y] = n as u32;
@@ -135,17 +140,25 @@ fn label<T: Disparity>(img: &mut PlaneMut<T>, limit: T::Diff, max_size: usize, w
             let down: &[T] = if y + 1 < h { img.row(y + 1) } else { &[] };
             row_flags(row, limit, wk.flags);
             if dense {
-                lone_pixels(wk.flags, wk.lone, [up, row, if down.is_empty() { row } else { down }], limit);
-            }
-            (n, alone) = if dense {
-                dense_runs(wk.flags, [up, row, down], (limit, max_size), n, (wk.runs, wk.parent, wk.alone))
+                // The links to the row above are the links that the row above found to this row
+                std::mem::swap(&mut wk.up, &mut wk.down);
+                if !linked_above {
+                    links(up, row, limit, wk.up);
+                }
+                links(down, row, limit, wk.down);
+                lone_pixels(wk.flags, wk.lone, wk.up, wk.down);
+                (n, alone) = dense_runs(wk.flags, w, (wk.up, wk.down), max_size, n, (wk.runs, wk.parent, wk.alone));
+                if y > 0 {
+                    join_links(wk, wk.rows[y - 1] as usize..start, start..n);
+                }
             } else {
-                (row_runs(wk.flags, w, n, wk.runs, wk.parent), 0)
-            };
-            if y > 0 {
-                let above = wk.rows[y - 1] as usize..start;
-                join_rows(wk, above, start..n, up, row, limit);
+                (n, alone) = (row_runs(wk.flags, w, n, wk.runs, wk.parent), 0);
+                if y > 0 {
+                    let above = wk.rows[y - 1] as usize..start;
+                    join_rows(wk, above, start..n, up, row, limit);
+                }
             }
+            linked_above = dense;
         }
         let mut found = n - start + alone;
         let row = img.row_mut(y);
@@ -159,17 +172,26 @@ fn label<T: Disparity>(img: &mut PlaneMut<T>, limit: T::Diff, max_size: usize, w
     wk.rows[h] = n as u32;
 }
 
+// out[x] = 1 where the pixels of the two rows are in one region. `other` is empty above the first and below the last row
 #[inline(always)]
-fn lone_pixels<T: Disparity>(flags: &mut [u8], lone: &mut [u8], [up, row, down]: [&[T]; 3], limit: T::Diff) {
-    let w = row.len();
+fn links<T: Disparity>(other: &[T], row: &[T], limit: T::Diff, out: &mut [u8]) {
     let zero = T::default();
-    let (flags, lone, up, down) = (&mut flags[..w + 1], &mut lone[..w], &up[..w], &down[..w]);
+    if other.is_empty() {
+        out.fill(0);
+        return;
+    }
+    for ((o, &a), &b) in out.iter_mut().zip(row).zip(other) {
+        *o = ((a != zero) & (b != zero) & (a.diff(b) <= limit)) as u8;
+    }
+}
+
+#[inline(always)]
+fn lone_pixels(flags: &mut [u8], lone: &mut [u8], up: &[u8], down: &[u8]) {
+    let w = lone.len();
+    let (flags, up, down) = (&mut flags[..w + 1], &up[..w], &down[..w]);
     for x in 0..w {
         let (f, right) = (flags[x], flags[x + 1]);
-        let (a, u, d) = (row[x], up[x], down[x]);
-        let vu = (u != zero) & (a.diff(u) <= limit);
-        let vd = (d != zero) & (a.diff(d) <= limit);
-        let l = (f == 2) & (right != 1) & !vu & !vd;
+        let l = (f == 2) & (right != 1) & ((up[x] | down[x]) == 0);
         lone[x] = l as u8;
         flags[x] = if l { 0 } else { f };
     }
@@ -192,11 +214,6 @@ fn row_flags<T: Disparity>(row: &[T], limit: T::Diff, flags: &mut [u8]) {
 }
 
 #[inline(always)]
-fn linked<T: Disparity>(other: &[T], row: &[T], x: usize, limit: T::Diff) -> bool {
-    x < other.len() && other[x] != T::default() && row[x].diff(other[x]) <= limit
-}
-
-#[inline(always)]
 fn row_runs(flags: &[u8], w: usize, mut n: usize, runs: &mut [u32], parent: &mut [i32]) -> usize {
     let mut x = 0;
     loop {
@@ -213,15 +230,16 @@ fn row_runs(flags: &[u8], w: usize, mut n: usize, runs: &mut [u32], parent: &mut
 }
 
 #[inline(always)]
-fn dense_runs<T: Disparity>(
+fn dense_runs(
     flags: &[u8],
-    rows: [&[T]; 3],
-    (limit, max_size): (T::Diff, usize),
+    w: usize,
+    (up, down): (&[u8], &[u8]),
+    max_size: usize,
     mut n: usize,
     (runs, parent, lone): (&mut [u32], &mut [i32], &mut [u32]),
 ) -> (usize, usize) {
-    let [up, row, down] = rows;
-    let (w, mut alone, mut x) = (row.len(), 0, 0);
+    let (up, down) = (&up[..w], &down[..w]);
+    let (mut alone, mut x) = (0, 0);
     loop {
         x = scan::find_ne(flags, x, 0);
         if x >= w {
@@ -229,7 +247,7 @@ fn dense_runs<T: Disparity>(
         }
         let end = scan::find_ne(flags, x + 1, 1);
         let run = x as u32 | (end as u32) << 16;
-        if end - x <= max_size && !(x..end).any(|i| linked(up, row, i, limit) || linked(down, row, i, limit)) {
+        if end - x <= max_size && !up[x..end].iter().zip(&down[x..end]).any(|(&u, &d)| (u | d) != 0) {
             lone[alone] = run;
             alone += 1;
         } else {
@@ -260,6 +278,28 @@ fn join_rows<T: Disparity>(wk: &mut Work, above: Range<usize>, here: Range<usize
         } else {
             j += 1;
         }
+    }
+}
+
+// Joins the runs of two rows at the stored links. A linked pixel is inside a run of both rows: single pixels and
+// runs without a link are not in the lists. After a link, the rest of the overlap of the two runs is skipped.
+#[inline(always)]
+fn join_links(wk: &mut Work, above: Range<usize>, here: Range<usize>) {
+    let (mut i, mut j, mut x) = (above.start, here.start, 0);
+    let up = &*wk.up;
+    loop {
+        x = scan::find_ne(up, x, 0);
+        if x >= up.len() {
+            return;
+        }
+        while span(wk.runs[i]).1 <= x {
+            i += 1;
+        }
+        while span(wk.runs[j]).1 <= x {
+            j += 1;
+        }
+        union(wk.parent, i, j);
+        x = span(wk.runs[i]).1.min(span(wk.runs[j]).1);
     }
 }
 
