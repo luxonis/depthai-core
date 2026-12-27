@@ -28,5 +28,13 @@ TEST_CASE("RVC4 speckle filter gives the same values as OpenCV", "[SpeckleRuns]"
         filter.run(input.ptr<int16_t>(), input.step, width, height, maxSize, maxDiff);
         INFO("round " << round << ": " << width << "x" << height << ", size limit " << maxSize << ", difference limit " << maxDiff);
         REQUIRE(cv::norm(expected, input, cv::NORM_INF) == 0);
+
+        cv::Mat input8, expected8;
+        surface.convertTo(input8, CV_8U);
+        input8.setTo(0, input == 0);
+        expected8 = input8.clone();
+        cv::filterSpeckles(expected8, 0, maxSize, maxDiff);
+        filter.run(input8.ptr<uint8_t>(), input8.step, width, height, maxSize, maxDiff);
+        REQUIRE(cv::norm(expected8, input8, cv::NORM_INF) == 0);
     }
 }

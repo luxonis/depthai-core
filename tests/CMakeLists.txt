@@ -687,7 +687,7 @@ target_include_directories(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_
 dai_set_test_labels(rvc4_video_encoder_pts_test onhost ci)
 
 # Speckle filter of the RVC4 firmware and the host ImageFilters against OpenCV
-if(NOT WIN32 AND DEPTHAI_HAVE_OPENCV_SUPPORT)
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(rvc4_speckle_runs_test src/onhost_tests/rvc4_speckle_runs_test.cpp)
     dai_set_test_labels(rvc4_speckle_runs_test onhost ci)
 endif()

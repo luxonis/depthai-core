@@ -11,15 +11,19 @@
 #ifdef __aarch64__
     #include <arm_neon.h>
 #endif
+#ifdef _MSC_VER
+    #include <intrin.h>
+#endif
 
 namespace dai {
 
 class SpeckleRuns {
    public:
-    void run(int16_t* image, size_t stride, int width, int height, int maxSize, int maxDiff) {
-        const auto row = [&](int y) { return reinterpret_cast<int16_t*>(reinterpret_cast<uint8_t*>(image) + stride * y); };
+    template <typename T>
+    void run(T* image, size_t stride, int width, int height, int maxSize, int maxDiff) {
+        const auto row = [&](int y) { return reinterpret_cast<T*>(reinterpret_cast<uint8_t*>(image) + stride * y); };
         reserve(width, height);
-        compareRow(row(0), nullptr, width, maxDiff, nullptr, current);
+        compareRow<T>(row(0), nullptr, width, maxDiff, nullptr, current);
         int runCount = 0;
         for(int y = 0; y < height; ++y) {
             if(y + 1 < height) {
@@ -56,14 +60,21 @@ class SpeckleRuns {
     };
 
     static int firstBit(uint64_t bits, int word) {
+#ifdef _MSC_VER
+        unsigned long bit = 0;
+        _BitScanForward64(&bit, bits);
+        return word * WORD + static_cast<int>(bit);
+#else
         return word * WORD + __builtin_ctzll(bits);
+#endif
     }
 
     static uint64_t connectsToRight(const RowBits& row, int word) {
         return row.left[word] >> 1 | row.left[word + 1] << 63;
     }
 
-    static WordBits compareWord(const int16_t* pixels, const int16_t* up, int begin, int end, int maxDiff) {
+    template <typename T>
+    static WordBits compareWord(const T* pixels, const T* up, int begin, int end, int maxDiff) {
         WordBits bits;
         for(int x = begin; x < end; ++x) {
             const int bit = x - begin;
@@ -75,7 +86,16 @@ class SpeckleRuns {
     }
 
 #ifdef __aarch64__
-    __attribute__((always_inline)) static inline WordBits compareWordNeon(const int16_t* pixels, const int16_t* up, int maxDiff) {
+    __attribute__((always_inline)) static inline int16x8_t load(const int16_t* pixels) {
+        return vld1q_s16(pixels);
+    }
+
+    __attribute__((always_inline)) static inline int16x8_t load(const uint8_t* pixels) {
+        return vreinterpretq_s16_u16(vmovl_u8(vld1_u8(pixels)));
+    }
+
+    template <typename T>
+    __attribute__((always_inline)) static inline WordBits compareWordNeon(const T* pixels, const T* up, int maxDiff) {
         const uint16x8_t limit = vdupq_n_u16(uint16_t(std::min(maxDiff, 65535)));
         const uint8x16_t bitOfLane = vreinterpretq_u8_u64(vdupq_n_u64(0x8040201008040201ull));
         const auto pack = [&](uint16x8_t low, uint16x8_t high) {
@@ -85,12 +105,12 @@ class SpeckleRuns {
         const auto join = [](const uint8x16_t* parts) { return vpaddq_u8(vpaddq_u8(parts[0], parts[1]), vpaddq_u8(parts[2], parts[3])); };
         uint8x16_t valid[4], left[4], above[4];
         for(int i = 0; i < 4; ++i) {
-            const int16_t* p = pixels + 16 * i;
-            const int16_t* u = up + 16 * i;
-            const int16x8_t low = vld1q_s16(p), high = vld1q_s16(p + 8);
+            const T* p = pixels + 16 * i;
+            const T* u = up + 16 * i;
+            const int16x8_t low = load(p), high = load(p + 8);
             valid[i] = pack(vtstq_s16(low, low), vtstq_s16(high, high));
-            left[i] = pack(near(low, vld1q_s16(p - 1)), near(high, vld1q_s16(p + 7)));
-            above[i] = pack(near(low, vld1q_s16(u)), near(high, vld1q_s16(u + 8)));
+            left[i] = pack(near(low, load(p - 1)), near(high, load(p + 7)));
+            above[i] = pack(near(low, load(u)), near(high, load(u + 8)));
         }
         const uint64x2_t validLeft = vreinterpretq_u64_u8(vpaddq_u8(join(valid), join(left)));
         const uint8x16_t aboveBytes = join(above);
@@ -102,7 +122,8 @@ class SpeckleRuns {
     }
 #endif
 
-    static void compareRow(const int16_t* pixels, const int16_t* up, int width, int maxDiff, const uint64_t* validUp, RowBits& out) {
+    template <typename T>
+    static void compareRow(const T* pixels, const T* up, int width, int maxDiff, const uint64_t* validUp, RowBits& out) {
         uint64_t lastValid = 0;
         for(int word = 0; word * WORD < width; ++word) {
             const int begin = word * WORD, end = std::min(begin + WORD, width);
@@ -136,7 +157,8 @@ class SpeckleRuns {
         }
     }
 
-    void clearSinglePixels(int16_t* pixels) {
+    template <typename T>
+    void clearSinglePixels(T* pixels) {
         for(int word = 0; word < words; ++word) {
             const uint64_t connected = current.left[word] | connectsToRight(current, word) | current.above[word] | next.above[word];
             const uint64_t single = current.valid[word] & ~connected;
@@ -190,7 +212,8 @@ class SpeckleRuns {
         }
     }
 
-    void clearSmallAreas(int16_t* pixels, int begin, int end, int maxSize) {
+    template <typename T>
+    void clearSmallAreas(T* pixels, int begin, int end, int maxSize) {
         for(int run = begin; run < end; ++run) {
             if(-parentOrSize[findRoot(run)] <= maxSize) std::fill(pixels + runs[run].begin, pixels + runs[run].end, 0);
         }

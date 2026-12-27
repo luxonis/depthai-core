@@ -52,6 +52,17 @@ CV_ALWAYS_INLINE Vec sixthSmallest(const std::array<Vec, 6>& a, const Sorted5& b
     return v_max(v_max(v_max(a[0], v_min(a[1], b[4])), v_max(v_min(a[2], b[3]), v_min(a[3], b[2]))), v_max(v_min(a[4], b[1]), v_min(a[5], b[0])));
 }
 
+CV_ALWAYS_INLINE void store(cv::Mat& image, int y, int x, const Vec& v) {
+    uint16_t* out = image.ptr<uint16_t>(y, x);
+    if(x + LANES <= image.cols) {
+        cv::v_store(out, v);
+    } else {
+        std::array<uint16_t, LANES> last;
+        cv::v_store(last.data(), v);
+        std::copy_n(last.data(), image.cols - x, out);
+    }
+}
+
 struct WindowRows {
     Sorted5 twoAbove, current, below;
     Sorted10 upperPair;
@@ -59,13 +70,12 @@ struct WindowRows {
 
 }  // namespace median5
 
-inline bool median5x5(cv::Mat& image, cv::Mat& padded) {
+inline void median5x5(cv::Mat& image, cv::Mat& padded) {
     using namespace median5;
-    if(image.type() != CV_16UC1 || image.cols % LANES != 0 || image.rows % 2 != 0) return false;  // Not supported: the image stays as it is
-    cv::copyMakeBorder(image, padded, RADIUS, RADIUS, RADIUS, RADIUS, cv::BORDER_REPLICATE);
+    cv::copyMakeBorder(image, padded, RADIUS, RADIUS + 1, RADIUS, RADIUS + LANES - 1, cv::BORDER_REPLICATE);  // Room for whole vectors and row pairs
     std::array<WindowRows, VECTORS_PER_STRIP> strip;
     for(int left = 0; left < image.cols; left += VECTORS_PER_STRIP * LANES) {
-        const int vectors = std::min(VECTORS_PER_STRIP, (image.cols - left) / LANES);
+        const int vectors = std::min(VECTORS_PER_STRIP, (image.cols - left + LANES - 1) / LANES);
         for(int i = 0; i < vectors; ++i) {
             const int x = left + i * LANES;
             strip[i].twoAbove = sortNeighbours(padded, -2, x);
@@ -81,8 +91,8 @@ inline bool median5x5(cv::Mat& image, cv::Mat& padded) {
                 const Sorted5 threeBelow = sortNeighbours(padded, y + 3, x);
                 const Sorted10 lowerPair = merge(rows.below, twoBelow);
                 const auto shared = middleSix(rows.upperPair, lowerPair);
-                cv::v_store(image.ptr<uint16_t>(y, x), sixthSmallest(shared, rows.twoAbove));
-                cv::v_store(image.ptr<uint16_t>(y + 1, x), sixthSmallest(shared, threeBelow));
+                store(image, y, x, sixthSmallest(shared, rows.twoAbove));
+                if(y + 1 < image.rows) store(image, y + 1, x, sixthSmallest(shared, threeBelow));
                 rows.twoAbove = rows.current;
                 rows.current = twoBelow;
                 rows.below = threeBelow;
@@ -90,7 +100,6 @@ inline bool median5x5(cv::Mat& image, cv::Mat& padded) {
             }
         }
     }
-    return true;
 }
 
 }  // namespace detail

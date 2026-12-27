@@ -26,7 +26,11 @@ void MedianFilter::process(std::shared_ptr<dai::ImgFrame>& disparityFrame, int m
     }
 
     cv::Mat disparity(disparityFrame->getHeight(), disparityFrame->getWidth(), CV_16UC1, disparityFrame->data->getData().data());
-    if(medianSize != 5 || !dai::detail::median5x5(disparity, padded)) cv::medianBlur(disparity, disparity, medianSize);
+    if(medianSize == 5) {
+        dai::detail::median5x5(disparity, padded);
+    } else {
+        cv::medianBlur(disparity, disparity, medianSize);
+    }
 }
 
 }  // namespace dai2

@@ -279,10 +279,16 @@ TEST_CASE("ImageFilters on the host gives the speckle result of OpenCV", "[onhos
     cv::Mat asSigned(expected.rows, expected.cols, CV_16SC1, expected.data);
     cv::filterSpeckles(asSigned, 0, static_cast<int>(range), static_cast<int>(difference));
     CHECK(runStaticFilter(speckle, disparity, dai::ImgFrame::Type::RAW16) == bytesOf(expected));
+
+    cv::Mat disparity8;
+    disparity.convertTo(disparity8, CV_8U, 0.125);
+    expected = disparity8.clone();
+    cv::filterSpeckles(expected, 0, static_cast<int>(range), static_cast<int>(difference));
+    CHECK(runStaticFilter(speckle, disparity8, dai::ImgFrame::Type::RAW8) == bytesOf(expected));
 }
 
 TEST_CASE("ImageFilters on the host gives the median of OpenCV", "[onhost]") {
-    const cv::Size size = GENERATE(cv::Size(640, 400), cv::Size(333, 201));  // The second size has no fast path
+    const cv::Size size = GENERATE(cv::Size(640, 400), cv::Size(333, 201));  // The second size ends in an incomplete vector and an odd row
     const auto kernel = GENERATE(dai::filters::params::MedianFilter::KERNEL_3x3, dai::filters::params::MedianFilter::KERNEL_5x5);
     CAPTURE(size.width, size.height, static_cast<int>(kernel));
     const cv::Mat disparity = makeDisparityLike(size);
