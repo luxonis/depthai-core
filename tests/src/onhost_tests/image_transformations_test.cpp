@@ -896,6 +896,64 @@ TEST_CASE("Frame transport preserves calibration after crop and binning", "[cali
 #endif
 }
 
+TEST_CASE("ImgTransformation::addCrop records source crops in source coordinates", "[ImgTransformation]") {
+    SECTION("Direct crop on an unscaled frame") {
+        dai::ImgTransformation t(200, 120);
+        t.addCrop(40, 20, 80, 60);
+
+        const auto crops = t.getSrcCrops();
+        REQUIRE(crops.size() == 1);
+        CHECK(crops[0].center.x == Catch::Approx(80.0f));
+        CHECK(crops[0].center.y == Catch::Approx(50.0f));
+        CHECK(crops[0].size.width == Catch::Approx(80.0f));
+        CHECK(crops[0].size.height == Catch::Approx(60.0f));
+
+        CHECK(t.getSrcMaskPt(80, 50));
+        CHECK(t.getSrcMaskPt(41, 21));
+        CHECK(t.getSrcMaskPt(119, 79));
+        CHECK_FALSE(t.getSrcMaskPt(10, 10));
+        CHECK_FALSE(t.getSrcMaskPt(150, 90));
+        CHECK(t.getDstMaskPt(40, 30));
+    }
+
+    SECTION("Scale followed by crop maps back to sensor coordinates and satisfies mask equivariance") {
+        dai::ImgTransformation t(800, 600);
+        t.addScale(0.5f, 0.5f);
+        t.addCrop(100, 50, 200, 100);
+
+        // In 400x300 scaled space, crop is [100..300] x [50..150] -> in 800x600 source space, [200..600] x [100..300].
+        const auto crops = t.getSrcCrops();
+        REQUIRE(crops.size() == 1);
+        CHECK(crops[0].center.x == Catch::Approx(400.0f));
+        CHECK(crops[0].center.y == Catch::Approx(200.0f));
+        CHECK(crops[0].size.width == Catch::Approx(400.0f));
+        CHECK(crops[0].size.height == Catch::Approx(200.0f));
+
+        CHECK(t.getSrcMaskPt(400, 200));
+        CHECK_FALSE(t.getSrcMaskPt(100, 50));
+        CHECK_FALSE(t.getSrcMaskPt(700, 400));
+
+        for(const auto& dstPt : {dai::Point2f(20.0f, 20.0f), dai::Point2f(100.0f, 50.0f), dai::Point2f(180.0f, 80.0f)}) {
+            const auto srcPt = t.invTransformPoint(dstPt);
+            CAPTURE(dstPt.x, dstPt.y, srcPt.x, srcPt.y);
+            CHECK(t.getSrcMaskPt(static_cast<size_t>(std::lround(srcPt.x)), static_cast<size_t>(std::lround(srcPt.y)))
+                  == t.getDstMaskPt(static_cast<size_t>(dstPt.x), static_cast<size_t>(dstPt.y)));
+            CHECK(t.getDstMaskPt(static_cast<size_t>(dstPt.x), static_cast<size_t>(dstPt.y)));
+        }
+    }
+
+    SECTION("Padding followed by crop covering only padding produces an empty valid mask") {
+        dai::ImgTransformation t(200, 100);
+        t.addScale(0.5f, 0.5f);
+        t.addPadding(0, 0, 0, 40);
+        t.addCrop(110, 0, 20, 50);
+
+        CHECK_FALSE(t.getSrcMaskPt(0, 0));
+        CHECK_FALSE(t.getSrcMaskPt(100, 50));
+        CHECK_FALSE(t.getDstMaskPt(10, 25));
+    }
+}
+
 TEST_CASE("ImgTransformation remapRectTo preserves the fitter's angle and side ordering", "[ImgTransformation]") {
     const std::array<std::array<float, 3>, 3> intrinsics = {{{256.0f, 0.0f, 256.0f}, {0.0f, 256.0f, 128.0f}, {0.0f, 0.0f, 1.0f}}};
     const std::array<std::array<float, 4>, 4> identity = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};

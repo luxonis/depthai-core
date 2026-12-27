@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <sstream>
 #include <stdexcept>
 
@@ -313,12 +314,12 @@ void setThreadName(JoiningThread& thread, const std::string& name) {
 
 std::filesystem::path getTempPath() {
 #if defined(_WIN32) || defined(__USE_W32_SOCKETS)
-    auto basePath = std::filesystem::temp_directory_path() / L"depthai_XXXXXX";
-    auto baseStr = basePath.wstring();
-    if(_wmktemp_s(baseStr.data(), baseStr.size() + 1) != 0 || !std::filesystem::create_directories(baseStr)) {
-        throw std::runtime_error("Failed to create a unique temporary directory");
-    }
-    return std::filesystem::path(baseStr);
+    std::random_device random;  // Not _wmktemp_s: it has only 26 names for each thread
+    std::filesystem::path path;
+    do {
+        path = std::filesystem::temp_directory_path() / ("depthai_" + std::to_string(random()));
+    } while(!std::filesystem::create_directory(path));
+    return path;
 #else
     char tmpTemplate[] = "/tmp/depthai_XXXXXX";
     char* tmpName = mkdtemp(tmpTemplate);  // mkdtemp creates the directory automatically

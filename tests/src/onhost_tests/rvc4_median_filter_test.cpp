@@ -18,9 +18,11 @@ TEST_CASE("RVC4 median filter gives the same values as OpenCV", "[MedianFilter]"
             frame->setWidth(width);
             frame->setHeight(height);
             frame->setData(std::vector<uint8_t>(input.datastart, input.dataend));
-            filter.process(frame, size);
+            dai::ImgFrame output;
+            output.setData(std::vector<uint8_t>(frame->getData().size()));
+            filter.process(*frame, output, size);
             INFO("round " << round << ": " << width << "x" << height << ", median " << size);
-            REQUIRE(std::equal(expected.datastart, expected.dataend, frame->getData().begin()));
+            REQUIRE(std::equal(expected.datastart, expected.dataend, output.getData().begin()));
         }
     }
 }
