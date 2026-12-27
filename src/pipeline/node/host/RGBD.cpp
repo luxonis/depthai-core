@@ -340,6 +340,7 @@ void RGBD::run() {
                     converted->setMetadata(*colorFrame);
                     converted->setType(ImgFrame::Type::RGB888i);
                     converted->setStride(colorFrame->getWidth() * 3);
+                    converted->fb.p1Offset = 0;
                     auto destination = converted->getFrame();
                     const auto source = utility::getCvFrameView(*colorFrame);
                     CV_Assert(source.channels() == 3);

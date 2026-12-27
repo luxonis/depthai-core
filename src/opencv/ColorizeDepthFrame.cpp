@@ -58,6 +58,7 @@ ImgFrame colorizeDepthFrame(const ImgFrame& frame, float minDepth, float maxDept
         output.setType(ImgFrame::Type::BGR888i);
         output.setSize(width, height);
         output.fb.stride = width * 3;
+        output.fb.p1Offset = 0;
         output.data = std::make_shared<imgproc::UninitMemory>(static_cast<std::size_t>(width) * height * 3);
         const auto dst = imgproc::planeView(output, 0);
         if(src.channels() == 1) {

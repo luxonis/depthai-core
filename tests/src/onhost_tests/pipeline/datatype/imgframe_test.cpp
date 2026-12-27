@@ -1024,6 +1024,13 @@ TEST_CASE("Depth colorization preserves shared input and matches Mat colorizatio
         auto colored = dai::utility::colorizeDepthFrame(frame, 1, 100, cv::COLORMAP_TURBO, false);
         REQUIRE(cv::norm(colored.getFrame(), expected, cv::NORM_INF) == 0);
         REQUIRE(std::equal(original.begin(), original.end(), frame.getData().begin()));
+
+        std::vector<uint8_t> moved(16, 0);
+        moved.insert(moved.end(), original.begin(), original.end());
+        frame.setData(std::move(moved));
+        frame.fb.p1Offset = 16;
+        colored = dai::utility::colorizeDepthFrame(frame, 1, 100, cv::COLORMAP_TURBO, false);
+        REQUIRE(cv::norm(colored.getFrame(), expected, cv::NORM_INF) == 0);
     }
 }
 
