@@ -1,6 +1,7 @@
 #include "depthai/pipeline/node/Vpp.hpp"
 
 #include <algorithm>
+#include <array>
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <iostream>
@@ -417,6 +418,101 @@ TEST_CASE("DepthAI VPP accepts depth or disparity without confidence", "[depth-f
 
     pipeline.stop();
     pipeline.wait();
+}
+
+static std::array<cv::Mat, 2> projectOnce(const VppConfig& config, const cv::Mat& image, const cv::Mat& disparity, const cv::Mat& confidence = {}) {
+    Pipeline pipeline;
+    auto vpp = pipeline.create<node::Vpp>();
+    *vpp->initialConfig = config;
+    vpp->sync->setTimestampSource(node::Sync::TimestampSource::HOST);
+    const auto timestamp = std::chrono::steady_clock::now();
+    std::vector<std::pair<std::shared_ptr<InputQueue>, std::shared_ptr<ImgFrame>>> inputs;
+    const auto addInput = [&](Node::Input& input, const cv::Mat& mat, ImgFrame::Type type) {
+        auto frame = std::make_shared<ImgFrame>();
+        frame->setCvFrame(mat, type);
+        frame->setTimestamp(timestamp);
+        inputs.emplace_back(input.createInputQueue(), frame);
+    };
+    addInput(vpp->left, image, ImgFrame::Type::GRAY8);
+    addInput(vpp->right, image, ImgFrame::Type::GRAY8);
+    addInput(vpp->disparity, disparity, ImgFrame::Type::RAW16);
+    if(!confidence.empty()) addInput(vpp->confidence, confidence, ImgFrame::Type::RAW16);
+    auto leftQueue = vpp->leftOut.createOutputQueue();
+    auto rightQueue = vpp->rightOut.createOutputQueue();
+
+    pipeline.start();
+    for(const auto& [queue, frame] : inputs) queue->send(frame);
+    std::array<cv::Mat, 2> outputs;
+    for(size_t i = 0; i < outputs.size(); ++i) {
+        bool timedOut = false;
+        const auto frame = (i == 0 ? leftQueue : rightQueue)->get<ImgFrame>(std::chrono::seconds(10), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(frame != nullptr);
+        outputs[i] = frame->getCvFrame().clone();
+    }
+    pipeline.stop();
+    pipeline.wait();
+    return outputs;
+}
+
+TEST_CASE("DepthAI VPP injects only into low texture when a small disparity has no confidence", "[depth-fw]") {
+    VppConfig config;
+    config.injectionParameters.useInjection = true;
+    config.patchColoringType = VppConfig::PatchColoringType::RANDOM;
+    config.blending = 1.0f;
+
+    // Left half flat, right half two-pixel stripes: every striped pixel has a strong horizontal gradient.
+    cv::Mat image(800, 1280, CV_8UC1, cv::Scalar(0));
+    for(int x = image.cols / 2; x < image.cols; ++x) image.col(x).setTo((x / 2) % 2 * 255);
+    const auto [left, right] = projectOnce(config, image, cv::Mat(200, 320, CV_16UC1, cv::Scalar(80)));
+
+    // The morphology may move the mask border by a few disparity pixels.
+    const int border = 64;
+    const cv::Mat changed = left != image;
+    REQUIRE(cv::countNonZero(changed.colRange(0, image.cols / 2 - border)) > 0);
+    REQUIRE(cv::countNonZero(changed.colRange(image.cols / 2 + border, image.cols)) == 0);
+    REQUIRE(cv::countNonZero(right != image) > 0);
+}
+
+TEST_CASE("DepthAI VPP projects the same pattern as OpenCV on the camera", "[depth-fw]") {
+    // The mask settings of NeuralAssistedStereo. MAXDIST gives the same colors in every run.
+    VppConfig config;
+    config.patchColoringType = VppConfig::PatchColoringType::MAXDIST;
+    config.uniformPatch = true;
+    config.maxPatchSize = 4;
+    config.blending = 0.3f;
+    config.injectionParameters.useInjection = true;
+    config.injectionParameters.kernelSize = 9;
+    config.injectionParameters.textureThreshold = 13493.682f;
+
+    // Checkerboard of dark and bright blocks with noise that grows from left to right.
+    cv::Mat image(800, 1280, CV_8UC1);
+    cv::Mat disparity(300, 480, CV_16UC1);
+    cv::Mat confidence(300, 480, CV_16UC1);
+    for(int y = 0; y < image.rows; ++y) {
+        for(int x = 0; x < image.cols; ++x) {
+            const int noise = (x * 31 + y * 17 + x * y) % 64 - 32;
+            image.at<uint8_t>(y, x) = static_cast<uint8_t>(128 + ((x / 160 + y / 160) % 2 ? 50 : -50) + noise * x / image.cols);
+        }
+    }
+    for(int y = 0; y < disparity.rows; ++y) {
+        for(int x = 0; x < disparity.cols; ++x) {
+            disparity.at<uint16_t>(y, x) = static_cast<uint16_t>((x + 2 * y) % 400);
+            confidence.at<uint16_t>(y, x) = static_cast<uint16_t>(y / 20 % 4 * 8);
+        }
+    }
+
+    // The checksums come from the firmware that still used OpenCV for every patch.
+    const std::array<uint32_t, 2> checksums{0x6ff75851u, 0xd7d51f2cu};
+    const auto outputs = projectOnce(config, image, disparity, confidence);
+    for(size_t i = 0; i < outputs.size(); ++i) {
+        const int changed = cv::countNonZero(outputs[i] != image);
+        CHECK(changed > 0);
+        uint32_t checksum = 2166136261u;  // FNV-1a
+        std::for_each(outputs[i].datastart, outputs[i].dataend, [&](uint8_t value) { checksum = (checksum ^ value) * 16777619u; });
+        CAPTURE(i, changed);
+        CHECK(checksum == checksums[i]);
+    }
 }
 
 namespace {

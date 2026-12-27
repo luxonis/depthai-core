@@ -189,7 +189,7 @@ else()
     FetchContent_Declare(
         XLink
         GIT_REPOSITORY https://github.com/luxonis/XLink.git
-        GIT_TAG        a2e27c2c2af6a3ae5b65ad76f6d52179c48e7f58
+        GIT_TAG        0a39cd8828762d51462fd70f5f3c5a802ca35af2
     )
 
     FetchContent_MakeAvailable(
