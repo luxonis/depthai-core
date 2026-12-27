@@ -33,12 +33,14 @@ tofVD55H1::tofVD55H1(uint32_t rawWidth, uint32_t rawHeight, bool wantConfidence,
     : handle(nullptr, &dai_device_tof_destroy), logger(std::move(logger)) {
     dai::device::installDeviceLog();
 
-    dai_device_tof_params params{};
     params.raw_width = rawWidth;
     params.raw_height = rawHeight;
     params.want_confidence = wantConfidence ? 1 : 0;
     params.want_intensity = wantIntensity ? 1 : 0;
+    create();
+}
 
+void tofVD55H1::create() {
     dai_device_tof* tof = nullptr;
     const dai_status status = dai_device_tof_create(&params, &tof);
     if(status != DAI_STATUS_OK) {
@@ -70,10 +72,20 @@ int64_t tofVD55H1::getNextExposureTimeNs() const {
 }
 
 void tofVD55H1::applyConfig(const dai::ToFConfig& cfg) {
-    dai_device_tof_config config{};
-    config.profile = toDeviceProfile(cfg.profile);
-    config.phase_shuffle_temporal_filter = cfg.enablePhaseShuffleTemporalFilter ? 1 : 0;
-    DAI_CHECK_DEVICE(UNIT, dai_device_tof_set_config(handle.get(), &config));
+    dai_device_tof_config deviceConfig{};
+    deviceConfig.profile = toDeviceProfile(cfg.profile);
+    deviceConfig.phase_shuffle_temporal_filter = cfg.enablePhaseShuffleTemporalFilter ? 1 : 0;
+    DAI_CHECK_DEVICE(UNIT, dai_device_tof_set_config(handle.get(), &deviceConfig));
+    config = deviceConfig;
+}
+
+void tofVD55H1::recreateWithConfidence() {
+    if(params.want_confidence != 0) return;
+    params.want_confidence = 1;
+    handle.reset();
+    create();
+    if(config) DAI_CHECK_DEVICE(UNIT, dai_device_tof_set_config(handle.get(), &*config));
+    if(logger) logger->debug("[tofVD55H1] processor created again with the confidence plane");
 }
 
 dai_device_tof_output tofVD55H1::output() const {

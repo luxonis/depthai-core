@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "vendor/dai_device_tof.h"
@@ -24,6 +25,7 @@ class tofVD55H1 {
     bool processFrame(const uint8_t* gray16Data, int dmaBufFd = -1);
     int64_t getNextExposureTimeNs() const;
     void applyConfig(const dai::ToFConfig& cfg);
+    void recreateWithConfidence();  // No-op when the processor already has the confidence plane
     void buildRadialToPerpLut(const std::array<std::array<float, 3>, 3>& K, const std::vector<float>& distCoeffs);
     void buildIdentityLut();
 
@@ -47,7 +49,10 @@ class tofVD55H1 {
 
    private:
     dai_device_tof_output output() const;  // The plane pointers are valid until the next processFrame
+    void create();
 
+    dai_device_tof_params params{};
+    std::optional<dai_device_tof_config> config;
     std::unique_ptr<dai_device_tof, void (*)(dai_device_tof*)> handle;
     std::vector<float> r2pLut;
     std::shared_ptr<spdlog::logger> logger;

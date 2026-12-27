@@ -7,8 +7,6 @@ void bind_beta_tofstereofusion(pybind11::module& m, void* pCallstack) {
 
     py::class_<beta::ToFStereoFusionConfig, std::shared_ptr<beta::ToFStereoFusionConfig>>(m, "ToFStereoFusionConfig")
         .def(py::init<>())
-        .def_readwrite("cropToOverlap", &beta::ToFStereoFusionConfig::cropToOverlap)
-        .def("setCropToOverlap", &beta::ToFStereoFusionConfig::setCropToOverlap, py::arg("enabled"), DOC(dai, beta, ToFStereoFusionConfig, setCropToOverlap))
         .def_readwrite("confidenceThreshold", &beta::ToFStereoFusionConfig::confidenceThreshold)
         .def("setConfidenceThreshold", &beta::ToFStereoFusionConfig::setConfidenceThreshold, py::arg("threshold"));
 
@@ -28,10 +26,19 @@ void bind_beta_tofstereofusion(pybind11::module& m, void* pCallstack) {
         .def_property_readonly(
             "tof", [](ToFStereoFusion& n) -> dai::node::ToF& { return *n.tof; }, py::return_value_policy::reference_internal)
         .def_property_readonly(
-            "neuralDepth", [](ToFStereoFusion& n) -> dai::node::NeuralDepth& { return *n.neuralDepth; }, py::return_value_policy::reference_internal)
+            "rectification", [](ToFStereoFusion& n) -> dai::node::Rectification& { return *n.rectification; }, py::return_value_policy::reference_internal)
+        .def_property_readonly(
+            "align", [](ToFStereoFusion& n) -> dai::node::Align& { return *n.align; }, py::return_value_policy::reference_internal)
         .def_property_readonly(
             "neuralNetwork", [](ToFStereoFusion& n) -> dai::node::NeuralNetwork& { return *n.neuralNetwork; }, py::return_value_policy::reference_internal)
-        .def("build", &ToFStereoFusion::build, py::arg("left"), py::arg("right"), py::arg("fps") = 30.0f, DOC(dai, beta, node, ToFStereoFusion, build));
+        .def("build",
+             &ToFStereoFusion::build,
+             py::arg("left"),
+             py::arg("right"),
+             py::arg("fps") = std::optional<float>{},
+             py::arg("model") = DeviceModelZoo::TOF_NEURAL_FUSION_1280X800,
+             DOC(dai, beta, node, ToFStereoFusion, build))
+        .def_static("getMaxFps", &ToFStereoFusion::getMaxFps, py::arg("model"), DOC(dai, beta, node, ToFStereoFusion, getMaxFps));
 
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     node.def_property_readonly(

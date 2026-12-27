@@ -175,7 +175,7 @@ void ToF::buildInternal() {
 #endif
 }
 
-void ToF::buildAutoCamera() {
+void ToF::buildAutoCamera(std::pair<uint32_t, uint32_t> rawSize) {
     if(!usesAutoCamera(getDevice())) {
         return;
     }
@@ -186,9 +186,7 @@ void ToF::buildAutoCamera() {
 
     auto& camera = **autoCamera;
     camera.setSensorType(CameraSensorType::TOF);
-    camera.build(tofBase->getBoardSocket(),
-                 std::pair<uint32_t, uint32_t>{1344, 7244},
-                 tofBase->properties.fps > 0 ? std::optional<float>(tofBase->properties.fps) : std::nullopt);
+    camera.build(tofBase->getBoardSocket(), rawSize, tofBase->properties.fps > 0 ? std::optional<float>(tofBase->properties.fps) : std::nullopt);
     camera.raw.link(tofBase->rawInput);
 }
 
@@ -197,8 +195,15 @@ std::shared_ptr<ToF> ToF::build(dai::CameraBoardSocket boardSocket, dai::ImageFi
 }
 
 std::shared_ptr<ToF> ToF::build(dai::CameraBoardSocket boardSocket, dai::ToFConfig::Profile profile, std::optional<float> fps) {
+    return buildWithRawSize(boardSocket, profile, fps, DEFAULT_RAW_SIZE);
+}
+
+std::shared_ptr<ToF> ToF::buildWithRawSize(dai::CameraBoardSocket boardSocket,
+                                           dai::ToFConfig::Profile profile,
+                                           std::optional<float> fps,
+                                           std::pair<uint32_t, uint32_t> rawSize) {
     tofBase->build(boardSocket, profile, fps);
-    buildAutoCamera();
+    buildAutoCamera(rawSize);
 
     const auto presetMode = profileToPresetMode(profile);
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT

@@ -9,7 +9,6 @@
 #include <vector>
 
 #include "../ImgTransformationUtils.hpp"
-#include "BleedingFilter.hpp"
 #include "camera/HalBufferMemory.hpp"
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
@@ -36,9 +35,6 @@ void ToFBase::run() {
     logger->debug("ToF RVC4 node starting (VD55H1 depthmapwrapper integration)");
 
     std::unique_ptr<tofVD55H1> vd55h1;
-    auto bleedingFilter = std::make_unique<BleedingFilter>(BleedingFilter::Parameters{});
-    bool enableBleedingFilter = properties.initialConfig.profile != ToFConfig::Profile::LOW_RANGE;
-    std::vector<uint8_t> amplitudeScratch;
     auto amplitudeLut = tofVD55H1::makeFloat16ToUint8Log1pLut(49.32f, 1.0f);
     amplitudeLut[0x7c00] = 255;  // FP32 amplitudes overflowing FP16 must saturate to white, not zero
     uint64_t seqDepth = 0;
@@ -46,6 +42,7 @@ void ToFBase::run() {
     bool wantAmplitude = false;
     bool wantConfidence = false;
     bool wantIntensity = false;
+    uint8_t confidenceThreshold = properties.initialConfig.confidenceThreshold.value_or(ToFConfig::DEFAULT_CONFIDENCE_THRESHOLD_RVC4);
     std::optional<tofVD55H1::Float16ToUint8Lut> confidenceLut;
     std::optional<tofVD55H1::Float16ToUint8Lut> intensityLut;
     cv::Mat undistortMapX;
@@ -90,7 +87,7 @@ void ToFBase::run() {
                     logger->error("ToF: failed to initialize VD55H1 processor, stopping node");
                     break;
                 }
-                if(wantConfidence) confidenceLut.emplace(tofVD55H1::makeFloat16ToUint8Log1pLut(30.91f, 20.0f));
+                confidenceLut.emplace(tofVD55H1::makeFloat16ToUint8Log1pLut(30.91f, 20.0f));
                 if(wantIntensity) intensityLut.emplace(tofVD55H1::makeFloat16ToUint8Log1pLut(51.95f, 0.5f));
                 if(properties.enableUndistortion) {
                     const auto K = localTransform.getIntrinsicMatrix();
@@ -113,7 +110,16 @@ void ToFBase::run() {
             auto runtimeCfg = inputConfig.tryGet<ToFConfig>();
             if(runtimeCfg) {
                 vd55h1->applyConfig(*runtimeCfg);
-                enableBleedingFilter = runtimeCfg->profile != ToFConfig::Profile::LOW_RANGE;
+                confidenceThreshold = runtimeCfg->confidenceThreshold.value_or(ToFConfig::DEFAULT_CONFIDENCE_THRESHOLD_RVC4);
+                if(confidenceThreshold > 0) {
+                    try {
+                        vd55h1->recreateWithConfidence();
+                    } catch(const std::exception& e) {
+                        logger->error("ToF: failed to create the VD55H1 processor again with the confidence plane, stopping node: {}", e.what());
+                        stop();
+                        break;
+                    }
+                }
                 logger->debug("ToF: runtime config applied");
             }
 
@@ -175,17 +181,11 @@ void ToFBase::run() {
                 return frame;
             };
 
-            std::shared_ptr<ImgFrame> amplitudeFrame;  // Filtering needs amplitude even without a connected output; keep planes distorted until filtered
-            uint8_t* amplitudeData = nullptr;
+            std::shared_ptr<ImgFrame> amplitudeFrame;
             if(wantAmplitude) {
                 amplitudeFrame = makeOutputFrame(u8PlaneSizeB, ImgFrame::Type::RAW8);
-                amplitudeData = amplitudeFrame->getData().data();
-            } else if(enableBleedingFilter) {
-                amplitudeScratch.resize(u8PlaneSizeB);
-                amplitudeData = amplitudeScratch.data();
-            }
-            if(amplitudeData) {
-                tofVD55H1::transposeFloat32ToUint8(reinterpret_cast<const float*>(vd55h1->getAmplitudePtr()), amplitudeData, ippW, ippH, amplitudeLut);
+                tofVD55H1::transposeFloat32ToUint8(
+                    reinterpret_cast<const float*>(vd55h1->getAmplitudePtr()), amplitudeFrame->getData().data(), ippW, ippH, amplitudeLut);
             }
             auto sendU8PlaneF16 = [&](auto& out, const void* src, const auto& lut) {
                 auto frame = makeOutputFrame(u8PlaneSizeB, ImgFrame::Type::RAW8);
@@ -200,15 +200,16 @@ void ToFBase::run() {
                 auto* dst = reinterpret_cast<uint16_t*>(depthFrame->getData().data());
                 constexpr uint16_t DEPTH_MM_MASK = 0x1FFF;
                 const auto& r2pLut = vd55h1->radialToPerpLut();
+                const auto& confidenceOutputLut = *confidenceLut;
+                const auto* confidenceSrc = confidenceThreshold > 0 ? reinterpret_cast<const uint16_t*>(vd55h1->getConfidencePtr()) : nullptr;
                 for(uint32_t srcX = 0; srcX < ippW; ++srcX) {
                     uint32_t dstIdx = srcX * ippH;
                     for(uint32_t srcY = 0; srcY < ippH; ++srcY, ++dstIdx) {
-                        const uint16_t depthMm = src[srcX + srcY * ippW] & DEPTH_MM_MASK;
-                        dst[dstIdx] = (depthMm == 0 || depthMm >= 6500) ? 0 : static_cast<uint16_t>(depthMm * r2pLut[dstIdx] + 0.5f);
+                        const uint32_t srcIdx = srcX + srcY * ippW;
+                        const uint16_t depthMm = src[srcIdx] & DEPTH_MM_MASK;
+                        const bool confident = confidenceSrc == nullptr || confidenceOutputLut[confidenceSrc[srcIdx]] >= confidenceThreshold;
+                        dst[dstIdx] = (depthMm == 0 || depthMm >= 6500 || !confident) ? 0 : static_cast<uint16_t>(depthMm * r2pLut[dstIdx] + 0.5f);
                     }
-                }
-                if(enableBleedingFilter) {
-                    bleedingFilter->filterDepth(dst, amplitudeData, outW, outH, outW, outW);
                 }
                 undistortOutput(depthFrame);
                 depth.send(depthFrame);
@@ -269,7 +270,8 @@ bool ToFBase::initialize(const std::shared_ptr<ImgFrame>& inImage,
     logger->info("ToF: optional outputs — amplitude={} confidence={} intensity={}", wantAmplitude, wantConfidence, wantIntensity);
 
     try {
-        vd55h1 = std::make_unique<tofVD55H1>(rawW, rawH, wantConfidence, wantIntensity, logger);
+        const bool depthThresholdSet = properties.initialConfig.confidenceThreshold.value_or(ToFConfig::DEFAULT_CONFIDENCE_THRESHOLD_RVC4) > 0;
+        vd55h1 = std::make_unique<tofVD55H1>(rawW, rawH, wantConfidence || depthThresholdSet, wantIntensity, logger);
     } catch(const std::exception& e) {
         logger->error("ToF: failed to initialise VD55H1 processor: {}", e.what());
         return false;
