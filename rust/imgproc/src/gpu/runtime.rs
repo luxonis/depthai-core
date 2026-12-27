@@ -229,20 +229,22 @@ impl Ctx {
 
     fn compile(&mut self, f: &Family) -> Option<Vec<u8>> {
         let key = self.cache_key(f);
-        if let Some(cached) = load_cached_binary(&key) {
-            if let Ok(handle) = self.build(f, &cached) {
-                self.st.programs.insert(f.name, Some(Program::new(handle)));
-                return Some(cached);
-            }
+        if let Some(cached) = load_cached_binary(&key).filter(|b| self.build_and_probe(f, b).is_some()) {
+            return Some(cached);
         }
-        let handle = self.build(f, &[]).ok()?;
+        let handle = self.build_and_probe(f, &[])?;
+        let bin = self.binary(handle);
+        if !bin.is_empty() {
+            store_cached_binary(&key, &bin);
+        }
+        Some(bin)
+    }
+
+    fn build_and_probe(&mut self, f: &Family, binary: &[u8]) -> Option<Handle> {
+        let handle = self.build(f, binary).ok()?;
         self.st.programs.insert(f.name, Some(Program::new(handle)));
         if matches!((f.probe)(self), Ok(true)) {
-            let bin = self.binary(handle);
-            if !bin.is_empty() {
-                store_cached_binary(&key, &bin);
-            }
-            return Some(bin);
+            return Some(handle);
         }
         if let Some(Some(p)) = self.st.programs.insert(f.name, None) {
             release_program(&self.rt.api, p);
@@ -413,12 +415,28 @@ fn hash128(parts: &[&[u8]], tail: &[u8]) -> (u64, u64) {
     (h0, h1)
 }
 
-fn cache_path(key: &str) -> std::path::PathBuf {
-    std::env::temp_dir().join("dai-imgproc-cl-cache").join(key)
+#[cfg(unix)]
+fn private_dir(dir: std::path::PathBuf) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    extern "C" {
+        fn geteuid() -> u32;
+    }
+    let _ = std::fs::DirBuilder::new().mode(0o700).create(&dir);
+    let m = std::fs::symlink_metadata(&dir).ok()?;
+    (m.is_dir() && m.uid() == unsafe { geteuid() } && m.mode() & 0o022 == 0).then_some(dir)
+}
+
+#[cfg(not(unix))]
+fn private_dir(_: std::path::PathBuf) -> Option<std::path::PathBuf> {
+    None
+}
+
+fn cache_path(key: &str) -> Option<std::path::PathBuf> {
+    Some(private_dir(std::env::temp_dir().join("dai-imgproc-cl-cache"))?.join(key))
 }
 
 fn load_cached_binary(key: &str) -> Option<Vec<u8>> {
-    let bytes = std::fs::read(cache_path(key)).ok()?;
+    let bytes = std::fs::read(cache_path(key)?).ok()?;
     if bytes.len() <= 24 || &bytes[..8] != CACHE_MAGIC {
         return None;
     }
@@ -433,11 +451,7 @@ fn load_cached_binary(key: &str) -> Option<Vec<u8>> {
 }
 
 fn store_cached_binary(key: &str, binary: &[u8]) {
-    let path = cache_path(key);
-    let Some(dir) = path.parent() else { return };
-    if std::fs::create_dir_all(dir).is_err() {
-        return;
-    }
+    let Some(path) = cache_path(key) else { return };
     let (h0, h1) = hash128(&[CACHE_MAGIC], binary);
     let mut out = Vec::with_capacity(24 + binary.len());
     out.extend_from_slice(CACHE_MAGIC);
@@ -446,7 +460,7 @@ fn store_cached_binary(key: &str, binary: &[u8]) {
     out.extend_from_slice(binary);
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = dir.join(format!("{key}.{}.{seq}.tmp", std::process::id()));
+    let tmp = path.with_file_name(format!("{key}.{}.{seq}.tmp", std::process::id()));
     if std::fs::write(&tmp, &out).is_ok() {
         if std::fs::rename(&tmp, &path).is_err() {
             let _ = std::fs::remove_file(&tmp);
@@ -463,7 +477,7 @@ mod tests {
     #[test]
     fn binary_cache_roundtrip_and_corruption() {
         let key = format!("test-cache-{}.bin", std::process::id());
-        let path = cache_path(&key);
+        let path = cache_path(&key).unwrap();
         let _ = std::fs::remove_file(&path);
         assert!(load_cached_binary(&key).is_none());
         let payload = b"sample-opencl-program-binary-bytes";
@@ -475,5 +489,19 @@ mod tests {
         std::fs::write(&path, &raw).unwrap();
         assert!(load_cached_binary(&key).is_none());
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn binary_cache_needs_a_private_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("dai-private-dir-{}", std::process::id()));
+        assert_eq!(private_dir(dir.clone()), Some(dir.clone()));
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(private_dir(dir.clone()).is_none());
+        std::fs::remove_dir(&dir).unwrap();
+        std::os::unix::fs::symlink(std::env::temp_dir(), &dir).unwrap();
+        assert!(private_dir(dir.clone()).is_none());
+        std::fs::remove_file(&dir).unwrap();
     }
 }
