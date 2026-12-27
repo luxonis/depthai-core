@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <opencv2/core/base.hpp>
 #include <opencv2/core/mat.hpp>
@@ -20,14 +21,15 @@
 
 namespace dai {
 namespace {
-#if defined(DEPTHAI_HAVE_NV12_AVX2) || defined(DEPTHAI_HAVE_NV12_NEON)
 constexpr int kBt601Cy = 1220542;
+constexpr int kBt601Shift = 20;
+constexpr int kBt601Round = 1 << (kBt601Shift - 1);
+
+#if defined(DEPTHAI_HAVE_NV12_AVX2) || defined(DEPTHAI_HAVE_NV12_NEON)
 constexpr int kBt601Cub = 2116026;
 constexpr int kBt601Cug = -409993;
 constexpr int kBt601Cvg = -852492;
 constexpr int kBt601Cvr = 1673527;
-constexpr int kBt601Shift = 20;
-constexpr int kBt601Round = 1 << (kBt601Shift - 1);
 
 template <bool IsNv21>
 inline void convertNv12TailRow(const uint8_t* y0, const uint8_t* y1, const uint8_t* uv, uint8_t* d0, uint8_t* d1, int col, int width) {
@@ -424,7 +426,62 @@ void requireData(const ImgFrame& frame, int64_t requiredSize) {
         throw std::runtime_error("ImgFrame metadata not valid (width or height = 0)");
     }
 }
+
+std::pair<cv::Mat, cv::Mat> twoPlaneViews(const ImgFrame& frame) {  // Y and interleaved chroma of an NV12 or NV21 frame
+    const cv::Size size(frame.getWidth(), frame.getHeight());
+    const size_t step = frame.getStride();
+    const int64_t yOffset = frame.fb.p1Offset;
+    const int64_t uvOffset = yOffset + frame.getPlaneStride();
+    const auto planeEnd = [&](int64_t offset, int rows) { return offset + static_cast<int64_t>(step) * (rows - 1) + size.width; };
+    requireData(frame, std::max(planeEnd(yOffset, size.height), planeEnd(uvOffset, size.height / 2)));
+    uint8_t* data = frame.data->getData().data();
+    return {cv::Mat(size, CV_8UC1, data + yOffset, step), cv::Mat(size / 2, CV_8UC2, data + uvOffset, step)};
+}
 }  // namespace
+
+namespace utility {
+bool neutralNv12ToGray(const cv::Mat& luma, const cv::Mat& chroma, cv::Mat& gray) {
+    for(int y = 0; y < chroma.rows; ++y) {
+        const uint8_t* uv = chroma.ptr(y);
+        if(uv[0] != 128 || std::memcmp(uv, uv + 1, 2 * chroma.cols - 1) != 0) return false;
+    }
+    gray.create(luma.size(), CV_8UC1);
+    const int width = luma.cols;  // A local bound: the loop is not vectorized with luma.cols
+    for(int y = 0; y < luma.rows; ++y) {
+        const uint8_t* src = luma.ptr(y);
+        uint8_t* dst = gray.ptr(y);
+        for(int x = 0; x < width; ++x) dst[x] = std::min((std::max(src[x] - 16, 0) * kBt601Cy + kBt601Round) >> kBt601Shift, 255);
+    }
+    return true;
+}
+
+bool neutralNv12ToGray(const ImgFrame& frame, cv::Mat& gray) {
+    if(frame.getType() != ImgFrame::Type::NV12) return false;
+    const auto [luma, chroma] = twoPlaneViews(frame);
+    return neutralNv12ToGray(luma, chroma, gray);
+}
+
+void setNeutralNv12(ImgFrame& frame, const cv::Mat& gray) {
+    CV_Assert(gray.type() == CV_8UC1 && gray.cols % 2 == 0 && gray.rows % 2 == 0);
+    constexpr int kGrayToLuma = 900726;  // Sum of the R, G and B weights of Y in OpenCV
+    const size_t pixels = gray.total();
+    const int width = gray.cols;
+    auto memory = std::make_shared<HeapMemory>(pixels * 3 / 2);
+    uint8_t* dst = memory->getData().data();
+    for(int y = 0; y < gray.rows; ++y) {
+        const uint8_t* src = gray.ptr(y);
+        for(int x = 0; x < width; ++x) dst[x] = (src[x] * kGrayToLuma + (16 << kBt601Shift) + kBt601Round) >> kBt601Shift;
+        dst += width;
+    }
+    std::fill_n(dst, pixels / 2, uint8_t{128});
+    frame.setType(ImgFrame::Type::NV12);
+    frame.setSize(gray.cols, gray.rows);
+    frame.fb.stride = gray.cols;
+    frame.fb.p1Offset = 0;
+    frame.fb.p2Offset = frame.fb.p3Offset = pixels;
+    frame.data = std::move(memory);
+}
+}  // namespace utility
 
 cv::Mat ImgFrame::getFrame(bool deepCopy) {
     cv::Size size = {0, 0};
@@ -612,15 +669,8 @@ cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
         case Type::NV21: {
             const bool isNv21 = getType() == Type::NV21;
             int code = isNv21 ? cv::ColorConversionCodes::COLOR_YUV2BGR_NV21 : cv::ColorConversionCodes::COLOR_YUV2BGR_NV12;
-            cv::Size s(getWidth(), getHeight());
-            const size_t step = getStride();
-            const int64_t yOffset = fb.p1Offset;
-            const int64_t uvOffset = yOffset + getPlaneStride();
-            const auto planeEnd = [&](int64_t offset, int rows) { return offset + static_cast<int64_t>(step) * (rows - 1) + s.width; };
-            requireData(*this, std::max(planeEnd(yOffset, s.height), planeEnd(uvOffset, s.height / 2)));
-            cv::Mat frameY(s, CV_8UC1, getData().data() + yOffset, step);
-            cv::Mat frameUV(s / 2, CV_8UC2, getData().data() + uvOffset, step);
-            if(!tryConvertTwoPlaneSimd(frameY.data, static_cast<size_t>(step), frameUV.data, static_cast<size_t>(step), s.width, s.height, isNv21, output)) {
+            const auto [frameY, frameUV] = twoPlaneViews(*this);
+            if(!tryConvertTwoPlaneSimd(frameY.data, frameY.step, frameUV.data, frameUV.step, frameY.cols, frameY.rows, isNv21, output)) {
                 cv::cvtColorTwoPlane(frameY, frameUV, output, code);
             }
         } break;

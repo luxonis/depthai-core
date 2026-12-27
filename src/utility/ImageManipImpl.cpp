@@ -7,6 +7,7 @@
 #include "depthai/utility/OCVPorts.hpp"
 #include "depthai/utility/matrixOps.hpp"
 #include "utility/DistortionRefinementUtils.hpp"
+#include "utility/ImgFrameView.hpp"
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     #include <opencv2/calib3d.hpp>
@@ -2863,9 +2864,15 @@ bool colorConvertToGRAY8(const ColorChangeArgs& args) {
 #elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
             cv::Mat frameY(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
             cv::Mat frameUV(srcSpecs.height / 2, srcSpecs.width / 2, CV_8UC2, const_cast<uint8_t*>(src + srcSpecs.p2Offset), srcSpecs.p2Stride);
+            cv::Mat gray(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
+    #ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+            if(utility::neutralNv12ToGray(frameY, frameUV, gray)) {
+                done = true;
+                break;
+            }
+    #endif
             cv::Mat auxBGR(srcSpecs.height, srcSpecs.width, CV_8UC3, ccAuxFrame->getOffsetData().data(), auxStride);
             cv::cvtColorTwoPlane(frameY, frameUV, auxBGR, cv::COLOR_YUV2BGR_NV12);
-            cv::Mat gray(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
             cv::cvtColor(auxBGR, gray, cv::COLOR_BGR2GRAY);
 #else
             throw std::runtime_error("FastCV or OpenCV support required for this conversion");

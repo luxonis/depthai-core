@@ -35,6 +35,10 @@ inline cv::Mat getCvFrameView(const ImgFrame& frame) {  // Caller keeps the fram
     return view.getCvFrame();
 }
 
+bool neutralNv12ToGray(const cv::Mat& luma, const cv::Mat& chroma, cv::Mat& gray);  // Same pixels as NV12 -> BGR -> gray; false if the image has color
+bool neutralNv12ToGray(const ImgFrame& frame, cv::Mat& gray);                       // Also false if the frame is not NV12
+void setNeutralNv12(ImgFrame& frame, const cv::Mat& gray);                          // Same pixels as gray -> BGR -> NV12
+
 }  // namespace utility
 }  // namespace dai
 

@@ -45,7 +45,7 @@ class Vpp : public ::dai::node::Vpp {
 
     static cv::Mat convertUintMatToFloat(const cv::Mat& matUint);
 
-    static void copyFrameToGray(cv::Mat& dst, const cv::Mat& src);
+    static void copyFrameToGray(cv::Mat& dst, const ImgFrame& frame);
 
     static cv::Mat prepareGrayOutputFrame(std::shared_ptr<dai::ImgFrame>& outputFrame, const std::shared_ptr<dai::ImgFrame>& inputFrame);
 

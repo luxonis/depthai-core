@@ -190,6 +190,49 @@ TEST_CASE("DepthAI VPP gray8") {
     pipeline.wait();
 }
 
+TEST_CASE("DepthAI VPP converts NV12 without color to the same gray values as OpenCV") {
+    using namespace dai;
+
+    Pipeline pipeline;
+    auto vpp = pipeline.create<node::Vpp>();
+    vpp->initialConfig->blending = 0.0f;
+    vpp->sync->setTimestampSource(node::Sync::TimestampSource::HOST);
+    auto leftQueue = vpp->left.createInputQueue();
+    auto rightQueue = vpp->right.createInputQueue();
+    auto disparityQueue = vpp->disparity.createInputQueue();
+    auto outLeftQueue = vpp->leftOut.createOutputQueue();
+    auto outRightQueue = vpp->rightOut.createOutputQueue();
+    pipeline.start();
+
+    cv::Mat nv12(800 * 3 / 2, 1280, CV_8UC1, cv::Scalar(128));
+    for(int y = 0; y < 800; ++y) {
+        for(int x = 0; x < nv12.cols; ++x) nv12.at<uint8_t>(y, x) = static_cast<uint8_t>(x + y);
+    }
+    auto frame = std::make_shared<ImgFrame>();
+    frame->setType(ImgFrame::Type::NV12);
+    frame->setSize(1280, 800);
+    frame->setData(std::vector<uint8_t>(nv12.datastart, nv12.dataend));
+    auto disparityFrame = std::make_shared<ImgFrame>();
+    disparityFrame->setCvFrame(cv::Mat(16, 16, CV_16UC1, cv::Scalar(32)), ImgFrame::Type::RAW16);
+    const auto timestamp = std::chrono::steady_clock::now();
+    frame->setTimestamp(timestamp);
+    disparityFrame->setTimestamp(timestamp);
+    leftQueue->send(frame);
+    rightQueue->send(frame);
+    disparityQueue->send(disparityFrame);
+
+    cv::Mat bgr, expected;
+    cv::cvtColor(nv12, bgr, cv::COLOR_YUV2BGR_NV12);
+    cv::cvtColor(bgr, expected, cv::COLOR_BGR2GRAY);
+    for(const auto& queue : {outLeftQueue, outRightQueue}) {
+        bool timedOut = false;
+        const auto output = queue->get<ImgFrame>(std::chrono::seconds(10), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(output->getType() == ImgFrame::Type::GRAY8);
+        REQUIRE(cv::norm(output->getFrame(), expected, cv::NORM_INF) == 0);
+    }
+}
+
 TEST_CASE("DepthAI VPP multiple configs without recreating pipeline") {
     using namespace dai;
 

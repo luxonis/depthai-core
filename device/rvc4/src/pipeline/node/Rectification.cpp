@@ -9,6 +9,7 @@
 
 #include "utilities/DmaHeapMemory.hpp"
 #include "utilities/GpuAvailability.hpp"
+#include "utility/ImgFrameView.hpp"
 
 namespace dai {
 namespace gate {
@@ -186,7 +187,8 @@ std::optional<Rectification::GpuState::Inputs> Rectification::GpuState::convertI
         }
         inputs.frames[side] = frame.input;
         if(frame.input->getType() == ImgFrame::Type::RAW8 || frame.input->getType() == ImgFrame::Type::GRAY8) continue;
-        auto image = frame.input->getCvFrame();
+        cv::Mat image;
+        if(!dai::utility::neutralNv12ToGray(*frame.input, image)) image = frame.input->getCvFrame();
         if(image.type() != CV_8UC1 && image.type() != CV_8UC3) return std::nullopt;
         inputs.color[side] = image.channels() == 3;
         inputs.frames[side] = std::make_shared<ImgFrame>();
@@ -207,7 +209,7 @@ void Rectification::GpuState::remap(const RemapFrame& left, const RemapFrame& ri
             const uint32_t channels = inputs.color[side] ? 3 : 1;
             sources[side] = ConvertedOffsetMemory::convert(input->data)->offset(input->fb.p1Offset);
             frame.output->data = std::make_shared<DmaHeapMemory>(static_cast<size_t>(width) * height * channels);
-            frame.output->setType(inputs.color[side] ? ImgFrame::Type::BGR888i : frame.input->getType());
+            frame.output->setType(input->getType());
             frame.output->setStride(width * channels);
             frame.output->fb.p1Offset = frame.output->fb.p2Offset = frame.output->fb.p3Offset = 0;
             destinations[side] = ConvertedOffsetMemory::convert(frame.output->data);
@@ -234,9 +236,11 @@ void Rectification::GpuState::remap(const RemapFrame& left, const RemapFrame& ri
         throw;
     }
     for(size_t side = 0; side < frames.size(); ++side) {
+        const auto& frame = *frames[side];
         if(inputs.color[side]) {
-            auto& frame = *frames[side];
             frame.output->setCvFrame(frame.output->getCvFrame(), frame.input->getType());
+        } else if(frame.output->getType() != frame.input->getType()) {
+            dai::utility::setNeutralNv12(*frame.output, frame.output->getFrame());
         }
     }
 }

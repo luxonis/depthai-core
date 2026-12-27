@@ -89,7 +89,9 @@ std::shared_ptr<MessageGroup> Vpp::getMessageGroup() {
     return syncedInputs.get<MessageGroup>();
 }
 
-void Vpp::copyFrameToGray(cv::Mat& dst, const cv::Mat& src) {
+void Vpp::copyFrameToGray(cv::Mat& dst, const ImgFrame& frame) {
+    if(utility::neutralNv12ToGray(frame, dst)) return;
+    const cv::Mat src = utility::getCvFrameView(frame);
     if(src.empty()) {
         throw std::runtime_error("Vpp::copyFrameToGray: Source frame is empty.");
     }
@@ -158,8 +160,8 @@ bool Vpp::loadData(cv::Mat& leftImg,
 
     leftImg = prepareGrayOutputFrame(leftOutFrame, leftIn);
     rightImg = prepareGrayOutputFrame(rightOutFrame, rightIn);
-    copyFrameToGray(leftImg, utility::getCvFrameView(*leftIn));
-    copyFrameToGray(rightImg, utility::getCvFrameView(*rightIn));
+    copyFrameToGray(leftImg, *leftIn);
+    copyFrameToGray(rightImg, *rightIn);
 
     CV_Assert(leftImg.size() == rightImg.size());
     if(depthIn) {

@@ -274,8 +274,24 @@ TEST_CASE("RVC4 GPU Rectification matches CPU Rectification exactly", "[Rectific
     cv::Mat pixels(inputHeight, inputWidth, CV_8UC1);
     for(int y = 0; y < pixels.rows; ++y)
         for(int x = 0; x < pixels.cols; ++x) pixels.at<uint8_t>(y, x) = static_cast<uint8_t>((x * 7 + y * 13) % 256);
+    // The mono cameras send NV12 without color: the GPU then warps one channel, the CPU three. One colored block needs three on both.
+    cv::Mat mono(inputHeight * 3 / 2, inputWidth, CV_8UC1, cv::Scalar(128));
+    pixels.copyTo(mono.rowRange(0, inputHeight));
+    cv::Mat colored = mono.clone();
+    colored(cv::Rect(inputWidth / 2, inputHeight * 5 / 4, 64, 32)).setTo(200);
+    struct Case {
+        dai::ImgFrame::Type type;
+        cv::Mat data;
+        float focalScale;
+    };
     // The second focal length changes the maps, so the GPU uploads a new mesh.
-    for(const float focalScale : {1.25f, 1.4f}) {
+    const std::vector<Case> cases = {{dai::ImgFrame::Type::GRAY8, pixels, 1.25f},
+                                     {dai::ImgFrame::Type::GRAY8, pixels, 1.4f},
+                                     {dai::ImgFrame::Type::NV12, mono, 1.4f},
+                                     {dai::ImgFrame::Type::NV12, colored, 1.4f}};
+    for(size_t index = 0; index < cases.size(); ++index) {
+        CAPTURE(inputWidth, index);
+        const auto& [type, data, focalScale] = cases[index];
         const float focal = focalScale * static_cast<float>(inputWidth);
         const std::array<std::array<float, 3>, 3> intrinsic = {{{focal, 0, inputWidth / 2.f + 3}, {0, focal, inputHeight / 2.f - 2}, {0, 0, 1}}};
         for(int side = 0; side < 2; ++side) {
@@ -283,20 +299,23 @@ TEST_CASE("RVC4 GPU Rectification matches CPU Rectification exactly", "[Rectific
             transformation.setDistortionCoefficients({-0.25f, 0.08f, 0.001f, -0.001f, 0, 0, 0, 0});
             transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0.01f}, {0, 1, 0}, {-0.01f, 0, 1}}, {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
             auto frame = std::make_shared<dai::ImgFrame>();
-            frame->setCvFrame(pixels, dai::ImgFrame::Type::GRAY8);
+            frame->setType(type);
+            frame->setSize(inputWidth, inputHeight);
+            frame->setData(std::vector<uint8_t>(data.datastart, data.dataend));
             frame->setTransformation(transformation);
             for(int node = 0; node < 3; ++node) inputs[node * 2 + side]->send(frame);
         }
         for(int side = 0; side < 2; ++side) {
             const auto frame = [&](size_t node) {
                 const auto output = receive(outputs[node * 2 + side]);
-                REQUIRE(output->getType() == dai::ImgFrame::Type::GRAY8);  // The input type, on every backend
-                return output->getCvFrame();
+                REQUIRE(output->getType() == cases[index].type);  // The input type, on every backend
+                REQUIRE(output->getWidth() == static_cast<unsigned>(outputWidth));
+                REQUIRE(output->getHeight() == static_cast<unsigned>(outputHeight));
+                return output->getFrame(true);
             };
             const auto gpu = frame(0);
             const auto cpu = frame(1);
             const auto automatic = frame(2);
-            REQUIRE(gpu.size() == cv::Size(outputWidth, outputHeight));
             REQUIRE(cv::norm(gpu, cpu, cv::NORM_INF) == 0);
             if(inputWidth != outputWidth) requireCloseToCpu(automatic, cpu);
         }

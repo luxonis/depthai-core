@@ -280,6 +280,50 @@ TEST_CASE("ImageManip resizes keep their exact pixel values on RVC4", "[imageman
     pipeline.stop();
 }
 
+TEST_CASE("ImageManip converts NV12 to the same gray values as OpenCV on RVC4", "[imagemanip][gray][rvc4]") {
+    const auto deviceInfo = availableDevice();
+    if(deviceInfo.platform != X_LINK_RVC4) SKIP("Compares the conversion of the RVC4 firmware");
+    dai::Pipeline pipeline(std::make_shared<dai::Device>(deviceInfo));
+    const cv::Size size(1280, 800);
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setBackend(dai::ImageManipProperties::Backend::CPU);
+    manip->setMaxOutputFrameSize(size.area());
+    manip->initialConfig->setFrameType(dai::ImgFrame::Type::GRAY8);
+    auto inputQueue = manip->inputImage.createInputQueue();
+    auto outputQueue = manip->out.createOutputQueue();
+    pipeline.start();
+
+    cv::RNG rng(7061);
+    cv::Mat luma(size, CV_8UC1);
+    rng.fill(luma, cv::RNG::UNIFORM, 0, 256);
+    for(const bool color : {false, true}) {
+        CAPTURE(color);
+        cv::Mat chroma(size / 2, CV_8UC2, cv::Scalar(128, 128));
+        if(color) chroma.at<cv::Vec2b>(chroma.rows - 1, chroma.cols - 1) = {255, 0};
+        std::vector<uint8_t> data(luma.datastart, luma.dataend);
+        data.insert(data.end(), chroma.datastart, chroma.dataend);
+        auto input = std::make_shared<dai::ImgFrame>();
+        input->setType(dai::ImgFrame::Type::NV12);
+        input->setSize(size.width, size.height);
+        input->setData(std::move(data));
+        inputQueue->send(input);
+        const auto output = nextFrame(*outputQueue);
+        REQUIRE(output->getType() == dai::ImgFrame::Type::GRAY8);
+
+        cv::Mat bgr, expected;
+        cv::cvtColorTwoPlane(luma, chroma, bgr, cv::COLOR_YUV2BGR_NV12);
+        cv::cvtColor(bgr, expected, cv::COLOR_BGR2GRAY);
+        const cv::Mat gray = output->getFrame();
+        REQUIRE(gray.size() == size);
+        // OpenCV versions round the gray value of a colored pixel differently
+        const cv::Rect coloredPixels(size.width - 2, size.height - 2, 2, 2);
+        CHECK(cv::norm(gray(coloredPixels), expected(coloredPixels), cv::NORM_INF) <= 1);
+        gray(coloredPixels).copyTo(expected(coloredPixels));
+        CHECK(cv::norm(gray, expected, cv::NORM_INF) == 0);
+    }
+    pipeline.stop();
+}
+
 TEST_CASE("ImageManip rotations of BGR frames keep their exact pixel values on RVC4", "[imagemanip][rotate][rvc4]") {
     const auto deviceInfo = availableDevice();
     if(deviceInfo.platform != X_LINK_RVC4) SKIP("The checksums are those of the RVC4 firmware");
