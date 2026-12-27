@@ -128,3 +128,27 @@ TEST_CASE("ImuOdometry does not propagate a held (LOST) frame state") {
     odom.add(restingSample(10 * MS));
     REQUIRE(odom.pose().t_ns == 0);
 }
+
+TEST_CASE("ImuOdometry replays at most 1 s after an old frame state") {
+    basalt::Calibration<double> calib;
+    dai::basalt_vio::ImuOdometry odom(calib);
+    for(int k = 1; k <= 400; k++) odom.add(restingSample(5 * MS * k));
+    odom.restart(basalt::PoseVelBiasState<double>(), false);
+    REQUIRE(odom.stale());
+    REQUIRE(odom.pose().t_ns == 1000 * MS);
+}
+
+TEST_CASE("ImuOdometry reports the rate at the frame, not the newest one") {
+    basalt::Calibration<double> calib;
+    dai::basalt_vio::ImuOdometry odom(calib);
+    for(int k = 1; k <= 40; k++) {
+        auto s = restingSample(5 * MS * k);
+        s.gyro.z() = 0.01 * k;
+        odom.add(s);
+    }
+    basalt::PoseVelBiasState<double> frame;
+    frame.t_ns = 100 * MS;
+    odom.restart(frame, false);
+    REQUIRE(odom.frameAngularVelocity().z() == Catch::Approx(0.2));
+    REQUIRE(odom.angularVelocity().z() == Catch::Approx(0.4));
+}

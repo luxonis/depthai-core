@@ -10,8 +10,7 @@ int64_t toNs(const IMUReport& r) {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(r.getTimestamp().time_since_epoch()).count();
 }
 
-// EEPROM [M | b] (camera-aligned frame) -> R^T M R, R^T b (raw IMU frame).
-void toRawFrame(const std::vector<std::vector<float>>& m, const Eigen::Matrix3d& R, Eigen::Matrix3d& M, Eigen::Vector3d& b) {
+void cameraAlignedToRawFrame(const std::vector<std::vector<float>>& m, const Eigen::Matrix3d& R, Eigen::Matrix3d& M, Eigen::Vector3d& b) {
     if(m.size() != 3 || m[0].size() < 4 || m[1].size() < 4 || m[2].size() < 4) return;
     for(int r = 0; r < 3; r++) {
         for(int c = 0; c < 3; c++) M(r, c) = m[r][c];
@@ -28,8 +27,8 @@ void ImuResampler::setCalibration(const EepromData& eeprom) {
     if(rm.size() == 3 && rm[0].size() == 3 && rm[1].size() == 3 && rm[2].size() == 3)
         for(int r = 0; r < 3; r++)
             for(int c = 0; c < 3; c++) R(r, c) = rm[r][c];
-    toRawFrame(eeprom.imuCalibrationParams.accelerometer, R, accelCal.M, accelCal.b);
-    toRawFrame(eeprom.imuCalibrationParams.gyroscope, R, gyroCal.M, gyroCal.b);
+    cameraAlignedToRawFrame(eeprom.imuCalibrationParams.accelerometer, R, accelCal.M, accelCal.b);
+    cameraAlignedToRawFrame(eeprom.imuCalibrationParams.gyroscope, R, gyroCal.M, gyroCal.b);
 }
 
 std::vector<ImuResampler::Sample> ImuResampler::add(const IMUData& data) {
@@ -49,7 +48,6 @@ std::vector<ImuResampler::Sample> ImuResampler::add(const IMUData& data) {
     while(accel.size() > MAX_QUEUED) accel.pop_front();
     while(gyro.size() > MAX_QUEUED) gyro.pop_front();
 
-    // Emit every gyro sample bracketed by two accel samples, with accel interpolated to its time.
     std::vector<Sample> out;
     while(!gyro.empty() && accel.size() >= 2) {
         const auto [t, w] = gyro.front();

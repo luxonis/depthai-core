@@ -10,6 +10,7 @@
 #include <limits>
 #include <map>
 #include <sstream>
+#include <thread>
 #ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     #include <pthread.h>
 #endif
@@ -44,12 +45,9 @@ class BasaltVIO::Impl {
     }
     std::shared_ptr<tbb::concurrent_bounded_queue<basalt::OpticalFlowInput::Ptr>> imageDataQueue;
     std::shared_ptr<tbb::concurrent_bounded_queue<basalt::ImuData<double>::Ptr>> imuDataQueue;
-    // Set (release) by initialize() on the stereo thread once the estimator and its queues exist; the IMU thread and
-    // stop() read the queues only after an acquire of it.
-    std::atomic<bool> estimatorReady{false};
-    // Created up front so run() blocks on it instead of spinning until initialize().
+    std::atomic<bool> estimatorReady{false};  // the IMU thread and stop() may use the queues only after an acquire of it
     std::shared_ptr<tbb::concurrent_bounded_queue<basalt::PoseVelBiasState<double>::Ptr>> outStateQueue =
-        std::make_shared<tbb::concurrent_bounded_queue<basalt::PoseVelBiasState<double>::Ptr>>();
+        std::make_shared<tbb::concurrent_bounded_queue<basalt::PoseVelBiasState<double>::Ptr>>();  // run() blocks on it before initialize()
     std::shared_ptr<basalt::Calibration<double>> calib;
 
     basalt::OpticalFlowBase::Ptr optFlowPtr;
@@ -64,8 +62,7 @@ class BasaltVIO::Impl {
     bool imuCalibLoaded = false;
     std::atomic<int64_t> firstImuTNs{0}, lastImuTNs{0}, numImu{0};  // read by initialize() for the measured rate
 
-    // Per frame, until its pose is out: the left image (passthrough) and the keypoints the optical flow tracked.
-    struct Frame {
+    struct Frame {  // kept until its pose is out
         std::shared_ptr<ImgFrame> left;
         size_t keypoints = 0;
     };
@@ -75,14 +72,12 @@ class BasaltVIO::Impl {
         std::make_shared<tbb::concurrent_bounded_queue<basalt::OpticalFlowResult::Ptr>>();
     JoiningThread flowForwarder;  // counts keypoints between the optical flow and the estimator
 
-    // Tracking health: published pose = anchor * T_w_i (Basalt world); the anchor is re-chosen after each reset.
-    SE3 anchor, lastGood;
+    SE3 anchor, lastGood;  // published pose = anchor * T_w_i; the anchor is re-chosen after each reset
     bool resetPending = false;
     bool restartPending = false;  // accel bias restart (keeps motion): poses stay published, no re-anchor
     int64_t lastRestartNs = std::numeric_limits<int64_t>::min() / 2;
 
-    // IMU-rate output, guarded by propMtx: created in initialize(), restarted from every published frame state.
-    std::mutex propMtx;
+    std::mutex propMtx;  // guards imuOdometry and frameStatus
     std::unique_ptr<basalt_vio::ImuOdometry> imuOdometry;
     Odometry::TrackingStatus frameStatus = Odometry::TrackingStatus::OK;
     std::atomic<int64_t> deviceMinusHostNs{0};  // clock offset of the latest IMU report (IMU thread), for device stamps in run()
@@ -98,6 +93,11 @@ class BasaltVIO::Impl {
         if(it != frames.end()) f = it->second;
         frames.erase(frames.begin(), frames.upper_bound(tNs));
         return f;
+    }
+
+    bool waitsForFrame() {
+        std::lock_guard<std::mutex> lck(framesMtx);
+        return frames.empty();
     }
 };
 
@@ -117,8 +117,9 @@ constexpr int DEFAULT_DETECTION_RETRY_FRAMES = 8;  // fits 60 FPS in about one R
 #else
 constexpr int DEFAULT_DETECTION_RETRY_FRAMES = 1;
 #endif
+constexpr double DEFAULT_SAFE_RADIUS = 320.0;  // px at up to 640 px image width, wider images scale it
+constexpr double BNO086_GYRO_BIAS_STD = 3e-6;  // 1 h Allan deviation; Basalt's 1e-4 turns small vision errors into yaw drift
 
-// Basalt's camera pose is RDF; the API outputs FLU.
 const basalt::PoseState<double>::SE3 OPTICAL_TO_FLU(Eigen::Quaterniond(Eigen::Matrix3d((Eigen::Matrix3d() << 0, 0, 1, -1, 0, 0, 0, -1, 0).finished())),
                                                     Eigen::Vector3d::Zero());
 
@@ -158,7 +159,6 @@ class BigCoreAffinity {  // Basalt's threads inherit it: on the A510s the optica
 };
 #endif
 
-// Rows of a 4x4 (or 3x4) rigid transform: Transform::matrix or the CalibrationHandler's vector<vector<float>>.
 template <typename Matrix>
 basalt::PoseState<double>::SE3 toSE3(const Matrix& m) {
     Eigen::Matrix3d R;
@@ -174,9 +174,7 @@ std::array<std::array<float, 3>, 3> toMatrix3(const std::vector<std::vector<floa
     return out;
 }
 
-// Yaw + translation (Basalt world is gravity-aligned, z up) that maps pose `now` onto `target`: roll and pitch stay
-// observable from gravity, so only the unobservable part is re-anchored.
-basalt::PoseState<double>::SE3 reanchor(const basalt::PoseState<double>::SE3& target, const basalt::PoseState<double>::SE3& now) {
+basalt::PoseState<double>::SE3 reanchorYawAndTranslation(const basalt::PoseState<double>::SE3& target, const basalt::PoseState<double>::SE3& now) {
     const Eigen::Matrix3d d = target.so3().matrix() * now.so3().matrix().transpose();
     const auto yaw = Sophus::SO3d::rotZ(std::atan2(d(1, 0) - d(0, 1), d(0, 0) + d(1, 1)));
     return {yaw, target.translation() - yaw * now.translation()};
@@ -247,8 +245,6 @@ void BasaltVIO::run() {
             d.resetPending = true;
             d.restartPending = false;  // the full reset replaces a requested restart
         } else if(biasHigh && !d.resetPending && !d.restartPending) {
-            // Weakly observed accel bias (e.g. walking outdoors with distant features) drifts: restart the estimator from
-            // the current pose and velocity, so the output keeps moving instead of freezing and jumping
             ThreadedNode::pimpl->logger->info("BasaltVIO accel bias {:.2f} m/s^2; restarting from the current motion", data->bias_accel.norm());
             d.vio->scheduleResetState(true);
             d.restartPending = true;
@@ -257,7 +253,7 @@ void BasaltVIO::run() {
         auto status = Odometry::TrackingStatus::LOST;  // until the reset takes effect, hold the last good pose
         Eigen::Vector3d vel = Eigen::Vector3d::Zero();
         if(!d.resetPending) {
-            if(fresh && !restarted) d.anchor = reanchor(d.lastGood, data->T_w_i);
+            if(fresh && !restarted) d.anchor = reanchorYawAndTranslation(d.lastGood, data->T_w_i);
             d.lastGood = d.anchor * data->T_w_i;
             vel = d.anchor.so3() * data->vel_w_i;
             status = frame.left && frame.keypoints < MIN_KEYPOINTS ? Odometry::TrackingStatus::DEGRADED : Odometry::TrackingStatus::OK;
@@ -271,7 +267,7 @@ void BasaltVIO::run() {
             std::lock_guard<std::mutex> lck(d.propMtx);
             d.frameStatus = status;
             d.imuOdometry->restart(published, status == Odometry::TrackingStatus::LOST);
-            if(status != Odometry::TrackingStatus::LOST) gyro = d.imuOdometry->angularVelocity();
+            if(status != Odometry::TrackingStatus::LOST) gyro = d.imuOdometry->frameAngularVelocity();
         }
         auto out = d.odometry(published.T_w_i, published.vel_w_i, gyro, published.t_ns, published.t_ns + d.deviceMinusHostNs, status);
         if(frame.left) {
@@ -308,9 +304,7 @@ void BasaltVIO::stereoCB(std::shared_ptr<ADatatype> in) {
             imgFrames.emplace_back(std::dynamic_pointer_cast<ImgFrame>(msg.second));
         }
 
-        // This runs on the sender's thread (the XLink reader with the default on-device Sync): an exception would
-        // surface there as a communication error, so report it as this node's error and stop the pipeline.
-        try {
+        try {  // on the sender's thread, often the XLink reader: an exception would look like a communication error
             initialize(imgFrames);
         } catch(const std::exception& ex) {
             initFailed = true;
@@ -381,7 +375,15 @@ void BasaltVIO::imuCB(std::shared_ptr<ADatatype> imuData) {
         data->accel = s.accel;
         data->gyro = s.gyro;
         auto out = d.propagateTo(*data);  // before the push: Basalt calibrates the sample in place
-        d.imuDataQueue->push(data);
+        while(!d.imuDataQueue->try_push(data)) {
+            if(!isRunning()) return;
+            basalt::ImuData<double>::Ptr oldest;
+            if(d.waitsForFrame()) {
+                d.imuDataQueue->try_pop(oldest);
+            } else {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
         if(out) imuOdom.trySend(out);  // a slow reader must not stall the VIO's IMU input
     }
 };
@@ -390,7 +392,8 @@ void BasaltVIO::stop() {
     ThreadedNode::stop();
     if(pimpl->estimatorReady.load(std::memory_order_acquire)) {
         pimpl->imageDataQueue->push(nullptr);
-        pimpl->imuDataQueue->push(nullptr);
+        basalt::ImuData<double>::Ptr oldest;
+        while(!pimpl->imuDataQueue->try_push(nullptr)) pimpl->imuDataQueue->try_pop(oldest);  // full when no frames arrive
     }
     pimpl->outStateQueue->push(nullptr);  // wake run(), which may wait before the estimator exists
 }
@@ -480,10 +483,8 @@ void BasaltVIO::initialize(std::vector<std::shared_ptr<ImgFrame>> frames) {
             auto T_c0_ck = toSE3(calibHandler.getCameraExtrinsics(camID, firstCamera, false, LengthUnit::METER));
             pimpl->calib->T_i_c.push_back(pimpl->calib->T_i_c.front() * T_c0_ck);
         }
-        // The frame's own transformation holds the intrinsics of this output (crop and scale included); a host-made
-        // frame without one falls back to the calibration scaled to the frame size.
         const auto& transformation = frame->getTransformation();
-        const bool fromFrame = transformation.isValid();
+        const bool fromFrame = transformation.isValid() && transformation.getSourceIntrinsicMatrix()[0][0] != 1.0f;  // 1: a host-made frame
         auto intrinsics =
             fromFrame ? transformation.getIntrinsicMatrix() : toMatrix3(calibHandler.getCameraIntrinsics(camID, frame->getWidth(), frame->getHeight()));
         auto model = fromFrame ? transformation.getDistortionModel() : calibHandler.getDistortionModel(camID);
@@ -536,13 +537,10 @@ void BasaltVIO::initialize(std::vector<std::shared_ptr<ImgFrame>> frames) {
     }
     if(!props.accelBias.empty()) pimpl->calib->calib_accel_bias.getParam() = Eigen::Map<const Eigen::Matrix<Scalar, 9, 1>>(props.accelBias.data());
     if(!props.gyroBias.empty()) pimpl->calib->calib_gyro_bias.getParam() = Eigen::Map<const Eigen::Matrix<Scalar, 12, 1>>(props.gyroBias.data());
-    // Gyro bias random walk measured by Allan deviation of 1 h static logs;
-    // Basalt's default 1e-4 is ~30x too loose and turns small vision errors into yaw drift (TUM-VI corridor). Accel
-    // bias walk and white noise keep Basalt's defaults: the measured accel value (2.6e-4) made ZUPT standstill worse.
-    // shortcut: only BNO086 is measured (two RVC2, max axis 2.8e-6); BMI270 and LSM6DSV need 1 h static logs first
+    // TODO: measure the gyro bias random walk of BMI270 and LSM6DSV (1 h static logs)
     std::string model = props.imuModel;
     if(model.empty() && props.calibrationPath.empty() && props.gyroBiasStd.empty()) model = readImuModel();
-    if(model.rfind("BNO086", 0) == 0) pimpl->calib->gyro_bias_std.setConstant(3e-6);
+    if(model.rfind("BNO086", 0) == 0) pimpl->calib->gyro_bias_std.setConstant(BNO086_GYRO_BIAS_STD);
     auto set3 = [](Eigen::Vector3d& dst, const std::vector<double>& v) {
         if(!v.empty()) dst = Eigen::Vector3d(v[0], v[1], v[2]);
     };
@@ -552,8 +550,10 @@ void BasaltVIO::initialize(std::vector<std::shared_ptr<ImgFrame>> frames) {
     set3(pimpl->calib->gyro_bias_std, props.gyroBiasStd);
     pimpl->vioConfig = fromJson(props.config);
     if(pimpl->vioConfig.optical_flow_detection_retry_frames < 0) pimpl->vioConfig.optical_flow_detection_retry_frames = DEFAULT_DETECTION_RETRY_FRAMES;
+    if(pimpl->vioConfig.optical_flow_image_safe_radius < 0) {
+        pimpl->vioConfig.optical_flow_image_safe_radius = DEFAULT_SAFE_RADIUS * std::max(1.0, pimpl->calib->resolution.at(0).x() / 640.0);
+    }
     pimpl->vioConfig.num_threads = props.numThreads;
-    // Basalt output in FLU world coordinates unless the user set another local transform.
     pimpl->localTransform = std::make_shared<basalt::PoseState<double>::SE3>(
         props.localTransform ? toSE3(props.localTransform->matrix) : basalt::PoseState<double>::SE3(Sophus::SO3d::rotZ(-M_PI / 2), Eigen::Vector3d::Zero()));
     {
@@ -625,11 +625,12 @@ void BasaltVIO::buildStage1() {
 }
 
 CalibrationHandler BasaltVIO::readCalibration() {
-    return getParentPipeline().getCalibrationData();
+    const auto device = getDevice();
+    return device ? device->getCalibration() : getParentPipeline().getCalibrationData();
 }
 
 std::string BasaltVIO::readImuModel() {
-    const auto device = getParentPipeline().getDefaultDevice();
+    const auto device = getDevice();
     return device ? device->getConnectedIMU() : "";
 }
 
@@ -725,7 +726,7 @@ void BasaltVIO::setDefaultVIOConfig() {
     c.optical_flow_skip_frames = 1;
     c.optical_flow_matching_guess_type = basalt::MatchingGuessType::REPROJ_AVG_DEPTH;
     c.optical_flow_matching_default_depth = 2.0;
-    c.optical_flow_image_safe_radius = 320.0;
+    c.optical_flow_image_safe_radius = -1;  // scaled to the image, resolved in initialize()
     c.optical_flow_recall_enable = false;
     c.optical_flow_recall_all_cams = false;
     c.optical_flow_recall_num_points_cell = true;
@@ -781,5 +782,4 @@ void BasaltVIO::setDefaultVIOConfig() {
 }  // namespace node
 }  // namespace dai
 
-// The inherited DeviceNodeCRTP constructors build the pimpl in user code.
-template class dai::Pimpl<dai::node::BasaltVIO::Impl>;
+template class dai::Pimpl<dai::node::BasaltVIO::Impl>;  // the inherited DeviceNodeCRTP constructors build it in user code

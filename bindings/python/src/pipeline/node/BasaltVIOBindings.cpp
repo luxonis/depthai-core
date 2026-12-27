@@ -19,11 +19,9 @@ void bind_basaltnode(pybind11::module& m, void* pCallstack) {
     callstack->pop();
     cb(m, pCallstack);
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    basaltNode
-        .def_property_readonly(
-            "left", [](BasaltVIO& node) { return &node.left; }, py::return_value_policy::reference_internal)
-        .def_property_readonly(
-            "right", [](BasaltVIO& node) { return &node.right; }, py::return_value_policy::reference_internal);
+    basaltNode.def_property_readonly(
+                  "left", [](BasaltVIO& node) { return &node.left; }, py::return_value_policy::reference_internal)
+        .def_property_readonly("right", [](BasaltVIO& node) { return &node.right; }, py::return_value_policy::reference_internal);
 #endif
     basaltNode.def_readonly("imu", &BasaltVIO::imu, DOC(dai, node, BasaltVIO, imu))
         .def_readonly("transform", &BasaltVIO::transform, DOC(dai, node, BasaltVIO, transform))
@@ -49,7 +47,6 @@ void bind_basaltnode(pybind11::module& m, void* pCallstack) {
         .def("setImuTimeOffset", &BasaltVIO::setImuTimeOffset, py::arg("offset"), DOC(dai, node, BasaltVIO, setImuTimeOffset))
         .def("setRunOnHost", &BasaltVIO::setRunOnHost, py::arg("runOnHost"), DOC(dai, node, BasaltVIO, setRunOnHost))
         .def("runOnHost", &BasaltVIO::runOnHost, DOC(dai, node, BasaltVIO, runOnHost));
-    daiNodeModule.attr("VIO") = basaltNode;
     vioConfig.def(py::init<>())
         .def_readwrite("optical_flow_type", &BasaltVIO::VioConfig::optical_flow_type)
         .def_readwrite("optical_flow_detection_grid_size", &BasaltVIO::VioConfig::optical_flow_detection_grid_size)

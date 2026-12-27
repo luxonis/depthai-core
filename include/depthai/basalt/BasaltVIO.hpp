@@ -32,8 +32,9 @@ namespace node {
  * Status (Odometry::status), the tracker confidence:
  *  - OK: 15 or more features tracked in the left image.
  *  - DEGRADED: fewer than 15. The pose is IMU-driven.
- *  - LOST: the estimator diverged (non-finite state, speed over 10 m/s, accel bias over 0.5 m/s^2 or gyro bias over
- *    0.2 rad/s) and is being reset. The last good pose is held and velocity is 0.
+ *  - LOST: the estimator diverged (non-finite state, speed over 10 m/s, gyro bias over 0.2 rad/s, or accel bias over
+ *    0.5 m/s^2 again within 2 s of a restart) and is being reset. The last good pose is held and velocity is 0.
+ *  An accel bias over 0.5 m/s^2 alone restarts the estimator from the current pose and velocity, without LOST.
  *  - No message at all: the node has not produced its first pose.
  *  mapStatus is always NONE.
  *
@@ -224,12 +225,12 @@ class BasaltVIO : public DeviceNodeCRTP<DeviceNode, BasaltVIO, BasaltVIOProperti
     /// Basalt accel intrinsics, applied after the EEPROM correction: bias(3), then lower-triangular scale offsets
     /// (0,0) (1,0) (2,0) (1,1) (2,1) (2,2); identity is added by Basalt.
     void setAccelBias(const std::vector<double>& accelBias);
-    /// White-noise standard deviation per axis, m/s^2/sqrt(Hz).
+    /// White-noise standard deviation per axis, m/s^2/sqrt(Hz). Pass the standard deviation itself, not the variance.
     void setAccelNoiseStd(const std::vector<double>& accelNoiseStd);
     /// Basalt gyro intrinsics, applied after the EEPROM correction: bias(3), then 3x3 scale offsets column by column;
     /// identity is added by Basalt.
     void setGyroBias(const std::vector<double>& gyroBias);
-    /// White-noise standard deviation per axis, rad/s/sqrt(Hz).
+    /// White-noise standard deviation per axis, rad/s/sqrt(Hz). Pass the standard deviation itself, not the variance.
     void setGyroNoiseStd(const std::vector<double>& gyroNoiseStd);
     /// Bias random walk per axis, m/s^3/sqrt(Hz).
     void setAccelBiasStd(const std::vector<double>& accelBiasStd);
@@ -246,8 +247,8 @@ class BasaltVIO : public DeviceNodeCRTP<DeviceNode, BasaltVIO, BasaltVIOProperti
      * with the tuned "lux" changes, the config all VIO and SLAM accuracy numbers were measured with:
      *  - optical_flow_type frame_to_frame, detection grid 40 px with 1 point per cell: more features than 50 or 60 px;
      *    best or tied for VIO + SLAM on the TUM-VI rooms. Costs CPU: the on-device default may differ.
-     *  - optical_flow_image_safe_radius 320 px: drops features in the image corners, where wide lenses distort most
-     *    (on 640x400 only the 4 corners beyond 320 px from the centre).
+     *  - optical_flow_image_safe_radius -1 = half the image width, at least 320 px: drops features in the image corners,
+     *    where wide lenses distort most. A radius set in a loaded config is used as given, in pixels.
      *  - vio_use_lm and mapper_use_lm false (Gauss-Newton, as in the tuned config).
      *  - vio_zupt_enable true: zero-velocity update while the camera is still. Static drift drops from 1-20 m/min
      *    (RVC2 diverges) to under 1 mm/min, with no ATE change on moving data.
@@ -276,8 +277,5 @@ class BasaltVIO : public DeviceNodeCRTP<DeviceNode, BasaltVIO, BasaltVIOProperti
     bool initialized = false;
     bool initFailed = false;  ///< initialize() threw: the error is logged and the pipeline stops
 };
-
-/// Backend-neutral name. Code that uses only the portable subset keeps compiling if the backend changes.
-using VIO = BasaltVIO;
 }  // namespace node
 }  // namespace dai
