@@ -140,16 +140,22 @@ void XLinkStream::read(std::vector<std::uint8_t>& data, XLinkTimespec& timestamp
     read(data, fd, timestampReceived);
 
     if(fd >= 0) {
-        SharedMemory mem(fd);
-        const std::size_t expectedLength = mem.getSize();
-        if(expectedLength > 0) {
-            const auto memorySpan = mem.getData();
-            const auto* memoryData = memorySpan.data();
-            const std::size_t memoryLength = memorySpan.size();
-            if(memoryData == nullptr || memoryLength < expectedLength) {
-                throw XLinkReadError(X_LINK_ERROR, streamName);
+        try {
+            SharedMemory mem(fd);
+            const std::size_t expectedLength = mem.getSize();
+            if(expectedLength > 0) {
+                const auto memorySpan = mem.getData();
+                const auto* memoryData = memorySpan.data();
+                const std::size_t memoryLength = memorySpan.size();
+                if(memoryData == nullptr || memoryLength < expectedLength) {
+                    throw XLinkReadError(X_LINK_ERROR, streamName);
+                }
+                data.insert(data.end(), memoryData, memoryData + memoryLength);
             }
-            data.insert(data.end(), memoryData, memoryData + memoryLength);
+        } catch(const XLinkReadError&) {
+            throw;
+        } catch(const std::runtime_error&) {
+            throw XLinkReadError(X_LINK_ERROR, streamName);
         }
     }
 }

@@ -258,6 +258,27 @@ TEST_CASE("SegmentationParserUtils rejects stepSize == 0 and out-of-bounds tenso
         REQUIRE_NOTHROW(dai::utilities::SegmentationParserUtils::computeSegmentationMask(mask, *nnData, info, hugeStepCfg, false, logger));
         REQUIRE(mask.getWidth() == 0);
         REQUIRE(mask.getHeight() == 0);
+
+        // NCHW tensor whose unused batch stride (dims[0] == 1) is smaller than channel*height*width still fits in its 128-byte buffer.
+        dai::TensorInfo smallBatchStrideInfo;
+        smallBatchStrideInfo.name = "seg";
+        smallBatchStrideInfo.order = dai::TensorInfo::StorageOrder::NCHW;
+        smallBatchStrideInfo.dataType = dai::TensorInfo::DataType::FP32;
+        smallBatchStrideInfo.numDimensions = 4;
+        smallBatchStrideInfo.dims = {1u, 2u, 4u, 4u};
+        smallBatchStrideInfo.strides = {32u, 64u, 16u, 4u};
+        dai::NNData smallBatchData(128);
+        smallBatchData.tensors.push_back(smallBatchStrideInfo);
+        auto bytes = smallBatchData.data->getData();
+        std::fill(bytes.begin(), bytes.end(), 0);
+        const float highScore = 1.0f;
+        for(size_t i = 0; i < 16; ++i) {
+            std::memcpy(bytes.data() + 64 + i * sizeof(float), &highScore, sizeof(float));
+        }
+        REQUIRE_NOTHROW(dai::utilities::SegmentationParserUtils::computeSegmentationMask(mask, smallBatchData, smallBatchStrideInfo, cfg, false, logger));
+        REQUIRE(mask.getWidth() == 4);
+        REQUIRE(mask.getHeight() == 4);
+        REQUIRE(mask.getMaskData() == std::vector<uint8_t>(16, 1));
     }
 
     SECTION("non-finite thresholds on integral tensors do not invoke float-to-int UB") {

@@ -1355,10 +1355,12 @@ Eigen::VectorXf speed_direction(Eigen::VectorXf bbox1, Eigen::VectorXf bbox2) {
     return speed / norm;
 }
 Eigen::VectorXf convert_x_to_bbox(Eigen::VectorXf x) {
-    float w = std::sqrt(x(2) * x(3));
-    float h = x(2) / w;
+    const float area = std::max(0.0f, x(2));
+    const float ratio = std::max(0.0f, x(3));
+    const float w = std::sqrt(area * ratio);
+    const float h = w > 0.0f ? (area / w) : 0.0f;
     Eigen::VectorXf bbox = Eigen::VectorXf::Ones(4, 1);
-    bbox << x(0) - w / 2, x(1) - h / 2, x(0) + w / 2, x(1) + h / 2;
+    bbox << x(0) - w / 2.0f, x(1) - h / 2.0f, x(0) + w / 2.0f, x(1) + h / 2.0f;
     return bbox;
 }
 Eigen::VectorXf k_previous_obs(const std::map<int, Eigen::VectorXf>& observations, int cur_age, int k) {
@@ -1759,7 +1761,7 @@ void OCSTracker::init(const ImgFrame& frame, const std::vector<TrackerDetection>
                                           this->trackingPerClass,
                                           this->maxObjectsToTrack,
                                           1,
-                                          "giou",
+                                          "iou",
                                           0.3941737016672115,
                                           true,
                                           this->spatialAssociation,

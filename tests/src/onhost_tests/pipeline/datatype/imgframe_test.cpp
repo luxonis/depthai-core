@@ -1515,6 +1515,24 @@ TEST_CASE("Buffer::setData(const vector&) updates size on grow, shrink, empty, r
     REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == afterIgnoredResize);
 
 #if defined(__linux__) && defined(MFD_ALLOW_SEALING) && defined(F_ADD_SEALS) && defined(F_SEAL_SHRINK)
+    // SharedMemory-backed buffers must not be truncated or mutated in place by Buffer::setData(const vector&).
+    const int shmFd = memfd_create("dai_test_shm_preserve", 0);
+    REQUIRE(shmFd >= 0);
+    REQUIRE(ftruncate(shmFd, 8192) == 0);
+    const int dupFd = dup(shmFd);
+    REQUIRE(dupFd >= 0);
+    {
+        dai::Buffer shmBuffer(static_cast<long>(shmFd));
+        const std::vector<uint8_t> smallData{1, 2, 3, 4};
+        REQUIRE_NOTHROW(shmBuffer.setData(smallData));
+        REQUIRE(shmBuffer.getData().size() == smallData.size());
+        REQUIRE(std::vector<uint8_t>(shmBuffer.getData().begin(), shmBuffer.getData().end()) == smallData);
+        struct stat st {};
+        REQUIRE(fstat(dupFd, &st) == 0);
+        REQUIRE(st.st_size == 8192);
+    }
+    close(dupFd);
+
     const int sealedFd = memfd_create("dai_test_sealed_buffer", MFD_ALLOW_SEALING);
     REQUIRE(sealedFd >= 0);
     REQUIRE(ftruncate(sealedFd, 8192) == 0);

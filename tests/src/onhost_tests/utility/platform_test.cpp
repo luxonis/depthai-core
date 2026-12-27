@@ -1,5 +1,6 @@
 #include "../../../src/utility/Platform.hpp"
 
+#include <array>
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
@@ -331,6 +332,21 @@ TEST_CASE("SharedMemory enforces Rule of Five and safe lifecycle", "[platform][S
             REQUIRE(countOpenFds() == fdsBefore + 1);
         }
         REQUIRE(countOpenFds() == fdsBefore);
+    }
+
+    SECTION("Mapping a non-empty read-only fd throws instead of silently returning an empty span") {
+        const auto tmpPath = fs::temp_directory_path() / "dai_test_shm_readonly.bin";
+        {
+            std::ofstream out(tmpPath, std::ios::binary);
+            const std::array<char, 16> payload{};
+            out.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+        }
+        const int roFd = open(tmpPath.c_str(), O_RDONLY);
+        REQUIRE(roFd >= 0);
+        REQUIRE_THROWS_AS(dai::SharedMemory(static_cast<long>(roFd)), std::runtime_error);
+        close(roFd);
+        std::error_code ec;
+        fs::remove(tmpPath, ec);
     }
 #endif
 }

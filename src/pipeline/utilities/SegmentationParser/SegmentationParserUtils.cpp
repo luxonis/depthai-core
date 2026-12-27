@@ -72,15 +72,13 @@ inline span<const uint8_t> checkedTensorSpan(
 
     const span<const uint8_t> nnBytes = nnData.data->getData();
     const size_t tensorOffset = static_cast<size_t>(tensorInfo.offset);
-    const size_t tensorSize = tensorInfo.getTensorSize();
-    DAI_CHECK_V(tensorOffset <= nnBytes.size() && tensorSize <= nnBytes.size() - tensorOffset,
-                "SegmentationParser: tensor '{}' does not fit in the NNData buffer (needs {} bytes at offset {}, buffer has {})",
+    DAI_CHECK_V(tensorOffset <= nnBytes.size(),
+                "SegmentationParser: tensor '{}' offset {} is outside the NNData buffer of {} bytes",
                 tensorInfo.name,
-                tensorSize,
                 tensorOffset,
                 nnBytes.size());
 
-    const span<const uint8_t> tensorSpan = nnBytes.subspan(tensorOffset, tensorSize);
+    const span<const uint8_t> tensorSpan = nnBytes.subspan(tensorOffset);
     if(dstWidth > 0 && dstHeight > 0 && elemSize > 0) {
         DAI_CHECK_V(tensorSpan.data() != nullptr, "SegmentationParser: NNData buffer pointer is null.");
         size_t maxH = 0;

@@ -221,6 +221,7 @@ void SegmentationParser::run() {
         inConfig = initialConfig;
     }
     DAI_CHECK_V(inConfig, "SegmentationParser config is not initialized.");
+    bool warnedBackgroundClass = false;
 
     while(mainLoop()) {
         auto tAbsoluteBeginning = steady_clock::now();
@@ -248,7 +249,11 @@ void SegmentationParser::run() {
 
         bool backgroundClass = properties.backgroundClass;
         if(backgroundClass && tensorInfo->getChannels() <= 1) {
-            logger->warn("backgroundClass is set to true, but the output tensor has {} channel. Ignoring backgroundClass setting.", tensorInfo->getChannels());
+            if(!warnedBackgroundClass) {
+                logger->warn("backgroundClass is set to true, but the output tensor has {} channel. Ignoring backgroundClass setting.",
+                             tensorInfo->getChannels());
+                warnedBackgroundClass = true;
+            }
             backgroundClass = false;
         }
 

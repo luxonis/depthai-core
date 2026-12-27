@@ -296,7 +296,7 @@ TEST_CASE("ObjectTracker duplicate tracklet removal and max_age=0 do not underfl
     }
 }
 
-TEST_CASE("ObjectTracker GIoU rematch associates adjacent non-overlapping boxes and ignores distant ones", "[object-tracker]") {
+TEST_CASE("ObjectTracker IoU rematch preserves IDs on overlap and rejects non-overlapping or zero-area boxes", "[object-tracker]") {
     auto makeFrame = [](int64_t idx) {
         dai::ImgFrame frame;
         frame.setTimestamp(std::chrono::steady_clock::time_point{} + std::chrono::microseconds(16667LL * idx));
@@ -312,38 +312,42 @@ TEST_CASE("ObjectTracker GIoU rematch associates adjacent non-overlapping boxes 
 
     dai::impl::OCSTracker tracker(props);
     tracker.init(makeFrame(0), {makeDet(dai::Rect(0, 0, 40, 40, false))}, {dai::Point3f(0, 0, 0)});
-    // Establish last_observation via one matched update so the track is TRACKED with valid last_observation.
     tracker.update(makeFrame(1), {makeDet(dai::Rect(0, 0, 40, 40, false))}, {dai::Point3f(0, 0, 0)});
     const auto t1 = tracker.getTracklets();
     REQUIRE(t1.size() == 1);
     const int32_t originalId = t1.front().id;
     REQUIRE(t1.front().status == dai::Tracklet::TrackingStatus::TRACKED);
 
-    // Adjacent box has IoU = 0.0 (fails stage 1) but scaled GIoU = 0.5 > 0.3 (rematches via GIoU).
+    // Adjacent non-overlapping box has IoU = 0.0 and must spawn a new tracklet rather than stealing originalId.
     tracker.update(makeFrame(2), {makeDet(dai::Rect(40, 0, 40, 40, false))}, {dai::Point3f(0, 0, 0)});
     const auto t2 = tracker.getTracklets();
-    REQUIRE(t2.size() == 1);
-    REQUIRE(t2.front().id == originalId);
-    REQUIRE(t2.front().status == dai::Tracklet::TrackingStatus::TRACKED);
-
-    // Distant box has scaled GIoU << 0.3 and must not falsely rematch the existing tracklet.
-    tracker.update(makeFrame(3), {makeDet(dai::Rect(300, 300, 40, 40, false))}, {dai::Point3f(0, 0, 0)});
-    const auto t3 = tracker.getTracklets();
-    REQUIRE(t3.size() == 2);
+    REQUIRE(t2.size() == 2);
+    bool originalLost = false;
     bool foundNewTracklet = false;
-    for(const auto& trk : t3) {
-        if(trk.id != originalId) {
-            foundNewTracklet = true;
+    for(const auto& trk : t2) {
+        if(trk.id == originalId) {
+            REQUIRE(trk.status == dai::Tracklet::TrackingStatus::LOST);
+            originalLost = true;
+        } else {
             REQUIRE(trk.status == dai::Tracklet::TrackingStatus::NEW);
+            foundNewTracklet = true;
         }
     }
+    REQUIRE(originalLost);
     REQUIRE(foundNewTracklet);
 
-    // Degenerate zero-area box must not crash or produce NaN.
-    REQUIRE_NOTHROW(tracker.update(makeFrame(4), {makeDet(dai::Rect(10, 10, 0, 0, false))}, {dai::Point3f(0, 0, 0)}));
+    // Degenerate zero-area boxes must not trigger float divide-by-zero in convert_x_to_bbox or produce NaN.
+    REQUIRE_NOTHROW(tracker.update(makeFrame(3), {makeDet(dai::Rect(10, 10, 0, 0, false))}, {dai::Point3f(0, 0, 0)}));
+    REQUIRE_NOTHROW(tracker.update(makeFrame(4), {makeDet(dai::Rect(500, 10, 0, 0, false))}, {dai::Point3f(0, 0, 0)}));
+    for(const auto& trk : tracker.getTracklets()) {
+        REQUIRE(std::isfinite(trk.roi.x));
+        REQUIRE(std::isfinite(trk.roi.y));
+        REQUIRE(std::isfinite(trk.roi.width));
+        REQUIRE(std::isfinite(trk.roi.height));
+    }
 }
 
-TEST_CASE("ObjectTracker GIoU rematch does not match distant collinear zero-area boxes", "[object-tracker]") {
+TEST_CASE("ObjectTracker does not rematch NEW tracklet sentinel last_observation (-1, -1)", "[object-tracker]") {
     auto makeFrame = [](int64_t idx) {
         dai::ImgFrame frame;
         frame.setTimestamp(std::chrono::steady_clock::time_point{} + std::chrono::microseconds(16667LL * idx));
@@ -356,38 +360,6 @@ TEST_CASE("ObjectTracker GIoU rematch does not match distant collinear zero-area
     props.trackletBirthThreshold = 1;
     props.trackletMaxLifespan = 10;
     props.trackerIdAssignmentPolicy = dai::TrackerIdAssignmentPolicy::UNIQUE_ID;
-
-    SECTION("Distant collinear zero-area boxes along the same y coordinate do not rematch") {
-        dai::impl::OCSTracker tracker(props);
-        tracker.init(makeFrame(0), {makeDet(dai::Rect(0, 10, 40, 40, false))}, {dai::Point3f(0, 0, 0)});
-        tracker.update(makeFrame(1), {makeDet(dai::Rect(0, 10, 40, 40, false))}, {dai::Point3f(0, 0, 0)});
-        const int32_t originalId = tracker.getTracklets().front().id;
-
-        // Rematch the tracked box with an interior zero-area box so last_observation becomes [0, 10, 0, 10].
-        tracker.update(makeFrame(2), {makeDet(dai::Rect(0, 10, 0, 0, false))}, {dai::Point3f(0, 0, 0)});
-        REQUIRE(tracker.getTracklets().size() == 1);
-        REQUIRE(tracker.getTracklets().front().id == originalId);
-        REQUIRE(tracker.getTracklets().front().status == dai::Tracklet::TrackingStatus::TRACKED);
-
-        // A second zero-area box 500 px away on the same horizontal line (y = 10) has areaEnclose == 0
-        // and must receive scaled GIoU = 0.0 (not 0.5), so it must not rematch originalId.
-        tracker.update(makeFrame(3), {makeDet(dai::Rect(500, 10, 0, 0, false))}, {dai::Point3f(0, 0, 0)});
-        const auto after = tracker.getTracklets();
-        REQUIRE(after.size() == 2);
-        bool originalLost = false;
-        bool spawnedNew = false;
-        for(const auto& trk : after) {
-            if(trk.id == originalId) {
-                REQUIRE(trk.status == dai::Tracklet::TrackingStatus::LOST);
-                originalLost = true;
-            } else {
-                REQUIRE(trk.status == dai::Tracklet::TrackingStatus::NEW);
-                spawnedNew = true;
-            }
-        }
-        REQUIRE(originalLost);
-        REQUIRE(spawnedNew);
-    }
 
     SECTION("NEW tracklet sentinel last_observation (-1, -1) does not match a collinear zero-area detection") {
         dai::impl::OCSTracker tracker(props);
@@ -415,7 +387,6 @@ TEST_CASE("ObjectTracker GIoU rematch does not match distant collinear zero-area
         REQUIRE(initial.size() == 1);
         const int32_t originalId = initial.front().id;
 
-        // Primary IoU is 0.0; fallback rematch must exclude the NEW track's sentinel last_observation (-1) instead of computing normalized GIoU ~0.48.
         tracker.update(makeFrame(1), {makeDet(dai::Rect(0, 0, 40, 40, false))}, {dai::Point3f(0, 0, 0)});
         const auto after = tracker.getTracklets();
         bool foundNewTracklet = false;

@@ -36,7 +36,7 @@ class SharedMemory : public Memory {
         }
         void* mapped = mmap(nullptr, currentSize, PROT_READ | PROT_WRITE, MAP_SHARED, static_cast<int>(fd), 0);
         if(mapped == MAP_FAILED) {
-            return;
+            throw std::runtime_error("Failed to map shared memory");
         }
         mapping = mapped;
         mappedSize = currentSize;
@@ -169,7 +169,12 @@ class SharedMemory : public Memory {
 #if defined(__unix__) && !defined(__APPLE__)
         if(fd < 0 || ftruncate(static_cast<int>(fd), static_cast<off_t>(size)) < 0) {
             if(fd >= 0) {
-                mapFd();
+                try {
+                    mapFd();
+                } catch(const std::runtime_error&) {
+                    mapping = nullptr;
+                    mappedSize = 0;
+                }
             }
             throw std::runtime_error("Failed to set shared memory size");
         }
