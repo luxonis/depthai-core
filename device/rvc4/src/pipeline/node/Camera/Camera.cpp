@@ -1193,7 +1193,9 @@ void Camera::buildStage2() {
 
         const auto frameSyncMode = properties.initialControl.frameSyncMode;
         if(frameSyncMode != dai::CameraControl::FrameSyncMode::TIME_PTP && frameSyncMode != dai::CameraControl::FrameSyncMode::TIME_DAI) {
-            const auto requestedFsyncEnable = CameraSingleton::getInstance().isFsyncEnabled(properties.boardSocket);
+            const auto fsyncFps = CameraSingleton::getInstance().getFsyncFps(properties.boardSocket);
+            const bool requestedFsyncEnable = fsyncFps.has_value();
+            if(requestedFsyncEnable && sensorConfig) sensorConfig->fps = *fsyncFps;
             if(FsyncController::getInstance().isOk()) {
                 if(FsyncController::getInstance().supportsExternalFrameSyncMode()) {
                     camSyncType = requestedFsyncEnable ? ImgFrame::Fsync::INPUT : ImgFrame::Fsync::NONE;

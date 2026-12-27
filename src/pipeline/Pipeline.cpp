@@ -1729,7 +1729,7 @@ void PipelineImpl::start() {
             const bool autoPtp = !autoCameras.empty() && allRvc4 && noUsb && explicitDai == 0;
             const auto& ptpDevices = autoPtp ? autoPtpDevices : explicitPtpDevices;
             PtpGroup::Setup ptp;
-            if(ptpDevices.size() > 1) ptp = PtpGroup::setUp(ptpDevices);
+            if(ptpDevices.size() > 1) ptp = PtpGroup::setUp(ptpDevices, explicitPtp == 0);
             const Mode autoMode = autoPtp && ptp.ok ? Mode::TIME_PTP : Mode::TIME_DAI;
             for(const auto& camera : autoCameras) camera->initialControl.setFrameSyncMode(autoMode);
             if(!autoCameras.empty()) {
@@ -1737,7 +1737,7 @@ void PipelineImpl::start() {
                                   : !allRvc4                 ? "not every device is an RVC4"
                                   : !noUsb                   ? "a device is connected over USB"
                                   : explicitDai > 0          ? "other cameras are set to TIME_DAI"
-                                                             : "PTP does not run on every device";
+                                                             : "PTP does not connect every device";
                 logger::info(
                     "Frame sync: {} camera(s) left at AUTO use {} ({})", autoCameras.size(), autoMode == Mode::TIME_PTP ? "TIME_PTP" : "TIME_DAI", why);
             }

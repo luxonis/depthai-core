@@ -82,7 +82,7 @@ class PtpGroup {
         bool ok = false;                  // PTP runs on every device
         std::vector<const void*> slaves;  // depthai's PTP slaves: the synchronized start waits until they are locked
     };
-    static Setup setUp(const std::vector<const void*>& devices);
+    static Setup setUp(const std::vector<const void*>& devices, bool automatic);  // automatic: only if the devices reach each other, else it stops PTP again
 };
 
 class SyncStartGroup {
@@ -99,8 +99,13 @@ class SyncStartGroup {
         bool ready = false;
         int64_t gridMilliFps = 0;    // rate (mHz) whose frame grid boundaries all its cameras share
         int64_t ptpMinusHostNs = 0;  // its TIME_PTP cameras: PTP time - host time, 0 = none
+        int64_t leadNs = 0;          // its cameras need the start time this long before it, 0 = firmware without COUNTING (RVC2)
+        int64_t countingNs = 0;      // all its cameras have a frame at this time, 0 = not known yet
+        int64_t steadyNs = 0;        // and from this one on all their frames
+        int64_t holdNs = 0;          // it holds these frames until then
     };
     void coordinate();
+    void countFrom(int64_t startNs, int64_t milliFps);
 
     uint32_t generation = 0;
     std::mutex mtx;

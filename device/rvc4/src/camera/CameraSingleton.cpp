@@ -29,6 +29,7 @@
 #include <string_view>
 #include <type_traits>
 
+#include "utilities/RealTimePriority.hpp"
 #include "LuxonisSidechannel.hpp"
 #include "SeekEagle.hpp"
 #include "eeprom.h"
@@ -304,7 +305,10 @@ camera_module_t* CameraSingleton::initializeCameraModule() {
 
 void CameraSingleton::init() {
     DEBUG("Camera init");
-    cameraModule = initializeCameraModule();
+    {
+        const dai::gate::RealTimePriority priority;
+        cameraModule = initializeCameraModule();
+    }
     DAI_CHECK_IN(cameraModule);
     probeCbaEeproms();
     checkCcmEepromBuses();
@@ -332,7 +336,7 @@ std::vector<float> CameraSingleton::getRegisteredFps() const {
     return fps;
 }
 
-bool CameraSingleton::isFsyncEnabled(dai::CameraBoardSocket socket) {
+std::optional<float> CameraSingleton::getFsyncFps(dai::CameraBoardSocket socket) {
     std::lock_guard<std::mutex> lock(registeredSensorConfigsMtx);
 
     auto currentConfig =
@@ -461,12 +465,13 @@ bool CameraSingleton::isFsyncEnabled(dai::CameraBoardSocket socket) {
         }
     }
 
-    if(currentConfig->frameSyncMode == dai::CameraControl::FrameSyncMode::OFF) {
-        return false;
-    }
-
     const auto currentIndex = static_cast<size_t>(std::distance(registeredSensorConfigs.begin(), currentConfig));
-    return enabledConfigs.count(currentIndex) > 0;
+    if(currentConfig->frameSyncMode == dai::CameraControl::FrameSyncMode::OFF || enabledConfigs.count(currentIndex) == 0) {
+        return std::nullopt;
+    }
+    float fps = currentConfig->sensorConfig.fps;  // One pulse rate for rates within the tolerance: a sensor can follow slower pulses, not faster ones
+    for(const auto index : enabledConfigs) fps = std::min(fps, registeredSensorConfigs[index].sensorConfig.fps);
+    return fps;
 }
 
 void CameraSingleton::checkCcmEepromBuses() {

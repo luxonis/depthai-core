@@ -59,6 +59,7 @@ class CameraPool {
     }
 
     camera3_stream_buffer_t getFreeBuffer(camera3_stream_t* stream);
+    size_t getMaxFrames(camera3_stream_t* stream);  // of a stream with a frame
     void returnBuffer(const camera3_stream_buffer_t* buffer);
     struct gbm_bo* getBo(const camera3_stream_buffer_t* buffer);
     size_t getCurrentReservedBuffers();
