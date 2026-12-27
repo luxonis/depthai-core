@@ -946,7 +946,8 @@ TEST_CASE("Stitching renders all of an input that sees a pole of the sphere", "[
     const std::vector<cv::Mat> views(yaws.size(), cv::Mat(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, color));
     const auto panorama = composeCalibratedPanorama(views, yaws, {pitch, pitch}, dai::CameraModel::Equirectangular);
     const auto pixels = panorama->getCvFrame();
-    CHECK(pixels.rows < pixels.cols / 4);  // Not up to the opposite pole
+    CHECK(pixels.rows < pixels.cols / 4);                       // Not up to the opposite pole
+    CHECK(pixels.cols >= 2 * static_cast<int>(CV_PI * FOCAL));  // The full turn around the pole
     for(const double yaw : yaws) {
         const auto rotation = calibratedTransformation(yaw, "reference-device", {}, pitch).getExtrinsics().rotationMatrix;
         for(int y = 20; y < VIEW_HEIGHT; y += 40) {

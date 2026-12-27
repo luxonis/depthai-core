@@ -15,12 +15,14 @@ class SphericalWarper : public cv::detail::SphericalWarper {  // OpenCV before 5
    protected:
     void detectResultRoi(cv::Size size, cv::Point& topLeft, cv::Point& bottomRight) override {
         detectResultRoiByBorder(size, topLeft, bottomRight);
-        for(const float pole : {0.0f, static_cast<float>(CV_PI) * projector_.scale}) {
+        const float bottomPole = static_cast<float>(CV_PI) * projector_.scale;
+        const int halfTurn = static_cast<int>(bottomPole);
+        for(const float pole : {0.0f, bottomPole}) {
             cv::Point2f pixel;
             projector_.mapBackward(0.0f, pole, pixel.x, pixel.y);
             if(!cv::Rect2f(cv::Point2f(), cv::Size2f(size)).contains(pixel)) continue;
-            topLeft.y = std::min(topLeft.y, static_cast<int>(pole));
-            bottomRight.y = std::max(bottomRight.y, static_cast<int>(pole));
+            topLeft = {-halfTurn, std::min(topLeft.y, static_cast<int>(pole))};  // All directions meet at the pole
+            bottomRight = {halfTurn, std::max(bottomRight.y, static_cast<int>(pole))};
         }
     }
 };
