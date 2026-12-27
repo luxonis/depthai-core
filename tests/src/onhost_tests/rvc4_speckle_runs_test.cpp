@@ -1,8 +1,10 @@
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <opencv2/calib3d.hpp>
 #include <opencv2/imgproc.hpp>
+#include <vector>
 
-#include "pipeline/node/StereoDepth/SpeckleFilter/SpeckleRuns.hpp"
+#include "pipeline/utilities/Image/SpeckleRuns.hpp"
 
 TEST_CASE("RVC4 speckle filter gives the same values as OpenCV", "[SpeckleRuns]") {
     cv::RNG rng(1);
@@ -28,5 +30,24 @@ TEST_CASE("RVC4 speckle filter gives the same values as OpenCV", "[SpeckleRuns]"
         filter.run(input.ptr<int16_t>(), input.step, width, height, maxSize, maxDiff);
         INFO("round " << round << ": " << width << "x" << height << ", size limit " << maxSize << ", difference limit " << maxDiff);
         REQUIRE(cv::norm(expected, input, cv::NORM_INF) == 0);
+
+        cv::Mat input8, expected8;
+        surface.convertTo(input8, CV_8U);
+        input8.setTo(0, input == 0);
+        expected8 = input8.clone();
+        cv::filterSpeckles(expected8, 0, maxSize, maxDiff);
+        filter.run(input8.ptr<uint8_t>(), input8.step, width, height, maxSize, maxDiff);
+        REQUIRE(cv::norm(expected8, input8, cv::NORM_INF) == 0);
+    }
+}
+
+TEST_CASE("Speckle filter handles rows wider than 16 bit coordinates", "[SpeckleRuns]") {
+    for(const int width : {65535, 65536, 65538}) {
+        std::vector<int16_t> row(width, 0);
+        row[width - 1] = row[width - 2] = 100;
+        dai::SpeckleRuns filter;
+        filter.run(row.data(), row.size() * sizeof(int16_t), width, 1, 2, 0);
+        CAPTURE(width);
+        REQUIRE(std::count(row.begin(), row.end(), 0) == width);
     }
 }

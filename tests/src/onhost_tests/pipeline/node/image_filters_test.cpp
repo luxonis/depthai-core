@@ -2,7 +2,9 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <opencv2/calib3d.hpp>
 #include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
 #include <vector>
 
 #include "depthai/pipeline/Pipeline.hpp"
@@ -44,6 +46,23 @@ cv::Mat makeDepthPattern8(int height = 32, int width = 32) {
         }
     }
     return mat;
+}
+
+// Flat areas with noise, small blobs and holes, as a disparity map has
+cv::Mat makeDisparityLike(cv::Size size) {
+    cv::Mat coarse(size.height / 16 + 1, size.width / 16 + 1, CV_16UC1), disparity, noise(size, CV_16UC1), holes(size, CV_8UC1);
+    cv::RNG random(11);
+    random.fill(coarse, cv::RNG::UNIFORM, 100, 1500);
+    cv::resize(coarse, disparity, size, 0, 0, cv::INTER_NEAREST);
+    random.fill(noise, cv::RNG::UNIFORM, 0, 3);
+    disparity += noise;
+    random.fill(holes, cv::RNG::UNIFORM, 0, 100);
+    disparity.setTo(0, holes < 20);
+    return disparity;
+}
+
+std::vector<uint8_t> bytesOf(const cv::Mat& mat) {
+    return {mat.data, mat.data + mat.total() * mat.elemSize()};
 }
 
 std::shared_ptr<dai::ImgFrame> makeFrame(const cv::Mat& mat, dai::ImgFrame::Type type, int64_t seq) {
@@ -243,4 +262,37 @@ TEST_CASE("ImageFilters MedianFilter and SpeckleFilter runtime updates match fre
         REQUIRE(beforeUpdate != expected);
         CHECK(actual == expected);
     }
+}
+
+TEST_CASE("ImageFilters on the host gives the speckle result of OpenCV", "[onhost]") {
+    const cv::Size size = GENERATE(cv::Size(640, 400), cv::Size(333, 201));
+    const auto range = GENERATE(1u, 50u, 200u);
+    const auto difference = GENERATE(0u, 2u, 40u);
+    CAPTURE(size.width, size.height, range, difference);
+    const cv::Mat disparity = makeDisparityLike(size);
+    dai::filters::params::SpeckleFilter speckle;
+    speckle.enable = true;
+    speckle.speckleRange = range;
+    speckle.differenceThreshold = difference;
+
+    cv::Mat expected = disparity.clone();
+    cv::Mat asSigned(expected.rows, expected.cols, CV_16SC1, expected.data);
+    cv::filterSpeckles(asSigned, 0, static_cast<int>(range), static_cast<int>(difference));
+    CHECK(runStaticFilter(speckle, disparity, dai::ImgFrame::Type::RAW16) == bytesOf(expected));
+
+    cv::Mat disparity8;
+    disparity.convertTo(disparity8, CV_8U, 0.125);
+    expected = disparity8.clone();
+    cv::filterSpeckles(expected, 0, static_cast<int>(range), static_cast<int>(difference));
+    CHECK(runStaticFilter(speckle, disparity8, dai::ImgFrame::Type::RAW8) == bytesOf(expected));
+}
+
+TEST_CASE("ImageFilters on the host gives the median of OpenCV", "[onhost]") {
+    const cv::Size size = GENERATE(cv::Size(640, 400), cv::Size(333, 201));  // The second size ends in an incomplete vector and an odd row
+    const auto kernel = GENERATE(dai::filters::params::MedianFilter::KERNEL_3x3, dai::filters::params::MedianFilter::KERNEL_5x5);
+    CAPTURE(size.width, size.height, static_cast<int>(kernel));
+    const cv::Mat disparity = makeDisparityLike(size);
+    cv::Mat expected;
+    cv::medianBlur(disparity, expected, static_cast<int>(kernel));
+    CHECK(runStaticFilter(kernel, disparity, dai::ImgFrame::Type::RAW16) == bytesOf(expected));
 }
