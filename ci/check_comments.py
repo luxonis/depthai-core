@@ -81,7 +81,15 @@ TRAILING_DOC = re.compile(rb"^(///<|//!<|/\*\*<|/\*!<)")
 NAMESPACE_END = re.compile(rb"^//\s*namespace(\s+[\w:]+)?\s*$")
 DOXYGEN_GROUP = re.compile(r"^[@\\][{}]")
 LEGAL = re.compile(r"copyright|spdx-license-identifier|licensed under|license:", re.IGNORECASE)
-TODO = re.compile(r"\bTODO\b", re.IGNORECASE)
+TODO = re.compile(r"^TODO\b", re.IGNORECASE)
+TODO_CONTINUATION_HEADER = re.compile(r"^(?://|#)(\s*TODO\b(?:\([^)]*\))?[:\-\s]+)\S", re.IGNORECASE)
+CODE_LIKE_CONTINUATION = re.compile(
+    r"[;{}()\[\]=<>]|->|::|&&|\|\||//|/\*|[:\\]\s*$"
+    r"|^(?:#|def\b|class\b|import\b|from\b|return\b|raise\b|if\b|elif\b|else\b|for\b|while\b|with\b"
+    r"|try\b|except\b|finally\b|pass\b|break\b|continue\b|throw\b|catch\b|switch\b|case\b"
+    r"|auto\b|const\b|static\b|void\b|int\b|bool\b|float\b|double\b|char\b|struct\b|namespace\b"
+    r"|using\b|template\b|typename\b|std::)"
+)
 CPP_DIRECTIVE = re.compile(r"^(NOLINT|clang-format (off|on)\b|IWYU pragma:|cppcheck-suppress)")
 PYTHON_DIRECTIVE = re.compile(r"^(noqa\b|type:\s*ignore|pylint:|fmt:\s*(off|on|skip)\b|isort:|pragma:|mypy:|pyright:|ruff:)")
 PYTHON_ENCODING = re.compile(r"^#.*coding[:=]\s*[-\w.]+")
@@ -133,12 +141,35 @@ def cpp_body(node):
     return CPP_MARKER.sub("", node.text.decode("utf-8", "replace").strip()).strip()
 
 
+def is_cpp_todo(node):
+    return node.start_point.row == node.end_point.row and bool(TODO.match(cpp_body(node)))
+
+
+def is_python_todo(comment):
+    return comment.startswith("#") and bool(TODO.match(comment[1:].strip()))
+
+
+def is_todo_continuation(head_text, line_text, prefix):
+    header = TODO_CONTINUATION_HEADER.match(head_text)
+    if header is None or not line_text.startswith(prefix):
+        return False
+    after_prefix = line_text[len(prefix):]
+    indent = len(after_prefix) - len(after_prefix.lstrip(" "))
+    body = after_prefix.strip()
+    if not body or indent < len(header.group(1)):
+        return False
+    if TODO.match(body) or CODE_LIKE_CONTINUATION.search(body):
+        return False
+    return True
+
+
 def cpp_blocks(comments, lines):
     blocks = []
     for node in comments:
         if blocks:
+            head = blocks[-1][0]
             previous = blocks[-1][-1]
-            if (
+            can_merge = (
                 own_line(previous, lines)
                 and own_line(node, lines)
                 and not CPP_DIRECTIVE.match(cpp_body(previous))
@@ -148,9 +179,25 @@ def cpp_blocks(comments, lines):
                 and node.start_point.row == previous.end_point.row + 1
                 and node.start_point.column == previous.start_point.column
                 and bool(DOC.match(node.text)) == bool(DOC.match(previous.text))
-            ):
-                blocks[-1].append(node)
-                continue
+            )
+            if can_merge:
+                head_is_todo = is_cpp_todo(head)
+                node_is_todo = is_cpp_todo(node)
+                if head_is_todo:
+                    if (
+                        not node_is_todo
+                        and not DOC.match(head.text)
+                        and is_todo_continuation(
+                            head.text.decode("utf-8", "replace"),
+                            node.text.decode("utf-8", "replace"),
+                            "//",
+                        )
+                    ):
+                        blocks[-1].append(node)
+                        continue
+                elif not node_is_todo:
+                    blocks[-1].append(node)
+                    continue
         blocks.append([node])
     return blocks
 
@@ -195,7 +242,7 @@ def cpp_kind(block, lines, reference):
         return "legal"
     if all(CPP_DIRECTIVE.match(cpp_body(node)) for node in block):
         return "directive"
-    if TODO.search(text):
+    if is_cpp_todo(first):
         return "todo"
     if not own_line(first, lines):
         if NAMESPACE_END.match(first.text) and follows(first, {"namespace_definition"}):
@@ -257,7 +304,7 @@ def python_kind(block, trailing):
         return "legal"
     if all(python_directive(row, comment) for row, comment in block):
         return "directive"
-    if TODO.search(text):
+    if is_python_todo(block[0][1]):
         return "todo"
     return "trailing" if trailing else "comment"
 
@@ -273,9 +320,17 @@ def python_comments(data):
         if blocks:
             previous_row, previous_column, previous_alone, block = blocks[-1]
             if alone and previous_alone and row == previous_row + 1 and column == previous_column:
-                block.append((row, token.string))
-                blocks[-1] = (row, column, alone, block)
-                continue
+                head_is_todo = is_python_todo(block[0][1])
+                token_is_todo = is_python_todo(token.string)
+                if head_is_todo:
+                    if not token_is_todo and is_todo_continuation(block[0][1], token.string, "#"):
+                        block.append((row, token.string))
+                        blocks[-1] = (row, column, alone, block)
+                        continue
+                elif not token_is_todo:
+                    block.append((row, token.string))
+                    blocks[-1] = (row, column, alone, block)
+                    continue
         blocks.append((row, column, alone, [(row, token.string)]))
     for last_row, column, alone, block in blocks:
         yield Comment(block[0][0], last_row, column + 1, python_kind(block, trailing=not alone))
