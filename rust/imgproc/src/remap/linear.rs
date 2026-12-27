@@ -113,7 +113,7 @@ fn pixel_f<T: FloatPx>(s: &Source<T>, sx: i32, sy: i32, w: &[f32; 4], d: &mut T,
 }
 
 #[inline(always)]
-fn linear_row_u8<const CN: usize>(s: &Source<u8>, xy: &[i16], frac: &[u16], d: &mut [u8], b: &BorderSpec<u8>) {
+pub fn linear_row_u8<const CN: usize>(s: &Source<u8>, xy: &[i16], frac: &[u16], d: &mut [u8], b: &BorderSpec<u8>) {
     let tab: &ITab = &bilinear().i;
     #[cfg(target_arch = "x86_64")]
     let x = if simd::level() >= simd::AVX2 { unsafe { avx2::row_u8::<CN>(s, xy, frac, d, tab, b) } } else { 0 };
