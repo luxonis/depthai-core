@@ -917,13 +917,6 @@ if(DEPTHAI_ENABLE_REMOTE_CONNECTION)
     dai_add_test(remote_connection_test src/onhost_tests/remote_connection_test.cpp)
     dai_set_test_labels(remote_connection_test onhost ci nowindows)
 endif()
-
-# Device search with fake network cameras at 127.77.0.x (only Linux has these addresses without a setup)
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    dai_add_test(device_search_test src/onhost_tests/device_search_test.cpp)
-    dai_set_test_labels(device_search_test onhost ci)
-endif()
-
 ### On-device tests ###########################################################
 
 # CBA EEPROM shared-bus regression

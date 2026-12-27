@@ -205,7 +205,7 @@ std::vector<DeviceInfo> XLinkConnection::getAllConnectedDevices(XLinkDeviceState
     std::vector<DeviceInfo> devices;
     std::vector<DeviceInfo> devicesFiltered;
     unsigned int numdev = 0;
-    constexpr std::size_t MAX_ANSWERS = 1024;  // Not devices: a network camera answers more than once, and XLink removes double answers only after the search
+    constexpr std::size_t MAX_ANSWERS = 1024;
     std::vector<deviceDesc_t> deviceDescAll(MAX_ANSWERS);
     deviceDesc_t suitableDevice = {};
     suitableDevice.protocol = getDefaultProtocol();
