@@ -43,6 +43,7 @@
 #include "device/CrashDumpManager.hpp"
 #include "device/DeviceGate.hpp"
 #include "device/DeviceReplayCache.hpp"
+#include "device/RpcExchange.hpp"
 #include "device/StereoPairUtils.hpp"
 #include "nanorpc/core/client.h"
 #include "nanorpc/packer/nlohmann_msgpack.h"
@@ -1256,31 +1257,37 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
     }
     auto rpcStream = pimpl->rpcStream;
 
-    auto rpcClient = std::make_shared<nanorpc::core::client<nanorpc::packer::nlohmann_msgpack>>([this, rpcStream](nanorpc::core::type::buffer request) {
+    auto exchange = std::make_shared<RpcExchange>();
+    auto rpcClient = std::make_shared<nanorpc::core::client<nanorpc::packer::nlohmann_msgpack>>([this, rpcStream, exchange](RpcExchange::Buffer request) {
         std::unique_lock<std::mutex> lock(pimpl->rpcMutex);  // Held for the whole call, so the responses of threads do not mix
 
-        if(getLogOutputLevel() == LogLevel::TRACE) {
-            pimpl->logger.trace("RPC: {}", nlohmann::json::from_msgpack(request).dump());
-        }
-
         bool writeTimedOut = false;
-        try {
+        const auto write = [&](RpcExchange::Buffer data) {
+            if(getLogOutputLevel() == LogLevel::TRACE) {
+                pimpl->logger.trace("RPC: {}", nlohmann::json::from_msgpack(data).dump());
+            }
+
             auto writeTimeout = getRPCWriteTimeout();
             if(writeTimeout > 0) {
-                auto success = rpcStream->write(std::move(request), std::chrono::milliseconds(writeTimeout));
+                auto success = rpcStream->write(std::move(data), std::chrono::milliseconds(writeTimeout));
                 if(!success) {
                     writeTimedOut = true;
                     throw std::runtime_error("RPC write timed out in " + std::to_string(writeTimeout) + "ms");
                 }
             } else {
-                rpcStream->write(std::move(request));
+                rpcStream->write(std::move(data));
             }
+        };
+        const auto read = [&]() {
             auto timeout = getRPCReadTimeout();
             if(timeout > 0) {
                 return rpcStream->read(std::chrono::milliseconds(timeout));
             }
             logger::trace("Endless wait for RPC client.");
             return rpcStream->read();  // endless wait
+        };
+        try {
+            return exchange->call(std::move(request), write, read);
         } catch(const std::exception& e) {
             pimpl->logger.debug("RPC error: {}", e.what());
             if(writeTimedOut) {  // A write timeout does not mean that the link dropped
