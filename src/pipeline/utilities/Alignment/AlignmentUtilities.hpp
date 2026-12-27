@@ -28,6 +28,10 @@ std::array<float, 3> distortFisheye(std::array<float, 3> point, const std::vecto
 
 std::array<float, 3> distortRadialDivision(std::array<float, 3> point, const std::vector<float>& coeffs);
 
+std::array<std::array<float, 3>, 3> makeTiltMatrix(float tauX, float tauY);
+
+std::array<std::array<float, 3>, 3> makeInvTiltMatrix(float tauX, float tauY);
+
 std::array<float, 3> applyTilt(float x, float y, float tauX, float tauY);
 
 std::array<float, 3> distortPoint(std::array<float, 3> point, dai::CameraModel model, const std::vector<float>& coeffs);

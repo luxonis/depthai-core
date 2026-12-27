@@ -21,8 +21,7 @@ namespace dai
         void process(std::shared_ptr<dai::ImgFrame>& disparityFrame);
 
     private:
-
-        SpatialFilterParams params = {};
+     ::SpatialFilterParams params = {};
     };
 
 }

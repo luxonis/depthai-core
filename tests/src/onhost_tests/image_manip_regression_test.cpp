@@ -1,7 +1,10 @@
+#include <algorithm>
+#include <array>
 #include <catch2/catch_all.hpp>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <opencv2/core.hpp>
 #include <optional>
 #include <vector>
 
@@ -39,13 +42,13 @@ uint8_t pattern(uint32_t x, uint32_t y, uint32_t c) {
     return static_cast<uint8_t>((x * 7 + y * 13 + c * 61 + (x * y) % 17) & 0xFF);
 }
 
-Image makePacked(ImgFrame::Type type, uint32_t width, uint32_t height) {
+Image makePacked(ImgFrame::Type type, uint32_t width, uint32_t height, uint32_t padding = 0) {
     const uint32_t channels = packedChannels(type);
-    const uint32_t stride = width * channels;
-    Image img{type, FrameSpecs{width, height, 0, 0, 0, stride, 0, 0}, std::make_shared<_ImageManipMemory>(stride * height)};
+    const uint32_t stride = width * channels + padding;
+    Image img{type, FrameSpecs{width, height, padding, 0, 0, stride, 0, 0}, std::make_shared<_ImageManipMemory>(padding + stride * height)};
     for(uint32_t y = 0; y < height; ++y) {
         for(uint32_t x = 0; x < width; ++x) {
-            for(uint32_t c = 0; c < channels; ++c) img.bytes()[y * stride + x * channels + c] = pattern(x, y, c);
+            for(uint32_t c = 0; c < channels; ++c) img.bytes()[padding + y * stride + x * channels + c] = pattern(x, y, c);
         }
     }
     return img;
@@ -163,4 +166,80 @@ TEST_CASE("ImageManip resets the operations of the previous configuration", "[Im
         CHECK(manip.getOutputHeight() == 48);
         CHECK(manip.getOutputFrameType() == ImgFrame::Type::RGB888i);
     }
+}
+
+TEST_CASE("ImageManip follows a new layout of the input frames", "[ImageManip]") {
+    Manip manip({});
+    ImageManipConfig crop;
+    crop.addCrop(8, 4, 32, 24);
+    for(const uint32_t padding : {0U, 12U, 40U, 0U}) {
+        CAPTURE(padding);
+        const auto output = run(manip, crop, makePacked(ImgFrame::Type::RGB888i, 64, 48, padding));
+        REQUIRE(output);
+        CHECK(countMismatches(*output, 32, 24, 3, [](uint32_t x, uint32_t y, uint32_t c) { return pattern(x + 8, y + 4, c); }) == 0);
+    }
+}
+
+TEST_CASE("ImageManip adds bars at the sides of a picture that has the height of the output", "[ImageManip]") {
+    Manip manip({});
+    ImageManipConfig config;
+    config.setOutputSize(64, 48, ImageManipConfig::ResizeMode::LETTERBOX);
+    const auto output = run(manip, config, makePacked(ImgFrame::Type::RGB888i, 32, 48));
+    REQUIRE(output);
+    CHECK(countMismatches(*output, 64, 48, 3, [](uint32_t x, uint32_t y, uint32_t c) { return x < 16 || x >= 48 ? uint8_t(0) : pattern(x - 16, y, c); }) == 0);
+}
+
+TEST_CASE("ImageManip crops the last quarter of a picture with odd sizes", "[ImageManip]") {
+    Manip manip({});
+    ImageManipConfig config;
+    config.addCrop(32, 24, 32, 24);
+    const auto output = run(manip, config, makePacked(ImgFrame::Type::RGB888i, 65, 49));
+    REQUIRE(output);
+    CHECK(countMismatches(*output, 32, 24, 3, [](uint32_t x, uint32_t y, uint32_t c) { return pattern(x + 32, y + 24, c); }) == 0);
+}
+
+TEST_CASE("The colors of a YUV420p output are right in getCvFrame and in a second ImageManip", "[ImageManip]") {
+    const auto [width, height] = GENERATE(std::array<uint32_t, 2>{640, 480}, std::array<uint32_t, 2>{300, 200}, std::array<uint32_t, 2>{640, 320});
+    CAPTURE(width, height);
+    const cv::Mat bgr(static_cast<int>(height), static_cast<int>(width), CV_8UC3, cv::Scalar(90, 40, 200));
+    auto input = makePacked(ImgFrame::Type::BGR888i, width, height);
+    std::copy(bgr.datastart, bgr.dataend, input.bytes());
+
+    Manip toYuv({}), toBgr({});
+    ImageManipConfig yuvConfig, bgrConfig;
+    yuvConfig.setFrameType(ImgFrame::Type::YUV420p);
+    bgrConfig.setFrameType(ImgFrame::Type::BGR888i);
+    const auto yuv = run(toYuv, yuvConfig, input);
+    REQUIRE(yuv);
+    ImgFrame frame;
+    frame.setType(ImgFrame::Type::YUV420p).setSize(width, height).setStride(yuv->specs.p1Stride);
+    frame.fb.p1Offset = yuv->specs.p1Offset;
+    frame.fb.p2Offset = yuv->specs.p2Offset;
+    frame.fb.p3Offset = yuv->specs.p3Offset;
+    frame.data = yuv->data;
+    CHECK(cv::norm(frame.getCvFrame(), bgr, cv::NORM_INF) <= 3);
+
+    const auto output = run(toBgr, bgrConfig, {ImgFrame::Type::YUV420p, getSrcFrameSpecs(frame.fb), yuv->data});
+    REQUIRE(output);
+    CHECK(cv::norm(cv::Mat(bgr.size(), CV_8UC3, output->bytes(), output->specs.p1Stride), bgr, cv::NORM_INF) <= 3);
+}
+
+TEST_CASE("ImageManip keeps a strip of one pixel at each side of a YUV420 frame", "[ImageManip]") {
+    const auto type = GENERATE(ImgFrame::Type::NV12, ImgFrame::Type::YUV420p);
+    const auto crop = GENERATE(dai::Rect(63, 0, 32, 48), dai::Rect(0, 47, 64, 32), dai::Rect(-31, 0, 32, 48), dai::Rect(0, -31, 64, 32));
+    const bool resize = GENERATE(false, true);
+    CAPTURE(type, crop.x, crop.y, resize);
+    ImgFrame frame;
+    frame.setCvFrame(cv::Mat(48, 64, CV_8UC3, cv::Scalar::all(200)), type);
+    const auto pixels = frame.getData();
+    const auto data = std::make_shared<_ImageManipMemory>(pixels.size());
+    std::copy(pixels.begin(), pixels.end(), data->getOffsetData().begin());
+
+    Manip manip({});
+    ImageManipConfig config;
+    config.addCrop(crop, false);
+    if(resize) config.setOutputSize(80, 80, ImageManipConfig::ResizeMode::STRETCH);
+    const auto output = run(manip, config, {type, getSrcFrameSpecs(frame.fb), data});
+    REQUIRE(output);
+    CHECK(countMismatches(*output, output->specs.width, output->specs.height, 1, [](uint32_t, uint32_t, uint32_t) { return uint8_t(0); }) > 0);
 }

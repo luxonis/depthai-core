@@ -66,6 +66,12 @@ jobs:
         if: steps.download.outcome == 'failure' && steps.ak.outputs.downloaded != 'true'
         run: git submodule update --init --recursive
 
+      - name: Cache pinned Rust toolchain
+        if: steps.download.outcome == 'failure' && steps.ak.outputs.downloaded != 'true'
+        uses: ./.github/actions/rust-cache
+        with:
+          target: rvc4
+
       - name: Build the firmware package
         if: steps.download.outcome == 'failure' && steps.ak.outputs.downloaded != 'true'
         env:

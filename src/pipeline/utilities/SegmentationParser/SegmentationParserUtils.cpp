@@ -1,22 +1,23 @@
 #include "SegmentationParserUtils.hpp"
 
-#include <fp16/fp16.h>
 #include <spdlog/async_logger.h>
-#include <sys/types.h>
 
 #include <algorithm>
-#include <chrono>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <stdexcept>
+#include <string>
 #include <type_traits>
-#include <vector>
+#include <utility>
 
 #include "depthai/common/TensorInfo.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
+#include "imgproc/Tensor.hpp"
 #include "pipeline/datatype/SegmentationParserConfig.hpp"
 #include "utility/ErrorMacros.hpp"
 
@@ -25,10 +26,6 @@ namespace utilities {
 namespace SegmentationParserUtils {
 
 constexpr uint8_t BACKGROUND_INDEX = 255;
-
-inline size_t calcOutputDim(size_t dim, size_t step) {
-    return dim == 0 ? 0 : ((dim - 1) / step) + 1;
-}
 
 inline bool checkedMul(size_t a, size_t b, size_t& out) noexcept {
     if(a != 0 && b > std::numeric_limits<size_t>::max() / a) {
@@ -77,9 +74,10 @@ inline span<const uint8_t> checkedTensorSpan(
     const size_t tensorOffset = static_cast<size_t>(tensorInfo.offset);
     const size_t tensorSize = tensorInfo.getTensorSize();
     DAI_CHECK_V(tensorOffset <= nnBytes.size() && tensorSize <= nnBytes.size() - tensorOffset,
-                "SegmentationParser: Tensor bounds (offset {} + size {}) exceed NNData buffer size ({}).",
-                tensorOffset,
+                "SegmentationParser: tensor '{}' does not fit in the NNData buffer (needs {} bytes at offset {}, buffer has {})",
+                tensorInfo.name,
                 tensorSize,
+                tensorOffset,
                 nnBytes.size());
 
     const span<const uint8_t> tensorSpan = nnBytes.subspan(tensorOffset, tensorSize);
@@ -92,258 +90,46 @@ inline span<const uint8_t> checkedTensorSpan(
         size_t offsetW = 0;
         size_t offsetCH = 0;
         size_t maxOffset = 0;
+        size_t needed = 0;
         const bool ok = checkedMul(dstHeight - 1, step, maxH) && checkedMul(dstWidth - 1, step, maxW)
                         && checkedMul(tensorInfo.getChannelStride(), maxChannelIndex, offsetC) && checkedMul(tensorInfo.getHeightStride(), maxH, offsetH)
                         && checkedMul(tensorInfo.getWidthStride(), maxW, offsetW) && checkedAdd(offsetC, offsetH, offsetCH)
-                        && checkedAdd(offsetCH, offsetW, maxOffset);
-        DAI_CHECK_V(ok, "SegmentationParser: Strided tensor offset overflows size_t.");
-        DAI_CHECK_V(maxOffset <= tensorSpan.size() && elemSize <= tensorSpan.size() - maxOffset,
-                    "SegmentationParser: Strided tensor access (offset {} + element size {}) exceeds tensor size ({}).",
-                    maxOffset,
-                    elemSize,
-                    tensorSpan.size());
+                        && checkedAdd(offsetCH, offsetW, maxOffset) && checkedAdd(maxOffset, elemSize, needed);
+        DAI_CHECK_V(ok, "SegmentationParser: tensor '{}' strided offset overflows size_t.", tensorInfo.name);
+        DAI_CHECK_V(needed <= tensorSpan.size(),
+                    "SegmentationParser: tensor '{}' does not fit in the NNData buffer (needs {} bytes at offset {}, buffer has {})",
+                    tensorInfo.name,
+                    needed,
+                    tensorOffset,
+                    nnBytes.size());
     }
     return tensorSpan;
 }
 
 template <typename T>
-inline T loadT(const uint8_t* p) noexcept {
-    static_assert(std::is_trivially_copyable_v<T>, "Segmentation type must be trivially copyable");
-    T v;
-    std::memcpy(&v, p, sizeof(T));
-    return v;
-}
-
-template <typename T>
-T getQuantizedThreshold(const dai::SegmentationParserConfig& config, const dai::TensorInfo& tensorInfo) {
+double getQuantizedThreshold(const dai::SegmentationParserConfig& config, const dai::TensorInfo& tensorInfo) {
     if(config.confidenceThreshold < 0.0f) {
         if constexpr(std::is_floating_point_v<T>) {
-            return -std::numeric_limits<T>::infinity();
+            return -std::numeric_limits<double>::infinity();
         } else {
-            return std::numeric_limits<T>::lowest();
+            return static_cast<double>(std::numeric_limits<T>::lowest());
         }
     }
     const double threshold = (tensorInfo.qpScale != 0.0f) ? (static_cast<double>(config.confidenceThreshold) / static_cast<double>(tensorInfo.qpScale))
                                                                 + static_cast<double>(tensorInfo.qpZp)
                                                           : static_cast<double>(config.confidenceThreshold);
     if constexpr(std::is_floating_point_v<T>) {
-        return static_cast<T>(threshold);
+        return threshold;
     } else {
         if(!std::isfinite(threshold)) {
             if(std::isnan(threshold) || threshold > 0.0) {
-                return std::numeric_limits<T>::max();
+                return static_cast<double>(std::numeric_limits<T>::max());
             }
-            return std::numeric_limits<T>::lowest();
+            return static_cast<double>(std::numeric_limits<T>::lowest());
         }
         const double minVal = static_cast<double>(std::numeric_limits<T>::lowest());
         const double maxVal = static_cast<double>(std::numeric_limits<T>::max());
-        return static_cast<T>(std::clamp(threshold, minVal, maxVal));
-    }
-}
-
-template <typename T, bool backgroundClass>
-void parseNHWCTensor(span<uint8_t> dst, const span<const uint8_t> tensorBase, const dai::TensorInfo& tensorInfo, const dai::SegmentationParserConfig& config) {
-    const uint8_t* tensorPtr = tensorBase.data();
-    const int channels = tensorInfo.getChannels();
-    const size_t width = static_cast<size_t>(tensorInfo.getWidth());
-    const size_t height = static_cast<size_t>(tensorInfo.getHeight());
-
-    const size_t strideC = tensorInfo.getChannelStride();
-    const size_t strideH = tensorInfo.getHeightStride();
-    const size_t strideW = tensorInfo.getWidthStride();
-    const size_t step = static_cast<size_t>(config.stepSize);
-    const size_t dstWidth = calcOutputDim(width, step);
-    const size_t dstHeight = calcOutputDim(height, step);
-
-    uint8_t bestClass = BACKGROUND_INDEX;
-    const T quantizedThreshold = getQuantizedThreshold<T>(config, tensorInfo);
-    T bestVal = quantizedThreshold;
-    const int cStart = backgroundClass ? 1 : 0;
-
-    for(size_t outY = 0; outY < dstHeight; ++outY) {
-        const size_t h = outY * step;
-        const size_t rowBase = strideH * h;
-        const size_t rowOffset = outY * dstWidth;
-
-        for(size_t outX = 0; outX < dstWidth; ++outX) {
-            const size_t w = outX * step;
-            const size_t pixelBase = rowBase + (strideW * w);
-            bestClass = BACKGROUND_INDEX;
-            if constexpr(backgroundClass) {
-                bestVal = std::max(loadT<T>(tensorPtr + pixelBase), quantizedThreshold);
-            } else {
-                bestVal = quantizedThreshold;
-            }
-
-            for(int c = cStart; c < channels; ++c) {
-                const size_t idx = pixelBase + (strideC * static_cast<size_t>(c));
-                const T v = loadT<T>(tensorPtr + idx);
-                if(v > bestVal) {
-                    bestVal = v;
-                    bestClass = static_cast<uint8_t>(c);
-                }
-            }
-            dst[rowOffset + outX] = bestClass;
-        }
-    }
-}
-
-template <typename T, bool backgroundClass>
-void fillBestVals(std::vector<T>& bestValues, const uint8_t* tensorPtr, const dai::TensorInfo& tensorInfo, const dai::SegmentationParserConfig& config) {
-    const size_t width = static_cast<size_t>(tensorInfo.getWidth());
-    const size_t height = static_cast<size_t>(tensorInfo.getHeight());
-
-    const size_t strideH = tensorInfo.getHeightStride();
-    const size_t strideW = tensorInfo.getWidthStride();
-    const size_t step = static_cast<size_t>(config.stepSize);
-    const size_t dstWidth = calcOutputDim(width, step);
-    const size_t dstHeight = calcOutputDim(height, step);
-
-    const T quantizedThreshold = getQuantizedThreshold<T>(config, tensorInfo);
-
-    if constexpr(backgroundClass) {
-        for(size_t outY = 0; outY < dstHeight; ++outY) {
-            const size_t h = outY * step;
-            const size_t rowBase = strideH * h;
-            for(size_t outX = 0; outX < dstWidth; ++outX) {
-                const size_t w = outX * step;
-                const size_t idx = rowBase + (strideW * w);
-                const T v0 = loadT<T>(tensorPtr + idx);
-                bestValues[(outY * dstWidth) + outX] = std::max(v0, quantizedThreshold);
-            }
-        }
-    } else {
-        std::fill(bestValues.begin(), bestValues.end(), quantizedThreshold);
-    }
-}
-
-template <typename T, bool backgroundClass>
-void parseNCHWTensor(span<uint8_t> dst, const span<const uint8_t> tensorBase, const dai::TensorInfo& tensorInfo, const dai::SegmentationParserConfig& config) {
-    const int channels = tensorInfo.getChannels();
-    const size_t width = static_cast<size_t>(tensorInfo.getWidth());
-    const size_t height = static_cast<size_t>(tensorInfo.getHeight());
-
-    const size_t strideC = tensorInfo.getChannelStride();
-    const size_t strideH = tensorInfo.getHeightStride();
-    const size_t strideW = tensorInfo.getWidthStride();
-    const size_t step = static_cast<size_t>(config.stepSize);
-    const size_t dstWidth = calcOutputDim(width, step);
-    const size_t dstHeight = calcOutputDim(height, step);
-
-    static thread_local std::vector<T> bestValues;
-    bestValues.resize(dst.size());
-    const uint8_t* tensorPtr = tensorBase.data();
-    fillBestVals<T, backgroundClass>(bestValues, tensorPtr, tensorInfo, config);
-
-    const int cStart = backgroundClass ? 1 : 0;
-    for(int c = cStart; c < channels; c++) {
-        const size_t channelBase = strideC * static_cast<size_t>(c);
-        for(size_t outY = 0; outY < dstHeight; ++outY) {
-            const size_t h = outY * step;
-            const size_t rowBase = channelBase + (strideH * h);
-            for(size_t outX = 0; outX < dstWidth; ++outX) {
-                const size_t w = outX * step;
-                const size_t idx = rowBase + (strideW * w);
-                const T v = loadT<T>(tensorPtr + idx);
-                const size_t coordinateIndex = (outY * dstWidth) + outX;
-                if(v > bestValues[coordinateIndex]) {
-                    bestValues[coordinateIndex] = v;
-                    dst[coordinateIndex] = static_cast<uint8_t>(c);
-                }
-            }
-        }
-    }
-}
-
-template <typename T, bool backgroundClass>
-void tensorArgmax(span<std::uint8_t> dstData,
-                  const span<const uint8_t> tensorSpan,
-                  const dai::TensorInfo& tensorInfo,
-                  const dai::SegmentationParserConfig& config,
-                  std::shared_ptr<spdlog::async_logger>& logger) {
-    const bool isNHWC = (tensorInfo.order == dai::TensorInfo::StorageOrder::NHWC || tensorInfo.order == dai::TensorInfo::StorageOrder::HWC);
-    if(isNHWC) {
-        if(logger) logger->trace("Using NHWC segmentation mask parsing.");
-        parseNHWCTensor<T, backgroundClass>(dstData, tensorSpan, tensorInfo, config);
-    } else {
-        if(logger) logger->trace("Defaulting to NCHW/CHW segmentation mask parsing.");
-        parseNCHWTensor<T, backgroundClass>(dstData, tensorSpan, tensorInfo, config);
-    }
-}
-
-template <bool backgroundClass>
-void fillFP16BestVals(std::vector<float>& bestValues,
-                      const uint8_t* tensorPtr,
-                      const dai::TensorInfo& tensorInfo,
-                      const dai::SegmentationParserConfig& config) {
-    const size_t width = static_cast<size_t>(tensorInfo.getWidth());
-    const size_t height = static_cast<size_t>(tensorInfo.getHeight());
-
-    const size_t strideH = tensorInfo.getHeightStride();
-    const size_t strideW = tensorInfo.getWidthStride();
-    const size_t step = static_cast<size_t>(config.stepSize);
-    const size_t dstWidth = calcOutputDim(width, step);
-    const size_t dstHeight = calcOutputDim(height, step);
-
-    const float thr = (config.confidenceThreshold < 0.0f) ? -std::numeric_limits<float>::infinity() : config.confidenceThreshold;
-
-    if constexpr(backgroundClass) {
-        for(size_t outY = 0; outY < dstHeight; ++outY) {
-            const size_t h = outY * step;
-            const size_t rowBase = strideH * h;
-            for(size_t outX = 0; outX < dstWidth; ++outX) {
-                const size_t w = outX * step;
-                const size_t idx = rowBase + (strideW * w);
-                const float v = fp16_ieee_to_fp32_value(loadT<uint16_t>(tensorPtr + idx));
-                bestValues[(outY * dstWidth) + outX] = std::max(v, thr);
-            }
-        }
-    } else {
-        std::fill(bestValues.begin(), bestValues.end(), thr);
-    }
-}
-
-template <bool backgroundClass>
-void tensorArgmaxFP16(span<std::uint8_t> dst,
-                      const span<const uint8_t> tensorSpan,
-                      const dai::TensorInfo& tensorInfo,
-                      const dai::SegmentationParserConfig& config,
-                      std::shared_ptr<spdlog::async_logger>& logger) {
-    if(logger) logger->trace("Using FP16 NCHW segmentation mask parsing.");
-    const uint8_t* tensorBase = tensorSpan.data();
-    const int channels = tensorInfo.getChannels();
-    const size_t width = static_cast<size_t>(tensorInfo.getWidth());
-    const size_t height = static_cast<size_t>(tensorInfo.getHeight());
-
-    const size_t strideC = tensorInfo.getChannelStride();
-    const size_t strideH = tensorInfo.getHeightStride();
-    const size_t strideW = tensorInfo.getWidthStride();
-    const size_t step = static_cast<size_t>(config.stepSize);
-    const size_t dstWidth = calcOutputDim(width, step);
-    const size_t dstHeight = calcOutputDim(height, step);
-
-    static thread_local std::vector<float> bestVals;
-    bestVals.resize(dst.size());
-    fillFP16BestVals<backgroundClass>(bestVals, tensorBase, tensorInfo, config);
-
-    const int cStart = backgroundClass ? 1 : 0;
-    for(int c = cStart; c < channels; c++) {
-        const size_t channelBase = strideC * static_cast<size_t>(c);
-
-        for(size_t outY = 0; outY < dstHeight; ++outY) {
-            const size_t h = outY * step;
-            const size_t rowBase = channelBase + (strideH * h);
-            for(size_t outX = 0; outX < dstWidth; ++outX) {
-                const size_t w = outX * step;
-                const size_t idx = rowBase + (strideW * w);
-                const float v = fp16_ieee_to_fp32_value(loadT<uint16_t>(tensorBase + idx));
-                const size_t coordinateIndex = (outY * dstWidth) + outX;
-                if(v > bestVals[coordinateIndex]) {
-                    bestVals[coordinateIndex] = v;
-                    dst[coordinateIndex] = static_cast<uint8_t>(c);
-                }
-            }
-        }
+        return static_cast<double>(static_cast<T>(std::clamp(threshold, minVal, maxVal)));
     }
 }
 
@@ -364,70 +150,60 @@ void computeSegmentationMask(dai::SegmentationMask& outputMask,
                 width);
 
     const size_t step = static_cast<size_t>(config.stepSize);
-    const size_t dstWidth = calcOutputDim(static_cast<size_t>(width), step);
-    const size_t dstHeight = calcOutputDim(static_cast<size_t>(height), step);
+    const size_t dstWidth = static_cast<size_t>(width) / step;
+    const size_t dstHeight = static_cast<size_t>(height) / step;
     size_t totalPixels = 0;
     DAI_CHECK_V(checkedMul(dstWidth, dstHeight, totalPixels), "SegmentationParser: Output mask dimensions overflow.");
-    const size_t elemSize = static_cast<size_t>(tensorInfo.getDataTypeSize());
-    const span<const uint8_t> tensorSpan = checkedTensorSpan(nnData, tensorInfo, dstWidth, dstHeight, step, static_cast<size_t>(channels - 1), elemSize);
 
-    span<std::uint8_t> dstData = outputMask.prepareMask(dstWidth, dstHeight);
-    std::fill(dstData.begin(), dstData.end(), BACKGROUND_INDEX);
-
-    switch((tensorInfo).dataType) {
+    imgproc::Elem elem = imgproc::Elem::U8;
+    double threshold = 0.0;
+    switch(tensorInfo.dataType) {
         case dai::TensorInfo::DataType::I8:
-            if(backgroundClass) {
-                tensorArgmax<int8_t, true>(dstData, tensorSpan, tensorInfo, config, logger);
-            } else {
-                tensorArgmax<int8_t, false>(dstData, tensorSpan, tensorInfo, config, logger);
-            }
+            elem = imgproc::Elem::S8;
+            threshold = getQuantizedThreshold<int8_t>(config, tensorInfo);
             break;
         case dai::TensorInfo::DataType::U8F:
-            if(backgroundClass) {
-                tensorArgmax<uint8_t, true>(dstData, tensorSpan, tensorInfo, config, logger);
-            } else {
-                tensorArgmax<uint8_t, false>(dstData, tensorSpan, tensorInfo, config, logger);
-            }
+            elem = imgproc::Elem::U8;
+            threshold = getQuantizedThreshold<uint8_t>(config, tensorInfo);
             break;
         case dai::TensorInfo::DataType::U16F:
-            if(backgroundClass) {
-                tensorArgmax<uint16_t, true>(dstData, tensorSpan, tensorInfo, config, logger);
-            } else {
-                tensorArgmax<uint16_t, false>(dstData, tensorSpan, tensorInfo, config, logger);
-            }
+            elem = imgproc::Elem::U16;
+            threshold = getQuantizedThreshold<uint16_t>(config, tensorInfo);
             break;
         case dai::TensorInfo::DataType::INT:
-            if(backgroundClass) {
-                tensorArgmax<int32_t, true>(dstData, tensorSpan, tensorInfo, config, logger);
-            } else {
-                tensorArgmax<int32_t, false>(dstData, tensorSpan, tensorInfo, config, logger);
-            }
+            elem = imgproc::Elem::S32;
+            threshold = getQuantizedThreshold<int32_t>(config, tensorInfo);
             break;
         case dai::TensorInfo::DataType::FP32:
-            if(backgroundClass) {
-                tensorArgmax<float, true>(dstData, tensorSpan, tensorInfo, config, logger);
-            } else {
-                tensorArgmax<float, false>(dstData, tensorSpan, tensorInfo, config, logger);
-            }
+            elem = imgproc::Elem::F32;
+            threshold = getQuantizedThreshold<float>(config, tensorInfo);
             break;
         case dai::TensorInfo::DataType::FP16:
-            if(backgroundClass) {
-                tensorArgmaxFP16<true>(dstData, tensorSpan, tensorInfo, config, logger);
-            } else {
-                tensorArgmaxFP16<false>(dstData, tensorSpan, tensorInfo, config, logger);
-            }
+            elem = imgproc::Elem::F16;
+            threshold = (config.confidenceThreshold < 0.0f) ? -std::numeric_limits<double>::infinity() : static_cast<double>(config.confidenceThreshold);
             break;
         case dai::TensorInfo::DataType::FP64:
-            if(backgroundClass) {
-                tensorArgmax<double_t, true>(dstData, tensorSpan, tensorInfo, config, logger);
-            } else {
-                tensorArgmax<double_t, false>(dstData, tensorSpan, tensorInfo, config, logger);
-            }
+            elem = imgproc::Elem::F64;
+            threshold = getQuantizedThreshold<double>(config, tensorInfo);
             break;
-        default:
+        default: {
+            span<std::uint8_t> dstData = outputMask.prepareMask(dstWidth, dstHeight);
             if(logger) logger->error("Unsupported data type for segmentation parsing: {}", static_cast<int>(tensorInfo.dataType));
+            std::fill(dstData.begin(), dstData.end(), BACKGROUND_INDEX);
             return;
+        }
     }
+
+    const span<const uint8_t> tensorSpan =
+        checkedTensorSpan(nnData, tensorInfo, dstWidth, dstHeight, step, static_cast<size_t>(channels - 1), imgproc::elemSize(elem));
+    span<std::uint8_t> dstData = outputMask.prepareMask(dstWidth, dstHeight);
+    if(dstData.empty()) return;
+
+    const imgproc::TensorStrides strides{
+        tensorInfo.getChannelStride(), dstHeight > 1 ? tensorInfo.getHeightStride() * step : 0, dstWidth > 1 ? tensorInfo.getWidthStride() * step : 0};
+    const auto dst = imgproc::ImageView::wrap(
+        dstData.data(), dstData.size(), static_cast<int>(dstWidth), static_cast<int>(dstHeight), static_cast<std::int64_t>(dstWidth), imgproc::Elem::U8, 1);
+    imgproc::tensorArgmax(tensorSpan.data(), tensorSpan.size(), elem, channels, strides, threshold, backgroundClass, dst);
 }
 
 void copySingleLayerMaskData(dai::SegmentationMask& outputMask,
@@ -442,10 +218,8 @@ void copySingleLayerMaskData(dai::SegmentationMask& outputMask,
     DAI_CHECK_V(width > 0 && height > 0, "SegmentationParser: Invalid single-layer tensor dimensions (height: {}, width: {}).", height, width);
 
     const size_t stepSize = static_cast<size_t>(config.stepSize);
-    const size_t maskWidth = static_cast<size_t>(width);
-    const size_t maskHeight = static_cast<size_t>(height);
-    const size_t dstWidth = calcOutputDim(maskWidth, stepSize);
-    const size_t dstHeight = calcOutputDim(maskHeight, stepSize);
+    const size_t dstWidth = static_cast<size_t>(width) / stepSize;
+    const size_t dstHeight = static_cast<size_t>(height) / stepSize;
     size_t totalPixels = 0;
     DAI_CHECK_V(checkedMul(dstWidth, dstHeight, totalPixels), "SegmentationParser: Output mask dimensions overflow.");
 

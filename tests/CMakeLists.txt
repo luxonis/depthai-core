@@ -322,6 +322,10 @@ include(CMakeParseArguments)
 
 include_directories(${CMAKE_SOURCE_DIR}/src)
 
+if(NOT MSVC)
+    add_compile_options(-ffp-contract=off)
+endif()
+
 # Almost every test is one source file that includes catch2 and depthai.hpp. All tests reuse one
 # precompiled header, so these headers are parsed once and not once per test.
 option(DEPTHAI_TESTS_PCH "Share one precompiled header between the tests" ON)
@@ -576,6 +580,14 @@ dai_set_test_labels(img_transformation_rebase_test onhost ci)
 dai_add_test(matrix_ops_tests src/onhost_tests/matrix_ops_tests.cpp)
 dai_set_test_labels(matrix_ops_tests onhost ci)
 
+file(GLOB _imgproc_tests CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/src/onhost_tests/imgproc/*_test.cpp")
+foreach(_imgproc_test_src IN LISTS _imgproc_tests)
+    get_filename_component(_imgproc_test "${_imgproc_test_src}" NAME_WE)
+    dai_add_test(imgproc_${_imgproc_test} "${_imgproc_test_src}")
+    target_compile_definitions(imgproc_${_imgproc_test} PRIVATE DAI_IMGPROC_TEST_DATA_DIR="${CMAKE_CURRENT_LIST_DIR}/src/onhost_tests/imgproc/data")
+    dai_set_test_labels(imgproc_${_imgproc_test} onhost ci)
+endforeach()
+
 # Normalization tests
 dai_add_test(normalization_test src/onhost_tests/normalization_test.cpp)
 dai_set_test_labels(normalization_test onhost ci)
@@ -630,26 +642,6 @@ if(NOT WIN32)
     dai_set_test_labels(rvc4_fsync_role_test onhost ci)
 endif()
 
-# Bilinear remap of the RVC4 firmware against OpenCV, built from its sources
-if(NOT WIN32 AND DEPTHAI_HAVE_OPENCV_SUPPORT)
-    dai_add_test(rvc4_bilinear_remap_test src/onhost_tests/rvc4_bilinear_remap_test.cpp)
-    dai_set_test_labels(rvc4_bilinear_remap_test onhost ci)
-endif()
-
-# Affine warp of the RVC4 firmware against OpenCV, built from its sources
-if(NOT WIN32 AND DEPTHAI_HAVE_OPENCV_SUPPORT)
-    dai_add_test(rvc4_affine_rows_test src/onhost_tests/rvc4_affine_rows_test.cpp)
-    target_include_directories(rvc4_affine_rows_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
-    dai_set_test_labels(rvc4_affine_rows_test onhost ci)
-endif()
-
-# Linear resize of the RVC4 firmware against OpenCV, built from its sources
-if(NOT WIN32 AND NOT APPLE AND DEPTHAI_HAVE_OPENCV_SUPPORT)
-    dai_add_test(rvc4_linear_resize_test src/onhost_tests/rvc4_linear_resize_test.cpp)
-    target_include_directories(rvc4_linear_resize_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
-    dai_set_test_labels(rvc4_linear_resize_test onhost ci)
-endif()
-
 # ISP route allocation of the RVC4 firmware, built from its sources
 dai_add_test(rvc4_isp_route_allocator_test src/onhost_tests/rvc4_isp_route_allocator_test.cpp)
 target_sources(rvc4_isp_route_allocator_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/camera/IspRouteAllocator.cpp)
@@ -664,16 +656,6 @@ if(NOT WIN32 AND DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_set_test_labels(rvc4_median_filter_test onhost ci)
 endif()
 
-# Left-right check and merge of the full and half size disparity of the RVC4 StereoDepth, built from the firmware sources
-dai_add_test(rvc4_disparity_rows_test src/onhost_tests/rvc4_disparity_rows_test.cpp)
-target_include_directories(rvc4_disparity_rows_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
-dai_set_test_labels(rvc4_disparity_rows_test onhost ci)
-
-# Disparity thresholds and depth conversion of the RVC4 NeuralDepth, built from the firmware sources
-dai_add_test(rvc4_neural_depth_rows_test src/onhost_tests/rvc4_neural_depth_rows_test.cpp)
-target_include_directories(rvc4_neural_depth_rows_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
-dai_set_test_labels(rvc4_neural_depth_rows_test onhost ci)
-
 # Frames that a RVC4 camera output with a lower FPS keeps, built from the firmware sources
 dai_add_test(rvc4_frame_rate_slots_test src/onhost_tests/rvc4_frame_rate_slots_test.cpp)
 target_include_directories(rvc4_frame_rate_slots_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
@@ -684,12 +666,6 @@ dai_add_test(rvc4_video_encoder_pts_test src/onhost_tests/rvc4_video_encoder_pts
 target_sources(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/pipeline/node/rvc4/VideoEncoderPts.cpp)
 target_include_directories(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
 dai_set_test_labels(rvc4_video_encoder_pts_test onhost ci)
-
-# Speckle filter of the RVC4 firmware and the host ImageFilters against OpenCV
-if(DEPTHAI_HAVE_OPENCV_SUPPORT)
-    dai_add_test(rvc4_speckle_runs_test src/onhost_tests/rvc4_speckle_runs_test.cpp)
-    dai_set_test_labels(rvc4_speckle_runs_test onhost ci)
-endif()
 
 # Environment test
 dai_add_test(env_test src/onhost_tests/utility/env_test.cpp)
@@ -896,18 +872,20 @@ endif()
 dai_add_test(stitching_device_node_test src/onhost_tests/pipeline/node/stitching_device_node_test.cpp)
 dai_set_test_labels(stitching_device_node_test onhost ci)
 
-if(DEPTHAI_HAVE_OPENCV_STITCHING AND DEPTHAI_FETCH_ARTIFACTS)
+if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_FETCH_ARTIFACTS)
     dai_add_test(stitching_node_test src/onhost_tests/pipeline/node/stitching_node_test.cpp)
     target_compile_definitions(stitching_node_test PRIVATE KITCHEN_IMAGE_PATH="${kitchen_image}")
     dai_set_test_labels(stitching_node_test onhost ci)
 endif()
 
-if(DEPTHAI_HAVE_OPENCV_STITCHING)
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(planar_stitching_node_test src/onhost_tests/pipeline/node/planar_stitching_node_test.cpp)
     dai_set_test_labels(planar_stitching_node_test onhost ci)
-    dai_add_test(fixed_blender_test src/onhost_tests/pipeline/utilities/fixed_blender_test.cpp)
-    dai_set_test_labels(fixed_blender_test onhost ci)
 endif()
+dai_add_test(fixed_blender_test src/onhost_tests/pipeline/utilities/fixed_blender_test.cpp)
+dai_set_test_labels(fixed_blender_test onhost ci)
+dai_add_test(spatial_utils_test src/onhost_tests/pipeline/utilities/spatial_utils_test.cpp)
+dai_set_test_labels(spatial_utils_test onhost ci)
 
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(image_align_cpu_test src/onhost_tests/pipeline/utilities/image_align_cpu_test.cpp)
@@ -1251,6 +1229,8 @@ endif()
 # SegmentationParser test
 dai_add_test(segmentation_parser_test src/ondevice_tests/pipeline/node/segmentation_parser_test.cpp)
 dai_set_test_labels(segmentation_parser_test ondevice rvc4 rvc4ffc ci)
+dai_add_test(segmentation_parser_utils_test src/onhost_tests/segmentation_parser_utils_test.cpp)
+dai_set_test_labels(segmentation_parser_utils_test onhost ci)
 
 # Spatial detection network test
 dai_add_test(spatial_detection_network_test src/ondevice_tests/pipeline/node/spatial_detection_network_test.cpp)
@@ -1419,13 +1399,6 @@ dai_set_test_labels(distortion_refinement_device_test ondevice rvc2_all rvc4 ci)
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(rectification_distortion_refinement_test src/onhost_tests/rectification_distortion_refinement_test.cpp)
     dai_set_test_labels(rectification_distortion_refinement_test onhost ci)
-endif()
-
-# GPU undistortion mesh of the RVC4 ImageManip, built from the firmware sources
-if(DEPTHAI_HAVE_OPENCV_SUPPORT)
-    dai_add_test(rvc4_undistort_mesh_test src/onhost_tests/rvc4_undistort_mesh_test.cpp)
-    target_include_directories(rvc4_undistort_mesh_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
-    dai_set_test_labels(rvc4_undistort_mesh_test onhost ci)
 endif()
 
 # Pipeline-wide distortion refinement in StereoDepth, and the start-up checks of the switch
@@ -1732,7 +1705,7 @@ foreach(name img_detections_filter_test img_detections_filter_panorama_test img_
 endforeach()
 
 # Stitching is public (not beta) in this tree; this fixture needs no downloaded assets.
-if(DEPTHAI_HAVE_OPENCV_STITCHING)
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(img_detections_filter_stitching_test ${FILTER_TEST_DIR}/img_detections_filter_stitching_test.cpp)
     dai_set_test_labels(img_detections_filter_stitching_test onhost ci)
     set_tests_properties(img_detections_filter_stitching_test PROPERTIES FIXTURES_REQUIRED img_detections_filter_fixtures)

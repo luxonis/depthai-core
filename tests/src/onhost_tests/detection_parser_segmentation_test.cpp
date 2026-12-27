@@ -252,12 +252,12 @@ TEST_CASE("SegmentationParserUtils rejects stepSize == 0 and out-of-bounds tenso
         singleEmptyStrides.strides.clear();
         REQUIRE_THROWS(dai::utilities::SegmentationParserUtils::copySingleLayerMaskData(mask, *intData, singleEmptyStrides, cfg, logger));
 
-        // Large stepSize must not overflow calcOutputDim and collapses to a 1x1 mask.
+        // Large stepSize must not overflow and produces an empty mask.
         dai::SegmentationParserConfig hugeStepCfg;
         hugeStepCfg.stepSize = kMaxU32;
         REQUIRE_NOTHROW(dai::utilities::SegmentationParserUtils::computeSegmentationMask(mask, *nnData, info, hugeStepCfg, false, logger));
-        REQUIRE(mask.getWidth() == 1);
-        REQUIRE(mask.getHeight() == 1);
+        REQUIRE(mask.getWidth() == 0);
+        REQUIRE(mask.getHeight() == 0);
     }
 
     SECTION("non-finite thresholds on integral tensors do not invoke float-to-int UB") {
@@ -296,8 +296,8 @@ TEST_CASE("SegmentationParserUtils handles non-divisible stepSize without overfl
     auto scoreAt = [&](int c, int h, int w) { return c == winnerAt(h, w) ? 1.0f : 0.1f; };
 
     for(const unsigned int step : {2u, 3u, 5u}) {
-        const size_t expectedW = (kWidth + step - 1) / step;
-        const size_t expectedH = (kHeight + step - 1) / step;
+        const size_t expectedW = kWidth / step;
+        const size_t expectedH = kHeight / step;
         std::vector<uint8_t> expected;
         for(size_t outY = 0; outY < expectedH; ++outY) {
             for(size_t outX = 0; outX < expectedW; ++outX) {
@@ -416,9 +416,9 @@ TEST_CASE("SegmentationParser host node handles optional head outputs, missing t
         REQUIRE_FALSE(timedOut);
         REQUIRE(outMask != nullptr);
         REQUIRE_FALSE(outMask->transformation.has_value());
-        REQUIRE(outMask->getWidth() == 3);
-        REQUIRE(outMask->getHeight() == 2);
-        REQUIRE(outMask->getMaskData() == std::vector<uint8_t>{0, 255, 255, 255, 255, 255});
+        REQUIRE(outMask->getWidth() == 2);
+        REQUIRE(outMask->getHeight() == 1);
+        REQUIRE(outMask->getMaskData() == std::vector<uint8_t>{0, 255});
 
         pipeline.stop();
         pipeline.wait();

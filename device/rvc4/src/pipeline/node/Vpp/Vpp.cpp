@@ -1,35 +1,37 @@
 #include "Vpp.hpp"
 
-#include "utility/ImgFrameView.hpp"
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <memory>
 #include <thread>
 
-#include <opencv2/opencv.hpp>
-
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/datatype/VppConfig.hpp"
+#include "imgproc/Color.hpp"
+#include "imgproc/Convert.hpp"
+#include "imgproc/FrameViews.hpp"
 #include "pipeline/NodeTiming.hpp"
+#include "utility/ImgFrameView.hpp"
 
 namespace dai {
 namespace gate {
 
-cv::Mat Vpp::convertUintMatToFloat(const cv::Mat& matUint) {
-    if(matUint.empty()) {
+imgproc::ConstImageView Vpp::convertUintMatToFloat(const ImgFrame& frame, imgproc::Image& matFloat) {
+    if(frame.getWidth() == 0 || frame.getHeight() == 0 || frame.getData().empty()) {
         throw std::invalid_argument("convertMatToFloat: Input mat image is empty.");
     }
-
-    if(matUint.depth() != CV_8U && matUint.depth() != CV_16U) {
+    const auto matUint = utility::isNativeFrameView(frame.getType()) ? imgproc::planeView(frame, 0) : imgproc::ConstImageView();
+    if((matUint.elem() != imgproc::Elem::U8 && matUint.elem() != imgproc::Elem::U16) || matUint.channels() != 1) {
         throw std::invalid_argument("convertMatToFloat: Unsupported input type. Expected CV_8U or CV_16U.");
     }
 
-    cv::Mat matFloat;
-    matUint.convertTo(matFloat, CV_32F, 1. / 16.);
+    if(matFloat.width() != matUint.width() || matFloat.height() != matUint.height()) {
+        matFloat = imgproc::Image(matUint.width(), matUint.height(), imgproc::Elem::F32, 1);
+    }
+    imgproc::convertScale(matUint, matFloat.view(), 1. / 16.);
 
-    return matFloat;
+    return matFloat.view();
 }
 
 void Vpp::updateDepthToDisparityLut(double scale) {
@@ -44,7 +46,7 @@ void Vpp::updateDepthToDisparityLut(double scale) {
     cachedDepthToDisparityScale = scale;
 }
 
-cv::Mat Vpp::buildDisparityPrior(const cv::Mat& depth, float focalLength, float baselineMm) {
+imgproc::ConstImageView Vpp::buildDisparityPrior(const imgproc::ConstImageView& depth, float focalLength, float baselineMm) {
     if(depth.empty()) {
         throw std::invalid_argument("VPP depth must be nonempty");
     }
@@ -53,11 +55,14 @@ cv::Mat Vpp::buildDisparityPrior(const cv::Mat& depth, float focalLength, float 
     }
     const double numerator = static_cast<double>(focalLength) * baselineMm * 16.0;
     updateDepthToDisparityLut(numerator);
-    cv::Mat disparity(depth.size(), CV_32FC1);
-    for(int y = 0; y < depth.rows; ++y) {
-        const auto* depthRow = depth.ptr<uint16_t>(y);
-        auto* disparityRow = disparity.ptr<float>(y);
-        for(int x = 0; x < depth.cols; ++x) {
+    if(disparityImage.width() != depth.width() || disparityImage.height() != depth.height()) {
+        disparityImage = imgproc::Image(depth.width(), depth.height(), imgproc::Elem::F32, 1);
+    }
+    const auto disparity = disparityImage.view();
+    for(int y = 0; y < depth.height(); ++y) {
+        const auto* depthRow = depth.row<uint16_t>(y);
+        auto* disparityRow = disparity.row<float>(y);
+        for(int x = 0; x < depth.width(); ++x) {
             disparityRow[x] = depthToDisparityLut[depthRow[x]];
         }
     }
@@ -89,47 +94,47 @@ std::shared_ptr<MessageGroup> Vpp::getMessageGroup() {
     return syncedInputs.get<MessageGroup>();
 }
 
-void Vpp::copyFrameToGray(cv::Mat& dst, const cv::Mat& src) {
-    if(src.empty()) {
+void Vpp::copyFrameToGray(const imgproc::ImageView& dst, const ImgFrame& src) {
+    if(src.getWidth() == 0 || src.getHeight() == 0 || src.getData().empty()) {
         throw std::runtime_error("Vpp::copyFrameToGray: Source frame is empty.");
     }
 
-    switch(src.channels()) {
-        case 1:
-            src.copyTo(dst);
-            break;
-        case 3:
-            cv::cvtColor(src, dst, cv::COLOR_BGR2GRAY);
-            break;
-        case 4:
-            cv::cvtColor(src, dst, cv::COLOR_BGRA2GRAY);
-            break;
-        default:
-            throw std::runtime_error("Vpp::copyFrameToGray: Unsupported number of channels (" + std::to_string(src.channels()) + ").");
+    const auto type = src.getType();
+    if(utility::framePixelsIsView(type, utility::FramePixels::Gray)) {
+        imgproc::copy(imgproc::planeView(src, 0), dst);
+    } else if(utility::framePixelsSupported(type, utility::FramePixels::Gray)) {
+        utility::convertFramePixels(src, utility::FramePixels::Gray, dst);
     }
 }
 
-cv::Mat Vpp::prepareGrayOutputFrame(std::shared_ptr<dai::ImgFrame>& outputFrame, const std::shared_ptr<dai::ImgFrame>& inputFrame) {
+imgproc::ImageView Vpp::prepareGrayOutputFrame(std::shared_ptr<dai::ImgFrame>& outputFrame, const std::shared_ptr<dai::ImgFrame>& inputFrame) {
     if(!inputFrame) {
         throw std::invalid_argument("Vpp::prepareGrayOutputFrame: Input frame is null.");
     }
 
     constexpr uint32_t hwHeightAlignment = 32;
     const auto alignedHeight = (inputFrame->getHeight() + hwHeightAlignment - 1) / hwHeightAlignment * hwHeightAlignment;
-    const auto outputSize = static_cast<size_t>(inputFrame->getWidth()) * alignedHeight;
+    const auto width = static_cast<size_t>(inputFrame->getWidth());
+    const auto outputSize = width * alignedHeight;
     outputFrame = std::make_shared<ImgFrame>(outputSize);
     outputFrame->setMetadata(inputFrame);
     outputFrame->setType(ImgFrame::Type::GRAY8);
     outputFrame->setSize(inputFrame->getWidth(), inputFrame->getHeight());
     outputFrame->setStride(inputFrame->getWidth());
 
-    return cv::Mat(inputFrame->getHeight(), inputFrame->getWidth(), CV_8UC1, outputFrame->getData().data(), outputFrame->getStride());
+    return imgproc::ImageView::wrap(outputFrame->getData().data(),
+                                    outputSize,
+                                    static_cast<int>(inputFrame->getWidth()),
+                                    static_cast<int>(inputFrame->getHeight()),
+                                    static_cast<std::int64_t>(width),
+                                    imgproc::Elem::U8,
+                                    1);
 }
 
-bool Vpp::loadData(cv::Mat& leftImg,
-                   cv::Mat& rightImg,
-                   cv::Mat& disparityCv,
-                   cv::Mat& confidenceCv,
+bool Vpp::loadData(imgproc::ImageView& leftImg,
+                   imgproc::ImageView& rightImg,
+                   imgproc::ConstImageView& disparityView,
+                   imgproc::ConstImageView& confidenceView,
                    std::shared_ptr<dai::ImgFrame>& leftOutFrame,
                    std::shared_ptr<dai::ImgFrame>& rightOutFrame) {
     std::shared_ptr<MessageGroup> syncedIn;
@@ -158,32 +163,37 @@ bool Vpp::loadData(cv::Mat& leftImg,
 
     leftImg = prepareGrayOutputFrame(leftOutFrame, leftIn);
     rightImg = prepareGrayOutputFrame(rightOutFrame, rightIn);
-    copyFrameToGray(leftImg, utility::getCvFrameView(*leftIn));
-    copyFrameToGray(rightImg, utility::getCvFrameView(*rightIn));
+    copyFrameToGray(leftImg, *leftIn);
+    copyFrameToGray(rightImg, *rightIn);
 
-    CV_Assert(leftImg.size() == rightImg.size());
+    if(leftImg.size() != rightImg.size()) {
+        throw std::runtime_error("VPP node: the left and the right image must have the same size");
+    }
     if(depthIn) {
         if(depthIn->getType() != ImgFrame::Type::RAW16 || depthIn->getWidth() != leftIn->getWidth() || depthIn->getHeight() != leftIn->getHeight()) {
             throw std::invalid_argument("VPP depth must be RAW16 millimetres aligned to the full rectified left image");
         }
         const auto intrinsics = leftIn->getTransformation().getIntrinsicMatrix();
-        disparityCv = buildDisparityPrior(depthIn->getFrame(), intrinsics.at(0).at(0), resolveBaselineMm(leftIn, rightIn));
+        disparityView =
+            buildDisparityPrior(imgproc::planeView(static_cast<const ImgFrame&>(*depthIn), 0), intrinsics.at(0).at(0), resolveBaselineMm(leftIn, rightIn));
     } else {
-        disparityCv = convertUintMatToFloat(utility::getCvFrameView(*disparityIn));
+        disparityView = convertUintMatToFloat(*disparityIn, disparityImage);
     }
-    if(leftImg.cols < disparityCv.cols || leftImg.rows < disparityCv.rows) {
+    if(leftImg.width() < disparityView.width() || leftImg.height() < disparityView.height()) {
         throw std::runtime_error(
             "Unsupported disparity size: Disparity map is larger than the left image. "
             "Expected disparity <= left image size, but got "
-            + std::to_string(disparityCv.cols) + "x" + std::to_string(disparityCv.rows) + " vs " + std::to_string(leftImg.cols) + "x"
-            + std::to_string(leftImg.rows));
+            + std::to_string(disparityView.width()) + "x" + std::to_string(disparityView.height()) + " vs " + std::to_string(leftImg.width()) + "x"
+            + std::to_string(leftImg.height()));
     }
 
     if(!confidenceIn) {
-        confidenceCv = cv::Mat();
+        confidenceView = imgproc::ConstImageView();
     } else {
-        confidenceCv = convertUintMatToFloat(utility::getCvFrameView(*confidenceIn));
-        CV_Assert(disparityCv.size() == confidenceCv.size());
+        confidenceView = convertUintMatToFloat(*confidenceIn, confidenceImage);
+        if(disparityView.size() != confidenceView.size()) {
+            throw std::runtime_error("VPP node: the confidence must have the size of the disparity");
+        }
     }
     return true;
 }
@@ -208,9 +218,10 @@ void Vpp::run() {
         logger->trace("VPP node: loading data...");
         std::shared_ptr<dai::ImgFrame> leftOutFrame;
         std::shared_ptr<dai::ImgFrame> rightOutFrame;
-        cv::Mat leftOutFrameCv, rightOutFrameCv, disparityCv, confidenceCv;
+        imgproc::ImageView leftOutFrameView, rightOutFrameView;
+        imgproc::ConstImageView disparityView, confidenceView;
 
-        bool loadedCorreclty = loadData(leftOutFrameCv, rightOutFrameCv, disparityCv, confidenceCv, leftOutFrame, rightOutFrame);
+        bool loadedCorreclty = loadData(leftOutFrameView, rightOutFrameView, disparityView, confidenceView, leftOutFrame, rightOutFrame);
         if(!loadedCorreclty) {
             logger->error("VPP node : Data were not loaded correctly — skipping frame.");
             continue;
@@ -218,14 +229,14 @@ void Vpp::run() {
         auto tGotInput = std::chrono::steady_clock::now();
 
         logger->trace("VPP node: data loaded; img resolution = {} x {}; disparity resolution = {} x {}",
-                      leftOutFrameCv.cols,
-                      leftOutFrameCv.rows,
-                      disparityCv.cols,
-                      disparityCv.rows);
+                      leftOutFrameView.width(),
+                      leftOutFrameView.height(),
+                      disparityView.width(),
+                      disparityView.height());
 
         if(vppImpl->getConfig().blending > 0.f) {
             logger->trace("Vpp node: inserting virtual patterns ...");
-            vppImpl->process(leftOutFrameCv, rightOutFrameCv, disparityCv, confidenceCv);
+            vppImpl->process(leftOutFrameView, rightOutFrameView, disparityView, confidenceView);
             logger->trace("Vpp node: inserting done ...");
         }
 
