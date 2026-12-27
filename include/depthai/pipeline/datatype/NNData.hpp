@@ -65,6 +65,7 @@ namespace dai {
 class NNData : public Buffer, public ProtoSerializable {
     static constexpr int DATA_ALIGNMENT = 64;
     static uint16_t fp32_to_fp16(float);
+    static float fp16_to_fp32(uint16_t);
     static void fp16_to_fp32(const uint16_t* src, float* dst, size_t count);
     template <typename T, typename D>
     static void copyTensor(const uint8_t* base, size_t offset, D* dst, size_t count) {
@@ -406,8 +407,13 @@ class NNData : public Buffer, public ProtoSerializable {
         xt::xarray<_Ty, xt::layout_type::row_major> tensor(dims);
         if(tensor.size() == 0) return tensor;
         const auto bytes = data->getData();
-        if(it->offset > bytes.size() || tensor.size() * it->getDataTypeSize() > bytes.size() - it->offset) {
-            throw std::runtime_error("Tensor " + name + " does not fit in the NNData buffer");
+        const size_t elemBytes = it->getDataTypeSize();
+        const bool fits = it->offset <= bytes.size() && (elemBytes == 0 || tensor.size() <= (bytes.size() - it->offset) / elemBytes);
+        if(!fits) {
+            const bool overflow = elemBytes > 0 && tensor.size() > std::numeric_limits<size_t>::max() / elemBytes;
+            const std::string needed = overflow ? "more than " + std::to_string(bytes.size()) : std::to_string(tensor.size() * elemBytes);
+            throw std::runtime_error("Tensor " + name + " does not fit in the NNData buffer (needs " + needed + " bytes at offset " + std::to_string(it->offset)
+                                     + ", buffer has " + std::to_string(bytes.size()) + ")");
         }
         const uint8_t* base = bytes.data();
 

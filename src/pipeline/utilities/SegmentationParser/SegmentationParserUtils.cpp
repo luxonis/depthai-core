@@ -3,12 +3,15 @@
 #include <spdlog/async_logger.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <utility>
 
 #include "depthai/common/TensorInfo.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
@@ -78,13 +81,34 @@ void computeSegmentationMask(dai::SegmentationMask& outputMask,
     if(dstData.empty()) return;
 
     const span<const uint8_t> bytes = nnData.data->getData();
-    if(tensorInfo.offset > bytes.size()) throw std::runtime_error("SegmentationParser: the tensor offset is outside the NNData buffer");
+    if(tensorInfo.offset > bytes.size()) {
+        throw std::runtime_error("SegmentationParser: tensor '" + tensorInfo.name + "' offset " + std::to_string(tensorInfo.offset)
+                                 + " is outside the NNData buffer of " + std::to_string(bytes.size()) + " bytes");
+    }
     const size_t step = config.stepSize;
+    const size_t channels = tensorInfo.getChannels();
     const imgproc::TensorStrides strides{tensorInfo.getChannelStride(), tensorInfo.getHeightStride() * step, tensorInfo.getWidthStride() * step};
+    const std::uint64_t available = bytes.size() - tensorInfo.offset;
+    std::uint64_t needed = imgproc::elemSize(elem);
+    bool fits = channels > 0 && needed <= available;
+    const std::array<std::pair<std::uint64_t, std::uint64_t>, 3> extents{
+        {{channels > 0 ? channels - 1 : 0, strides.channel}, {dstHeight - 1, strides.row}, {dstWidth - 1, strides.column}}};
+    for(const auto& [count, stride] : extents) {
+        if(count > 0 && stride > (std::numeric_limits<std::uint64_t>::max() - needed) / count) {
+            fits = false;
+            needed = 0;
+            break;
+        }
+        needed += count * stride;
+    }
+    if(!fits || needed > available) {
+        const std::string detail = needed > 0 ? std::to_string(needed) : "more than " + std::to_string(available);
+        throw std::runtime_error("SegmentationParser: tensor '" + tensorInfo.name + "' does not fit in the NNData buffer (needs " + detail + " bytes at offset "
+                                 + std::to_string(tensorInfo.offset) + ", buffer has " + std::to_string(bytes.size()) + ")");
+    }
     const auto dst = imgproc::ImageView::wrap(
         dstData.data(), dstData.size(), static_cast<int>(dstWidth), static_cast<int>(dstHeight), static_cast<std::int64_t>(dstWidth), imgproc::Elem::U8, 1);
-    imgproc::tensorArgmax(
-        bytes.data() + tensorInfo.offset, bytes.size() - tensorInfo.offset, elem, tensorInfo.getChannels(), strides, threshold, backgroundClass, dst);
+    imgproc::tensorArgmax(bytes.data() + tensorInfo.offset, bytes.size() - tensorInfo.offset, elem, channels, strides, threshold, backgroundClass, dst);
 }
 
 void copySingleLayerMaskData(dai::SegmentationMask& outputMask,
@@ -106,8 +130,10 @@ void copySingleLayerMaskData(dai::SegmentationMask& outputMask,
     const std::uint64_t lastRow = std::uint64_t(std::max(dstHeight, 1) - 1) * stepSize * strideH;
     const std::uint64_t lastColumn = std::uint64_t(std::max(dstWidth, 1) - 1) * stepSize * strideW;
     const std::uint64_t available = tensorInfo.offset <= srcBytes.size() ? srcBytes.size() - tensorInfo.offset : 0;
-    if(lastRow > available || lastColumn > available || lastRow + lastColumn + sizeof(int32_t) > available) {
-        throw std::runtime_error("SegmentationParser: the tensor does not fit in the NNData buffer");
+    if(tensorInfo.offset > srcBytes.size() || lastRow > available || lastColumn > available || lastRow + lastColumn + sizeof(int32_t) > available) {
+        const std::uint64_t needed = lastRow + lastColumn + sizeof(int32_t);
+        throw std::runtime_error("SegmentationParser: tensor '" + tensorInfo.name + "' does not fit in the NNData buffer (needs " + std::to_string(needed)
+                                 + " bytes at offset " + std::to_string(tensorInfo.offset) + ", buffer has " + std::to_string(srcBytes.size()) + ")");
     }
     const uint8_t* tensorBase = srcBytes.data() + tensorInfo.offset;
 

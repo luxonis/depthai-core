@@ -171,3 +171,22 @@ TEST_CASE("Fixed blender blends gray inputs as their BGR copies", "[Stitching]")
             for(int x = 0; x < canvas.width; ++x) REQUIRE(at(fromGray, x, y) == at(fromBgr, x, y));
     }
 }
+
+TEST_CASE("Fixed blender feather ramps over half the kernel width around the seam", "[Stitching]") {
+    const dai::imgproc::RectI canvas{0, 0, 200, 16};
+    const Image leftSeam = columns(160, 16, 0, 100);
+    const Image rightSeam = columns(160, 16, 60, 160);
+    const Image zero = filled(160, 16, 3, 0.0);
+    const Image full = filled(160, 16, 3, 200.0);
+
+    dai::utilities::FixedBlender blender;
+    blender.prepare(canvas, sources(flatSource({0, 0}, leftSeam), flatSource({40, 0}, rightSeam)), 21, dai::imgproc::Border::Reflect);
+    const Image result = blend(blender, canvas, {&zero, &full});
+    // Seam is at x = 100 with kernel = 21 (half-width = 10): at distance >= 12 from the seam the ramp has settled.
+    REQUIRE(at(result, 85, 8)[0] == 0);
+    REQUIRE(at(result, 115, 8)[0] == 200);
+    REQUIRE(at(result, 95, 8)[0] > 0);
+    REQUIRE(at(result, 95, 8)[0] < 100);
+    REQUIRE(at(result, 105, 8)[0] > 100);
+    REQUIRE(at(result, 105, 8)[0] < 200);
+}

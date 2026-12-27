@@ -60,7 +60,11 @@ NNData::NNData(size_t size) : NNData() {
 #ifndef RVC2_FW
 uint16_t NNData::fp32_to_fp16(float value) {
     return fp16_ieee_from_fp32_value(value);
-};
+}
+
+float NNData::fp16_to_fp32(uint16_t value) {
+    return fp16_ieee_to_fp32_value(value);
+}
 
 void NNData::fp16_to_fp32(const uint16_t* src, float* dst, size_t count) {
     imgproc::halfToFloat(src, dst, count);

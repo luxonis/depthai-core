@@ -91,10 +91,11 @@ TEST_CASE("Segmentation argmax with a step larger than the tensor gives an empty
 }
 
 TEST_CASE("Segmentation parser rejects a tensor that does not fit in the NNData buffer") {
+    using Catch::Matchers::ContainsSubstring;
     auto scores = tensor(DataType::U8F, Order::NCHW, {1, 2, 2, 2}, 1, std::vector<std::uint8_t>(8, 1));
     scores.data->setSize(scores.tensors[0].offset + 4);
-    CHECK_THROWS_AS(mask(scores, 1), std::runtime_error);
+    CHECK_THROWS_WITH(mask(scores, 1), ContainsSubstring("tensor 't'") && ContainsSubstring("needs 8 bytes") && ContainsSubstring("buffer has"));
     auto classes = tensor(DataType::INT, Order::NCHW, {1, 1, 2, 2}, 4, std::vector<std::uint8_t>(16, 1));
     classes.data->setSize(classes.tensors[0].offset + 4);
-    CHECK_THROWS_AS(mask(classes, 1, false, true), std::runtime_error);
+    CHECK_THROWS_WITH(mask(classes, 1, false, true), ContainsSubstring("tensor 't'") && ContainsSubstring("needs 16 bytes") && ContainsSubstring("buffer has"));
 }

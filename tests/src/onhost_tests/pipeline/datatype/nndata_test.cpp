@@ -251,10 +251,12 @@ TEST_CASE("addTensor overloads") {
 }
 
 TEST_CASE("NNData getTensor rejects a tensor that does not fit in the buffer") {
+    using Catch::Matchers::ContainsSubstring;
     for(const auto type : {dai::TensorInfo::DataType::U8F, dai::TensorInfo::DataType::FP16, dai::TensorInfo::DataType::FP32}) {
         dai::NNData message;
         message.addTensor("t", std::vector<float>(64, 1.0f), type);
         message.data->setSize(message.tensors[0].offset + 1);
-        REQUIRE_THROWS_AS(message.getTensor<float>("t"), std::runtime_error);
+        const auto needed = std::to_string(64 * message.tensors[0].getDataTypeSize());
+        REQUIRE_THROWS_WITH(message.getTensor<float>("t"), ContainsSubstring("Tensor t") && ContainsSubstring("needs " + needed + " bytes"));
     }
 }
