@@ -4,6 +4,8 @@ use super::src::{read_value_f32, BorderSpec, Source};
 use crate::abi::{channels, dst, elem, export, no_overlap, require, src, DaiImage, Elem, Error, Result};
 use crate::border::{self, Border};
 use crate::interp::{bilinear, INTER_REMAP_COEF_BITS, INTER_TAB_SIZE2};
+#[cfg(target_arch = "aarch64")]
+use crate::interp::{INTER_BITS, INTER_TAB_SIZE};
 use crate::num::{cv_round_f32, saturate_cast, F16};
 use crate::par;
 use crate::plane::{Plane, PlaneMut};
@@ -424,6 +426,22 @@ mod neon {
 
     #[target_feature(enable = "neon")]
     #[inline]
+    fn blend1(top: uint16x8_t, bottom: uint16x8_t, f: uint16x8_t) -> uint8x8_t {
+        let (full, mask) = (vdupq_n_u16(INTER_TAB_SIZE as u16), vdupq_n_u16(INTER_TAB_SIZE as u16 - 1));
+        let (fx, fy) = (vandq_u16(f, mask), vandq_u16(vshrq_n_u16::<{ INTER_BITS as i32 }>(f), mask));
+        let wx = vreinterpretq_u8_u16(vorrq_u16(vsubq_u16(full, fx), vshlq_n_u16::<8>(fx)));
+        let across = |p: uint16x8_t| {
+            let p = vreinterpretq_u8_u16(p);
+            vpaddq_u16(vmull_u8(vget_low_u8(p), vget_low_u8(wx)), vmull_high_u8(p, wx))
+        };
+        let (t, b, wy) = (across(top), across(bottom), vsubq_u16(full, fy));
+        let lo = vmlal_u16(vmull_u16(vget_low_u16(t), vget_low_u16(wy)), vget_low_u16(b), vget_low_u16(fy));
+        let hi = vmlal_high_u16(vmull_high_u16(t, wy), b, fy);
+        vmovn_u16(vcombine_u16(vrshrn_n_u32::<{ 2 * INTER_BITS as i32 }>(lo), vrshrn_n_u32::<{ 2 * INTER_BITS as i32 }>(hi)))
+    }
+
+    #[target_feature(enable = "neon")]
+    #[inline]
     fn bytes(v: uint16x8_t) -> (int16x8_t, int16x8_t) {
         (vreinterpretq_s16_u16(vandq_u16(v, vdupq_n_u16(0xff))), vreinterpretq_s16_u16(vshrq_n_u16::<8>(v)))
     }
@@ -579,15 +597,15 @@ mod neon {
                 vst1q_u32(offs.as_mut_ptr(), o_lo);
                 vst1q_u32(offs.as_mut_ptr().add(4), o_hi);
             }
-            let wv = weights(tab, &frac[x..x + 8]);
             let out = &mut d[x * CN..(x + 8) * CN];
             unsafe {
+                if CN == 1 {
+                    vst1_u8(out.as_mut_ptr(), blend1(taps16(base0, &offs), taps16(base1, &offs), vld1q_u16(frac.as_ptr().add(x))));
+                    x += 8;
+                    continue;
+                }
+                let wv = weights(tab, &frac[x..x + 8]);
                 match CN {
-                    1 => {
-                        let (a0, a1) = bytes(taps16(base0, &offs));
-                        let (c0, c1) = bytes(taps16(base1, &offs));
-                        vst1_u8(out.as_mut_ptr(), blend([a0, a1, c0, c1], &wv));
-                    }
                     2 => {
                         let ((l0c0, l0c1), (r0c0, r0c1)) = row2(base0, &offs);
                         let ((l1c0, l1c1), (r1c0, r1c1)) = row2(base1, &offs);
