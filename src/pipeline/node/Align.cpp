@@ -191,7 +191,7 @@ void shiftRectifiedMap(ImgFrameRunState& state, uint16_t staticDepthPlane) {
     }
     detail::initRectifyMap(
         state.inputIntrinsics, state.inputDistortion, state.rectificationR1, shiftedProjection, state.rectifiedSize, state.mapX1, state.mapY1);
-    state.nearestOffsets1 = detail::nearestOffsets(state.mapX1, state.mapY1, state.inputSize, state.inputSize.width);
+    state.nearestOffsets1.clear();  // Too slow to rebuild for every new plane: cv::remap takes over
     state.staticDepthPlane = staticDepthPlane;
 }
 
@@ -325,7 +325,7 @@ void remapFrame(ImgFrame& src,
     auto srcFrame = src.getFrame();
     auto dstFrame = dst.getFrame();
     const bool grayOrDepth = src.getType() == ImgFrame::Type::RAW16 || src.getType() == ImgFrame::Type::RAW8 || src.getType() == ImgFrame::Type::GRAY8;
-    if(nearestOffsets && grayOrDepth && interpolation == cv::INTER_NEAREST && bgColor == cv::Scalar::all(0)
+    if(nearestOffsets && !nearestOffsets->empty() && grayOrDepth && interpolation == cv::INTER_NEAREST && bgColor == cv::Scalar::all(0)
        && static_cast<int>(srcFrame.step1()) == srcFrame.cols) {
         detail::gatherImage(srcFrame, dstFrame, *nearestOffsets);
     } else if(inputFrameBpp == 1.5f) {
@@ -554,6 +554,7 @@ ImgFrameRunState prepareRectificationMatrices(const ImgTransformation& inputTran
         state.alignWidth = alignWidth;
         state.alignHeight = alignHeight;
         shiftRectifiedMap(state, staticDepthPlane);
+        state.nearestOffsets1 = detail::nearestOffsets(state.mapX1, state.mapY1, state.inputSize, state.inputSize.width);
 
     } catch(const std::exception& e) {
         throw std::runtime_error(fmt::format("Failed to prepare rectification maps: {}", e.what()));
