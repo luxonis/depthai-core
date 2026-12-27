@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -222,6 +223,61 @@ TEST_CASE("ImageManip NV12 crops and resizes of a large frame match OpenCV", "[i
             checkManipCrop(outputPlanes[plane], expected);
         }
     }
+}
+
+TEST_CASE("ImageManip resizes keep their exact pixel values on RVC4", "[imagemanip][resize][rvc4]") {
+    const auto deviceInfo = availableDevice();
+    if(deviceInfo.platform != X_LINK_RVC4) SKIP("The checksums are those of the RVC4 firmware");
+    dai::Pipeline pipeline(std::make_shared<dai::Device>(deviceInfo));
+
+    struct Case {
+        cv::Size input, output;
+        std::array<uint32_t, 2> checksums;  // Y and UV
+    };
+    // The firmware rounds in another way for each of these scales. The checksums come from cv::resize on the camera.
+    const std::vector<Case> cases = {
+        {{1280, 720}, {1280, 730}, {0x54fdadea, 0x5e2ee5b4}},
+        {{640, 400}, {900, 800}, {0x692eaea1, 0x10e2888e}},
+        {{1280, 720}, {854, 480}, {0x1206ea71, 0x2a87b85f}},
+        {{640, 400}, {320, 200}, {0x19b4e7be, 0x3dae3980}},
+        {{640, 400}, {250, 250}, {0x6e7826dc, 0xb0eda37b}},
+        {{640, 400}, {60, 40}, {0xdd9b63b8, 0x6dff5ad8}},
+    };
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setBackend(dai::ImageManipProperties::Backend::CPU);
+    manip->setMaxOutputFrameSize(1280 * 730 * 2);
+    manip->inputConfig.setWaitForMessage(true);
+    auto inputQueue = manip->inputImage.createInputQueue();
+    auto configQueue = manip->inputConfig.createInputQueue();
+    auto outputQueue = manip->out.createOutputQueue();
+    pipeline.start();
+
+    cv::RNG rng(7061);
+    for(const auto& [inputSize, outputSize, checksums] : cases) {
+        CAPTURE(inputSize, outputSize);
+        cv::Mat image(inputSize.height * 3 / 2, inputSize.width, CV_8UC1);
+        rng.fill(image, cv::RNG::UNIFORM, 0, 256);
+        auto input = std::make_shared<dai::ImgFrame>();
+        input->setType(dai::ImgFrame::Type::NV12);
+        input->setSize(inputSize.width, inputSize.height);
+        input->setData(std::vector<uint8_t>(image.datastart, image.dataend));
+        auto config = std::make_shared<dai::ImageManipConfig>();
+        config->setOutputSize(outputSize.width, outputSize.height, dai::ImageManipConfig::ResizeMode::STRETCH);
+        configQueue->send(config);
+        inputQueue->send(input);
+        const auto output = nextFrame(*outputQueue);
+        REQUIRE(output->getWidth() == static_cast<unsigned>(outputSize.width));
+        REQUIRE(output->getHeight() == static_cast<unsigned>(outputSize.height));
+        const auto planes = fractionalCropPlanes(*output);
+        for(size_t plane = 0; plane < planes.size(); ++plane) {
+            CAPTURE(plane);
+            uint32_t checksum = 2166136261u;  // FNV-1a
+            const cv::Mat values = planes[plane].clone();
+            std::for_each(values.datastart, values.dataend, [&](uint8_t value) { checksum = (checksum ^ value) * 16777619u; });
+            CHECK(checksum == checksums[plane]);
+        }
+    }
+    pipeline.stop();
 }
 
 TEST_CASE("ImageManip rotated crops retain boundary pixels", "[imagemanip][crop-boundary][rvc4]") {
