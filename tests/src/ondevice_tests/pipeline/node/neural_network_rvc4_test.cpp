@@ -443,12 +443,12 @@ TEST_CASE("RVC4 multi-threaded NeuralNetwork unwinds cleanly on invalid input wi
     REQUIRE_FALSE(outputDigest(outQ).empty());
 
     // Trigger an exception in one worker (undersized buffer) while a sibling worker queues behind it.
-    inQ->send(undersizedBuffer);
-    inQ->send(validFrame);
-    inQ->send(validFrame);
-
+    // Shutdown initiated by stopPipeline() may close the input/output queues before the follow-up sends complete.
     bool timedOut = false;
     try {
+        inQ->send(undersizedBuffer);
+        inQ->send(validFrame);
+        inQ->send(validFrame);
         (void)outQ->get<dai::NNData>(std::chrono::seconds(3), timedOut);
     } catch(const dai::MessageQueue::QueueException&) {
     }

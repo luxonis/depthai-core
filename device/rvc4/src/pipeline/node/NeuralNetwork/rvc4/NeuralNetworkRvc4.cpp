@@ -1471,6 +1471,7 @@ void NeuralNetwork::SNPEBackendRun() {
     } catch(const std::exception& ex) {
         logger->error("Failed to start SNPE inference threads: {}", ex.what());
         this->stop();
+        this->stopPipeline();
         joinAll();
         throw;
     }

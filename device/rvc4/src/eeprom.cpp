@@ -539,7 +539,7 @@ eeprom_status eeprom_store_config(dai::EepromData& board_data_config,
 
     if(!board_data_config.distortionRefinements.empty() && (camSocket != dai::CameraBoardSocket::AUTO || (board_data_config.version & 0xFFFFu) < 5)) {
         printf("Distortion refinements need the device EEPROM, version 5 or later\n");
-        return EEPROM_INVALID_DATA;
+        return failInvalid("distortion refinements require device EEPROM version 5 or later");
     }
     try {
         for(const auto& [socket, refinement] : board_data_config.distortionRefinements) dai::utility::validateDistortionRefinement(refinement);

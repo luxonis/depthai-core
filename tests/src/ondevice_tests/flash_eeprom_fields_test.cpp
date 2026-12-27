@@ -203,6 +203,7 @@ TEST_CASE("RVC4 EEPROM rejects invalid matrices, oversized fields, and invalid v
     for(const uint32_t badVersion : {0u, 99u, 0x10000007u, 0x55000007u}) {
         CAPTURE(badVersion);
         dai::EepromData bad = original;
+        bad.distortionRefinements.clear();
         bad.version = badVersion;
         REQUIRE_THROWS_WITH(device->flashCalibration(dai::CalibrationHandler(bad)), Catch::Matchers::ContainsSubstring("version"));
     }

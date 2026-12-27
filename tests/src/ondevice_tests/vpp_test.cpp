@@ -660,24 +660,43 @@ TEST_CASE("RVC4 FeatureTracker accepts runtime config updates while motionEstima
 
     pipeline.start();
 
-    auto sendAndVerify = [&](int seq, unsigned shiftX, size_t maxExpected) {
+    auto sendAndVerify = [&](int seq, unsigned shiftX, size_t maxExpected, bool requireDescriptors = false) {
         imageQueue->send(makeFeatureTrackerGridFrame(width, height, shiftX, seq));
         bool timedOut = false;
         auto tracked = featuresQueue->get<TrackedFeatures>(std::chrono::seconds(10), timedOut);
         REQUIRE_FALSE(timedOut);
         REQUIRE(tracked != nullptr);
+        REQUIRE_FALSE(tracked->trackedFeatures.empty());
         CHECK(tracked->trackedFeatures.size() <= maxExpected);
+        bool sawNonZeroDescriptor = false;
         for(const auto& feature : tracked->trackedFeatures) {
             CHECK(feature.position.x >= 0.f);
             CHECK(feature.position.x < static_cast<float>(width));
             CHECK(feature.position.y >= 0.f);
             CHECK(feature.position.y < static_cast<float>(height));
+            if(std::any_of(feature.descriptor.begin(), feature.descriptor.end(), [](uint8_t byte) { return byte != 0; })) {
+                sawNonZeroDescriptor = true;
+            }
         }
+        if(requireDescriptors) {
+            CHECK(sawNonZeroDescriptor);
+        }
+        return tracked;
     };
 
+    bool sawAgedTrack = false;
     for(int i = 0; i < 3; ++i) {
-        sendAndVerify(i + 1, static_cast<unsigned>(i * 2), static_cast<size_t>(initialMaxFeatures));
+        const auto tracked = sendAndVerify(i + 1, static_cast<unsigned>(i * 2), static_cast<size_t>(initialMaxFeatures));
+        if(i > 0) {
+            for(const auto& feature : tracked->trackedFeatures) {
+                if(feature.age > 1) {
+                    sawAgedTrack = true;
+                    break;
+                }
+            }
+        }
     }
+    CHECK(sawAgedTrack);
 
     // Runtime config update with motionEstimator still enabled must not touch uninitialized descriptorCalculator.
     auto updatedConfig = std::make_shared<FeatureTrackerConfig>();
@@ -699,9 +718,8 @@ TEST_CASE("RVC4 FeatureTracker accepts runtime config updates while motionEstima
     descriptorConfig->setCornerDetector(cornerDetector);
     configQueue->send(descriptorConfig);
 
-    for(int i = 7; i < 9; ++i) {
-        sendAndVerify(i + 1, static_cast<unsigned>(i * 2), static_cast<size_t>(updatedMaxFeatures));
-    }
+    sendAndVerify(8, 14, static_cast<size_t>(updatedMaxFeatures));
+    sendAndVerify(9, 16, static_cast<size_t>(updatedMaxFeatures), true);
 
     pipeline.stop();
     pipeline.wait();

@@ -154,20 +154,24 @@ TEST_CASE("Test StereoDepth node DSP backend matches CPU with extended disparity
         }
         p.setCalibrationData(cal);
 
-        std::mutex logMtx;
-        std::vector<std::string> dspErrors;
+        struct LogState {
+            std::mutex mtx;
+            std::vector<std::string> dspErrors;
+        };
+        auto logState = std::make_shared<LogState>();
         auto device = p.getDefaultDevice();
         device->setLogLevel(dai::LogLevel::WARN);
-        device->addLogCallback([&](dai::LogMessage msg) {
+        device->addLogCallback([logState](dai::LogMessage msg) {
             if(msg.payload.find("DSP:") != std::string::npos) {
-                std::lock_guard<std::mutex> lock(logMtx);
-                dspErrors.push_back(msg.payload);
+                std::lock_guard<std::mutex> lock(logState->mtx);
+                logState->dspErrors.push_back(msg.payload);
             }
         });
 
         auto stereo = p.create<dai::node::StereoDepth>();
         stereo->setExtendedDisparity(true);
         stereo->setLeftRightCheck(true);
+        stereo->initialConfig->algorithmControl.enableSwLeftRightCheck = true;
         stereo->initialConfig->costMatching.enableSwConfidenceThresholding = true;
         stereo->initialConfig->setConfidenceThreshold(200);
         stereo->initialConfig->setFiltersComputeBackend(backend);
@@ -205,8 +209,8 @@ TEST_CASE("Test StereoDepth node DSP backend matches CPU with extended disparity
         p.stop();
         p.wait();
 
-        std::lock_guard<std::mutex> lock(logMtx);
-        sawDspError = !dspErrors.empty();
+        std::lock_guard<std::mutex> lock(logState->mtx);
+        sawDspError = !logState->dspErrors.empty();
         return std::make_pair(dispBytes, depthBytes);
     };
 
