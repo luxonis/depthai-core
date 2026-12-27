@@ -13,6 +13,7 @@ namespace gate {
 namespace {
 constexpr int64_t NS_PER_MILLIHZ_PERIOD = 1000000000000;  // period in ns = this / rate in mHz
 constexpr int64_t PULSE_WAITER_LEAD_NS = 30000000;        // to the stream-on of a camera that waits for it, prepared
+constexpr int64_t STREAM_GAP_NS = 20000000;               // a stream can lose the frames after its first one: one, or up to 17 ms at 120 fps
 constexpr size_t CAMERA_BUFFERS = 4;                      // per output that the camera needs, the others can hold frames that wait
 constexpr size_t MAX_SENT_FRAMES = 2;                     // for one that arrives: a callback of the camera has to be short
 constexpr size_t MAX_SKIPS = 64;                          // more than the largest pool: a frame of another output of the camera can arrive later
@@ -81,7 +82,7 @@ void FrameStart::startWithoutPulses() {
 FrameStart::OwnStart FrameStart::ownStart() {
     int64_t minPeriodNs = std::numeric_limits<int64_t>::max();
     int64_t lastNs = 0;
-    int64_t steadyNs = 0;  // from here on every camera has its frames: the second frame of a stream can be missing
+    int64_t steadyNs = 0;  // from here on every camera has its frames
     bool dropped = false;
     std::vector<int64_t> rates;
     const Camera* ref = nullptr;  // the last one, of those on the pulses if there are any
@@ -89,7 +90,7 @@ FrameStart::OwnStart FrameStart::ownStart() {
         if(cam.firstNs == 0) continue;
         minPeriodNs = std::min(minPeriodNs, cam.periodNs);
         lastNs = std::max(lastNs, cam.firstNs);
-        steadyNs = std::max({steadyNs, cam.firstNs + cam.periodNs * 3 / 2, cam.droppedNs + cam.periodNs / 2 + 1});
+        steadyNs = std::max({steadyNs, cam.firstNs + std::max(cam.periodNs, STREAM_GAP_NS) + cam.periodNs / 2, cam.droppedNs + cam.periodNs / 2 + 1});
         dropped = dropped || cam.droppedNs != 0;
         rates.push_back(std::llround(1e12 / static_cast<double>(cam.periodNs)));
         if(ref == nullptr || std::make_pair(cam.fsync, cam.firstNs) > std::make_pair(ref->fsync, ref->firstNs)) ref = &cam;
