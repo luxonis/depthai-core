@@ -11,7 +11,7 @@
 #include "pipeline/Pool.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/node/Warp/rvc4/WarpDispatcherRvc4.hpp"
-#include "utilities/RemapMaps.hpp"
+#include "pipeline/utilities/Image/RemapMaps.hpp"
 
 namespace dai {
 namespace gate {
@@ -64,7 +64,7 @@ class ImageAlign : public ::dai::node::ImageAlign {
 
     cv::Mat map_x_1, map_y_1;
     cv::Mat map_x_2, map_y_2;
-    FrameMaps rectifyMaps, alignMaps;  // map_*_1 and map_*_2 for remapFrame
+    detail::FrameMaps rectifyMaps, alignMaps;  // map_*_1 and map_*_2 for remapFrame
     std::vector<float> rectifiedRayZ;
     std::vector<float> alignedDepthScales;
     float alignedDepthOffset = 0.0f;

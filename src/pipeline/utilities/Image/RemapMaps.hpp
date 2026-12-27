@@ -6,13 +6,14 @@
 #include "BilinearRemap.hpp"
 
 namespace dai {
-namespace gate {
+namespace detail {
 
 class PlaneMaps {
     cv::Mat positions, fractions;  // x and y in fixed point, calculated once
 
     void remapBilinear8(const cv::Mat& input, cv::Mat& output, const cv::Scalar& borderColor) const {
         output.create(positions.size(), input.type());
+#ifdef __aarch64__
         const uint8_t border[2] = {cv::saturate_cast<uint8_t>(borderColor[0]), cv::saturate_cast<uint8_t>(borderColor[1])};
         const RemapSource source{input.data, static_cast<int64_t>(input.step), input.cols, input.rows, border};
         constexpr double kPixelsPerThread = 4e6;  // Below 4K a second thread adds load on the small cores and gains no latency
@@ -24,6 +25,9 @@ class PlaneMaps {
                 }
             },
             static_cast<double>(output.total()) / kPixelsPerThread);
+#else
+        cv::remap(input, output, positions, fractions, cv::INTER_LINEAR, cv::BORDER_CONSTANT, borderColor);  // Same values; remapRow is slower without NEON
+#endif
     }
 
    public:
@@ -63,5 +67,5 @@ class FrameMaps {  // Create it again when the values of the maps change
     }
 };
 
-}  // namespace gate
+}  // namespace detail
 }  // namespace dai

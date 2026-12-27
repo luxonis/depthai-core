@@ -3,8 +3,8 @@
 #include <opencv2/imgproc.hpp>
 #include <vector>
 
+#include "pipeline/utilities/Image/BilinearRemap.hpp"
 #include "utilities/AffineRows.hpp"
-#include "utilities/BilinearRemap.hpp"
 
 // Random pictures, sizes, angles, scales and offsets
 TEST_CASE("RVC4 affine warp gives the same bytes as OpenCV", "[AffineRows]") {
@@ -28,13 +28,13 @@ TEST_CASE("RVC4 affine warp gives the same bytes as OpenCV", "[AffineRows]") {
         cv::Mat expected, output(outHeight, outWidth, input.type());
         // INTER_AREA is what ImageManip passes; cv::warpAffine takes it as INTER_LINEAR
         cv::warpAffine(input, expected, matrix, {outWidth, outHeight}, cv::INTER_AREA, cv::BORDER_CONSTANT, cv::Scalar(border[0], border[1]));
-        const dai::gate::RemapSource source{input.data, int64_t(input.step), width, height, border};
+        const dai::detail::RemapSource source{input.data, int64_t(input.step), width, height, border};
         const dai::gate::AffinePositions affine(matrix.ptr<double>(), outWidth);
         std::vector<int16_t> positions(2 * outWidth);
         std::vector<uint16_t> fractions(outWidth);
         for(int y = 0; y < outHeight; ++y) {
             affine.row(y, outWidth, positions.data(), fractions.data());
-            dai::gate::remapRow(channels, source, positions.data(), fractions.data(), output.ptr(y), outWidth);
+            dai::detail::remapRow(channels, source, positions.data(), fractions.data(), output.ptr(y), outWidth);
         }
         INFO("round " << round << ": " << width << "x" << height << " to " << outWidth << "x" << outHeight << ", angle " << angle << ", scale " << scale);
         REQUIRE(cv::norm(expected, output, cv::NORM_INF) == 0);
