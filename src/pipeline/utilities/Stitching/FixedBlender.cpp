@@ -2,37 +2,60 @@
 
 #include <algorithm>
 #include <cmath>
-#include <opencv2/imgproc.hpp>
 
 #include "StitchingCompositing.hpp"
+#include "imgproc/Arith.hpp"
+#include "imgproc/Calib.hpp"
+#include "imgproc/Color.hpp"
+#include "imgproc/Convert.hpp"
+#include "imgproc/Filter.hpp"
+#include "imgproc/Region.hpp"
+#include "imgproc/Resize.hpp"
+#include "imgproc/Runtime.hpp"
 #include "utility/ErrorMacros.hpp"
+#include "utility/SmallMatrix.hpp"
 
 namespace dai {
 namespace utilities {
 
 namespace {
 
+using detail::Vec3;
+using imgproc::ConstImageView;
+using imgproc::Elem;
+using imgproc::Image;
+using imgproc::ImageView;
+using imgproc::PointI;
+using imgproc::RectI;
+
 constexpr float MIN_WEIGHT = 1.0f / 256.0f;
 constexpr int STRIP_ROWS = 32;
 constexpr int MIN_PIECE_GAP = 32;
+constexpr double BLEND_NS_PER_PIXEL = 12.0;
 
-std::vector<cv::Range> pieceColumns(const cv::Mat& used) {
-    cv::Mat columns;
-    cv::reduce(used, columns, 0, cv::REDUCE_MAX);
-    std::vector<cv::Range> ranges;
+struct Range {
+    int start;
+    int end;
+};
+
+std::vector<Range> pieceColumns(const ConstImageView& used) {
+    Image columns(used.width(), 1, Elem::U8, 1);
+    imgproc::reduceMaxRows(used, columns.view());
+    const auto* column = columns.view().row<std::uint8_t>(0);
+    std::vector<Range> ranges;
     int begin = -1;
     int lastUsed = -1;
-    for(int x = 0; x < columns.cols; ++x) {
-        if(columns.at<uint8_t>(0, x) == 0) continue;
+    for(int x = 0; x < used.width(); ++x) {
+        if(column[x] == 0) continue;
         if(begin < 0) {
             begin = x;
         } else if(x - lastUsed > MIN_PIECE_GAP) {
-            ranges.emplace_back(begin, lastUsed + 1);
+            ranges.push_back({begin, lastUsed + 1});
             begin = x;
         }
         lastUsed = x;
     }
-    if(begin >= 0) ranges.emplace_back(begin, lastUsed + 1);
+    if(begin >= 0) ranges.push_back({begin, lastUsed + 1});
     return ranges;
 }
 
@@ -42,166 +65,195 @@ constexpr int SATURATED = 250;
 constexpr double GAIN_UPDATE_RATE = 0.1;
 
 struct Overlap {
-    size_t i;
-    size_t j;
+    std::size_t i;
+    std::size_t j;
     double pixels;
-    cv::Scalar meanI;
-    cv::Scalar meanJ;
+    Vec3 meanI;
+    Vec3 meanJ;
 };
 
-std::vector<cv::Scalar> solveChannelGains(const std::vector<Overlap>& overlaps, int count) {
+std::vector<FixedBlender::Gain> solveChannelGains(const std::vector<Overlap>& overlaps, int count) {
     constexpr double PRIOR = 1e-3;
     const int rows = static_cast<int>(overlaps.size());
     double total = 1.0;
     for(const auto& overlap : overlaps) total += std::sqrt(overlap.pixels);
-    std::vector<cv::Scalar> gains(count, cv::Scalar(1.0, 1.0, 1.0, 1.0));
+    std::vector<FixedBlender::Gain> gains(count, FixedBlender::Gain{1.0, 1.0, 1.0, 1.0});
+    const int aRows = rows + count + 1;
     for(int channel = 0; channel < 3; ++channel) {
-        cv::Mat A = cv::Mat::zeros(rows + count + 1, count, CV_64F);
-        cv::Mat b = cv::Mat::zeros(A.rows, 1, CV_64F);
+        std::vector<double> A(static_cast<std::size_t>(aRows) * count, 0.0);
+        std::vector<double> b(static_cast<std::size_t>(aRows), 0.0);
+        std::vector<double> solution(static_cast<std::size_t>(count), 0.0);
+        const auto at = [&](int r, int c) -> double& { return A[static_cast<std::size_t>(r) * count + c]; };
         for(int r = 0; r < rows; ++r) {
             const auto& overlap = overlaps[r];
             const double weight = std::sqrt(overlap.pixels) / std::max(1.0, 0.5 * (overlap.meanI[channel] + overlap.meanJ[channel]));
-            A.at<double>(r, static_cast<int>(overlap.i)) = weight * overlap.meanI[channel];
-            A.at<double>(r, static_cast<int>(overlap.j)) = -weight * overlap.meanJ[channel];
+            at(r, static_cast<int>(overlap.i)) = weight * overlap.meanI[channel];
+            at(r, static_cast<int>(overlap.j)) = -weight * overlap.meanJ[channel];
         }
         for(int i = 0; i < count; ++i) {
-            A.at<double>(rows + i, i) = PRIOR * total;
-            b.at<double>(rows + i) = PRIOR * total;
+            at(rows + i, i) = PRIOR * total;
+            b[rows + i] = PRIOR * total;
         }
-        A.row(A.rows - 1).setTo(total);
-        b.at<double>(A.rows - 1) = total * count;
-        cv::Mat solution;
-        cv::solve(A, b, solution, cv::DECOMP_SVD);
-        for(int i = 0; i < count; ++i) gains[i][channel] = std::clamp(solution.at<double>(i), 0.5, 2.0);
+        for(int i = 0; i < count; ++i) at(aRows - 1, i) = total;
+        b[aRows - 1] = total * count;
+        imgproc::solveSvd(A, b, solution);
+        for(int i = 0; i < count; ++i) gains[i][channel] = std::clamp(solution[i], 0.5, 2.0);
     }
     return gains;
 }
 
-cv::Point sampledFrom(const FixedBlender::Source& source, const cv::Point& warped) {
-    if(source.map1.type() == CV_16SC2) {
-        const auto& value = source.map1.at<cv::Vec2s>(warped);
-        return {value[0], value[1]};
-    }
-    if(source.map1.type() == CV_32FC2) {
-        const auto& value = source.map1.at<cv::Vec2f>(warped);
-        return {cvRound(value[0]), cvRound(value[1])};
-    }
-    return {cvRound(source.map1.at<float>(warped)), cvRound(source.map2.at<float>(warped))};
+PointI sampledFrom(const FixedBlender::Source& source, const PointI& warped) {
+    const auto* xy = source.map.view().xy.row<std::int16_t>(warped.y) + 2 * warped.x;
+    return {xy[0], xy[1]};
 }
 
-std::vector<cv::Mat> findSeamMasks(const cv::Size& canvas,
-                                   const std::vector<cv::Point>& corners,
-                                   const std::vector<cv::Mat>& images,
-                                   const std::vector<cv::Mat>& masks,
-                                   cv::detail::SeamFinder& finder,
-                                   double megapixels) {
-    const double scale = megapixels > 0.0 ? std::min(1.0, std::sqrt(megapixels * 1e6 / static_cast<double>(canvas.area()))) : 1.0;
-    std::vector<cv::Point> seamCorners;
-    std::vector<cv::UMat> seamImages;
-    std::vector<cv::UMat> seamMasks;
-    for(size_t i = 0; i < images.size(); ++i) {
-        const cv::Size size(std::max(1, static_cast<int>(std::lround(images[i].cols * scale))),
-                            std::max(1, static_cast<int>(std::lround(images[i].rows * scale))));
-        cv::Mat image;
-        cv::Mat mask;
-        cv::resize(images[i], image, size, 0, 0, cv::INTER_LINEAR_EXACT);
-        cv::resize(masks[i], mask, size, 0, 0, cv::INTER_NEAREST);
-        image.convertTo(image, CV_32F);
-        seamCorners.emplace_back(static_cast<int>(std::lround(corners[i].x * scale)), static_cast<int>(std::lround(corners[i].y * scale)));
-        seamImages.push_back(image.getUMat(cv::ACCESS_READ));
-        seamMasks.push_back(mask.getUMat(cv::ACCESS_RW));
-    }
-    finder.find(seamImages, seamCorners, seamMasks);
+imgproc::FixedMap mapRoi(const imgproc::FixedMap& map, const RectI& rect) {
+    imgproc::FixedMap out({rect.width, rect.height});
+    imgproc::copy(map.view().xy.roi(rect), out.xy());
+    imgproc::copy(map.view().frac.roi(rect), out.frac());
+    return out;
+}
 
-    std::vector<cv::Mat> result;
+imgproc::FixedMapView mapRows(const imgproc::FixedMap& map, const RectI& rows) {
+    const auto view = map.view();
+    return {view.xy.roi(rows), view.frac.roi(rows)};
+}
+
+std::vector<Image> findSeamMasks(const imgproc::Size& canvas,
+                                 const std::vector<PointI>& corners,
+                                 const std::vector<Image>& images,
+                                 const std::vector<ConstImageView>& masks,
+                                 imgproc::SeamMethod method,
+                                 double megapixels) {
+    const double scale =
+        megapixels > 0.0 ? std::min(1.0, std::sqrt(megapixels * 1e6 / static_cast<double>(static_cast<long long>(canvas.width) * canvas.height))) : 1.0;
+    std::vector<PointI> seamCorners;
+    std::vector<Image> seamImages;
+    std::vector<Image> seamMasks;
+    for(std::size_t i = 0; i < images.size(); ++i) {
+        const imgproc::Size size{std::max(1, static_cast<int>(std::lround(images[i].width() * scale))),
+                                 std::max(1, static_cast<int>(std::lround(images[i].height() * scale)))};
+        seamImages.emplace_back(size.width, size.height, Elem::U8, 3);
+        seamMasks.emplace_back(size.width, size.height, Elem::U8, 1);
+        imgproc::resize(images[i].view(), seamImages.back().view(), imgproc::Interp::LinearExact);
+        imgproc::resize(masks[i], seamMasks.back().view(), imgproc::Interp::Nearest);
+        seamCorners.push_back({static_cast<int>(std::lround(corners[i].x * scale)), static_cast<int>(std::lround(corners[i].y * scale))});
+    }
+    std::vector<ConstImageView> imageViews;
+    std::vector<ImageView> maskViews;
+    for(std::size_t i = 0; i < images.size(); ++i) {
+        imageViews.push_back(seamImages[i].view());
+        maskViews.push_back(seamMasks[i].view());
+    }
+    imgproc::findSeams(method, imageViews, seamCorners, maskViews);
+
+    std::vector<Image> result;
     result.reserve(images.size());
-    for(size_t i = 0; i < images.size(); ++i) {
-        cv::Mat seamMask;
-        cv::dilate(seamMasks[i].getMat(cv::ACCESS_READ), seamMask, cv::Mat());
-        cv::resize(seamMask, seamMask, masks[i].size(), 0, 0, cv::INTER_LINEAR);
-        result.push_back(seamMask & masks[i]);
+    for(std::size_t i = 0; i < images.size(); ++i) {
+        Image dilated(seamMasks[i].width(), seamMasks[i].height(), Elem::U8, 1);
+        imgproc::morphologyEx(seamMasks[i].view(), dilated.view(), imgproc::MorphOp::Dilate, imgproc::MorphShape::Rect);
+        Image resized(masks[i].width(), masks[i].height(), Elem::U8, 1);
+        imgproc::resize(dilated.view(), resized.view(), imgproc::Interp::Linear);
+        Image seamMask(masks[i].width(), masks[i].height(), Elem::U8, 1);
+        imgproc::bitwise(resized.view(), masks[i], seamMask.view(), imgproc::BitwiseOp::And);
+        result.push_back(std::move(seamMask));
     }
     return result;
 }
 
 }  // namespace
 
-void FixedBlender::updateGains(const std::vector<cv::Mat>& images, double rate) {
+void FixedBlender::updateGains(const std::vector<ConstImageView>& images, double rate) {
     if(overlapSamples.empty()) return;
+    const auto pixel = [](const ConstImageView& image, const PointI& point) {
+        const int y = std::clamp(point.y, 0, image.height() - 1);
+        const int x = std::clamp(point.x, 0, image.width() - 1);
+        const auto* p = image.row<std::uint8_t>(y) + static_cast<std::ptrdiff_t>(x) * image.channels();
+        return image.channels() == 1 ? std::array<std::uint8_t, 3>{p[0], p[0], p[0]} : std::array<std::uint8_t, 3>{p[0], p[1], p[2]};
+    };
     std::vector<Overlap> overlaps;
     overlaps.reserve(overlapSamples.size());
     for(const auto& samples : overlapSamples) {
-        const cv::Mat& first = images[samples.first];
-        const cv::Mat& second = images[samples.second];
-        cv::Vec3d sumFirst(0.0, 0.0, 0.0);
-        cv::Vec3d sumSecond(0.0, 0.0, 0.0);
+        const auto& first = images[samples.first];
+        const auto& second = images[samples.second];
+        Vec3 sumFirst{0.0, 0.0, 0.0};
+        Vec3 sumSecond{0.0, 0.0, 0.0};
         int used = 0;
-        for(size_t k = 0; k < samples.inFirst.size(); ++k) {
-            const auto& a = first.at<cv::Vec3b>(std::clamp(samples.inFirst[k].y, 0, first.rows - 1), std::clamp(samples.inFirst[k].x, 0, first.cols - 1));
-            const auto& b = second.at<cv::Vec3b>(std::clamp(samples.inSecond[k].y, 0, second.rows - 1), std::clamp(samples.inSecond[k].x, 0, second.cols - 1));
+        for(std::size_t k = 0; k < samples.inFirst.size(); ++k) {
+            const auto a = pixel(first, samples.inFirst[k]);
+            const auto b = pixel(second, samples.inSecond[k]);
             if(std::max({a[0], a[1], a[2], b[0], b[1], b[2]}) >= SATURATED) continue;  // Clipped: no exposure ratio
-            sumFirst += cv::Vec3d(a[0], a[1], a[2]);
-            sumSecond += cv::Vec3d(b[0], b[1], b[2]);
+            sumFirst += Vec3{static_cast<double>(a[0]), static_cast<double>(a[1]), static_cast<double>(a[2])};
+            sumSecond += Vec3{static_cast<double>(b[0]), static_cast<double>(b[1]), static_cast<double>(b[2])};
             ++used;
         }
         if(used < MIN_OVERLAP_SAMPLES) continue;
-        overlaps.push_back({samples.first, samples.second, samples.pixels, cv::Scalar(sumFirst / used), cv::Scalar(sumSecond / used)});
+        overlaps.push_back({samples.first, samples.second, samples.pixels, sumFirst / used, sumSecond / used});
     }
     if(overlaps.empty()) return;  // e.g. every overlap clipped: keep the gains
     const auto target = solveChannelGains(overlaps, static_cast<int>(sourceCount));
-    for(size_t i = 0; i < gains.size(); ++i) {
+    for(std::size_t i = 0; i < gains.size(); ++i) {
         for(int channel = 0; channel < 3; ++channel) gains[i][channel] += rate * (target[i][channel] - gains[i][channel]);
     }
 }
 
-std::vector<cv::Mat> FixedBlender::prepareBlended(const cv::Rect& canvasRect,
-                                                  std::vector<Source> sources,
-                                                  const std::vector<cv::Mat>& images,
-                                                  cv::detail::SeamFinder& finder,
-                                                  double seamResolution,
-                                                  int border) {
+std::vector<Image> FixedBlender::prepareBlended(const RectI& canvasRect,
+                                                std::vector<Source> sources,
+                                                const std::vector<ConstImageView>& images,
+                                                imgproc::SeamMethod seamMethod,
+                                                double seamResolution,
+                                                imgproc::Border border) {
     DAI_CHECK_V(images.size() == sources.size(), "Expected {} images to prepare the blender, got {}", sources.size(), images.size());
-    std::vector<cv::Point> corners;
-    std::vector<cv::Mat> masks;
-    std::vector<cv::Mat> warped(sources.size());
-    for(size_t i = 0; i < sources.size(); ++i) {
-        DAI_CHECK_V(images[i].type() == CV_8UC3, "Blender input {} must be CV_8UC3, got type {}", i, images[i].type());
+    std::vector<PointI> corners;
+    std::vector<ConstImageView> masks;
+    std::vector<Image> warped;
+    for(std::size_t i = 0; i < sources.size(); ++i) {
+        DAI_CHECK_V(images[i].elem() == Elem::U8 && (images[i].channels() == 3 || images[i].channels() == 1),
+                    "Blender input {} must be 8-bit with 1 or 3 channels, got {} channels",
+                    i,
+                    images[i].channels());
         corners.push_back(sources[i].tl);
-        masks.push_back(sources[i].mask);
-        cv::remap(images[i], warped[i], sources[i].map1, sources[i].map2, cv::INTER_LINEAR, border);
+        masks.push_back(sources[i].mask.view());
+        warped.emplace_back(sources[i].mask.width(), sources[i].mask.height(), Elem::U8, 3);
+        Image scratch;
+        imgproc::remapLinear(stitching::toBgr(images[i], scratch), warped.back().view(), sources[i].map.view(), border);
     }
-    auto seamMasks = findSeamMasks(canvasRect.size(), corners, warped, masks, finder, seamResolution);
-    for(size_t i = 0; i < sources.size(); ++i) sources[i].seamMask = seamMasks[i];
+    auto seamMasks = findSeamMasks(canvasRect.size(), corners, warped, masks, seamMethod, seamResolution);
+    for(std::size_t i = 0; i < sources.size(); ++i) sources[i].seamMask = std::move(seamMasks[i]);
     prepare(canvasRect, sources, static_cast<int>(std::lround(stitching::blendWidth(canvasRect.size()))), border);
 
-    for(size_t i = 0; i < sources.size(); ++i) {  // Overlap samples in source coordinates, so the gains follow auto exposure
-        for(size_t j = i + 1; j < sources.size(); ++j) {
-            const cv::Rect overlap = cv::Rect(corners[i], masks[i].size()) & cv::Rect(corners[j], masks[j].size());
-            if(overlap.area() == 0) continue;
-            const cv::Rect inI = overlap - corners[i];
-            const cv::Rect inJ = overlap - corners[j];
-            const cv::Mat both = masks[i](inI) & masks[j](inJ);
-            const int pixels = cv::countNonZero(both);
+    for(std::size_t i = 0; i < sources.size(); ++i) {  // Overlap samples in source coordinates, so the gains follow auto exposure
+        for(std::size_t j = i + 1; j < sources.size(); ++j) {
+            const RectI overlap = RectI{corners[i].x, corners[i].y, masks[i].width(), masks[i].height()}.intersect(
+                {corners[j].x, corners[j].y, masks[j].width(), masks[j].height()});
+            if(overlap.empty()) continue;
+            const RectI inI = overlap.offset({-corners[i].x, -corners[i].y});
+            const RectI inJ = overlap.offset({-corners[j].x, -corners[j].y});
+            Image both(overlap.width, overlap.height, Elem::U8, 1);
+            imgproc::bitwise(masks[i].roi(inI), masks[j].roi(inJ), both.view(), imgproc::BitwiseOp::And);
+            const auto pixels = static_cast<int>(imgproc::countNonZero(both.view()));
             if(pixels == 0) continue;
             OverlapSamples samples{i, j, static_cast<double>(pixels), {}, {}};
             const int step = std::max(1, static_cast<int>(std::sqrt(static_cast<double>(pixels) / OVERLAP_SAMPLES)));
-            for(int y = 0; y < both.rows; y += step) {
-                for(int x = 0; x < both.cols; x += step) {
-                    if(both.at<uint8_t>(y, x) == 0) continue;
-                    samples.inFirst.push_back(sampledFrom(sources[i], inI.tl() + cv::Point(x, y)));
-                    samples.inSecond.push_back(sampledFrom(sources[j], inJ.tl() + cv::Point(x, y)));
+            for(int y = 0; y < overlap.height; y += step) {
+                const auto* row = both.view().row<std::uint8_t>(y);
+                for(int x = 0; x < overlap.width; x += step) {
+                    if(row[x] == 0) continue;
+                    samples.inFirst.push_back(sampledFrom(sources[i], {inI.x + x, inI.y + y}));
+                    samples.inSecond.push_back(sampledFrom(sources[j], {inJ.x + x, inJ.y + y}));
                 }
             }
             overlapSamples.push_back(std::move(samples));
         }
     }
     updateGains(images, 1.0);
+    for(std::size_t i = 0; i < sources.size(); ++i) seamMasks[i] = std::move(sources[i].seamMask);
     return seamMasks;
 }
 
-void FixedBlender::prepare(const cv::Rect& canvasRect, const std::vector<Source>& input, int bandWidth, int border) {
+void FixedBlender::prepare(const RectI& canvasRect, const std::vector<Source>& input, int bandWidth, imgproc::Border border) {
     DAI_CHECK_V(!input.empty(), "The fixed blender needs at least one source");
-    DAI_CHECK_V(canvasRect.area() > 0, "The fixed blender needs a non-empty canvas");
+    DAI_CHECK_V(!canvasRect.empty(), "The fixed blender needs a non-empty canvas");
     canvas = canvasRect;
     sourceCount = input.size();
     borderMode = border;
@@ -210,131 +262,181 @@ void FixedBlender::prepare(const cv::Rect& canvasRect, const std::vector<Source>
     overlapSamples.clear();
     gains.clear();
     for(const auto& source : input) gains.push_back(source.gain);
-    const cv::Rect bounds(cv::Point(0, 0), canvas.size());
+    const RectI bounds{0, 0, canvas.width, canvas.height};
     const int kernel = std::max(1, bandWidth) | 1;
     const int margin = kernel / 2 + 1;
 
-    std::vector<cv::Rect> regions(input.size());
-    std::vector<cv::Mat> weights(input.size());
-    cv::Mat sum = cv::Mat::zeros(canvas.size(), CV_32F);
-    for(size_t i = 0; i < input.size(); ++i) {
+    std::vector<RectI> regions(input.size());
+    std::vector<Image> weights(input.size());
+    Image sum = stitching::filledImage(canvas.width, canvas.height, Elem::F32, 1, 0.0);
+    for(std::size_t i = 0; i < input.size(); ++i) {
         const auto& source = input[i];
-        DAI_CHECK_V(source.mask.size() == source.seamMask.size() && source.map1.size() == source.mask.size(),
+        DAI_CHECK_V(source.mask.view().size() == source.seamMask.view().size() && source.map.size() == source.mask.view().size(),
                     "Fixed blender source {} needs a seam mask and maps sized like its mask",
                     i);
-        const cv::Rect placed = cv::Rect(source.tl - canvas.tl(), source.mask.size()) & bounds;
-        cv::Rect region = placed;
-        if(region.area() > 0) {
-            const cv::Rect seam = cv::boundingRect(source.seamMask(placed - (source.tl - canvas.tl())));
-            region = cv::Rect(seam.x + placed.x - margin, seam.y + placed.y - margin, seam.width + 2 * margin, seam.height + 2 * margin) & placed;
+        const PointI offset{source.tl.x - canvas.x, source.tl.y - canvas.y};
+        const RectI placed = RectI{offset.x, offset.y, source.mask.width(), source.mask.height()}.intersect(bounds);
+        RectI region = placed;
+        if(!region.empty()) {
+            const RectI seam = imgproc::boundingRect(source.seamMask.view().roi(placed.offset({-offset.x, -offset.y})));
+            region = RectI{seam.x + placed.x - margin, seam.y + placed.y - margin, seam.width + 2 * margin, seam.height + 2 * margin}.intersect(placed);
         }
         regions[i] = region;
-        if(region.area() == 0) continue;
+        if(region.empty()) continue;
 
-        const cv::Rect local = region - (source.tl - canvas.tl());
-        cv::Mat weight;
-        source.seamMask(local).convertTo(weight, CV_32F, 1.0 / 255.0);
-        cv::blur(weight, weight, cv::Size(kernel, kernel), cv::Point(-1, -1), cv::BORDER_REPLICATE);
-        cv::Mat padded;  // The border of the warped image counts as uncovered for the fade
-        cv::copyMakeBorder(source.mask, padded, 1, 1, 1, 1, cv::BORDER_CONSTANT, cv::Scalar(0));
-        cv::Mat distance;
-        cv::distanceTransform(padded, distance, cv::DIST_L2, cv::DIST_MASK_PRECISE);
-        cv::Mat fade = cv::min(distance(local + cv::Point(1, 1)) / std::max(1, kernel / 2), 1.0);
-        weight = weight.mul(fade);
-        weight.setTo(0.0f, source.mask(local) == 0);
-        weights[i] = weight;
-        sum(region) += weight;
+        const RectI local = region.offset({-offset.x, -offset.y});
+        Image weight(region.width, region.height, Elem::F32, 1);
+        imgproc::convertScale(source.seamMask.view().roi(local), weight.view(), 1.0 / 255.0);
+        imgproc::boxBlur(weight.view(), kernel);
+        Image padded(source.mask.width() + 2, source.mask.height() + 2, Elem::U8, 1);  // The border of the warped image counts as uncovered for the fade
+        imgproc::copyMakeBorder(source.mask.view(), padded.view(), 1, 1, imgproc::Border::Constant);
+        Image distance(padded.width(), padded.height(), Elem::F32, 1);
+        imgproc::distanceL2Precise(padded.view(), distance.view());
+        Image fade(region.width, region.height, Elem::F32, 1);
+        imgproc::convertScale(distance.view().roi(local.offset({1, 1})), fade.view(), 1. / std::max(1, kernel / 2));
+        imgproc::floatOp(fade.view(), imgproc::FloatOp::Min, 1.0);
+        imgproc::floatOp(weight.view(), fade.view(), weight.view(), imgproc::FloatOp::Mul);
+        Image uncovered(region.width, region.height, Elem::U8, 1);
+        imgproc::compare(source.mask.view().roi(local), uncovered.view(), imgproc::CmpOp::Eq, 0);
+        imgproc::setTo(weight.view(), {0, 0, 0, 0}, uncovered.view());
+        weights[i] = std::move(weight);
+        imgproc::floatOp(sum.view().roi(region), weights[i].view(), sum.view().roi(region), imgproc::FloatOp::Add);
     }
 
-    cv::Mat kept = cv::Mat::zeros(canvas.size(), CV_32F);
-    for(size_t i = 0; i < input.size(); ++i) {
-        if(weights[i].empty()) continue;
-        cv::Mat share;
-        cv::divide(weights[i], sum(regions[i]), share);
-        weights[i].setTo(0.0f, share < MIN_WEIGHT);
-        kept(regions[i]) += weights[i];
+    Image kept = stitching::filledImage(canvas.width, canvas.height, Elem::F32, 1, 0.0);
+    for(std::size_t i = 0; i < input.size(); ++i) {
+        if(weights[i].view().empty()) continue;
+        const auto region = regions[i];
+        Image share(region.width, region.height, Elem::F32, 1);
+        imgproc::floatOp(weights[i].view(), sum.view().roi(region), share.view(), imgproc::FloatOp::Div);
+        Image small(region.width, region.height, Elem::U8, 1);
+        imgproc::compare(share.view(), small.view(), imgproc::CmpOp::Lt, MIN_WEIGHT);
+        imgproc::setTo(weights[i].view(), {0, 0, 0, 0}, small.view());
+        imgproc::floatOp(kept.view().roi(region), weights[i].view(), kept.view().roi(region), imgproc::FloatOp::Add);
     }
 
-    cv::Mat blended = cv::Mat::zeros(canvas.size(), CV_8U);
-    std::vector<cv::Mat> pieceWeights;
-    for(size_t i = 0; i < input.size(); ++i) {
-        if(weights[i].empty()) continue;
-        cv::divide(weights[i], kept(regions[i]), weights[i]);
-        cv::patchNaNs(weights[i], 0.0);  // 0/0 where no source has weight; float division by zero is not defined by OpenCV
-        const cv::Mat used = weights[i] > 0;
-        for(const auto& columns : pieceColumns(used)) {
-            const cv::Rect band(columns.start, 0, columns.size(), used.rows);
-            const cv::Rect rect = cv::boundingRect(used(band)) + band.tl();
+    Image blended = stitching::filledImage(canvas.width, canvas.height, Elem::U8, 1, 0.0);
+    std::vector<Image> pieceWeights;
+    for(std::size_t i = 0; i < input.size(); ++i) {
+        if(weights[i].view().empty()) continue;
+        const auto region = regions[i];
+        imgproc::floatOp(weights[i].view(), kept.view().roi(region), weights[i].view(), imgproc::FloatOp::Div);
+        imgproc::patchNaNs(weights[i].view(), 0.0);  // 0/0 where no source has weight; float division by zero is not defined by OpenCV
+        Image used(region.width, region.height, Elem::U8, 1);
+        imgproc::compare(weights[i].view(), used.view(), imgproc::CmpOp::Gt, 0);
+        for(const auto& columns : pieceColumns(used.view())) {
+            const RectI band{columns.start, 0, columns.end - columns.start, used.height()};
+            const RectI rect = imgproc::boundingRect(used.view().roi(band)).offset({band.x, band.y});
             Piece piece;
             piece.source = i;
-            piece.used = rect + regions[i].tl();
-            const cv::Rect inSource = piece.used - (input[i].tl - canvas.tl());
-            piece.map1 = input[i].map1(inSource).clone();
-            if(!input[i].map2.empty()) piece.map2 = input[i].map2(inSource).clone();
-            pieceWeights.push_back(weights[i](rect).clone());
-            piece.own = pieceWeights.back() >= 1.0f - MIN_WEIGHT;
-            blended(piece.used) |= (pieceWeights.back() > 0) & ~piece.own;
+            piece.used = rect.offset({region.x, region.y});
+            const RectI inSource = piece.used.offset({canvas.x - input[i].tl.x, canvas.y - input[i].tl.y});
+            piece.map = mapRoi(input[i].map, inSource);
+            pieceWeights.push_back(stitching::cloneImage(weights[i].view().roi(rect)));
+            const auto weight = pieceWeights.back().view();
+            piece.own = Image(rect.width, rect.height, Elem::U8, 1);
+            imgproc::compare(weight, piece.own.view(), imgproc::CmpOp::Ge, 1.0f - MIN_WEIGHT);
+            const auto shared = blended.view().roi(piece.used);
+            for(int y = 0; y < rect.height; ++y) {
+                const auto* w = weight.row<float>(y);
+                const auto* own = piece.own.view().row<std::uint8_t>(y);
+                auto* out = shared.row<std::uint8_t>(y);
+                for(int x = 0; x < rect.width; ++x)
+                    if(w[x] > 0 && own[x] == 0) out[x] = 255;
+            }
             pieces.push_back(std::move(piece));
         }
     }
 
-    cv::Mat labels;
-    cv::Mat stats;
-    cv::Mat centroids;
+    std::vector<imgproc::ComponentStats> stats;
     for(int top = 0; top < canvas.height; top += STRIP_ROWS) {
-        const cv::Rect band(0, top, canvas.width, std::min(STRIP_ROWS, canvas.height - top));
-        const int count = cv::connectedComponentsWithStats(blended(band), labels, stats, centroids, 8, CV_32S);
+        const RectI band{0, top, canvas.width, std::min(STRIP_ROWS, canvas.height - top)};
+        Image labels(band.width, band.height, Elem::S32, 1);
+        const int count = imgproc::connectedComponents8(blended.view().roi(band), labels.view(), stats);
         for(int label = 1; label < count; ++label) {
-            const cv::Rect inBand(stats.at<int>(label, cv::CC_STAT_LEFT),
-                                  stats.at<int>(label, cv::CC_STAT_TOP),
-                                  stats.at<int>(label, cv::CC_STAT_WIDTH),
-                                  stats.at<int>(label, cv::CC_STAT_HEIGHT));
+            const auto& s = stats[static_cast<std::size_t>(label)];
+            const RectI inBand{s.left, s.top, s.width, s.height};
             Strip strip;
-            strip.rect = inBand + band.tl();
-            strip.mask = labels(inBand) == label;
-            for(size_t p = 0; p < pieces.size(); ++p) {
-                const cv::Rect part = strip.rect & pieces[p].used;
-                if(part.area() == 0) continue;
-                cv::Mat weight;
-                pieceWeights[p](part - pieces[p].used.tl()).convertTo(weight, CV_8U, 255.0);
-                if(cv::countNonZero(weight & strip.mask(part - strip.rect.tl())) == 0) continue;
-                cv::Mat weight3;
-                cv::merge(std::vector<cv::Mat>{weight, weight, weight}, weight3);
-                strip.parts.push_back({p, part - strip.rect.tl(), weight3});
+            strip.rect = inBand.offset({band.x, band.y});
+            strip.mask = Image(inBand.width, inBand.height, Elem::U8, 1);
+            imgproc::compare(labels.view().roi(inBand), strip.mask.view(), imgproc::CmpOp::Eq, label);
+            for(std::size_t p = 0; p < pieces.size(); ++p) {
+                const RectI part = strip.rect.intersect(pieces[p].used);
+                if(part.empty()) continue;
+                Image weight(part.width, part.height, Elem::U8, 1);
+                imgproc::convertScale(pieceWeights[p].view().roi(part.offset({-pieces[p].used.x, -pieces[p].used.y})), weight.view(), 255.0);
+                Image inStrip(part.width, part.height, Elem::U8, 1);
+                imgproc::bitwise(weight.view(), strip.mask.view().roi(part.offset({-strip.rect.x, -strip.rect.y})), inStrip.view(), imgproc::BitwiseOp::And);
+                if(imgproc::countNonZero(inStrip.view()) == 0) continue;
+                strip.parts.push_back({p, part.offset({-strip.rect.x, -strip.rect.y}), std::move(weight)});
             }
             strips.push_back(std::move(strip));
         }
     }
 }
 
-cv::Mat FixedBlender::blend(const std::vector<cv::Mat>& images) {
+void FixedBlender::compose(const std::vector<ConstImageView>& images, const ImageView& dst, int channels) {
+    const ImageView out = channels == 3 ? dst : imgproc::ensureImage(gray, canvas.width, canvas.height, Elem::U8, 1);
+    for(auto& piece : pieces) imgproc::ensureImage(piece.exposed, piece.used.width, piece.used.height, Elem::U8, channels);
+    for(auto& strip : strips) {
+        imgproc::ensureImage(strip.sum, strip.rect.width, strip.rect.height, Elem::F32, channels);
+        imgproc::ensureImage(strip.blended, strip.rect.width, strip.rect.height, Elem::U8, channels);
+    }
+    const int bands = (canvas.height + STRIP_ROWS - 1) / STRIP_ROWS;
+    std::vector<std::size_t> firstStrip(static_cast<std::size_t>(bands) + 1, strips.size());
+    for(std::size_t s = strips.size(); s-- > 0;) firstStrip[static_cast<std::size_t>(strips[s].rect.y / STRIP_ROWS)] = s;
+    for(int b = bands; b-- > 0;) firstStrip[b] = std::min(firstStrip[b], firstStrip[b + 1]);
+
+    const double workNs = BLEND_NS_PER_PIXEL * static_cast<double>(canvas.width) * canvas.height;
+    imgproc::parallelFor(bands, workNs, [&](int b) {
+        const RectI band{0, b * STRIP_ROWS, canvas.width, std::min(STRIP_ROWS, canvas.height - b * STRIP_ROWS)};
+        imgproc::setTo(out.roi(band), {0, 0, 0, 0});
+        for(auto& piece : pieces) {
+            const RectI rows = RectI{piece.used.x, band.y, piece.used.width, band.height}.intersect(piece.used);
+            if(rows.empty()) continue;
+            const RectI local = rows.offset({-piece.used.x, -piece.used.y});
+            const auto exposed = piece.exposed.view().roi(local);
+            imgproc::remapLinear(images[piece.source], exposed, mapRows(piece.map, local), borderMode);
+            const auto& gain = gains[piece.source];
+            if(gain != Gain{1.0, 1.0, 1.0, 1.0}) imgproc::gainU8(exposed, gain);
+            imgproc::copyTo(exposed, out.roi(rows), piece.own.view().roi(local));
+        }
+        for(std::size_t s = firstStrip[b]; s < firstStrip[b + 1]; ++s) {
+            auto& strip = strips[s];
+            const auto sum = strip.sum.view();
+            imgproc::setTo(sum, {0, 0, 0, 0});
+            for(const auto& part : strip.parts) {
+                const auto& piece = pieces[part.piece];
+                const RectI inPiece = part.rect.offset({strip.rect.x - piece.used.x, strip.rect.y - piece.used.y});
+                imgproc::accumulateProduct(piece.exposed.view().roi(inPiece), part.weight.view(), sum.roi(part.rect));
+            }
+            imgproc::convertScale(sum, strip.blended.view(), 1.0 / 255.0);
+            imgproc::copyTo(strip.blended.view(), out.roi(strip.rect), strip.mask.view());
+        }
+        if(channels == 1) imgproc::grayToBgr(out.roi(band), dst.roi(band));
+    });
+}
+
+void FixedBlender::blend(const std::vector<ConstImageView>& images, const ImageView& dst) {
     DAI_CHECK_V(images.size() == sourceCount, "Expected {} images to blend, got {}", sourceCount, images.size());
-    for(size_t i = 0; i < images.size(); ++i) {
-        DAI_CHECK_V(images[i].type() == CV_8UC3, "Blender input {} must be CV_8UC3, got type {}", i, images[i].type());
+    bool oneChannel = true;
+    for(std::size_t i = 0; i < images.size(); ++i) {
+        DAI_CHECK_V(images[i].elem() == Elem::U8 && (images[i].channels() == 3 || images[i].channels() == 1),
+                    "Blender input {} must be 8-bit with 1 or 3 channels, got {} channels",
+                    i,
+                    images[i].channels());
+        oneChannel = oneChannel && images[i].channels() == 1;
     }
     updateGains(images, GAIN_UPDATE_RATE);
-    cv::Mat result = cv::Mat::zeros(canvas.size(), CV_8UC3);
-    std::vector<cv::Mat> exposed(pieces.size());
-    for(size_t i = 0; i < pieces.size(); ++i) {
-        const auto& piece = pieces[i];
-        cv::remap(images[piece.source], exposed[i], piece.map1, piece.map2, cv::INTER_LINEAR, borderMode);
-        const auto& gain = gains[piece.source];
-        if(gain != cv::Scalar::all(1.0)) cv::multiply(exposed[i], gain, exposed[i]);
-        exposed[i].copyTo(result(piece.used), piece.own);
+    for(const auto& gain : gains) oneChannel = oneChannel && gain[0] == gain[1] && gain[1] == gain[2];
+    if(oneChannel) {
+        compose(images, dst, 1);
+        return;
     }
-
-    for(const auto& strip : strips) {
-        cv::Mat sum = cv::Mat::zeros(strip.rect.size(), CV_32FC3);
-        for(const auto& part : strip.parts) {
-            const cv::Rect inPiece = part.rect + strip.rect.tl() - pieces[part.piece].used.tl();
-            cv::Mat region = sum(part.rect);
-            cv::accumulateProduct(exposed[part.piece](inPiece), part.weight, region);
-        }
-        cv::Mat blended;
-        sum.convertTo(blended, CV_8U, 1.0 / 255.0);
-        blended.copyTo(result(strip.rect), strip.mask);
-    }
-    return result;
+    bgr.resize(images.size());
+    std::vector<ConstImageView> color(images.size());
+    for(std::size_t i = 0; i < images.size(); ++i) color[i] = stitching::toBgr(images[i], bgr[i]);
+    compose(color, dst, 3);
 }
 
 }  // namespace utilities

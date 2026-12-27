@@ -605,7 +605,7 @@ fs::path getModelFromZoo(
             return modelPath;
         }
 
-        logger::warn("Cached model hash does not match response hash, downloading anew ...");
+        logger::info("Cached model hash does not match response hash, downloading anew ...");
     }
 
     if(modelIsCached) {

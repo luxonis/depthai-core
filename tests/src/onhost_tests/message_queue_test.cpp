@@ -394,6 +394,9 @@ TEST_CASE("Sending to a closed queue", "[MessageQueue]") {
     // Send a message
     auto msg = std::make_shared<ADatatype>();
     REQUIRE_THROWS_AS(queue.send(msg), MessageQueue::QueueException);
+    REQUIRE_THROWS_AS(queue.send(msg, std::chrono::milliseconds(10)), MessageQueue::QueueException);
+    REQUIRE_THROWS_AS(queue.trySend(msg), MessageQueue::QueueException);
+    REQUIRE(callbackCount == 0);
 }
 
 TEST_CASE("Multi callbacks", "[MessageQueue]") {

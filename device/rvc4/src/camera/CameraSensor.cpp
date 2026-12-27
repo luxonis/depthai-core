@@ -709,7 +709,6 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                 auto* bo = cameraPool->getBo(buffer);
                 if(!bo) {
                     logger->error("getBo returned null for frame {}", result->frame_number);
-                    cameraPool->returnBuffer(buffer);
                     return;
                 }
                 auto stride = gbm_bo_get_stride(bo);
@@ -731,7 +730,6 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                                       data->getData().size(),
                                       buffer->stream->height,
                                       rowStride);
-                        cameraPool->returnBuffer(buffer);
                         return;
                     }
                     seek_eagle::submitWireFrame(cameraDescription.camera.socket,

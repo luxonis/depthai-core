@@ -299,9 +299,6 @@ static std::shared_ptr<ImgFrame> cloneFrame(const std::shared_ptr<ImgFrame>& inF
 static std::shared_ptr<ImgFrame> convertToFormat(ImgFrame::Type type, std::shared_ptr<ImgFrame> inFrame) {
     DAI_CHECK_IN(inFrame);
     DAI_CHECK_IN(inFrame->getType() == ImgFrame::Type::NV12);
-    DAI_CHECK(type == ImgFrame::Type::RGB888i || type == ImgFrame::Type::BGR888i || type == ImgFrame::Type::GRAY8 || type == ImgFrame::Type::RAW8,
-              "Only supported Camera node output formats are: NV12 (most performant), GRAY8 (very performant), RAW8 (very performant), "
-              "RGB888i (middle performant), BGR888i (worst performant)");
 
     if(type == ImgFrame::Type::GRAY8 || type == ImgFrame::Type::RAW8) {
         inFrame->data->setSize(inFrame->getStride() * ALIGN_UP(inFrame->getHeight(), 32));  // The NV12 Y plane is a GRAY8/RAW8 image: keep only its bytes
@@ -350,7 +347,9 @@ static std::shared_ptr<ImgFrame> convertToFormat(ImgFrame::Type type, std::share
 std::shared_ptr<ImgFrame> Camera::toCorrectFormat(ImgFrameCapability cap, std::shared_ptr<ImgFrame> inFrame) {
     if(cap.type && *cap.type != inFrame->getType()) {
         auto tStart = std::chrono::steady_clock::now();
-        auto outFrame = convertToFormat(*cap.type, inFrame);
+        const bool convertsInPlace = *cap.type == ImgFrame::Type::GRAY8 || *cap.type == ImgFrame::Type::RAW8;
+        const bool sharedWithIspOutput = std::any_of(currentOutputs.begin(), currentOutputs.end(), [](const CameraOutput& output) { return output.ispOutput; });
+        auto outFrame = convertToFormat(*cap.type, convertsInPlace && sharedWithIspOutput ? cloneFrame(inFrame) : inFrame);
         logger->debug("Camera timings: color_convert: {}ms",
                       std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tStart).count() / 1000);
         return outFrame;
@@ -984,6 +983,11 @@ void Camera::setupResizers(const SensorConfig& config) {
         auto& cameraOutput = currentOutputs.emplace_back();
         cameraOutput.index = specIndex;
         cameraOutput.ispOutput = spec.ispOutput;
+        const auto type = spec.type.value_or(ImgFrame::Type::NV12);
+        DAI_CHECK(type == ImgFrame::Type::NV12 || type == ImgFrame::Type::RGB888i || type == ImgFrame::Type::BGR888i || type == ImgFrame::Type::GRAY8
+                      || type == ImgFrame::Type::RAW8,
+                  "Only supported Camera node output formats are: NV12 (most performant), GRAY8 (very performant), RAW8 (very performant), "
+                  "RGB888i (middle performant), BGR888i (worst performant)");
         bool found = false;
         uint32_t width = 0;
         uint32_t height = 0;
@@ -1118,11 +1122,15 @@ void Camera::setupResizers(const SensorConfig& config) {
                 }
                 config.setUndistort(spec.enableUndistortion && *spec.enableUndistortion);
                 cameraOutput.resizer = std::make_unique<ManipResizer>(config, spec.alphaScaling, dynamicOutputs[std::to_string(specIndex)]);
+                if(config.getUndistort() && getParentPipeline().isDistortionRefinementEnabled()) {
+                    cameraOutput.resizer->refinements.emplace([this] { return getParentPipeline().getEepromData(); });
+                }
             }
         }
         if(std::abs(wantedFps - sensorFps) > 0.0001) {
             if(cameraOutput.resizer == nullptr) {
-                cameraOutput.fpsRegulator = std::make_unique<FpsRegulator>(sensorFps, wantedFps, &dynamicOutputs[std::to_string(specIndex)], logger);
+                cameraOutput.fpsRegulator = std::make_unique<FpsRegulator>(
+                    sensorFps, wantedFps, &dynamicOutputs[std::to_string(specIndex)], [this, spec](auto frame) { return toCorrectFormat(spec, frame); }, logger);
             } else {
                 cameraOutput.fpsRegulator = std::make_unique<FpsRegulator>(sensorFps, wantedFps, &cameraOutput.resizer->inQ, logger);
             }
@@ -1502,7 +1510,7 @@ void Camera::run() {
                 logger);
         }
         if(cameraOutput.fpsRegulator != nullptr) {
-            cameraOutput.fpsRegulator->run();
+            cameraOutput.fpsRegulator->run(mockIspEnabled);
         }
     }
 

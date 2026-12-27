@@ -136,6 +136,26 @@ def test_callbacks():
     assert callback_count == 1
 
 
+@pytest.mark.parametrize(
+    "send",
+    [
+        lambda queue, msg: queue.send(msg),
+        lambda queue, msg: queue.send(msg, datetime.timedelta(milliseconds=10)),
+        lambda queue, msg: queue.trySend(msg),
+    ],
+    ids=["send", "send with timeout", "trySend"],
+)
+def test_send_to_closed_queue_skips_callbacks(send):
+    queue = MessageQueue("test", maxSize=10, blocking=True)
+    received = []
+    queue.addCallback(received.append)
+    queue.close()
+
+    with pytest.raises(MessageQueue.QueueException):
+        send(queue, Buffer())
+    assert received == []
+
+
 def test_try_get_all():
     queue = MessageQueue("test", maxSize=10, blocking=True)
 

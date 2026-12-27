@@ -418,6 +418,7 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
         std::unique_ptr<Impl> impl;
         bool initialized = false;
         std::optional<ImgTransformation> lastTransformation;
+        std::pair<unsigned int, unsigned int> lastSize;
         std::optional<Extrinsics> targetExtrinsics;
         Extrinsics outputCoordinateSystem;
         std::vector<Point3f> points;  // Reused across frames to avoid large allocations and page faults per frame
@@ -466,6 +467,7 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
     unsigned computeTimeCount = 0;
     bool mixedColorWarned = false;
     bool organizedLayoutWarned = false;
+    bool frameSizeMismatchWarned = false;
 
     std::map<std::string, DepthStream> depthStreams;
     std::map<std::string, CalibrationHandler> deviceCalibrations;
