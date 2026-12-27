@@ -31,7 +31,7 @@ diff -ruN a/corelib/src/Memory.cpp b/corelib/src/Memory.cpp
  	}
  }
  
-+// depthai: like saveLocationData() for every node outside the STM, plus the words, without clearing the memory.
++// depthai: write the new and changed nodes and words without clearing the memory.
 +bool Memory::saveToDatabase()
 +{
 +	if(!_dbDriver || _dbDriver->isInMemory())
@@ -41,8 +41,8 @@ diff -ruN a/corelib/src/Memory.cpp b/corelib/src/Memory.cpp
 +	for(std::map<int, Signature*>::iterator iter=_signatures.begin(); iter!=_signatures.end(); ++iter)
 +	{
 +		Signature * s = iter->second;
-+		// STM nodes can still be merged or deleted; they are written once they move to the working memory.
-+		if(s->id() > 0 && _stMem.find(s->id()) == _stMem.end() && (!s->isSaved() || s->isModified()))
++		// An unsaved STM node can still be merged or deleted; it is written once it moves to the working memory.
++		if(s->id() > 0 && (s->isSaved() ? s->isModified() : _stMem.find(s->id()) == _stMem.end()))
 +		{
 +			Signature * cpy = new Signature();
 +			*cpy = *s;

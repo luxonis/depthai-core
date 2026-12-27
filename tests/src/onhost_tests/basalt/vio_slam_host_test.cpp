@@ -19,6 +19,7 @@
 #include "depthai/pipeline/datatype/Odometry.hpp"
 #include "depthai/rtabmap/RTABMapSLAM.hpp"
 #include "opencv2/imgproc.hpp"
+#include "sqlite3.h"
 
 // BasaltVIO and RTABMapSLAM without a device, on a synthetic wall fed in real time.
 
@@ -219,6 +220,42 @@ TEST_CASE("RTABMapSLAM saves periodically while the camera is still") {
     std::remove(path.c_str());
     CAPTURE(saves.get().size());
     REQUIRE(saves.get().size() >= 3);
+}
+
+TEST_CASE("RTABMapSLAM saves the links of the newest map nodes in both directions") {
+    const std::string path = "vio_slam_links_test.db";
+    std::remove(path.c_str());
+    SlamPipeline p;
+    p.slam->setDatabasePath(path);
+    p.pipeline.start();
+    const auto start = Clock::now();
+    p.feed(3s, [start](Clock::time_point stamp) {
+        auto pose = std::make_shared<dai::Odometry>(0.2 * std::chrono::duration<double>(stamp - start).count(), 0, 0, 0, 0, 0, 1);
+        pose->setTimestamp(stamp);
+        return pose;
+    });
+    std::this_thread::sleep_for(500ms);  // the last frame is processed
+    p.slam->saveDatabase();
+
+    sqlite3* db = nullptr;
+    REQUIRE(sqlite3_open_v2(path.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+    auto count = [db](const char* query) {
+        sqlite3_stmt* statement = nullptr;
+        const bool found = sqlite3_prepare_v2(db, query, -1, &statement, nullptr) == SQLITE_OK && sqlite3_step(statement) == SQLITE_ROW;
+        const int result = found ? sqlite3_column_int(statement, 0) : -1;
+        sqlite3_finalize(statement);
+        return result;
+    };
+    const int nodes = count("SELECT COUNT(*) FROM Node");
+    const int toOlder = count("SELECT COUNT(*) FROM Link WHERE type = 0 AND from_id > to_id");
+    const int toNewer = count("SELECT COUNT(*) FROM Link WHERE type = 0 AND from_id < to_id");
+    sqlite3_close(db);
+    p.pipeline.stop();
+    std::remove(path.c_str());
+    CAPTURE(nodes);
+    REQUIRE(nodes >= 5);
+    CHECK(toOlder == nodes - 1);
+    CHECK(toNewer == nodes - 1);
 }
 
 TEST_CASE("BasaltVIO uses the calibration for a frame without intrinsics") {
