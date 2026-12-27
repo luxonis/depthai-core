@@ -13,6 +13,7 @@
 #include "pipeline/node/RectificationRemapFrame.hpp"
 #include "pipeline/node/Warp/rvc4/WarpDispatcherRvc4.hpp"
 #include "utilities/AcceleratorMemory.hpp"
+#include "utilities/DmaHeapMemory.hpp"
 
 namespace dai {
 namespace gate {
@@ -47,8 +48,9 @@ class Rectification : public dai::node::Rectification {
 
         std::unique_ptr<WarpGPUMesh> warp;
         uint64_t mapVersion = 1;
+        std::array<std::shared_ptr<DmaHeapMemory>, 2> convertedInput, colorOutput;  // Kept between frames
 
-        static std::optional<Inputs> convertInputs(const RemapFrame& left, const RemapFrame& right);
+        std::optional<Inputs> convertInputs(const RemapFrame& left, const RemapFrame& right);
         void remap(const RemapFrame& left, const RemapFrame& right, const Inputs& inputs);
     };
 

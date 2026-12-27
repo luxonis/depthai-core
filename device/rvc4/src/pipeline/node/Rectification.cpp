@@ -7,11 +7,47 @@
 #include <string>
 #include <vector>
 
-#include "utilities/DmaHeapMemory.hpp"
 #include "utilities/GpuAvailability.hpp"
 
 namespace dai {
 namespace gate {
+
+namespace {
+
+class KeptBuffer : public cv::MatAllocator {  // makes getCvFrame write its result into a buffer that stays between frames
+   public:
+    explicit KeptBuffer(span<uint8_t> buffer) : buffer(buffer) {}
+    cv::UMatData* allocate(int dims, const int* sizes, int type, void* data, size_t* step, cv::AccessFlag flags, cv::UMatUsageFlags usageFlags) const override {
+        std::vector<size_t> steps(dims);
+        size_t total = CV_ELEM_SIZE(type);
+        for(int i = dims - 1; i >= 0; --i) {
+            steps[i] = total;
+            total *= sizes[i];
+        }
+        if(data != nullptr || total > buffer.size()) return cv::Mat::getStdAllocator()->allocate(dims, sizes, type, data, step, flags, usageFlags);
+        if(step != nullptr) std::copy(steps.begin(), steps.end(), step);
+        auto* u = new cv::UMatData(this);
+        u->data = u->origdata = buffer.data();
+        u->size = total;
+        return u;
+    }
+    bool allocate(cv::UMatData* u, cv::AccessFlag accessFlags, cv::UMatUsageFlags usageFlags) const override {
+        return cv::Mat::getStdAllocator()->allocate(u, accessFlags, usageFlags);
+    }
+    void deallocate(cv::UMatData* u) const override {
+        delete u;
+    }
+
+   private:
+    span<uint8_t> buffer;
+};
+
+const std::shared_ptr<DmaHeapMemory>& keptMemory(std::shared_ptr<DmaHeapMemory>& memory, size_t size) {
+    if(!memory || memory->getSize() != size) memory = std::make_shared<DmaHeapMemory>(size);
+    return memory;
+}
+
+}  // namespace
 
 Rectification::WarpState::~WarpState() {
     wait();
@@ -186,11 +222,21 @@ std::optional<Rectification::GpuState::Inputs> Rectification::GpuState::convertI
         }
         inputs.frames[side] = frame.input;
         if(frame.input->getType() == ImgFrame::Type::RAW8 || frame.input->getType() == ImgFrame::Type::GRAY8) continue;
-        auto image = frame.input->getCvFrame();
+        const auto& kept = keptMemory(convertedInput[side], static_cast<size_t>(frame.input->getWidth()) * frame.input->getHeight() * 3);
+        const DmaHeapMemory::CpuAccessGuard access(*kept, DmaHeapMemory::CpuSyncAccess::Write);
+        KeptBuffer allocator(kept->getData());
+        const auto image = frame.input->getCvFrame(&allocator);
         if(image.type() != CV_8UC1 && image.type() != CV_8UC3) return std::nullopt;
+        if(image.data != kept->getData().data()) {
+            cv::Mat stored(image.rows, image.cols, image.type(), kept->getData().data());
+            image.copyTo(stored);
+        }
         inputs.color[side] = image.channels() == 3;
         inputs.frames[side] = std::make_shared<ImgFrame>();
-        inputs.frames[side]->setCvFrame(image, inputs.color[side] ? ImgFrame::Type::BGR888i : ImgFrame::Type::GRAY8);
+        inputs.frames[side]->setType(inputs.color[side] ? ImgFrame::Type::BGR888i : ImgFrame::Type::GRAY8);
+        inputs.frames[side]->setSize(image.cols, image.rows);
+        inputs.frames[side]->setStride(image.cols * image.channels());
+        inputs.frames[side]->data = kept;
     }
     return inputs;
 }
@@ -206,11 +252,15 @@ void Rectification::GpuState::remap(const RemapFrame& left, const RemapFrame& ri
             const auto height = frame.output->getHeight();
             const uint32_t channels = inputs.color[side] ? 3 : 1;
             sources[side] = ConvertedOffsetMemory::convert(input->data)->offset(input->fb.p1Offset);
-            frame.output->data = std::make_shared<DmaHeapMemory>(static_cast<size_t>(width) * height * channels);
-            frame.output->setType(inputs.color[side] ? ImgFrame::Type::BGR888i : frame.input->getType());
-            frame.output->setStride(width * channels);
-            frame.output->fb.p1Offset = frame.output->fb.p2Offset = frame.output->fb.p3Offset = 0;
-            destinations[side] = ConvertedOffsetMemory::convert(frame.output->data);
+            if(inputs.color[side]) {
+                destinations[side] = keptMemory(colorOutput[side], static_cast<size_t>(width) * height * channels);
+            } else {
+                frame.output->data = std::make_shared<DmaHeapMemory>(static_cast<size_t>(width) * height);
+                frame.output->setType(frame.input->getType());
+                frame.output->setStride(width);
+                frame.output->fb.p1Offset = frame.output->fb.p2Offset = frame.output->fb.p3Offset = 0;
+                destinations[side] = ConvertedOffsetMemory::convert(frame.output->data);
+            }
 
             DenseMapConfig config;
             config.srcWidth = input->getWidth();
@@ -236,14 +286,16 @@ void Rectification::GpuState::remap(const RemapFrame& left, const RemapFrame& ri
     for(size_t side = 0; side < frames.size(); ++side) {
         if(inputs.color[side]) {
             auto& frame = *frames[side];
-            frame.output->setCvFrame(frame.output->getCvFrame(), frame.input->getType());
+            const DmaHeapMemory::CpuAccessGuard access(*colorOutput[side], DmaHeapMemory::CpuSyncAccess::Read);
+            const cv::Mat warped(frame.output->getHeight(), frame.output->getWidth(), CV_8UC3, colorOutput[side]->getData().data());
+            frame.output->setCvFrame(warped, frame.input->getType());
         }
     }
 }
 
 bool Rectification::tryRemapPairGpu(const RemapFrame& left, const RemapFrame& right) {
     if(!gpuReady()) return false;
-    const auto inputs = GpuState::convertInputs(left, right);
+    const auto inputs = gpu.convertInputs(left, right);
     if(!inputs) {
         if(properties.backend == Backend::GPU && !gpuInputWarned) {
             gpuInputWarned = true;
