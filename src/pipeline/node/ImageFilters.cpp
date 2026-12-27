@@ -10,6 +10,8 @@
 #include "depthai/depthai.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/datatype/ImageFiltersConfig.hpp"
+#include "pipeline/utilities/Image/Median5x5.hpp"
+#include "pipeline/utilities/Image/SpeckleRuns.hpp"
 
 namespace dai {
 namespace node {
@@ -33,6 +35,9 @@ class MedianFilter {
     int Init();
 
     void process(std::shared_ptr<dai::ImgFrame>& frame, int medianSize);
+
+   private:
+    cv::Mat padded;  // Work memory of the 5x5 median, kept between frames
 };
 
 struct SpatialFilterParamsImpl {
@@ -63,6 +68,9 @@ class SpeckleFilter {
     int Init();
 
     void process(std::shared_ptr<dai::ImgFrame>& frame, int speckleRange, int maxDiff);
+
+   private:
+    SpeckleRuns speckle;  // Keeps its work memory between frames
 };
 
 constexpr const size_t PERSISTENCY_LUT_SIZE = 256;
@@ -127,6 +135,10 @@ void MedianFilter::process(std::shared_ptr<dai::ImgFrame>& frame, int medianSize
     DAI_CHECK_V(medianSize <= 5, "Median filter size must be <= 5, got %d", medianSize);
 
     cv::Mat cvFrame = cv::Mat(frame->getHeight(), frame->getWidth(), opencvType, frame->data->getData().data());
+    if(medianSize == 5 && frameType == ImgFrame::Type::RAW16) {
+        detail::median5x5(cvFrame, padded);
+        return;
+    }
 
     cv::Mat cvFrameFiltered = cv::Mat(frame->getHeight(), frame->getWidth(), opencvType);
     cv::medianBlur(cvFrame, cvFrameFiltered, medianSize);
@@ -312,17 +324,17 @@ int SpeckleFilter::Init() {
 SpeckleFilter::~SpeckleFilter() {}
 
 void SpeckleFilter::process(std::shared_ptr<dai::ImgFrame>& frame, int speckleRange, int maxDiff) {
-    int opencvType;
+    const int width = static_cast<int>(frame->getWidth());
+    const int height = static_cast<int>(frame->getHeight());
+    uint8_t* data = frame->data->getData().data();
     ImgFrame::Type frameType = frame->getType();
     if(frameType == ImgFrame::Type::RAW8) {
-        opencvType = CV_8UC1;
+        speckle.run(data, width, width, height, speckleRange, maxDiff);
     } else if(frameType == ImgFrame::Type::RAW16) {
-        opencvType = CV_16SC1;
+        speckle.run(reinterpret_cast<int16_t*>(data), width * sizeof(int16_t), width, height, speckleRange, maxDiff);
     } else {
         DAI_CHECK_V(false, "Unsupported frame type. Supported types are RAW16 and RAW8.");
     }
-    cv::Mat cvFrame = cv::Mat(frame->getHeight(), frame->getWidth(), opencvType, frame->data->getData().data());
-    cv::filterSpeckles(cvFrame, 0, speckleRange, maxDiff);
 }
 
 template <typename T>

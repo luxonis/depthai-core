@@ -187,9 +187,10 @@ void shiftRectifiedMap(ImgFrameRunState& state, uint16_t staticDepthPlane) {
         shiftedProjection.at<float>(1, 2) +=
             state.inputToAlignExtrinsics[1][3] * state.rectifiedIntrinsics.at<float>(1, 1) / static_cast<float>(staticDepthPlane);
     }
-    cv::Mat mapX, mapY;
-    detail::initRectifyMap(state.inputIntrinsics, state.inputDistortion, state.rectificationR1, shiftedProjection, state.rectifiedSize, mapX, mapY);
-    state.rectifyMaps = detail::FrameMaps(mapX, mapY);
+    auto& maps = state.rectifyMaps;
+    detail::initRectifyMap(
+        state.inputIntrinsics, state.inputDistortion, state.rectificationR1, shiftedProjection, state.rectifiedSize, maps.full.x, maps.full.y);
+    maps.valuesChanged();
     state.rectifyOffsets.clear();  // Too slow to rebuild for every new plane: cv::remap takes over
     state.staticDepthPlane = staticDepthPlane;
 }
