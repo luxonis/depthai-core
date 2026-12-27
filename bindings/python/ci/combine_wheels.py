@@ -17,6 +17,10 @@ from dataclasses import dataclass
 _logger = logging.getLogger("merger")
 
 
+def _is_python_extension_so(filename: str) -> bool:
+    return filename.endswith(".so") and (".cpython-" in filename or ".abi3" in filename)
+
+
 def _extract_versions(tag: str) -> tuple[int, ...]:
     """Extract versions from a tag.
 
@@ -103,8 +107,8 @@ class WheelInfo:
         combined_wheel_dvb = ".".join(sorted({info.wheel_dvb for info in infos}))
         combined_platform_tag = ".".join(sorted({info.platform_tag for info in infos}))
 
-        combined_python_tag = ".".join([info.python_tag for info in infos])
-        combined_abi_tag = ".".join([info.abi_tag for info in infos])
+        combined_python_tag = ".".join(dict.fromkeys(info.python_tag for info in infos))
+        combined_abi_tag = ".".join(dict.fromkeys(info.abi_tag for info in infos))
 
         return WheelInfo(
             wheel_dvb=combined_wheel_dvb,
@@ -287,8 +291,8 @@ def _combine_wheels_linux(input_folder, output_folder, strip):
             with zipfile.ZipFile(os.path.join(input_folder, wheel_info.wheel_name), "r") as wheel_zip:
                 wheel_zip.extractall(wheel_extract_dir)
 
-            cpython_libs = [f for f in os.listdir(wheel_extract_dir) if f.endswith(".so") and "cpython" in f]
-            assert len(cpython_libs) == 1, f"Expected 1 .so file with 'cpython' in the name, got {len(cpython_libs)}"
+            cpython_libs = [f for f in os.listdir(wheel_extract_dir) if _is_python_extension_so(f)]
+            assert len(cpython_libs) == 1, f"Expected 1 Python extension .so file, got {len(cpython_libs)}: {cpython_libs}"
             cpython_lib = cpython_libs[0]
             _logger.debug(f"Found cpython lib: {cpython_lib}")
 
@@ -302,7 +306,7 @@ def _combine_wheels_linux(input_folder, output_folder, strip):
             dist_info_dir = dist_info_dirs[0]
             _logger.debug(f"Found dist-info directory: {dist_info_dir}")
 
-            extra_libs = [f for f in os.listdir(wheel_extract_dir) if f.endswith(".so") and "cpython" not in f]
+            extra_libs = [f for f in os.listdir(wheel_extract_dir) if f.endswith(".so") and not _is_python_extension_so(f)]
             _logger.debug(f"Found extra libs: {extra_libs}. Removing them.")
             for lib in extra_libs:
                 os.remove(os.path.join(wheel_extract_dir, lib))  # Duplicates: each .so is already in the .libs folder
@@ -460,8 +464,8 @@ def _combine_wheels_macos(input_folder, output_folder, strip):
             with zipfile.ZipFile(os.path.join(input_folder, wheel_info.wheel_name), "r") as wheel_zip:
                 wheel_zip.extractall(wheel_extract_dir)
 
-            cpython_libs = [f for f in os.listdir(wheel_extract_dir) if f.endswith(".so") and "cpython" in f]
-            assert len(cpython_libs) == 1, f"Expected 1 .so file with 'cpython' in the name, got {len(cpython_libs)}"
+            cpython_libs = [f for f in os.listdir(wheel_extract_dir) if _is_python_extension_so(f)]
+            assert len(cpython_libs) == 1, f"Expected 1 Python extension .so file, got {len(cpython_libs)}: {cpython_libs}"
             cpython_lib = cpython_libs[0]
             _logger.debug(f"Found cpython lib: {cpython_lib}")
 

@@ -40,6 +40,7 @@ set(PYBIND11_TEST_FILES
     "img_detections_filter_test.py"
     "sync_config_test.py"
     "filter_params_test.py"
+    "stable_abi_test.py"
     "neural_network_model_test.cpp"
     "node_holder_test.cpp"
     "message_holder_test.cpp"
@@ -64,9 +65,10 @@ endif()
 string(REPLACE ".cpp" ".py" PYBIND11_PYTEST_FILES "${PYBIND11_TEST_FILES}")
 
 # Create the binding library at the end
-pybind11_add_module(${TARGET_TEST_MODULE} THIN_LTO ${TARGET_TEST_MODULE}.cpp ${PYBIND11_TEST_FILES})
+pybind11_add_module(${TARGET_TEST_MODULE} THIN_LTO ${DEPTHAI_PYTHON_STABLE_ABI_ARG} ${TARGET_TEST_MODULE}.cpp ${PYBIND11_TEST_FILES})
 target_compile_definitions(${TARGET_TEST_MODULE} PRIVATE
-    "DEPTHAI_PYTHON_GIL_FREE=$<BOOL:${DEPTHAI_PYTHON_GIL_FREE}>")
+    "DEPTHAI_PYTHON_GIL_FREE=$<BOOL:${DEPTHAI_PYTHON_GIL_FREE}>"
+    "DEPTHAI_PYTHON_STABLE_ABI=$<BOOL:${DEPTHAI_PYTHON_STABLE_ABI}>")
 
 set(DEPTHAI_PYTEST_COMMAND
     ${CMAKE_COMMAND} -E env

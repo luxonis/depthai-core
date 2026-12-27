@@ -28,8 +28,13 @@ if(NOT CONFIG_MODE OR (CONFIG_MODE AND NOT DEPTHAI_SHARED_LIBS))
 
         if(DEPTHAI_PYTHON_EMBEDDED_MODULE)
             find_package(Python COMPONENTS Interpreter Development.Embed REQUIRED)
+        elseif(CMAKE_VERSION VERSION_GREATER_EQUAL 3.26)
+            find_package(Python COMPONENTS Interpreter Development.Module OPTIONAL_COMPONENTS Development.SABIModule REQUIRED)
         else()
             find_package(Python COMPONENTS Interpreter Development.Module REQUIRED)
+        endif()
+        if(NOT PYTHON_EXECUTABLE AND Python_EXECUTABLE)
+            set(PYTHON_EXECUTABLE "${Python_EXECUTABLE}")
         endif()
         find_package(pybind11 CONFIG REQUIRED)
         # Print out the pybind11 version that was found

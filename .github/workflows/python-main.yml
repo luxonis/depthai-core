@@ -64,8 +64,8 @@ jobs:
         GITHUB_REF="$CHECK_GITHUB_REF"
 
         SHOULD_RUN="true"
-        WHEEL_PYTHON_VERSIONS='["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15", "3.15t"]'
-        WHEEL_PYTHON_SETS='["cp39-cp39", "cp310-cp310", "cp311-cp311", "cp312-cp312", "cp313-cp313", "cp314-cp314", "cp315-cp315", "cp315-cp315t"]'
+        WHEEL_PYTHON_VERSIONS='["3.9", "3.10", "3.11", "3.12", "3.15t"]'
+        WHEEL_PYTHON_SETS='["cp39-cp39", "cp310-cp310", "cp311-cp311", "cp312-cp312", "cp315-cp315t"]'
         # macOS 14 runners retired on 2026-11-02. Feature branches and PRs use arm64 macOS 15.
         WHEEL_MACOS_RUNNERS='["macos-15"]'
 
@@ -75,8 +75,8 @@ jobs:
         fi
 
         if [[ "$EVENT_NAME" == "pull_request" ]]; then
-          WHEEL_PYTHON_VERSIONS='["3.14"]'
-          WHEEL_PYTHON_SETS='["cp314-cp314"]'
+          WHEEL_PYTHON_VERSIONS='["3.12"]'
+          WHEEL_PYTHON_SETS='["cp312-cp312"]'
           # PR tests require adding testable or explicitly rerunning the workflow.
           if [[ "$GITHUB_RUN_ATTEMPT" -eq 1 && "$CHECK_TEST_REQUESTED" != "true" ]]; then
             SHOULD_RUN="false"
@@ -181,8 +181,14 @@ jobs:
     needs: [build-docstrings, rvc4-fwp]
     strategy:
       matrix:
-        # os: [ubuntu-24.04, windows-2025, macos-15]
-        os: [ubuntu-24.04] # TODO(Morato) - re-enable windows & macos
+        # TODO(Morato) - re-enable windows & macos
+        include:
+          - os: ubuntu-24.04
+            python-version: "3.10"
+            stable-abi: "OFF"
+          - os: ubuntu-24.04
+            python-version: "3.12"
+            stable-abi: "ON"
     runs-on: ${{ matrix.os }}
     steps:
       - name: Setup cmake
@@ -209,10 +215,10 @@ jobs:
       - name: Specify docstring to use while building the wheel
         run: echo "DEPTHAI_PYTHON_DOCSTRINGS_INPUT=$PWD/bindings/python/docstrings/depthai_python_docstring.hpp" >> $GITHUB_ENV
 
-      - name: Set up Python 3.10
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v7
         with:
-          python-version: "3.10"
+          python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies (Ubuntu)
         if: matrix.os == 'ubuntu-24.04'
@@ -247,6 +253,7 @@ jobs:
             -D CMAKE_BUILD_TYPE=Release \
             -D VCPKG_OVERLAY_TRIPLETS="$PWD/cmake/triplets/release" \
             -D DEPTHAI_PYTHON_DOCSTRINGS_INPUT=$PWD/bindings/python/docstrings/depthai_python_docstring.hpp \
+            -D DEPTHAI_PYTHON_STABLE_ABI=${{ matrix.stable-abi }} \
             -D DEPTHAI_PYTHON_ENABLE_TESTS=ON
       - name: Save vcpkg binary cache
         uses: ./.github/actions/vcpkg-cache/save
@@ -752,21 +759,22 @@ jobs:
         run: |
           set -euo pipefail
 
-          PYBIN="/opt/python/cp314-cp314/bin/python"
-
-          # Resolve the exact dev version (includes commit hash)
-          ver=$("$PYBIN" -c "import os,sys,pathlib; sys.path.insert(0, str(pathlib.Path('bindings/python').resolve())); import find_version as v; print(v.get_package_dev_version(os.environ['BUILD_COMMIT_HASH']))")
-          echo "Installing depthai==$ver using $($PYBIN -V)"
-
           # Get the name of the one file in bindings/python/wheelhouse/audited
           wheel=$(ls bindings/python/wheelhouse/audited/*.whl)
 
-          "$PYBIN" -m ensurepip --upgrade || true
-          "$PYBIN" -m pip install -U pip
-          "$PYBIN" -m pip install --force-reinstall $wheel
+          for PYSET in cp312-cp312 cp313-cp313 cp314-cp314 cp315-cp315; do
+            PYBIN="/opt/python/${PYSET}/bin/python"
+            [[ -x "$PYBIN" ]] || continue
 
-          # Smoke test: fail hard on any exception or version mismatch
-          EXPECTED_VERSION="$ver" "$PYBIN" bindings/python/ci/smoke_depthai.py
+            ver=$("$PYBIN" -c "import os,sys,pathlib; sys.path.insert(0, str(pathlib.Path('bindings/python').resolve())); import find_version as v; print(v.get_package_dev_version(os.environ['BUILD_COMMIT_HASH']))")
+            echo "Installing depthai==$ver using $($PYBIN -V)"
+
+            "$PYBIN" -m ensurepip --upgrade || true
+            "$PYBIN" -m pip install -U pip
+            "$PYBIN" -m pip install --force-reinstall "$wheel"
+
+            EXPECTED_VERSION="$ver" "$PYBIN" bindings/python/ci/smoke_depthai.py
+          done
 
   # The vcpkg ports of build-linux-arm64 (see vcpkg-configure-windows-x86_64).
   vcpkg-configure-linux-arm64:
@@ -924,21 +932,22 @@ jobs:
         run: |
           set -euo pipefail
 
-          PYBIN="/opt/python/cp314-cp314/bin/python"
-
-          # Resolve the exact dev version (includes commit hash)
-          ver=$("$PYBIN" -c "import os,sys,pathlib; sys.path.insert(0, str(pathlib.Path('bindings/python').resolve())); import find_version as v; print(v.get_package_dev_version(os.environ['BUILD_COMMIT_HASH']))")
-          echo "Installing depthai==$ver using $($PYBIN -V)"
-
           # Get the name of the one file in bindings/python/wheelhouse/audited
           wheel=$(ls bindings/python/wheelhouse/audited/*.whl)
 
-          # Install combined wheel
-          "$PYBIN" -m ensurepip --upgrade || true
-          "$PYBIN" -m pip install -U pip
-          "$PYBIN" -m pip install --force-reinstall $wheel
+          for PYSET in cp312-cp312 cp313-cp313 cp314-cp314 cp315-cp315; do
+            PYBIN="/opt/python/${PYSET}/bin/python"
+            [[ -x "$PYBIN" ]] || continue
 
-          EXPECTED_VERSION="$ver" "$PYBIN" bindings/python/ci/smoke_depthai.py
+            ver=$("$PYBIN" -c "import os,sys,pathlib; sys.path.insert(0, str(pathlib.Path('bindings/python').resolve())); import find_version as v; print(v.get_package_dev_version(os.environ['BUILD_COMMIT_HASH']))")
+            echo "Installing depthai==$ver using $($PYBIN -V)"
+
+            "$PYBIN" -m ensurepip --upgrade || true
+            "$PYBIN" -m pip install -U pip
+            "$PYBIN" -m pip install --force-reinstall "$wheel"
+
+            EXPECTED_VERSION="$ver" "$PYBIN" bindings/python/ci/smoke_depthai.py
+          done
 
   combine-windows-x86_64-wheels:
     needs: build-windows-x86_64
