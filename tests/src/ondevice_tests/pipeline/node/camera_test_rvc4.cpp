@@ -3,6 +3,7 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <cstdio>
 #include <future>
 #include <iterator>
 #include <memory>
@@ -156,7 +157,7 @@ node.warn('THREADS CLOSED')
 
 TEST_CASE("Camera: the camera driver logs every frame only at debug level") {
     const auto level = GENERATE(dai::LogLevel::WARN, dai::LogLevel::DEBUG, dai::LogLevel::INFO);
-    std::promise<int> linesPromise;
+    std::promise<std::pair<int, int>> linesPromise;
     std::atomic<int> frames{0};
     dai::Pipeline p;
     auto device = p.getDefaultDevice();
@@ -166,25 +167,32 @@ TEST_CASE("Camera: the camera driver logs every frame only at debug level") {
     queue->addCallback([&]() { frames++; });
     auto script = p.create<dai::node::Script>();
     script->setScript(R"(
-import os, subprocess, time
+import ctypes, os, subprocess, time
 time.sleep(3)
 since = time.strftime('%m-%d %H:%M:%S.000')
+for priority, tag in ((6, b'CamX'), (4, b'other-tag')):
+    ctypes.CDLL(None).__android_log_buf_write(0, priority, tag, b'must pass')
 time.sleep(2)
 log = subprocess.run(['logcat', '-d', '-v', 'threadtime'], capture_output=True, text=True, errors='replace', check=True).stdout
-lines = [line for line in log.splitlines() if line >= since and line.split()[2:3] == [str(os.getpid())] and ('[CORE_CFG]' in line or '[REQMAP' in line)]
-node.critical(f'DRIVER LINES {len(lines)}')
+lines = [line for line in log.splitlines() if line >= since and line.split()[2:3] == [str(os.getpid())]]
+perFrame = [line for line in lines if '[CORE_CFG]' in line or '[REQMAP' in line]
+passed = [line for line in lines if line.endswith('must pass')]
+node.critical(f'DRIVER LINES {len(perFrame)} {len(passed)}')
 )");
     device->addLogCallback([&](const dai::LogMessage& message) {
-        const std::string prefix = "DRIVER LINES ";
-        if(message.payload.rfind(prefix, 0) == 0) linesPromise.set_value(std::stoi(message.payload.substr(prefix.size())));
+        int perFrame = 0;
+        int passed = 0;
+        if(std::sscanf(message.payload.c_str(), "DRIVER LINES %d %d", &perFrame, &passed) == 2) linesPromise.set_value({perFrame, passed});
     });
     p.start();
     auto lines = linesPromise.get_future();
     REQUIRE(lines.wait_for(std::chrono::seconds(30)) == std::future_status::ready);
     REQUIRE(frames > 60);
+    const auto [perFrame, passed] = lines.get();
+    REQUIRE(passed == 2);
     if(level == dai::LogLevel::DEBUG) {
-        REQUIRE(lines.get() > 30);
+        REQUIRE(perFrame > 30);
     } else {
-        REQUIRE(lines.get() == 0);
+        REQUIRE(perFrame == 0);
     }
 }
