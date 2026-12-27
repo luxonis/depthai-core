@@ -67,6 +67,31 @@ ImageView planeOf(const std::shared_ptr<dai::OffsetMemory>& memory, const dai::i
     return memoryView(memory, offsets[plane], specs.width / subsampling, specs.height / subsampling, strides[plane], channels);
 }
 
+std::pair<size_t, size_t> chromaPlaneSize(const std::shared_ptr<dai::OffsetMemory>& memory, const dai::impl::FrameSpecs& specs, int plane, int channels) {
+    const uint32_t offsets[] = {specs.p1Offset, specs.p2Offset, specs.p3Offset};
+    const uint32_t strides[] = {specs.p1Stride, specs.p2Stride, specs.p3Stride};
+    const size_t offset = offsets[plane];
+    const size_t stride = strides[plane];
+    const size_t dataSize = memory->getOffsetData().size();
+    const size_t planeLimit = (plane == 1 && specs.p3Offset > specs.p2Offset) ? std::min<size_t>(specs.p3Offset, dataSize) : dataSize;
+    size_t cw = specs.width / 2;
+    size_t ch = specs.height / 2;
+    const auto fits = [&](size_t w, size_t h) {
+        const size_t rowBytes = w * static_cast<size_t>(channels);
+        return w > 0 && h > 0 && rowBytes <= stride && offset <= planeLimit && rowBytes <= planeLimit - offset
+               && (h - 1) <= (planeLimit - offset - rowBytes) / stride;
+    };
+    if(specs.width % 2 != 0 && fits(cw + 1, ch)) ++cw;
+    if(specs.height % 2 != 0 && fits(cw, ch + 1)) ++ch;
+    return {cw, ch};
+}
+
+ImageView chromaPlaneOf(const std::shared_ptr<dai::OffsetMemory>& memory, const dai::impl::FrameSpecs& specs, int plane, int channels, size_t cw, size_t ch) {
+    const uint32_t offsets[] = {specs.p1Offset, specs.p2Offset, specs.p3Offset};
+    const uint32_t strides[] = {specs.p1Stride, specs.p2Stride, specs.p3Stride};
+    return memoryView(memory, offsets[plane], cw, ch, strides[plane], channels);
+}
+
 }  // namespace
 
 struct dai::impl::WarpH::MapCache {
@@ -132,11 +157,13 @@ void dai::impl::WarpH::transform(const std::vector<std::shared_ptr<OffsetMemory>
         }
         if(floatEq(affine[0], 1.f) && floatEq(affine[1], 0.f) && floatEq(affine[2], 0.f) && floatEq(affine[3], 0.f) && floatEq(affine[4], 1.f)
            && floatEq(affine[5], 0.f) && roi.width == static_cast<int>(dstWidth) && roi.height == static_cast<int>(dstHeight)) {
+            mapCache.reset();
             for(size_t i = 0; i < count; ++i) ip::copy(planes[i].src, planes[i].dst);
             commit();
             return;
         }
         if(affine[1] == 0.f && affine[3] == 0.f && !std::isnan(affine[0] * affine[4])) {
+            mapCache.reset();
             ip::warpAffine(planes.data(), count, {affine[0], affine[1], affine[2], affine[3], affine[4], affine[5]});
             commit();
             return;
@@ -153,19 +180,38 @@ void dai::impl::WarpH::transform(const std::vector<std::shared_ptr<OffsetMemory>
     }
     if(!mapCache) mapCache = std::make_shared<MapCache>();
     auto& entry = mapCache->entries[ssF > 1];
-    if(entry.map.empty() || entry.matrix != applied || entry.perspective != perspective || entry.width != dstWidth || entry.height != dstHeight) {
-        const ip::Size size{static_cast<int>(dstWidth), static_cast<int>(dstHeight)};
+    const bool sameKey = entry.width == dstWidth && entry.height == dstHeight && entry.perspective == perspective && entry.matrix == applied;
+    const ip::Size size{static_cast<int>(dstWidth), static_cast<int>(dstHeight)};
+    const auto buildMap = [&]() {
         const auto& a = applied;
+        return perspective ? ip::warpPerspectiveMap(size, ip::Mat3({a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8]}))
+                           : ip::warpAffineMap(size, {a[0], a[1], a[2], a[3], a[4], a[5]});
+    };
+    ip::FixedMap transient;
+    const ip::FixedMap* activeMap = nullptr;
+    if(sameKey && !entry.map.empty()) {
+        activeMap = &entry.map;
+    } else if(sameKey) {
+        entry.map = buildMap();
+        activeMap = &entry.map;
+    } else if(entry.width != 0) {
         entry.map = {};
-        entry.map = perspective ? ip::warpPerspectiveMap(size, ip::Mat3({a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8]}))
-                                : ip::warpAffineMap(size, {a[0], a[1], a[2], a[3], a[4], a[5]});
         entry.matrix = applied;
         entry.perspective = perspective;
         entry.width = dstWidth;
         entry.height = dstHeight;
+        transient = buildMap();
+        activeMap = &transient;
+    } else {
+        entry.map = buildMap();
+        entry.matrix = applied;
+        entry.perspective = perspective;
+        entry.width = dstWidth;
+        entry.height = dstHeight;
+        activeMap = &entry.map;
     }
     for(size_t i = 0; i < count; ++i)  // TODO(asahtik): Add support for different border types
-        ip::remapLinear(planes[i].src, planes[i].dst, entry.map.view(), ip::Border::Constant, planes[i].border);
+        ip::remapLinear(planes[i].src, planes[i].dst, activeMap->view(), ip::Border::Constant, planes[i].border);
     commit();
 }
 #endif
@@ -1046,10 +1092,16 @@ static inline void YUVfromRGB(float& Y, float& U, float& V, const float R, const
     const auto& dst = args.dstSpecs;
     const auto order = args.from == ImgFrame::Type::RGB888p || args.from == ImgFrame::Type::RGB888i ? imgproc::ChannelOrder::RGB : imgproc::ChannelOrder::BGR;
     const auto convert = [&](std::initializer_list<ConstImageView> inputs) {
-        if(to == ImgFrame::Type::NV12)
-            imgproc::bgrToYuv420sp(inputs, planeOf(out, dst, 0, 1), planeOf(out, dst, 1, 2, 2), imgproc::ChromaOrder::UV, order);
-        else
-            imgproc::bgrToYuv420p(inputs, planeOf(out, dst, 0, 1), planeOf(out, dst, 1, 1, 2), planeOf(out, dst, 2, 1, 2), order);
+        if(to == ImgFrame::Type::NV12) {
+            const auto [cw, ch] = chromaPlaneSize(out, dst, 1, 2);
+            imgproc::bgrToYuv420sp(inputs, planeOf(out, dst, 0, 1), chromaPlaneOf(out, dst, 1, 2, cw, ch), imgproc::ChromaOrder::UV, order);
+        } else {
+            const auto [uw, uh] = chromaPlaneSize(out, dst, 1, 1);
+            const auto [vw, vh] = chromaPlaneSize(out, dst, 2, 1);
+            const size_t cw = std::min(uw, vw);
+            const size_t ch = std::min(uh, vh);
+            imgproc::bgrToYuv420p(inputs, planeOf(out, dst, 0, 1), chromaPlaneOf(out, dst, 1, 1, cw, ch), chromaPlaneOf(out, dst, 2, 1, cw, ch), order);
+        }
     };
     if(args.from == ImgFrame::Type::RGB888p || args.from == ImgFrame::Type::BGR888p)
         convert({planeOf(in, src, 0, 1), planeOf(in, src, 1, 1), planeOf(in, src, 2, 1)});
@@ -2036,11 +2088,13 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
             break;
         }
         case ImgFrame::Type::RAW8:
-        case ImgFrame::Type::GRAY8:
+        case ImgFrame::Type::GRAY8: {
             imgproc::copy(planeOf(inputFrame, srcSpecs, 0, 1), planeOf(outputFrame, dstSpecs, 0, 1));
-            imgproc::setTo(planeOf(outputFrame, dstSpecs, 1, 2, 2), {128, 128, 0, 0});
+            const auto [cw, ch] = chromaPlaneSize(outputFrame, dstSpecs, 1, 2);
+            imgproc::setTo(chromaPlaneOf(outputFrame, dstSpecs, 1, 2, cw, ch), {128, 128, 0, 0});
             done = true;
             break;
+        }
         case ImgFrame::Type::YUV422i:
         case ImgFrame::Type::YUV444p:
         case ImgFrame::Type::YUV422p:

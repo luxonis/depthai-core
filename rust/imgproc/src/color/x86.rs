@@ -41,6 +41,46 @@ pub unsafe fn store3(p: *mut u8, a: __m256i, b: __m256i, c: __m256i) {
     }
 }
 
+pub fn swap3(s: &[u8], d: &mut [u8]) -> usize {
+    if simd::level() < simd::AVX2 {
+        return 0;
+    }
+    unsafe { swap3_avx2(s, d) }
+}
+
+#[target_feature(enable = "avx2")]
+fn swap3_avx2(s: &[u8], d: &mut [u8]) -> usize {
+    let w = d.len() / 3;
+    assert!(s.len() >= 3 * w);
+    let n = w / 32 * 32;
+    let m00 = _mm256_broadcastsi128_si256(_mm_setr_epi8(2, 1, 0, 5, 4, 3, 8, 7, 6, 11, 10, 9, 14, 13, 12, -1));
+    let m01 = _mm256_broadcastsi128_si256(_mm_setr_epi8(-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 1));
+    let m10 = _mm256_broadcastsi128_si256(_mm_setr_epi8(-1, 15, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1));
+    let m11 = _mm256_broadcastsi128_si256(_mm_setr_epi8(0, -1, 4, 3, 2, 7, 6, 5, 10, 9, 8, 13, 12, 11, -1, 15));
+    let m12 = _mm256_broadcastsi128_si256(_mm_setr_epi8(-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, -1));
+    let m21 = _mm256_broadcastsi128_si256(_mm_setr_epi8(14, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1));
+    let m22 = _mm256_broadcastsi128_si256(_mm_setr_epi8(-1, 3, 2, 1, 6, 5, 4, 9, 8, 7, 12, 11, 10, 15, 14, 13));
+    for x in (0..n).step_by(32) {
+        unsafe {
+            let p = s.as_ptr().add(3 * x);
+            let q = d.as_mut_ptr().add(3 * x);
+            let a = _mm256_loadu_si256(p as *const __m256i);
+            let b = _mm256_loadu_si256(p.add(32) as *const __m256i);
+            let c = _mm256_loadu_si256(p.add(64) as *const __m256i);
+            let v0 = _mm256_permute2x128_si256::<0x30>(a, b);
+            let v1 = _mm256_permute2x128_si256::<0x21>(a, c);
+            let v2 = _mm256_permute2x128_si256::<0x30>(b, c);
+            let o0 = _mm256_or_si256(_mm256_shuffle_epi8(v0, m00), _mm256_shuffle_epi8(v1, m01));
+            let o1 = _mm256_or_si256(_mm256_or_si256(_mm256_shuffle_epi8(v0, m10), _mm256_shuffle_epi8(v1, m11)), _mm256_shuffle_epi8(v2, m12));
+            let o2 = _mm256_or_si256(_mm256_shuffle_epi8(v1, m21), _mm256_shuffle_epi8(v2, m22));
+            _mm256_storeu_si256(q as *mut __m256i, _mm256_permute2x128_si256::<0x20>(o0, o1));
+            _mm256_storeu_si256(q.add(32) as *mut __m256i, _mm256_permute2x128_si256::<0x30>(o2, o0));
+            _mm256_storeu_si256(q.add(64) as *mut __m256i, _mm256_permute2x128_si256::<0x31>(o1, o2));
+        }
+    }
+    n
+}
+
 pub fn gray3(s: &[u8], d: &mut [u8]) -> usize {
     if simd::level() < simd::AVX2 {
         return 0;

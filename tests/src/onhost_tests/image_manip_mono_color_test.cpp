@@ -244,3 +244,134 @@ TEST_CASE("ImageManip YUV420p and NV12 of an odd size read chroma only inside th
     REQUIRE(std::all_of(out.bytes.begin(), out.bytes.begin() + bytes, [&](uint8_t v) { return v == out.bytes[0]; }));
     REQUIRE(out.guardIntact(bytes));
 }
+
+TEST_CASE("ImageManip odd-size conversion to aligned NV12 and YUV420p writes the edge chroma", "[ImageManip][ColorConversion]") {
+    const auto to = GENERATE(ImgFrame::Type::NV12, ImgFrame::Type::YUV420p);
+    constexpr uint32_t w = 5, h = 5;
+    const FrameSpecs dstSpecs = getDstFrameSpecs(w, h, to);
+    const size_t dstBytes = getAlignedOutputFrameSize(to, w, h);
+    constexpr uint8_t sentinel = 0xA5;
+
+    SECTION("RGB888i pure red writes edge chroma column and row") {
+        const FrameSpecs srcSpecs = getDstFrameSpecs(w, h, ImgFrame::Type::RGB888i);
+        auto in = std::make_shared<_ImageManipMemory>(getAlignedOutputFrameSize(ImgFrame::Type::RGB888i, w, h));
+        for(uint32_t y = 0; y < h; ++y) {
+            auto* row = in->getData().data() + srcSpecs.p1Offset + y * srcSpecs.p1Stride;
+            for(uint32_t x = 0; x < w; ++x) {
+                row[3 * x] = 255;
+                row[3 * x + 1] = 0;
+                row[3 * x + 2] = 0;
+            }
+        }
+        auto out = std::make_shared<_ImageManipMemory>(dstBytes);
+        std::fill(out->getData().begin(), out->getData().end(), sentinel);
+        convert(srcSpecs, dstSpecs, ImgFrame::Type::RGB888i, to, in, out);
+        const auto data = out->getData();
+        if(to == ImgFrame::Type::NV12) {
+            const uint8_t u0 = data[dstSpecs.p2Offset];
+            const uint8_t v0 = data[dstSpecs.p2Offset + 1];
+            REQUIRE(u0 != sentinel);
+            REQUIRE(v0 != sentinel);
+            for(uint32_t cy = 0; cy < (h + 1) / 2; ++cy) {
+                for(uint32_t cx = 0; cx < (w + 1) / 2; ++cx) {
+                    const size_t pos = dstSpecs.p2Offset + cy * dstSpecs.p2Stride + 2 * cx;
+                    REQUIRE(data[pos] == u0);
+                    REQUIRE(data[pos + 1] == v0);
+                }
+            }
+        } else {
+            const uint8_t u0 = data[dstSpecs.p2Offset];
+            const uint8_t v0 = data[dstSpecs.p3Offset];
+            REQUIRE(u0 != sentinel);
+            REQUIRE(v0 != sentinel);
+            for(uint32_t cy = 0; cy < (h + 1) / 2; ++cy) {
+                for(uint32_t cx = 0; cx < (w + 1) / 2; ++cx) {
+                    REQUIRE(data[dstSpecs.p2Offset + cy * dstSpecs.p2Stride + cx] == u0);
+                    REQUIRE(data[dstSpecs.p3Offset + cy * dstSpecs.p3Stride + cx] == v0);
+                }
+            }
+        }
+    }
+
+    if(to == ImgFrame::Type::NV12) {
+        SECTION("GRAY8 to NV12 writes neutral chroma 128 in the edge column and row") {
+            const FrameSpecs srcSpecs = getDstFrameSpecs(w, h, ImgFrame::Type::GRAY8);
+            auto in = std::make_shared<_ImageManipMemory>(getAlignedOutputFrameSize(ImgFrame::Type::GRAY8, w, h));
+            std::fill(in->getData().begin(), in->getData().end(), 90);
+            auto out = std::make_shared<_ImageManipMemory>(dstBytes);
+            std::fill(out->getData().begin(), out->getData().end(), sentinel);
+            convert(srcSpecs, dstSpecs, ImgFrame::Type::GRAY8, ImgFrame::Type::NV12, in, out);
+            const auto data = out->getData();
+            for(uint32_t cy = 0; cy < (h + 1) / 2; ++cy) {
+                for(uint32_t cx = 0; cx < (w + 1) / 2; ++cx) {
+                    const size_t pos = dstSpecs.p2Offset + cy * dstSpecs.p2Stride + 2 * cx;
+                    REQUIRE(data[pos] == 128);
+                    REQUIRE(data[pos + 1] == 128);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("ImageManip host color conversions produce known absolute pixel values", "[ImageManip][ColorConversion]") {
+    constexpr uint32_t w = 4, h = 2;
+    const auto makeSolid = [&](ImgFrame::Type type, uint8_t c0, uint8_t c1, uint8_t c2) {
+        const FrameSpecs specs = getDstFrameSpecs(w, h, type);
+        auto mem = std::make_shared<_ImageManipMemory>(getAlignedOutputFrameSize(type, w, h));
+        auto data = mem->getData();
+        if(type == ImgFrame::Type::RGB888i || type == ImgFrame::Type::BGR888i) {
+            for(uint32_t y = 0; y < h; ++y)
+                for(uint32_t x = 0; x < w; ++x) {
+                    const size_t pos = specs.p1Offset + y * specs.p1Stride + 3 * x;
+                    data[pos] = c0;
+                    data[pos + 1] = c1;
+                    data[pos + 2] = c2;
+                }
+        } else {
+            for(uint32_t y = 0; y < h; ++y)
+                for(uint32_t x = 0; x < w; ++x) {
+                    data[specs.p1Offset + y * specs.p1Stride + x] = c0;
+                    data[specs.p2Offset + y * specs.p2Stride + x] = c1;
+                    data[specs.p3Offset + y * specs.p3Stride + x] = c2;
+                }
+        }
+        return std::make_pair(specs, mem);
+    };
+
+    const FrameSpecs graySpecs = getDstFrameSpecs(w, h, ImgFrame::Type::GRAY8);
+    const auto checkGray = [&](ImgFrame::Type from, uint8_t c0, uint8_t c1, uint8_t c2, uint8_t expected) {
+        const auto [srcSpecs, in] = makeSolid(from, c0, c1, c2);
+        auto out = std::make_shared<_ImageManipMemory>(getAlignedOutputFrameSize(ImgFrame::Type::GRAY8, w, h));
+        convert(srcSpecs, graySpecs, from, ImgFrame::Type::GRAY8, in, out);
+        REQUIRE(out->getData()[graySpecs.p1Offset] == expected);
+    };
+    // Pure red has Y = round(0.299 * 255) = 76; pure blue has Y = round(0.114 * 255) = 29.
+    checkGray(ImgFrame::Type::RGB888i, 255, 0, 0, 76);
+    checkGray(ImgFrame::Type::RGB888i, 0, 0, 255, 29);
+    checkGray(ImgFrame::Type::BGR888i, 0, 0, 255, 76);
+    checkGray(ImgFrame::Type::BGR888i, 255, 0, 0, 29);
+    checkGray(ImgFrame::Type::RGB888p, 255, 0, 0, 76);
+    checkGray(ImgFrame::Type::RGB888p, 0, 0, 255, 29);
+    checkGray(ImgFrame::Type::BGR888p, 0, 0, 255, 76);
+    checkGray(ImgFrame::Type::BGR888p, 255, 0, 0, 29);
+
+    // Channel-order checks for RGB <-> BGR and round-trip through NV12/YUV420p.
+    const auto [rgbSpecs, redRgb] = makeSolid(ImgFrame::Type::RGB888i, 255, 0, 0);
+    const FrameSpecs bgrSpecs = getDstFrameSpecs(w, h, ImgFrame::Type::BGR888i);
+    auto bgrOut = std::make_shared<_ImageManipMemory>(getAlignedOutputFrameSize(ImgFrame::Type::BGR888i, w, h));
+    convert(rgbSpecs, bgrSpecs, ImgFrame::Type::RGB888i, ImgFrame::Type::BGR888i, redRgb, bgrOut);
+    REQUIRE(bgrOut->getData()[0] == 0);
+    REQUIRE(bgrOut->getData()[1] == 0);
+    REQUIRE(bgrOut->getData()[2] == 255);
+
+    for(const auto yuvType : {ImgFrame::Type::NV12, ImgFrame::Type::YUV420p}) {
+        const FrameSpecs yuvSpecs = getDstFrameSpecs(w, h, yuvType);
+        auto yuvMem = std::make_shared<_ImageManipMemory>(getAlignedOutputFrameSize(yuvType, w, h));
+        convert(rgbSpecs, yuvSpecs, ImgFrame::Type::RGB888i, yuvType, redRgb, yuvMem);
+        auto backBgr = std::make_shared<_ImageManipMemory>(getAlignedOutputFrameSize(ImgFrame::Type::BGR888i, w, h));
+        convert(yuvSpecs, bgrSpecs, yuvType, ImgFrame::Type::BGR888i, yuvMem, backBgr);
+        REQUIRE(backBgr->getData()[0] < 10);
+        REQUIRE(backBgr->getData()[1] < 10);
+        REQUIRE(backBgr->getData()[2] > 245);
+    }
+}

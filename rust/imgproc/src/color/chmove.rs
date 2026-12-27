@@ -6,12 +6,12 @@ pub(crate) mod fast {
     #[cfg(target_arch = "aarch64")]
     pub use super::super::neon::{drop4, split3, swap3};
     #[cfg(target_arch = "x86_64")]
-    pub use super::super::x86::gray3;
+    pub use super::super::x86::{gray3, swap3};
     #[cfg(not(target_arch = "x86_64"))]
     pub fn gray3(_: &[u8], _: &mut [u8]) -> usize {
         0
     }
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
     pub fn swap3(_: &[u8], _: &mut [u8]) -> usize {
         0
     }
@@ -76,10 +76,10 @@ fn as_elem<U: Pixel>(v: &DaiImage) -> DaiImage {
     DaiImage { elem: U::ELEM as u8, ..*v }
 }
 
-fn row_merge<U>(s: &[DaiImage], d: &[DaiImage], work_ns: f64) -> Option<i32> {
+fn row_merge<U>(s: &[DaiImage], d: &[DaiImage], work_ns: f64, total_bytes: usize) -> Option<i32> {
     let es = std::mem::size_of::<U>() as i64;
     let tight = s.iter().chain(d).all(|v| v.stride == v.width as i64 * v.channels as i64 * es);
-    let bands = match par::threads_for(work_ns) {
+    let bands = match par::mem_threads_for(work_ns, total_bytes) {
         1 => 1,
         t => t * par::BANDS_PER_THREAD,
     };
@@ -131,8 +131,10 @@ fn run<U: Pixel>(s: &[DaiImage], d: &[DaiImage], m: &[i32]) -> Result {
         _ => SHUFFLE_COST,
     };
     let bytes: usize = d.iter().map(|v| v.width as usize * v.channels as usize * std::mem::size_of::<U>()).sum::<usize>() * h as usize;
+    let in_bytes: usize = s.iter().map(|v| v.width as usize * v.channels as usize * std::mem::size_of::<U>()).sum::<usize>() * h as usize;
+    let total_bytes = bytes + in_bytes;
     let work = bytes as f64 * NS_PER_BYTE * weight;
-    if let Some(k) = row_merge::<U>(s, d, work) {
+    if let Some(k) = row_merge::<U>(s, d, work, total_bytes) {
         for v in s.iter_mut().chain(d.iter_mut()) {
             (v.width, v.height, v.stride) = (v.width * k, v.height / k, v.stride * k as i64);
         }
@@ -150,7 +152,7 @@ fn run<U: Pixel>(s: &[DaiImage], d: &[DaiImage], m: &[i32]) -> Result {
     let outr: Vec<_> = outs.iter().flatten().map(|p| p.byte_range()).collect();
     let inr: Vec<_> = ins.iter().flatten().map(|p| p.byte_range()).collect();
     no_overlap(&outr, &inr)?;
-    par::rows(h as usize, 1, work, |r| {
+    par::rows_mem(h as usize, 1, work, total_bytes, |r| {
         let i: [Option<Plane<U>>; MAX_PLANES] = std::array::from_fn(|k| ins[k].map(|p| p.rows(r.clone())));
         let mut o: [Option<PlaneMut<U>>; MAX_PLANES] = std::array::from_fn(|k| outs[k].as_ref().map(|p| unsafe { p.band(r.clone()) }));
         if op == Op::Generic {
@@ -191,12 +193,15 @@ fn band<U: Copy>(op: Op, i: &[Option<Plane<U>>; MAX_PLANES], o: &mut [Option<Pla
 }
 
 #[inline(always)]
+pub(crate) fn swap3_row(s: &[u8], d: &mut [u8]) {
+    let a = fast::swap3(s, d);
+    shuffle::<3, 3>(&s[3 * a..], &mut d[3 * a..], [2, 1, 0]);
+}
+
+#[inline(always)]
 fn shuffle_row(op: Op, s: &[u8], d: &mut [u8]) {
     match op {
-        Op::Swap3 => {
-            let a = fast::swap3(s, d);
-            shuffle::<3, 3>(&s[3 * a..], &mut d[3 * a..], [2, 1, 0]);
-        }
+        Op::Swap3 => swap3_row(s, d),
         Op::DropAlpha => {
             let a = fast::drop4(s, d);
             shuffle::<4, 3>(&s[4 * a..], &mut d[3 * a..], [0, 1, 2]);

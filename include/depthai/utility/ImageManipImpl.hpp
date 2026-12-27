@@ -35,6 +35,9 @@
     #define _RESTRICT __restrict__
 #endif
 
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+    #define DEPTHAI_IMAGEMANIPV2_OPENCV 1
+#endif
 #ifdef DEPTHAI_HAVE_FASTCV_SUPPORT
     #include <fastcv/fastcv.h>
 #endif

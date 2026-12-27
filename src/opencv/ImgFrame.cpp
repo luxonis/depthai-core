@@ -15,7 +15,6 @@
 #include "imgproc/Convert.hpp"
 #include "imgproc/FrameViews.hpp"
 #include "imgproc/Image.hpp"
-#include "imgproc/Runtime.hpp"
 #include "utility/CvMatViews.hpp"
 #include "utility/ImgFrameView.hpp"
 
@@ -82,37 +81,6 @@ void requireData(const ImgFrame& frame, int64_t requiredSize) {
 using utility::constView;
 using utility::elemOfDepth;
 using utility::mutableView;
-
-ConstImageView planeAt(const std::uint8_t* data, std::size_t bytes, std::size_t offset, int width, int height, std::int64_t stride, Elem elem, int channels) {
-    if(offset > bytes)
-        throw std::runtime_error("ImgFrame: plane offset " + std::to_string(offset) + " is outside the " + std::to_string(bytes) + " bytes of data");
-    return ConstImageView::wrap(data + offset, bytes - offset, width, height, stride, elem, channels);
-}
-
-void tallYuv420pToBgr(const ConstImageView& tall, const ImageView& dst) {
-    const int w = dst.width();
-    const int h = dst.height();
-    const std::int64_t step = tall.stride();
-    const auto halfRow = [&](int r) {
-        return static_cast<std::size_t>(r / 2) * static_cast<std::size_t>(step) + static_cast<std::size_t>(r % 2) * static_cast<std::size_t>(w / 2);
-    };
-    const ConstImageView y = tall.roi({0, 0, w, h});
-    if(step == w) {
-        const auto u = planeAt(tall.data(), tall.spanBytes(), halfRow(2 * h), w / 2, h / 2, w / 2, Elem::U8, 1);
-        const auto v = planeAt(tall.data(), tall.spanBytes(), halfRow(2 * h + h / 2), w / 2, h / 2, w / 2, Elem::U8, 1);
-        imgproc::yuv420pToBgr(y, u, v, {dst});
-        return;
-    }
-    constexpr int band = 16;
-    const int chromaRows = h / 2;
-    imgproc::parallelFor((chromaRows + band - 1) / band, static_cast<double>(w) * h * 0.5, [&](int b) {
-        for(int j = b * band; j < std::min(chromaRows, (b + 1) * band); ++j) {
-            const auto u = planeAt(tall.data(), tall.spanBytes(), halfRow(2 * h + j), w / 2, 1, w / 2, Elem::U8, 1);
-            const auto v = planeAt(tall.data(), tall.spanBytes(), halfRow(2 * h + h / 2 + j), w / 2, 1, w / 2, Elem::U8, 1);
-            imgproc::yuv420pToBgr(y.roi({0, 2 * j, w, 2}), u, v, {dst.roi({0, 2 * j, w, 2})});
-        }
-    });
-}
 
 class NewFrameData {
    public:
@@ -236,12 +204,18 @@ cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
 
     const int width = static_cast<int>(getWidth());
     const int height = static_cast<int>(getHeight());
-    if(getType() == Type::NV12 || getType() == Type::NV21) {
+    if(getType() == Type::NV12 || getType() == Type::NV21 || getType() == Type::YUV420p) {
+        const bool yuv420p = getType() == Type::YUV420p;
         if(width <= 0 || height <= 0 || width % 2 != 0 || height % 2 != 0) {
-            requireData(*this, static_cast<int64_t>(getPlaneStride()) + static_cast<int64_t>(getStride()) * (height / 2 - 1) + width);
+            const int64_t yStride = static_cast<int64_t>(getStride());
+            const int64_t cStride = yuv420p ? yStride / 2 : yStride;
+            const int64_t cWidth = yuv420p ? width / 2 : width;
+            const int64_t cBase = static_cast<int64_t>(fb.p1Offset) + static_cast<int64_t>(getPlaneStride())
+                                  + (yuv420p ? (fb.p3Offset > fb.p2Offset ? static_cast<int64_t>(fb.p3Offset - fb.p2Offset) : cStride * (height / 2)) : 0);
+            requireData(*this, cBase + cStride * (height / 2 - 1) + cWidth);
             CV_Assert(width % 2 == 0 && height % 2 == 0);
         }
-        imgproc::planeView(static_cast<const ImgFrame&>(*this), 1);
+        imgproc::planeView(static_cast<const ImgFrame&>(*this), yuv420p ? 2 : 1);
         output.create(height, width, CV_8UC3);
         utility::convertFramePixels(*this, utility::FramePixels::Bgr, mutableView(output));
         return output;
@@ -275,12 +249,6 @@ cv::Mat ImgFrame::getCvFrame(cv::MatAllocator* allocator) {
             output.create(height, width, CV_16FC3);
             writeInto(output, [&](const ImageView& dst) { imgproc::merge({p.view[rgb ? 2 : 0], p.view[1], p.view[rgb ? 0 : 2]}, dst); });
         } break;
-
-        case Type::YUV420p:
-            CV_Assert(frame.cols % 2 == 0 && frame.rows % 3 == 0);
-            output.create(frame.rows * 2 / 3, frame.cols, CV_8UC3);
-            tallYuv420pToBgr(src, mutableView(output));
-            break;
 
         case Type::YUV422i:
             CV_Assert(frame.cols % 2 == 0);
@@ -320,8 +288,12 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
         }
         const auto rowBytes = static_cast<std::int64_t>(mat.cols) * mat.channels() * static_cast<std::int64_t>(imgproc::elemSize(elem));
         NewFrameData out(static_cast<size_t>(rowBytes) * mat.rows);
-        imgproc::convertScale(
-            imgproc::alignedView(constView(mat), converted), out.plane(0, mat.cols, mat.rows, rowBytes, elem, mat.channels()), 1.0, 0.0, swap);
+        const auto dst = out.plane(0, mat.cols, mat.rows, rowBytes, elem, mat.channels());
+        if(swap == imgproc::ChannelSwap::Reverse && elem == Elem::U8 && mat.depth() == CV_8U && mat.channels() == 3) {
+            imgproc::swapRb(constView(mat), dst);
+        } else {
+            imgproc::convertScale(imgproc::alignedView(constView(mat), converted), dst, 1.0, 0.0, swap);
+        }
         data = out.take();
     };
 

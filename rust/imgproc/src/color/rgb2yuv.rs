@@ -45,7 +45,13 @@ export! {
         let planar = !c1.is_null();
         let mut ca = dst::<u8>(c0, if planar { 1 } else { 2 })?;
         let mut cb = if planar { Some(dst::<u8>(c1, 1)?) } else { None };
-        require(ca.width() == w / 2 && ca.height() == h / 2 && cb.as_ref().is_none_or(|p| p.width() == w / 2 && p.height() == h / 2))?;
+        let (cw_floor, cw_ceil) = (w / 2, w.div_ceil(2));
+        let (ch_floor, ch_ceil) = (h / 2, h.div_ceil(2));
+        require(
+            (ca.width() == cw_floor || ca.width() == cw_ceil)
+                && (ca.height() == ch_floor || ca.height() == ch_ceil)
+                && cb.as_ref().is_none_or(|p| p.width() == ca.width() && p.height() == ca.height()),
+        )?;
         let outs = [yp.byte_range(), ca.byte_range(), cb.as_ref().map_or((std::ptr::null(), std::ptr::null()), |p| p.byte_range())];
         no_overlap(&outs, &s.map(|p| p.byte_range()))?;
         let fmt = Fmt { planar, vu: flags & 1 != 0 };
@@ -62,8 +68,9 @@ export! {
         let mut d = dst::<u8>(dst_img, 2)?;
         require(s.width() % 2 == 0 && d.width() == s.width() && d.height() == s.height())?;
         no_overlap(&[d.byte_range()], &[s.byte_range()])?;
+        let bytes = d.width() * d.height() * 5;
         let work = (d.width() * d.height()) as f64 * NS_PER_PX;
-        par::rows_mut(&mut d, 1, work, |mut band, r| {
+        par::rows_mem_mut(&mut d, 1, work, bytes, |mut band, r| {
             simd::dispatch_avx512(
                 #[inline(always)]
                 || {
@@ -131,8 +138,9 @@ fn pixel<const IN: u8>(s: &[&[u8]; 3], x: usize) -> (u8, u8, u8) {
 
 fn convert<const IN: u8>(s: [Plane<u8>; 3], y: &mut PlaneMut<u8>, ca: &mut PlaneMut<u8>, cb: Option<&mut PlaneMut<u8>>, f: Fmt) {
     let (w, h) = (s[0].width(), s[0].height());
-    let (ya, caa, cba) = (&*y, &*ca, cb.map(|p| &*p));
-    par::rows(h / 2, 1, (w * h) as f64 * NS_PER_PX, |r| {
+    let (ya, caa, cba) = (&*y, &*ca, cb.as_deref());
+    let bytes = w * h * 4 + ca.width() * ca.height() * 2;
+    par::rows_mem(h / 2, 1, (w * h) as f64 * NS_PER_PX, bytes, |r| {
         let (mut yb, mut cab, mut cbb) = unsafe { (ya.band(2 * r.start..2 * r.end), caa.band(r.clone()), cba.map(|p| p.band(r.clone()))) };
         simd::dispatch(
             #[inline(always)]
@@ -152,6 +160,23 @@ fn convert<const IN: u8>(s: [Plane<u8>; 3], y: &mut PlaneMut<u8>, ca: &mut Plane
             let (r, g, b) = pixel::<IN>(&s0, x);
             *d = luma(r, g, b);
         }
+        if ca.height() > h / 2 {
+            let cw = ca.width();
+            let u = ca.row_mut(h / 2);
+            let v = cb.map_or(&mut [][..], |p| p.row_mut(h / 2));
+            for x in (0..w).step_by(2) {
+                let i = x / 2;
+                if i < cw {
+                    let (r, g, b) = pixel::<IN>(&s0, x);
+                    let (cu, cv) = chroma(r, g, b);
+                    match (f.planar, f.vu) {
+                        (true, _) => (u[i], v[i]) = (cu, cv),
+                        (false, false) => (u[2 * i], u[2 * i + 1]) = (cu, cv),
+                        (false, true) => (u[2 * i], u[2 * i + 1]) = (cv, cu),
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -159,18 +184,19 @@ fn convert<const IN: u8>(s: [Plane<u8>; 3], y: &mut PlaneMut<u8>, ca: &mut Plane
 fn row_pair<const IN: u8>(s0: [&[u8]; 3], s1: [&[u8]; 3], y0: &mut [u8], y1: &mut [u8], u: &mut [u8], v: &mut [u8], f: Fmt) {
     let w = y0.len();
     let n = if IN == PLANES { w } else { 3 * w };
+    let cw = if f.planar { u.len() } else { u.len() / 2 };
     assert!(
         s0.iter().zip(&s1).take(if IN == PLANES { 3 } else { 1 }).all(|(a, b)| a.len() == n && b.len() == n)
             && y1.len() == w
-            && u.len() >= if f.planar { w / 2 } else { w / 2 * 2 }
-            && v.len() >= if f.planar { w / 2 } else { 0 }
+            && cw >= w / 2
+            && v.len() >= if f.planar { cw } else { 0 }
     );
     let done = fast::<IN>(s0, s1, y0, y1, u, v, f);
     for x in done..w {
         let (p, q) = (pixel::<IN>(&s0, x), pixel::<IN>(&s1, x));
         y0[x] = luma(p.0, p.1, p.2);
         y1[x] = luma(q.0, q.1, q.2);
-        if x % 2 == 0 && x + 1 < w {
+        if x % 2 == 0 && x / 2 < cw {
             let (cu, cv) = chroma(p.0, p.1, p.2);
             let i = x / 2;
             match (f.planar, f.vu) {

@@ -15,6 +15,7 @@ const NS_PER_ELEM: f64 = 0.15;
 #[derive(Clone, Copy)]
 enum Op {
     Copy,
+    SwapCopy,
     Cast,
     Scale(f32, f32),
 }
@@ -34,10 +35,11 @@ export! {
         if !no_scale && (se == Elem::F64 || (se == Elem::S32 && de == Elem::S32)) {
             return Err(Error::Type);
         }
-        let op = match (no_scale, se == de && !reverse) {
-            (true, true) => Op::Copy,
-            (true, false) => Op::Cast,
-            (false, _) => Op::Scale(alpha as f32, beta as f32),
+        let op = match (no_scale, se == de, reverse) {
+            (true, true, false) => Op::Copy,
+            (true, true, true) => Op::SwapCopy,
+            (true, false, _) => Op::Cast,
+            (false, _, _) => Op::Scale(alpha as f32, beta as f32),
         };
         let args = (src_img, dst_img, ch, op, reverse);
         match se {
@@ -86,13 +88,16 @@ where
     D: Pixel,
     f32: SaturateCast<D>,
 {
-    let work_ns = (d.width() * d.height() * d.channels()) as f64 * NS_PER_ELEM;
-    let work_ns = if reverse { work_ns } else { par::serial(work_ns) };
-    par::rows_mut(d, 1, work_ns, |mut band, r| {
+    let elems = d.width() * d.height() * d.channels();
+    let bytes = elems * (std::mem::size_of::<S>() + std::mem::size_of::<D>());
+    let work_ns = elems as f64 * NS_PER_ELEM;
+    let work_ns = if reverse && !matches!(op, Op::SwapCopy) { work_ns } else { par::serial(work_ns) };
+    let post_reverse = reverse && !matches!(op, Op::SwapCopy);
+    par::rows_mem_mut(d, 1, work_ns, bytes, |mut band, r| {
         for y in 0..band.height() {
             let (i, o) = (s.row(r.start + y), band.row_mut(y));
             convert_row(i, o, op);
-            if reverse {
+            if post_reverse {
                 per_frame_level::<S, D, _>(
                     #[inline(always)]
                     || o.chunks_exact_mut(3).for_each(|p| p.swap(0, 2)),
@@ -111,6 +116,16 @@ where
 {
     match op {
         Op::Copy => o.copy_from_slice(unsafe_same(i)),
+        Op::SwapCopy if S::ELEM == Elem::U8 => {
+            let s = unsafe { std::slice::from_raw_parts(i.as_ptr() as *const u8, i.len()) };
+            let d = unsafe { std::slice::from_raw_parts_mut(o.as_mut_ptr() as *mut u8, o.len()) };
+            crate::color::chmove::swap3_row(s, d);
+        }
+        Op::SwapCopy => {
+            for (p, q) in unsafe_same::<S, D>(i).chunks_exact(3).zip(o.chunks_exact_mut(3)) {
+                (q[0], q[1], q[2]) = (p[2], p[1], p[0]);
+            }
+        }
         Op::Cast if fast_pair::<S, D>() => scale32_fast(i, o, 1.0, 0.0),
         Op::Scale(a, b) if fast_pair::<S, D>() => scale32_fast(i, o, a, b),
         Op::Cast if half_pair::<S, D>() => cast_half(i, o),

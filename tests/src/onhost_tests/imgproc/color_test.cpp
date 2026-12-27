@@ -335,4 +335,43 @@ TEST_CASE("color: odd sizes equal the even frame with the last column and row re
         fromYuv420(f, views<ip::ConstImageView>(big), views<ip::ImageView>(even), ip::ChannelOrder::RGB);
         for(std::size_t k = 0; k < odd.size(); ++k) REQUIRE(sameTopLeft(odd[k], even[k]));
     }
+    SECTION("to YUV with ceil chroma") {
+        const auto in = GENERATE(as<std::string>{}, "bgr", "rgb", "planes-rgb");
+        auto src = planes(inputShapes(in, w, h), 111);
+        std::vector<Plane> big;
+        for(const auto& p : src) big.push_back(extend(p, W, H));
+        std::vector<Shape> ceilShapes{{w, h, 1, Elem::U8}};
+        if(f == "i420") {
+            ceilShapes.push_back({W / 2, H / 2, 1, Elem::U8});
+            ceilShapes.push_back({W / 2, H / 2, 1, Elem::U8});
+        } else {
+            ceilShapes.push_back({W / 2, H / 2, 2, Elem::U8});
+        }
+        auto odd = planes(ceilShapes, 121);
+        auto even = planes(yuvShapes(f, W, H), 131);
+        toYuv420(in, f, views<ip::ConstImageView>(src), views<ip::ImageView>(odd));
+        toYuv420(in, f, views<ip::ConstImageView>(big), views<ip::ImageView>(even));
+        REQUIRE(sameTopLeft(odd[0], even[0]));
+        for(std::size_t k = 1; k < odd.size(); ++k) REQUIRE(sameTopLeft(odd[k], even[k]));
+    }
+}
+
+TEST_CASE("color: swapRb matches scalar RGB/BGR swap across SIMD boundary widths", "[imgproc][color]") {
+    for(const int w : {1, 5, 15, 16, 17, 31, 32, 33, 48, 63, 64, 65, 97}) {
+        Plane src(w, 3, 3, Elem::U8, 7, static_cast<std::uint64_t>(w));
+        golden::fillNoise(src, static_cast<std::uint64_t>(w) * 19 + 3);
+        Plane dst(w, 3, 3, Elem::U8, 5, static_cast<std::uint64_t>(w) + 100);
+        const auto outside = dst.outside();
+        ip::swapRb(static_cast<const Plane&>(src).view(), dst.view());
+        REQUIRE(dst.outside() == outside);
+        for(int y = 0; y < 3; ++y) {
+            const auto* s = src.row(y);
+            const auto* d = dst.row(y);
+            for(int x = 0; x < w; ++x) {
+                REQUIRE(d[3 * x] == s[3 * x + 2]);
+                REQUIRE(d[3 * x + 1] == s[3 * x + 1]);
+                REQUIRE(d[3 * x + 2] == s[3 * x]);
+            }
+        }
+    }
 }
