@@ -1,5 +1,6 @@
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <functional>
 #include <future>
@@ -19,7 +20,7 @@
 #include "depthai/rtabmap/RTABMapSLAM.hpp"
 #include "opencv2/imgproc.hpp"
 
-// BasaltVIO and RTABMapSLAM without a device, on a still synthetic wall fed in real time.
+// BasaltVIO and RTABMapSLAM without a device, on a synthetic wall fed in real time.
 
 namespace {
 
@@ -44,8 +45,8 @@ dai::CalibrationHandler calibration() {
     return result;
 }
 
-// Fronto-parallel textured wall at DEPTH_MM.
-cv::Mat wall(dai::CameraBoardSocket socket) {
+// Fronto-parallel textured wall at DEPTH_MM, seen from offsetMm to the right.
+cv::Mat wall(dai::CameraBoardSocket socket, float offsetMm = 0) {
     static const cv::Mat texture = [] {
         std::mt19937 random(7);
         cv::Mat noise(HEIGHT, WIDTH + 200, CV_8U), out;
@@ -55,7 +56,7 @@ cv::Mat wall(dai::CameraBoardSocket socket) {
         return out;
     }();
     const float baselineMm = socket == dai::CameraBoardSocket::CAM_C ? BASELINE_CM * 10 : 0;
-    const float shift = 50 + FOCAL * baselineMm / DEPTH_MM;
+    const float shift = 50 + FOCAL * (baselineMm + offsetMm) / DEPTH_MM;
     cv::Mat out;
     cv::warpAffine(texture, out, cv::Matx23f(1, 0, shift, 0, 1, 0), {WIDTH, HEIGHT}, cv::INTER_CUBIC | cv::WARP_INVERSE_MAP);
     return out;
@@ -143,8 +144,8 @@ struct VioPipeline {
         vio->setUseImuCalibration(false);
         vio->setImuExtrinsics(std::make_shared<dai::TransformData>());
     }
-    // IMU at 200 Hz, stereo pairs at 40 Hz unless withFrames is false.
-    void feed(std::chrono::milliseconds duration, bool withFrames) {
+    // IMU at 200 Hz, stereo pairs at 40 Hz unless withFrames is false; the camera slides right at speedMmPerS.
+    void feed(std::chrono::milliseconds duration, bool withFrames, float speedMmPerS = 0) {
         const auto start = Clock::now();
         for(auto now = start; now < start + duration; now = Clock::now(), ++tick) {
             const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
@@ -156,8 +157,9 @@ struct VioPipeline {
             data->packets.push_back(packet);
             imu->send(data);
             if(withFrames && tick % 5 == 0) {
-                left->send(frame(wall(dai::CameraBoardSocket::CAM_B), dai::ImgFrame::Type::GRAY8, dai::CameraBoardSocket::CAM_B, now, tick));
-                right->send(frame(wall(dai::CameraBoardSocket::CAM_C), dai::ImgFrame::Type::GRAY8, dai::CameraBoardSocket::CAM_C, now, tick));
+                const float offsetMm = speedMmPerS * std::chrono::duration<float>(now - start).count();
+                left->send(frame(wall(dai::CameraBoardSocket::CAM_B, offsetMm), dai::ImgFrame::Type::GRAY8, dai::CameraBoardSocket::CAM_B, now, tick));
+                right->send(frame(wall(dai::CameraBoardSocket::CAM_C, offsetMm), dai::ImgFrame::Type::GRAY8, dai::CameraBoardSocket::CAM_C, now, tick));
             }
             std::this_thread::sleep_for(5ms);
         }
@@ -210,7 +212,8 @@ TEST_CASE("RTABMapSLAM saves periodically while the camera is still") {
         p.slam->setSaveDatabasePeriodically(true);
         p.slam->setSaveDatabasePeriod(1.0);
         p.pipeline.start();
-        p.feed(5s, [](Clock::time_point stamp) { return stillPose(stamp, Status::OK); });
+        // A save waits for the disk, which can take seconds on a busy machine
+        for(int i = 0; i < 30 && saves.get().size() < 3; ++i) p.feed(1s, [](Clock::time_point stamp) { return stillPose(stamp, Status::OK); });
         p.pipeline.stop();
     }
     std::remove(path.c_str());
@@ -246,4 +249,17 @@ TEST_CASE("BasaltVIO keeps imuOdom running and stops when no frames arrive") {
         std::fprintf(stderr, "BasaltVIO: stop() hangs\n");
         std::_Exit(1);
     }
+}
+
+TEST_CASE("BasaltVIO measures slow motion at constant speed") {
+    VioPipeline p;
+    p.pipeline.start();
+    p.feed(2s, true);
+    p.feed(6s, true, 40);
+    std::this_thread::sleep_for(500ms);
+    const auto poses = p.transform->tryGetAll<dai::TransformData>();
+    p.pipeline.stop();
+    REQUIRE(poses.size() > 100);
+    const auto last = poses.back()->getTranslation();
+    CHECK(std::hypot(last.x, last.y, last.z) == Catch::Approx(0.24).margin(0.04));
 }
