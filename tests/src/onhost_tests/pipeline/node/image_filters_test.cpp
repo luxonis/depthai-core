@@ -77,7 +77,7 @@ std::vector<uint8_t> getFrameBytes(const std::shared_ptr<dai::ImgFrame>& frame) 
     return std::vector<uint8_t>(span.begin(), span.end());
 }
 
-std::vector<uint8_t> runStaticFilter(const dai::FilterParams& params, const cv::Mat& inputMat, dai::ImgFrame::Type type) {
+std::vector<uint8_t> runFilter(const dai::FilterParams& params, const std::vector<std::shared_ptr<dai::ImgFrame>>& frames) {
     dai::Pipeline pipeline(false);
     auto node = pipeline.create<dai::node::ImageFilters>();
     node->setRunOnHost(true);
@@ -85,15 +85,19 @@ std::vector<uint8_t> runStaticFilter(const dai::FilterParams& params, const cv::
     auto outQueue = node->output.createOutputQueue();
     pipeline.start();
 
-    node->input.send(makeFrame(inputMat, type, 0));
-    bool timedOut = false;
-    auto out = outQueue->get<dai::ImgFrame>(std::chrono::seconds(3), timedOut);
-    pipeline.stop();
-    pipeline.wait();
-
-    REQUIRE_FALSE(timedOut);
-    REQUIRE(out != nullptr);
+    std::shared_ptr<dai::ImgFrame> out;
+    for(const auto& frame : frames) {
+        node->input.send(frame);
+        bool timedOut = false;
+        out = outQueue->get<dai::ImgFrame>(std::chrono::seconds(3), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(out != nullptr);
+    }
     return getFrameBytes(out);
+}
+
+std::vector<uint8_t> runStaticFilter(const dai::FilterParams& params, const cv::Mat& inputMat, dai::ImgFrame::Type type) {
+    return runFilter(params, {makeFrame(inputMat, type, 0)});
 }
 
 std::vector<uint8_t> runUpdatedFilter(const dai::FilterParams& initialParams,
@@ -295,4 +299,24 @@ TEST_CASE("ImageFilters on the host gives the median of OpenCV", "[onhost]") {
     cv::Mat expected;
     cv::medianBlur(disparity, expected, static_cast<int>(kernel));
     CHECK(runStaticFilter(kernel, disparity, dai::ImgFrame::Type::RAW16) == bytesOf(expected));
+
+    cv::Mat disparity8;
+    disparity.convertTo(disparity8, CV_8U, 0.125);
+    cv::medianBlur(disparity8, expected, static_cast<int>(kernel));
+    CHECK(runStaticFilter(kernel, disparity8, dai::ImgFrame::Type::RAW8) == bytesOf(expected));
+}
+
+TEST_CASE("ImageFilters TemporalFilter gives a frame of a new size or type the same output as a new filter", "[onhost]") {
+    dai::TemporalFilterParams params;
+    params.enable = true;
+    params.persistencyMode = dai::TemporalFilterParams::PersistencyMode::PERSISTENCY_INDEFINITELY;
+    const auto raw16 = [](const cv::Mat& mat) { return makeFrame(mat, dai::ImgFrame::Type::RAW16, 0); };
+
+    const auto earlier = raw16(cv::Mat(32, 32, CV_16UC1, cv::Scalar(1000)));
+    const auto next = GENERATE_COPY(raw16(makeDepthPattern16(16, 64)),
+                                    raw16(makeDepthPattern16(16, 32)),
+                                    makeFrame(makeDepthPattern8(), dai::ImgFrame::Type::RAW8, 0),
+                                    raw16(makeDepthPattern16(800, 1280)));
+    CAPTURE(next->getWidth(), next->getHeight(), next->getType());
+    CHECK(runFilter(params, {earlier, next}) == runFilter(params, {next}));
 }

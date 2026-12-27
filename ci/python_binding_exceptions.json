@@ -404,5 +404,6 @@
   "dai::BasaltVIOProperties::useSpecTranslation": "Set through BasaltVIO setters; properties are not exposed to Python.",
   "dai::node::BasaltVIO::BasaltVIO(std::unique_ptr<Properties>)": "Serialized-properties constructor for the C++ device runtime; Python nodes use Pipeline.create.",
   "dai::node::BasaltVIO::buildStage1()": "Internal pipeline build hook called by the runtime; intentionally C++ only.",
-  "dai::node::RTABMapSLAM::buildStage1()": "Internal pipeline build hook called by the runtime; intentionally C++ only."
+  "dai::node::RTABMapSLAM::buildStage1()": "Internal pipeline build hook called by the runtime; intentionally C++ only.",
+  "dai::utility::EventsManager::EventsManager(constchar*,bool)": "Only for C++ text literals; a Python str uses the std::string constructor."
 }

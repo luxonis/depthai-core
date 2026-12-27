@@ -26,12 +26,16 @@ SDK_CACHE="${DEPTHAI_DEVICE_SDK_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/depthai-d
 mkdir -p "$SDK_CACHE"
 SDK_CACHE=$(readlink -f "$SDK_CACHE")
 mkdir -p "$SDK_CACHE/ccache" "$SDK_CACHE/vcpkg"
+RUST_CACHE="${DEPTHAI_RUST_CACHE_DIR:-$SDK_CACHE/rust}"
+mkdir -p "$RUST_CACHE"
+RUST_CACHE=$(readlink -f "$RUST_CACHE")
 # CCACHE_COMPILERCHECK=content: the compiler is known by its content and not by its file time, so that a cache
 # entry fits each copy of the build image (the published build cache is made in another copy).
 CONTAINER_ARGS+=(
     -v "$SDK_CACHE/ccache":/sdk-cache/ccache -e CCACHE_DIR=/sdk-cache/ccache -e CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-10G}"
     -e CCACHE_COMPILERCHECK=content
     -v "$SDK_CACHE/vcpkg":/sdk-cache/vcpkg -e VCPKG_DEFAULT_BINARY_CACHE=/sdk-cache/vcpkg
+    -v "$RUST_CACHE":/sdk-cache/rust -e DEPTHAI_RUST_CACHE_DIR=/sdk-cache/rust
 )
 
 # The build time that the firmware reports is the time of the commit (SOURCE_DATE_EPOCH: CMake takes it for its time

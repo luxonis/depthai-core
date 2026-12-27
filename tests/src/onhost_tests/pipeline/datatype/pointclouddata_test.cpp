@@ -2,7 +2,9 @@
 
 #include <array>
 #include <catch2/catch_all.hpp>
+#include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <type_traits>
@@ -188,6 +190,41 @@ TEST_CASE("updateBoundingBox on RGBA points", "[PointCloudData][BoundingBox][Col
     REQUIRE(pcd.getMaxY() == Catch::Approx(5.f));
     REQUIRE(pcd.getMinZ() == Catch::Approx(0.f));
     REQUIRE(pcd.getMaxZ() == Catch::Approx(20.f));
+}
+
+TEST_CASE("updateBoundingBox counts each point, a NaN only in the first point and no rest of bytes", "[PointCloudData][BoundingBox]") {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const auto box = [](const dai::PointCloudData& p) {
+        return std::array<float, 6>{p.getMinX(), p.getMinY(), p.getMinZ(), p.getMaxX(), p.getMaxY(), p.getMaxZ()};
+    };
+    std::vector<dai::Point3f> pts(13, dai::Point3f{1.f, 2.f, 3.f});
+    pts[1] = {nan, nan, nan};
+    pts[5] = {-4.f, 7.f, 0.5f};
+    pts[10] = {6.f, -9.f, 8.f};
+    pts[12] = {-5.f, 2.5f, 9.f};
+    dai::PointCloudData pcd;
+    pcd.setPoints(pts);
+    pcd.updateBoundingBox();
+    CHECK(box(pcd) == std::array<float, 6>{-5.f, -9.f, 0.5f, 6.f, 7.f, 9.f});
+
+    pts[0].x = nan;
+    pcd.setPoints(pts);
+    pcd.updateBoundingBox();
+    CHECK(std::isnan(pcd.getMinX()));
+    CHECK(std::isnan(pcd.getMaxX()));
+    CHECK(pcd.getMinY() == -9.f);
+
+    std::vector<dai::Point3fRGBA> rgba(7, dai::Point3fRGBA{1.f, 2.f, 3.f, 255, 255, 255, 255});
+    rgba[2] = {-2.f, 3.f, -1.f, 0, 0, 0, 0};
+    rgba[6] = {4.f, -6.f, 5.f, 255, 255, 255, 255};
+    pcd.setPointsRGB(rgba);
+    std::vector<std::uint8_t> bytes(rgba.size() * sizeof(dai::Point3fRGBA) + 3 * sizeof(float));
+    std::memcpy(bytes.data(), rgba.data(), rgba.size() * sizeof(dai::Point3fRGBA));
+    const float rest[3] = {-100.f, -100.f, -100.f};
+    std::memcpy(bytes.data() + rgba.size() * sizeof(dai::Point3fRGBA), rest, sizeof rest);
+    pcd.setData(bytes);
+    pcd.updateBoundingBox();
+    CHECK(box(pcd) == std::array<float, 6>{-2.f, -6.f, -1.f, 4.f, 3.f, 5.f});
 }
 
 TEST_CASE("updateBoundingBox returns *this for chaining", "[PointCloudData][BoundingBox]") {

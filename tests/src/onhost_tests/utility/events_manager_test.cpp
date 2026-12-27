@@ -65,9 +65,14 @@ class FakeEventsServer {
     std::mutex namesMutex;
     std::vector<std::string> eventNames;
     std::vector<std::string> fileNames;
+    std::string authorization;
 
     FakeEventsServer() {
-        server.Get("/v2/api-usage", [this](const httplib::Request&, httplib::Response& response) {
+        server.Get("/v2/api-usage", [this](const httplib::Request& request, httplib::Response& response) {
+            {
+                std::lock_guard<std::mutex> lock(namesMutex);
+                authorization = request.get_header_value("Authorization");
+            }
             if(apiUsageRequests.fetch_add(1) == 1) {
                 waitUntil([this]() { return !holdApiUsage.load(); }, std::chrono::seconds(20));
             }
@@ -136,6 +141,7 @@ class FakeEventsServer {
         std::lock_guard<std::mutex> lock(namesMutex);
         eventNames.clear();
         fileNames.clear();
+        authorization.clear();
     }
 
     std::string url() const {
@@ -304,6 +310,24 @@ TEST_CASE("FileGroup accepts valid inputs", "[FileGroup][EventsManager]") {
     }
 }
 
+TEST_CASE("EventsManager sends the API key that its constructor gets", "[EventsManager]") {
+    auto& server = fakeServer();
+    server.holdApiUsage = false;
+    std::shared_ptr<EventsManager> eventsManager;
+    SECTION("text literal") {
+        eventsManager = std::make_shared<EventsManager>("test-api-key");
+    }
+    SECTION("std::string") {
+        eventsManager = std::make_shared<EventsManager>(std::string("test-api-key"));
+    }
+    SECTION("text literal and uploadCachedOnStart") {
+        eventsManager = std::make_shared<EventsManager>("test-api-key", true);
+    }
+    REQUIRE(waitUntil([&]() { return server.apiUsageRequests.load() >= 1; }, std::chrono::seconds(5)));
+    std::lock_guard<std::mutex> lock(server.namesMutex);
+    CHECK(server.authorization == "Bearer test-api-key");
+}
+
 TEST_CASE("EventsManager start-up clear removes the cached data of earlier runs and keeps other files in the directory set with setCacheDir",
           "[EventsManager]") {
     auto& server = fakeServer();
@@ -316,7 +340,7 @@ TEST_CASE("EventsManager start-up clear removes the cached data of earlier runs 
     writeFile(dir.path / "notes.txt", "user data");
     writeFile(dir.path / "snap_user" / "keep.txt", "user data");
 
-    EventsManager eventsManager("test-api-key", false);
+    EventsManager eventsManager("test-api-key");
     eventsManager.setCacheDir(dir.path.string());
     waitForUploadLoop(server);
     server.holdApiUsage = false;

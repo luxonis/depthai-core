@@ -10,6 +10,8 @@
 #include "depthai/utility/ImageManipImpl.hpp"
 #include "depthai/utility/VectorMemory.hpp"
 #include "depthai/utility/matrixOps.hpp"
+#include "utility/CvMatViews.hpp"
+#include "utility/UndistortMap.hpp"
 
 namespace {
 
@@ -56,7 +58,7 @@ cv::Mat expected(const cv::Mat& src, Matrix k, Matrix newK, const std::vector<fl
     cv::Mat mapX, mapY, map1, map2, dst;
     if(refinement != nullptr) {
         cv::initUndistortRectifyMap(cameraMatrix, distCoeffs, cv::Mat(), cv::Mat(3, 3, CV_32F, newK.data()), size, CV_32FC1, mapX, mapY);
-        dai::impl::refineMaps(*refinement, dai::matrix::cvMatToMatrix3x3(cameraMatrix), mapX, mapY);
+        dai::impl::refineMaps(*refinement, dai::matrix::cvMatToMatrix3x3(cameraMatrix), dai::utility::mutableView(mapX), dai::utility::mutableView(mapY));
         cv::convertMaps(mapX, mapY, map1, map2, CV_16SC2);
     } else {
         cv::initUndistortRectifyMap(cameraMatrix, distCoeffs, cv::Mat(), cv::Mat(3, 3, CV_32F, newK.data()), size, CV_16SC2, map1, map2);

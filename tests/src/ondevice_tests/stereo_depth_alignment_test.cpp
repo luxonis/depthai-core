@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <opencv2/imgproc.hpp>
 #include <optional>
@@ -213,13 +214,11 @@ void configureStereo(dai::node::StereoDepth& stereo, int decimation) {
 }
 
 /** Run the real device alignment path, sharing the same scene and pixel oracle on both platforms. */
-void runAlignment(int decimation, bool right, bool explicitSize, bool fullSize, bool shifted, bool nativeOnly = false) {
-    CAPTURE(decimation, right, explicitSize, fullSize, shifted, nativeOnly);
-    dai::Pipeline pipeline;
+std::function<void()> addAlignment(
+    dai::Pipeline& pipeline, int decimation, bool right, bool explicitSize, bool fullSize, bool shifted, bool nativeOnly = false) {
     const auto platform = pipeline.getDefaultDevice()->getPlatform();
     REQUIRE((platform == dai::Platform::RVC2 || platform == dai::Platform::RVC4));
     const bool rvc4 = platform == dai::Platform::RVC4;
-    CAPTURE(platform);
     // Pipeline-local calibration only: never flash or modify the device's EEPROM.
     pipeline.setCalibrationData(calibration());
     const int divisor = fullSize ? 1 : decimation;
@@ -259,20 +258,27 @@ void runAlignment(int decimation, bool right, bool explicitSize, bool fullSize, 
         alignQueue = stereo->inputAlignTo.createInputQueue();
         output = stereo->depth.createOutputQueue();
     }
+    return [=] {
+        CAPTURE(platform, decimation, right, explicitSize, fullSize, shifted, nativeOnly);
+        const auto images = stereoImages();
+        if(alignQueue) {
+            alignQueue->send(frame(width, height, socket, intrinsics(scale, shiftX, shiftY), std::vector<std::uint8_t>(width * height)));
+        }
+        leftQueue->send(frame(WIDTH, HEIGHT, dai::CameraBoardSocket::CAM_B, intrinsics(), images[0], rvc4));
+        rightQueue->send(frame(WIDTH, HEIGHT, dai::CameraBoardSocket::CAM_C, intrinsics(), images[1], rvc4));
+        bool timedOut = false;
+        auto depth = output->get<dai::ImgFrame>(std::chrono::seconds(15), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(depth != nullptr);
+        REQUIRE(depth->getWidth() == static_cast<unsigned>(width));
+        REQUIRE(depth->getHeight() == static_cast<unsigned>(height));
+        checkSquarePixels(*depth, right, scale, shiftX, shiftY);
+    };
+}
+
+void runChecks(dai::Pipeline& pipeline, const std::vector<std::function<void()>>& checks) {
     pipeline.start();
-    const auto images = stereoImages();
-    if(alignQueue) {
-        alignQueue->send(frame(width, height, socket, intrinsics(scale, shiftX, shiftY), std::vector<std::uint8_t>(width * height)));
-    }
-    leftQueue->send(frame(WIDTH, HEIGHT, dai::CameraBoardSocket::CAM_B, intrinsics(), images[0], rvc4));
-    rightQueue->send(frame(WIDTH, HEIGHT, dai::CameraBoardSocket::CAM_C, intrinsics(), images[1], rvc4));
-    bool timedOut = false;
-    auto depth = output->get<dai::ImgFrame>(std::chrono::seconds(15), timedOut);
-    REQUIRE_FALSE(timedOut);
-    REQUIRE(depth != nullptr);
-    REQUIRE(depth->getWidth() == static_cast<unsigned>(width));
-    REQUIRE(depth->getHeight() == static_cast<unsigned>(height));
-    checkSquarePixels(*depth, right, scale, shiftX, shiftY);
+    for(const auto& check : checks) check();
     pipeline.stop();
 }
 }  // namespace
@@ -281,21 +287,19 @@ TEST_CASE("StereoDepth aligns synthetic depth squares to target pixels", "[stere
     const auto decimation = GENERATE(1, 2, 4);
     const auto right = GENERATE(false, true);
     const auto explicitSize = GENERATE(false, true);
-    SECTION("Target matches decimated depth size") {
-        runAlignment(decimation, right, explicitSize, false, false);
-    }
-    SECTION("Target retains original resolution") {
-        runAlignment(decimation, right, explicitSize, true, false);
-    }
-    SECTION("Target has a different principal point") {
-        runAlignment(decimation, right, explicitSize, false, true);
-    }
+    dai::Pipeline pipeline;
+    const auto decimatedSize = addAlignment(pipeline, decimation, right, explicitSize, false, false);
+    const auto originalResolution = addAlignment(pipeline, decimation, right, explicitSize, true, false);
+    const auto differentPrincipalPoint = addAlignment(pipeline, decimation, right, explicitSize, false, true);
+    runChecks(pipeline, {decimatedSize, originalResolution, differentPrincipalPoint});
 }
 
 TEST_CASE("StereoDepth native alignment preserves synthetic depth squares", "[stereo-alignment]") {
-    const auto decimation = GENERATE(1, 2, 4);
     const auto right = GENERATE(false, true);
-    runAlignment(decimation, right, true, false, false, true);
+    dai::Pipeline pipeline;
+    std::vector<std::function<void()>> checks;
+    for(const int decimation : {1, 2, 4}) checks.push_back(addAlignment(pipeline, decimation, right, true, false, false, true));
+    runChecks(pipeline, checks);
 }
 
 namespace {
