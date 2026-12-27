@@ -131,10 +131,10 @@ void dai::impl::WarpH::transform(const std::vector<std::shared_ptr<OffsetMemory>
     };
     int ssF = srcSpecs.width / srcWidth;
     assert(ssF == (int)(srcSpecs.height / srcHeight) && (ssF == 1 || ssF == 2));  // Sanity check
-    const ip::RectI roi{static_cast<int>(sourceMinX / ssF),
-                        static_cast<int>(sourceMinY / ssF),
-                        static_cast<int>((sourceMaxX - sourceMinX) / ssF),
-                        static_cast<int>((sourceMaxY - sourceMinY) / ssF)};
+    const ip::RectI roi{static_cast<int>(std::min(sourceMinX / ssF, srcWidth - 1)),
+                        static_cast<int>(std::min(sourceMinY / ssF, srcHeight - 1)),
+                        static_cast<int>(std::max<size_t>((sourceMaxX - sourceMinX) / ssF, 1)),
+                        static_cast<int>(std::max<size_t>((sourceMaxY - sourceMinY) / ssF, 1))};
     std::array<ip::GatherPlane, 3> planes;
     std::array<ip::Image, 3> srcCopies;
     std::vector<ip::AlignedTarget> targets;

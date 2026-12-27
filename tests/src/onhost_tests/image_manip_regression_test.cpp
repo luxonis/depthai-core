@@ -223,3 +223,23 @@ TEST_CASE("The colors of a YUV420p output are right in getCvFrame and in a secon
     REQUIRE(output);
     CHECK(cv::norm(cv::Mat(bgr.size(), CV_8UC3, output->bytes(), output->specs.p1Stride), bgr, cv::NORM_INF) <= 3);
 }
+
+TEST_CASE("ImageManip keeps a strip of one pixel at each side of a YUV420 frame", "[ImageManip]") {
+    const auto type = GENERATE(ImgFrame::Type::NV12, ImgFrame::Type::YUV420p);
+    const auto crop = GENERATE(dai::Rect(63, 0, 32, 48), dai::Rect(0, 47, 64, 32), dai::Rect(-31, 0, 32, 48), dai::Rect(0, -31, 64, 32));
+    const bool resize = GENERATE(false, true);
+    CAPTURE(type, crop.x, crop.y, resize);
+    ImgFrame frame;
+    frame.setCvFrame(cv::Mat(48, 64, CV_8UC3, cv::Scalar::all(200)), type);
+    const auto pixels = frame.getData();
+    const auto data = std::make_shared<_ImageManipMemory>(pixels.size());
+    std::copy(pixels.begin(), pixels.end(), data->getOffsetData().begin());
+
+    Manip manip({});
+    ImageManipConfig config;
+    config.addCrop(crop, false);
+    if(resize) config.setOutputSize(80, 80, ImageManipConfig::ResizeMode::STRETCH);
+    const auto output = run(manip, config, {type, getSrcFrameSpecs(frame.fb), data});
+    REQUIRE(output);
+    CHECK(countMismatches(*output, output->specs.width, output->specs.height, 1, [](uint32_t, uint32_t, uint32_t) { return uint8_t(0); }) > 0);
+}

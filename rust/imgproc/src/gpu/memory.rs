@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::sync::atomic::Ordering;
 
 use super::cl::{self, Handle};
 use super::runtime::{ok, Ctx, RUNTIMES};
@@ -29,7 +30,6 @@ pub struct Staging {
     free: Vec<(Handle, usize)>,
 }
 
-const STAGING_KEEP: usize = 16;
 const STAGING_GRAIN: usize = 1 << 16;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -127,6 +127,9 @@ impl Chain {
         let b = match best {
             Some(i) => pool.swap_remove(i),
             None => {
+                if let Some((too_small, _)) = pool.pop() {
+                    unsafe { (c.api().release_mem_object)(too_small) };
+                }
                 let size = bytes.div_ceil(STAGING_GRAIN) * STAGING_GRAIN;
                 let mut e = 0;
                 let m = unsafe { (c.api().create_buffer)(c.rt.context, cl::MEM_READ_WRITE | cl::MEM_ALLOC_HOST_PTR, size, std::ptr::null_mut(), &mut e) };
@@ -165,18 +168,12 @@ impl Chain {
             }
         }
         if unsafe { (api.finish)(queue) } != cl::SUCCESS {
-            super::runtime::lose();
+            c.rt.lost.store(true, Ordering::SeqCst);
             std::mem::take(&mut self.taken);
             note(Err(Error::Gpu));
             return first;
         }
-        let pool = &mut c.st.staging.free;
-        pool.append(&mut self.taken);
-        while pool.len() > STAGING_KEEP {
-            let (i, _) = pool.iter().enumerate().min_by_key(|(_, b)| b.1).expect("not empty");
-            let (m, _) = pool.swap_remove(i);
-            unsafe { (api.release_mem_object)(m) };
-        }
+        c.st.staging.free.append(&mut self.taken);
         first
     }
 }
@@ -224,7 +221,7 @@ pub fn release(c: &mut Ctx, h: u64) -> Result {
     let b = c.st.buffers.buffers.remove(&h).ok_or(Error::Arg)?;
     let api = c.api();
     if unsafe { (api.finish)(c.rt.queue) } != cl::SUCCESS {
-        super::runtime::lose();
+        c.rt.lost.store(true, Ordering::SeqCst);
         return Err(Error::Gpu);
     }
     ok(unsafe { (api.release_mem_object)(b.mem) })

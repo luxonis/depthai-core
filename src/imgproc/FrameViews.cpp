@@ -131,7 +131,8 @@ Layout layoutOf(const ImgFrame& frame, int plane) {
 
 ImageView viewOf(const ImgFrame& frame, int plane) {
     const Layout l = layoutOf(frame, plane);
-    const std::int64_t size = frame.data ? static_cast<std::int64_t>(frame.data->getSize()) : 0;
+    const auto memory = frame.data;
+    const std::int64_t size = memory ? static_cast<std::int64_t>(memory->getSize()) : 0;
     const std::int64_t rowBytes = static_cast<std::int64_t>(elemSize(l.elem)) * l.channels * l.width;
     const std::int64_t required = l.offset + l.stride * (l.height - 1) + rowBytes;
     if(size < required) {
@@ -141,8 +142,10 @@ ImageView viewOf(const ImgFrame& frame, int plane) {
     if(l.width <= 0 || l.height <= 0) {
         throw std::runtime_error("ImgFrame metadata not valid (width or height = 0)");
     }
-    std::uint8_t* base = frame.data->getData().data();
-    return ImageView::wrap(base + l.offset, static_cast<std::size_t>(size - l.offset), l.width, l.height, l.stride, l.elem, l.channels);
+    std::uint8_t* base = memory->getData().data();
+    auto view = ImageView::wrap(base + l.offset, static_cast<std::size_t>(size - l.offset), l.width, l.height, l.stride, l.elem, l.channels);
+    view.hold(memory);
+    return view;
 }
 
 }  // namespace

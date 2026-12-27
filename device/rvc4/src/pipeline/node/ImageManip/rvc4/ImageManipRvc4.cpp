@@ -113,8 +113,7 @@ bool validUndistortMatrix(const std::array<float, 9>& matrix, float epsilon = 1e
 
 class UndistortGpuImpl : public Undistort {
     struct Plane {
-        imgproc::FixedMap crop;
-        std::shared_ptr<DmaHeapMemory> frameMemory;
+        std::shared_ptr<DmaHeapMemory> cropMemory, frameMemory;
         std::optional<FrameUndistortMap> frame;
         imgproc::gpu::MapCopy map;
     };
@@ -133,25 +132,30 @@ class UndistortGpuImpl : public Undistort {
         return buffer ? held.emplace_back(std::move(buffer)).get() : nullptr;
     }
 
+    static std::array<imgproc::ImageView, 2> mapViews(std::shared_ptr<DmaHeapMemory>& memory, imgproc::Size size) {
+        const auto pixels = static_cast<std::size_t>(size.width) * size.height;
+        constexpr std::size_t IMPORT_PADDING = 4096;
+        if(!memory || memory->getMaxSize() < 6 * pixels + IMPORT_PADDING) memory = std::make_shared<DmaHeapMemory>(6 * pixels + IMPORT_PADDING);
+        auto* data = memory->getData().data();
+        return {imgproc::ImageView::wrap(data, 4 * pixels, size.width, size.height, 4 * size.width, imgproc::Elem::S16, 2),
+                imgproc::ImageView::wrap(data + 4 * pixels, 2 * pixels, size.width, size.height, 2 * size.width, imgproc::Elem::U16, 1)};
+    }
+
     void initPlane(Plane& plane, int scale, bool cropMoved) {
         const auto params = undistortParams(cameraMatrix, newCameraMatrix, distCoeffs, static_cast<float>(scale));
         const imgproc::Size frameSize{static_cast<int>(srcWidth) / scale, static_cast<int>(srcHeight) / scale};
         const imgproc::Size cropSize{static_cast<int>(dstWidth) / scale, static_cast<int>(dstHeight) / scale};
         const auto window = windowOfFrame(params, frameSize, cropSize);
         if(!window || !cropMoved) {
-            plane.crop = imgproc::FixedMap(cropSize);
-            initUndistortMap(params, refinement.get(), plane.crop.xy(), plane.crop.frac());
-            plane.map = imgproc::gpu::MapCopy(plane.crop.view());
+            const auto [xy, frac] = mapViews(plane.cropMemory, cropSize);
+            initUndistortMap(params, refinement.get(), xy, frac);
+            const auto buffer = gpu::importOf(imports, plane.cropMemory);
+            plane.map = buffer ? imgproc::gpu::MapCopy({xy, frac}, buffer) : imgproc::gpu::MapCopy({xy, frac});
             return;
         }
         if(!plane.frame) {
-            const auto pixels = static_cast<std::size_t>(frameSize.width) * frameSize.height;
-            constexpr std::size_t IMPORT_PADDING = 4096;
-            plane.frameMemory = std::make_shared<DmaHeapMemory>(6 * pixels + IMPORT_PADDING);
-            auto* data = plane.frameMemory->getData().data();
-            plane.frame.emplace(
-                imgproc::ImageView::wrap(data, 4 * pixels, frameSize.width, frameSize.height, 4 * frameSize.width, imgproc::Elem::S16, 2),
-                imgproc::ImageView::wrap(data + 4 * pixels, 2 * pixels, frameSize.width, frameSize.height, 2 * frameSize.width, imgproc::Elem::U16, 1));
+            const auto [xy, frac] = mapViews(plane.frameMemory, frameSize);
+            plane.frame.emplace(xy, frac);
         }
         plane.map = imgproc::gpu::MapCopy(plane.frame->window(params, refinement.get(), *window), gpu::importOf(imports, plane.frameMemory));
     }
@@ -393,10 +397,7 @@ class WarpQ : public Warp {
         gpuEnabled = props.backend == ImageManipProperties::Backend::GPU || props.backend == ImageManipProperties::Backend::AUTO && utils::hasGPU();
         hwScalerEnabled = props.backend == ImageManipProperties::Backend::HW;
         if(hwScalerEnabled) dsImg.registerNode();
-        const auto& base = props.initialConfig.base;
-        const bool initialNeedsGpu = props.backend == ImageManipProperties::Backend::GPU || !base.operations.empty() || base.outputWidth != 0
-                                     || base.outputHeight != 0 || base.undistort;
-        if(gpuEnabled && initialNeedsGpu) {
+        if(gpuEnabled && shouldUseGpuForFrame(props.initialConfig.base.outputWidth, props.initialConfig.base.outputHeight)) {
             if(!dai::gate::gpu::ready() || !imgproc::gpu::warmupPlanes()) {
                 gpuEnabled = false;
                 logger->warn("ImageManip | OpenCL GPU warmup failed, falling back to CPU");

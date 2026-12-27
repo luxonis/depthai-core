@@ -429,7 +429,6 @@ void computeSpatialDetections(const dai::ImgFrame& depthFrame,
     if(!depthFrame.transformation.isValid()) {
         throw std::runtime_error("DepthFrame has invalid Image Transformations. Cannot map segmentation mask to depth frame.");
     }
-    checkDepthData(depthFrame);
 
     const dai::ImgTransformation* depthTransformation = &depthFrame.transformation;
     const dai::ImgTransformation* detectionsTransformation = &imgDetections.transformation.value();
@@ -457,6 +456,7 @@ void computeSpatialDetections(const dai::ImgFrame& depthFrame,
     if(imgDetectionsVector.size() == 0) {
         return;
     }
+    checkDepthData(depthFrame);
 
     if(!config.useSegmentation) {  // ignore segmentation mask even if provided
         maskSpan = span<const std::uint8_t>{};

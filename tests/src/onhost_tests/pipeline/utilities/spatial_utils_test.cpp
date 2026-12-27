@@ -50,6 +50,10 @@ TEST_CASE("spatial utils: a depth frame with less data than its size throws", "[
     REQUIRE_THROWS_WITH(
         dai::utilities::SpatialUtils::computeSpatialDetections(*depth, dai::SpatialLocationCalculatorConfig(), detections(), spatialDetections, logger()),
         Catch::Matchers::ContainsSubstring("DepthFrame has 4 bytes of data"));
+    auto withoutDetections = detections();
+    withoutDetections.detections.clear();
+    REQUIRE_NOTHROW(
+        dai::utilities::SpatialUtils::computeSpatialDetections(*depth, dai::SpatialLocationCalculatorConfig(), withoutDetections, spatialDetections, logger()));
     dai::SpatialLocationCalculatorConfigData roi;
     roi.roi = dai::Rect(0.25f, 0.25f, 0.5f, 0.5f);
     std::vector<dai::SpatialLocations> locations;

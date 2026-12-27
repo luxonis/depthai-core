@@ -4,6 +4,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <utility>
 
 #include "imgproc/Geometry.hpp"
 
@@ -62,9 +64,15 @@ class ConstImageView {
     const DaiImage* abi() const {
         return &img;
     }
+    void hold(std::shared_ptr<const void> owner) {
+        memory = std::move(owner);
+    }
 
    protected:
     DaiImage img{};
+
+   private:
+    std::shared_ptr<const void> memory;
 };
 
 class ImageView : public ConstImageView {

@@ -3,6 +3,7 @@
 #include <catch2/catch_all.hpp>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -193,6 +194,20 @@ TEST_CASE("core: planeView of every ImgFrame type: padding, short last row, plan
                             "ImgFrame doesn't have enough data to encode specified frame, required " + std::to_string(required) + ", actual "
                                 + std::to_string(required - 1) + ". Maybe metadataOnly transfer was made?");
     }
+}
+
+TEST_CASE("core: a plane view keeps the memory of its frame", "[imgproc][core]") {
+    ImgFrame frame;
+    frame.setType(Type::GRAY8).setSize(8, 4);
+    frame.setData(std::vector<std::uint8_t>(32, 7));
+    const std::weak_ptr<dai::Memory> memory = frame.data;
+    {
+        const auto view = dai::imgproc::planeView(static_cast<const ImgFrame&>(frame), 0).roi({2, 1, 4, 2});
+        frame.data = nullptr;
+        REQUIRE_FALSE(memory.expired());
+        REQUIRE(*view.data() == 7);
+    }
+    REQUIRE(memory.expired());
 }
 
 TEST_CASE("core: planeView fallbacks of a frame without stride and offsets, and invalid frames", "[imgproc][core]") {

@@ -57,6 +57,18 @@ macro_rules! api {
                     },)*
                 })
             }
+
+            #[cfg(test)]
+            pub fn zeros() -> Api {
+                Api {
+                    $($field: {
+                        unsafe extern "system" fn call($(_: $a),*) $(-> $r)? {
+                            unsafe { std::mem::zeroed() }
+                        }
+                        call
+                    },)*
+                }
+            }
         }
     };
 }

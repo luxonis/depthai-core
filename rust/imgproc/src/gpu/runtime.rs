@@ -72,6 +72,7 @@ pub struct Runtime {
     pub context: Handle,
     pub queue: Handle,
     pub info: DeviceInfo,
+    pub lost: AtomicBool,
     state: Mutex<State>,
 }
 
@@ -83,7 +84,6 @@ pub const RUNTIMES: usize = 16;
 
 static RUNTIME: [OnceLock<Option<&'static Runtime>>; RUNTIMES] = [const { OnceLock::new() }; RUNTIMES];
 static THREADS: Mutex<[usize; RUNTIMES]> = Mutex::new([0; RUNTIMES]);
-static LOST: AtomicBool = AtomicBool::new(false);
 
 struct Slot(usize);
 
@@ -106,24 +106,17 @@ thread_local! {
     static SLOT: Slot = Slot::take();
 }
 
-pub fn lose() {
-    LOST.store(true, Ordering::SeqCst);
-}
-
-fn lost() -> bool {
-    LOST.load(Ordering::SeqCst)
-}
-
 pub fn get() -> Result<&'static Runtime> {
-    at(SLOT.try_with(|s| s.0).unwrap_or(0)).or_else(|_| at(0))
+    let own = SLOT.try_with(|s| s.0).unwrap_or(0);
+    at(if created(own).is_some() { own } else { 0 })
 }
 
 pub fn at(index: usize) -> Result<&'static Runtime> {
-    let index = index % RUNTIMES;
-    match RUNTIME[index].get_or_init(|| Runtime::create(index).map(|r| &*Box::leak(Box::new(r)))) {
-        Some(r) if !lost() => Ok(r),
-        _ => Err(Error::Gpu),
-    }
+    created(index % RUNTIMES).filter(|r| !r.lost.load(Ordering::SeqCst)).ok_or(Error::Gpu)
+}
+
+fn created(index: usize) -> Option<&'static Runtime> {
+    *RUNTIME[index].get_or_init(|| Runtime::create(index).map(|r| &*Box::leak(Box::new(r))))
 }
 
 impl Runtime {
@@ -156,7 +149,7 @@ impl Runtime {
             consts: HashMap::new(),
             scratch: [(std::ptr::null_mut(), 0); SCRATCH_SLOTS],
         };
-        Some(Runtime { api, device, context, queue, info, state: Mutex::new(state) })
+        Some(Runtime { api, device, context, queue, info, lost: AtomicBool::new(false), state: Mutex::new(state) })
     }
 
     pub fn lock(&'static self) -> Ctx {
@@ -532,6 +525,44 @@ fn store_cached_binary(key: &str, binary: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_buffer_that_is_too_small_is_replaced() {
+        use super::super::memory::{Chain, Dir};
+        use std::sync::atomic::AtomicUsize;
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        static RELEASED: AtomicUsize = AtomicUsize::new(0);
+        unsafe extern "system" fn context(_: *const isize, _: cl::Uint, _: *const Handle, _: *const c_void, _: *mut c_void, _: *mut cl::Int) -> Handle {
+            1 as Handle
+        }
+        unsafe extern "system" fn queue(_: Handle, _: Handle, _: cl::Bitfield, _: *mut cl::Int) -> Handle {
+            1 as Handle
+        }
+        unsafe extern "system" fn create(_: Handle, _: cl::Bitfield, _: usize, _: *mut c_void, _: *mut cl::Int) -> Handle {
+            (MADE.fetch_add(1, Ordering::Relaxed) + 1) as Handle
+        }
+        unsafe extern "system" fn release(_: Handle) -> cl::Int {
+            RELEASED.fetch_add(1, Ordering::Relaxed);
+            cl::SUCCESS
+        }
+        let api = Api { create_context: context, create_command_queue: queue, create_buffer: create, release_mem_object: release, ..Api::zeros() };
+        let rt: &'static Runtime = Box::leak(Box::new(Runtime::with_device(0, api, std::ptr::null_mut(), std::ptr::null_mut()).unwrap()));
+        let mut memory = vec![0u8; 1 << 21];
+        let mut copy = |rows: usize, count: usize| {
+            let (mut c, mut chain) = (rt.lock(), Chain::default());
+            for _ in 0..count {
+                chain.bind(&mut c, &super::super::test_view(&mut memory, 1 << 16, rows, crate::abi::Elem::U8, 1), 0, Dir::Read).unwrap();
+            }
+            chain.finish(&mut c, true).unwrap();
+        };
+        for rows in (1..=32).chain((1..=32).rev()) {
+            copy(rows, 2);
+            copy(1, 1);
+            copy(1, 0);
+            assert_eq!(MADE.load(Ordering::Relaxed) - RELEASED.load(Ordering::Relaxed), 2);
+        }
+        assert_eq!(MADE.load(Ordering::Relaxed), 64);
+    }
 
     #[test]
     fn binary_cache_roundtrip_and_corruption() {
