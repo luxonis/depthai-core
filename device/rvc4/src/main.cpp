@@ -47,6 +47,7 @@
 #include "Logging.hpp"
 #include "Timesync.hpp"
 #include "XLinkRpc.hpp"
+#include "camera/CameraDriverLog.hpp"
 #include "eeprom.h"
 #include "pipeline/MultiDeviceCalibrationStore.hpp"
 #include "pipeline/PipelineBuilder.hpp"
@@ -1279,7 +1280,10 @@ int main(int argc, char** args) {
         });
         rpcHandle(*mainRpc, "getStereoPairs", []() { return dai::gate::getStereoPairs(getCalibration()); });
 
-        rpcHandle(*mainRpc, "setLogLevel", [](dai::LogLevel level) { pipelineBuilder.setLogLevelCallback(level); });
+        rpcHandle(*mainRpc, "setLogLevel", [](dai::LogLevel level) {
+            pipelineBuilder.setLogLevelCallback(level);
+            dai::gate::setCameraDriverLogVerbose(level <= dai::LogLevel::DEBUG);
+        });
         rpcHandle(*mainRpc, "setNodeLogLevel", [](int64_t nodeId, dai::LogLevel level) { pipelineBuilder.setNodeLogLevelCallback(nodeId, level); });
         printf("Added setLogLevel to be handled\n");
         rpcHandle(*mainRpc, "getLogLevel", []() { return pipelineBuilder.getLogLevelCallback(); });

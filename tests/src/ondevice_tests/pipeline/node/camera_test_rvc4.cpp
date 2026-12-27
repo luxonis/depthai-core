@@ -1,7 +1,9 @@
 #include <algorithm>
+#include <atomic>
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <cstdio>
 #include <future>
 #include <iterator>
 #include <memory>
@@ -151,4 +153,46 @@ node.warn('THREADS CLOSED')
     p.build();
     REQUIRE(device->startPipeline(p));
     REQUIRE(threadsClosed.get_future().wait_for(std::chrono::seconds(30)) == std::future_status::ready);
+}
+
+TEST_CASE("Camera: the camera driver logs every frame only at debug level") {
+    const auto level = GENERATE(dai::LogLevel::WARN, dai::LogLevel::DEBUG, dai::LogLevel::INFO);
+    std::promise<std::pair<int, int>> linesPromise;
+    std::atomic<int> frames{0};
+    dai::Pipeline p;
+    auto device = p.getDefaultDevice();
+    device->setLogLevel(level);
+    auto camera = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A, std::nullopt, 30.0f);
+    auto queue = camera->requestOutput({640, 400})->createOutputQueue(1, false);
+    queue->addCallback([&]() { frames++; });
+    auto script = p.create<dai::node::Script>();
+    script->setScript(R"(
+import ctypes, os, subprocess, time
+time.sleep(3)
+since = time.strftime('%m-%d %H:%M:%S.000')
+for priority, tag in ((6, b'CamX'), (4, b'other-tag')):
+    ctypes.CDLL(None).__android_log_buf_write(0, priority, tag, b'must pass')
+time.sleep(2)
+log = subprocess.run(['logcat', '-d', '-v', 'threadtime'], capture_output=True, text=True, errors='replace', check=True).stdout
+lines = [line for line in log.splitlines() if line >= since and line.split()[2:3] == [str(os.getpid())]]
+perFrame = [line for line in lines if '[CORE_CFG]' in line or '[REQMAP' in line]
+passed = [line for line in lines if line.endswith('must pass')]
+node.critical(f'DRIVER LINES {len(perFrame)} {len(passed)}')
+)");
+    device->addLogCallback([&](const dai::LogMessage& message) {
+        int perFrame = 0;
+        int passed = 0;
+        if(std::sscanf(message.payload.c_str(), "DRIVER LINES %d %d", &perFrame, &passed) == 2) linesPromise.set_value({perFrame, passed});
+    });
+    p.start();
+    auto lines = linesPromise.get_future();
+    REQUIRE(lines.wait_for(std::chrono::seconds(30)) == std::future_status::ready);
+    REQUIRE(frames > 60);
+    const auto [perFrame, passed] = lines.get();
+    REQUIRE(passed == 2);
+    if(level == dai::LogLevel::DEBUG) {
+        REQUIRE(perFrame > 30);
+    } else {
+        REQUIRE(perFrame == 0);
+    }
 }
