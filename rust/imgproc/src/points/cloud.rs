@@ -158,6 +158,9 @@ mod neon {
         out: &mut [f32],
     ) -> (usize, usize) {
         let blocks = depth.len() / (2 * LANES);
+        if !ORG && cloud.min <= 65535 && (1e-30..1e30).contains(&cloud.scale) {
+            return unsafe { valid_points::<C, T>(cloud, depth, rays, color, out) };
+        }
         let (e, zero) = (&cloud.e, vdupq_n_f32(0.0));
         let mut n = 0;
         for b in 0..blocks {
@@ -203,6 +206,58 @@ mod neon {
                 }
             }
             n += if ORG { LANES } else { k };
+        }
+        (LANES * blocks, n)
+    }
+
+    /// The range check on 16 bits gives the 8 steps of the output position in one register; every store writes 4 values, so with 3 per point the
+    /// next point overwrites the last one and the final block of `out` is left to the caller.
+    #[target_feature(enable = "neon")]
+    unsafe fn valid_points<const C: usize, const T: bool>(cloud: &Cloud, depth: &[u8], rays: &[f32], color: &[u8], out: &mut [f32]) -> (usize, usize) {
+        let (e, blocks) = (&cloud.e, depth.len() / (2 * LANES));
+        let (low, high) = (vdupq_n_u16(cloud.min.max(1) as u16), vdupq_n_u16(cloud.max.min(65535) as u16));
+        let mut n = 0;
+        for b in 0..blocks {
+            if out.len() - C * n < C * LANES + 4 {
+                return (LANES * b, n);
+            }
+            let (d, r) = (&depth[2 * LANES * b..][..2 * LANES], &rays[3 * LANES * b..][..3 * LANES]);
+            let raw = unsafe { d.as_ptr().cast::<uint16x8_t>().read_unaligned() };
+            let inside = vandq_u16(vcgeq_u16(raw, low), vcleq_u16(raw, high));
+            let steps = vget_lane_u64::<0>(vreinterpret_u64_u8(vand_u8(vmovn_u16(inside), vdup_n_u8(1))));
+            if steps == 0 {
+                continue;
+            }
+            let w = if C == 4 {
+                let c = unsafe { vld3_u8(color[3 * LANES * b..][..3 * LANES].as_ptr()) };
+                let (rg, ba) = (vzip_u8(c.0, c.1), vzip_u8(c.2, vdup_n_u8(255)));
+                let (rg, ba) = (vcombine_u8(rg.0, rg.1), vcombine_u8(ba.0, ba.1));
+                let (rg, ba) = (vreinterpretq_u16_u8(rg), vreinterpretq_u16_u8(ba));
+                [vreinterpretq_f32_u16(vzip1q_u16(rg, ba)), vreinterpretq_f32_u16(vzip2q_u16(rg, ba))]
+            } else {
+                [vdupq_n_f32(0.0); 2]
+            };
+            for h in 0..2 {
+                let z = vmulq_n_f32(vcvtq_f32_u32(vmovl_u16(if h == 0 { vget_low_u16(raw) } else { vget_high_u16(raw) })), cloud.scale);
+                let ray = unsafe { vld3q_f32(r.as_ptr().add(12 * h)) };
+                let (x, y) = (vmulq_f32(ray.0, z), vmulq_f32(ray.1, z));
+                let row =
+                    |k: usize| vaddq_f32(vaddq_f32(vaddq_f32(vmulq_n_f32(x, e[k]), vmulq_n_f32(y, e[k + 1])), vmulq_n_f32(z, e[k + 2])), vdupq_n_f32(e[k + 3]));
+                let (x, y, z) = if T { (row(0), row(4), row(8)) } else { (x, y, z) };
+                let (xz0, xz1, yw0, yw1) = (vzip1q_f32(x, z), vzip2q_f32(x, z), vzip1q_f32(y, w[h]), vzip2q_f32(y, w[h]));
+                let step = (steps >> (32 * h)) as u32;
+                let dst = out.as_mut_ptr();
+                unsafe {
+                    vst1q_f32(dst.add(C * n), vzip1q_f32(xz0, yw0));
+                    n += (step & 1) as usize;
+                    vst1q_f32(dst.add(C * n), vzip2q_f32(xz0, yw0));
+                    n += (step >> 8 & 1) as usize;
+                    vst1q_f32(dst.add(C * n), vzip1q_f32(xz1, yw1));
+                    n += (step >> 16 & 1) as usize;
+                    vst1q_f32(dst.add(C * n), vzip2q_f32(xz1, yw1));
+                    n += (step >> 24) as usize;
+                }
+            }
         }
         (LANES * blocks, n)
     }
