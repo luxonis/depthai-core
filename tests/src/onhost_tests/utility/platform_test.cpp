@@ -288,13 +288,32 @@ TEST_CASE("SharedMemory enforces Rule of Five and safe lifecycle", "[platform][S
             }
             REQUIRE(countOpenFds() == fdsBefore + 1);
 
-            // Move construction and move assignment transfer ownership cleanly.
+            // Move construction transfers ownership cleanly.
             dai::SharedMemory moved(std::move(shm));
             REQUIRE(shm.getFd() == -1);
             REQUIRE(shm.getData().empty());
             REQUIRE(moved.getSize() == 32);
             REQUIRE(moved.getData()[0] == 0xAB);
             REQUIRE(moved.getData()[31] == 0xCD);
+
+            // Move assignment into an existing mapping closes the old FD, empties the source, and preserves source bytes.
+            dai::SharedMemory target("dai_test_shm_target", 16);
+            REQUIRE(target.getFd() >= 0);
+            target.getData()[0] = 0x11;
+            REQUIRE(countOpenFds() == fdsBefore + 2);
+            const long sourceFd = moved.getFd();
+            target = std::move(moved);
+            REQUIRE(moved.getFd() == -1);
+            REQUIRE(moved.getData().empty());
+            REQUIRE(target.getFd() == sourceFd);
+            REQUIRE(target.getSize() == 32);
+            REQUIRE(target.getData()[0] == 0xAB);
+            REQUIRE(target.getData()[31] == 0xCD);
+            REQUIRE(countOpenFds() == fdsBefore + 1);
+            moved = std::move(target);
+            REQUIRE(target.getFd() == -1);
+            REQUIRE(moved.getFd() == sourceFd);
+            REQUIRE(countOpenFds() == fdsBefore + 1);
 
             // Self-assignment of the same FD must not close it.
             const long sameFd = moved.getFd();

@@ -1475,4 +1475,54 @@ TEST_CASE("Buffer::setData(const vector&) updates size on grow, shrink, empty, r
     REQUIRE_NOTHROW(buffer.setData(afterFailedMap));
     REQUIRE(buffer.getData().size() == afterFailedMap.size());
     REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == afterFailedMap);
+
+    // A Memory backing whose setSize() throws or ignores resizes must fall back to VectorMemory with the requested bytes and size.
+    struct FixedSizeMemory : public dai::Memory {
+        std::vector<uint8_t> storage = std::vector<uint8_t>(64, 0xEE);
+        bool throwOnResize = false;
+        dai::span<std::uint8_t> getData() override {
+            return {storage.data(), storage.size()};
+        }
+        dai::span<const std::uint8_t> getData() const override {
+            return {storage.data(), storage.size()};
+        }
+        std::size_t getMaxSize() const override {
+            return storage.size();
+        }
+        std::size_t getOffset() const override {
+            return 0;
+        }
+        void setSize(std::size_t) override {
+            if(throwOnResize) {
+                throw std::runtime_error("Cannot resize backing");
+            }
+        }
+    };
+
+    auto throwingMem = std::make_shared<FixedSizeMemory>();
+    throwingMem->throwOnResize = true;
+    buffer.data = throwingMem;
+    const std::vector<uint8_t> afterThrowingResize{5, 4, 3, 2};
+    REQUIRE_NOTHROW(buffer.setData(afterThrowingResize));
+    REQUIRE(buffer.getData().size() == afterThrowingResize.size());
+    REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == afterThrowingResize);
+
+    auto ignoringMem = std::make_shared<FixedSizeMemory>();
+    buffer.data = ignoringMem;
+    const std::vector<uint8_t> afterIgnoredResize{11, 22, 33};
+    REQUIRE_NOTHROW(buffer.setData(afterIgnoredResize));
+    REQUIRE(buffer.getData().size() == afterIgnoredResize.size());
+    REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == afterIgnoredResize);
+
+#if defined(__linux__) && defined(MFD_ALLOW_SEALING) && defined(F_ADD_SEALS) && defined(F_SEAL_SHRINK)
+    const int sealedFd = memfd_create("dai_test_sealed_buffer", MFD_ALLOW_SEALING);
+    REQUIRE(sealedFd >= 0);
+    REQUIRE(ftruncate(sealedFd, 8192) == 0);
+    REQUIRE(fcntl(sealedFd, F_ADD_SEALS, F_SEAL_SHRINK) == 0);
+    dai::Buffer sealedBuffer(static_cast<long>(sealedFd));
+    const std::vector<uint8_t> sealedSmall{1, 2, 3, 4};
+    REQUIRE_NOTHROW(sealedBuffer.setData(sealedSmall));
+    REQUIRE(sealedBuffer.getData().size() == sealedSmall.size());
+    REQUIRE(std::vector<uint8_t>(sealedBuffer.getData().begin(), sealedBuffer.getData().end()) == sealedSmall);
+#endif
 }

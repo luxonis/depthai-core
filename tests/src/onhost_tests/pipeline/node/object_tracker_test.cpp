@@ -402,6 +402,33 @@ TEST_CASE("ObjectTracker GIoU rematch does not match distant collinear zero-area
             }
         }
     }
+
+    SECTION("NEW tracklet sentinel last_observation (-1, -1) does not rematch an unrelated positive-area detection") {
+        dai::ObjectTrackerProperties defaultThreshProps;
+        defaultThreshProps.trackletBirthThreshold = 1;
+        defaultThreshProps.trackletMaxLifespan = 10;
+        defaultThreshProps.trackerIdAssignmentPolicy = dai::TrackerIdAssignmentPolicy::UNIQUE_ID;
+
+        dai::impl::OCSTracker tracker(defaultThreshProps);
+        tracker.init(makeFrame(0), {makeDet(dai::Rect(200, 200, 40, 40, false))}, {dai::Point3f(0, 0, 0)});
+        const auto initial = tracker.getTracklets();
+        REQUIRE(initial.size() == 1);
+        const int32_t originalId = initial.front().id;
+
+        // Primary IoU is 0.0; fallback rematch must exclude the NEW track's sentinel last_observation (-1) instead of computing normalized GIoU ~0.48.
+        tracker.update(makeFrame(1), {makeDet(dai::Rect(0, 0, 40, 40, false))}, {dai::Point3f(0, 0, 0)});
+        const auto after = tracker.getTracklets();
+        bool foundNewTracklet = false;
+        for(const auto& trk : after) {
+            if(trk.id == originalId) {
+                REQUIRE(trk.status != dai::Tracklet::TrackingStatus::TRACKED);
+            } else {
+                foundNewTracklet = true;
+                REQUIRE(trk.status == dai::Tracklet::TrackingStatus::NEW);
+            }
+        }
+        REQUIRE(foundNewTracklet);
+    }
 }
 
 TEST_CASE("ObjectTracker LAPJV handles multi-object competing tracks with column-minimum collisions", "[object-tracker]") {

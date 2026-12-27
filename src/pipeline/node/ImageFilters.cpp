@@ -1000,8 +1000,10 @@ void ToFDepthConfidenceFilter::applyDepthConfidenceFilter(std::shared_ptr<ImgFra
                 "DepthConfidenceFilter: Output frame buffers are smaller than required ({}).",
                 outputBytes);
 
-    const auto depth = makeInputView(*depthFrame, depthElem, "Depth");
-    const auto amplitude = makeInputView(*amplitudeFrame, amplitudeElem, "Amplitude");
+    imgproc::Image depthScratch;
+    imgproc::Image amplitudeScratch;
+    const auto depth = imgproc::alignedView(makeInputView(*depthFrame, depthElem, "Depth"), depthScratch);
+    const auto amplitude = imgproc::alignedView(makeInputView(*amplitudeFrame, amplitudeElem, "Amplitude"), amplitudeScratch);
     const std::int64_t outStride = static_cast<std::int64_t>(widthSize * sizeof(std::uint16_t));
     const auto filteredDepth = imgproc::ImageView::wrap(filteredDepthData.data(), filteredDepthData.size(), width, height, outStride, imgproc::Elem::U16, 1);
     const auto confidence = imgproc::ImageView::wrap(confidenceData.data(), confidenceData.size(), width, height, outStride, imgproc::Elem::U16, 1);

@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstring>
+#include <exception>
 #include <optional>
 
 #include "depthai/common/Timestamp.hpp"
@@ -43,14 +44,22 @@ span<const uint8_t> Buffer::getData() const {
 void Buffer::setData(const std::vector<std::uint8_t>& d) {
     if(data && data->getMaxSize() > 0 && data->getMaxSize() >= d.size()) {
         // TODO(themarpe) - has to set offset as well
-        data->setSize(d.size());
-        if(d.empty()) {
-            return;
+        bool resized = false;
+        try {
+            data->setSize(d.size());
+            resized = (data->getSize() == d.size());
+        } catch(const std::exception&) {
+            resized = false;
         }
-        const auto dst = data->getData();
-        if(dst.data() != nullptr && dst.size() >= d.size()) {
-            std::memcpy(dst.data(), d.data(), d.size());
-            return;
+        if(resized) {
+            if(d.empty()) {
+                return;
+            }
+            const auto dst = data->getData();
+            if(dst.data() != nullptr && dst.size() == d.size()) {
+                std::memcpy(dst.data(), d.data(), d.size());
+                return;
+            }
         }
     }
     data = std::make_shared<VectorMemory>(d);

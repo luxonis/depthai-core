@@ -752,77 +752,86 @@ std::vector<Eigen::RowVectorXf> OCSTracker::State::ClassState::update(const std:
     }
 
     if(unmatched_dets.size() > 0 && unmatched_trks.size() > 0) {
-        Eigen::MatrixXf left_dets(unmatched_dets.size(), 7);
-        Eigen::MatrixXf left_dets_spatial(unmatched_dets.size(), dets_first_spatial.cols());
-        int inx_for_dets = 0;
-        for(auto i : unmatched_dets) {
-            left_dets.row(inx_for_dets) = dets_first.row(i);
-            left_dets_spatial.row(inx_for_dets) = dets_first_spatial.row(i);
-            inx_for_dets++;
-        }
-        Eigen::MatrixXf left_trks(unmatched_trks.size(), last_boxes.cols());
-        Eigen::MatrixXf left_trks_spatial(unmatched_trks.size(), trks_spatial.cols());
-        int indx_for_trk = 0;
+        std::vector<int> rematch_trks;
+        rematch_trks.reserve(unmatched_trks.size());
         for(auto i : unmatched_trks) {
-            left_trks.row(indx_for_trk) = last_boxes.row(i);
-            left_trks_spatial.row(indx_for_trk) = trks_spatial.row(i);
-            indx_for_trk++;
+            if(last_boxes(i, 4) >= 0.0f) {
+                rematch_trks.push_back(i);
+            }
         }
-        Eigen::MatrixXf iou_left = asso_func(left_dets, left_trks);
-        Eigen::MatrixXf rematch_scores = iou_left;
-        apply_soft_spatial_rematch_score(rematch_scores, left_dets_spatial, left_trks_spatial);
-        if(iou_left.maxCoeff() > iou_threshold) {
-            std::vector<std::vector<float>> iou_matrix(iou_left.rows(), std::vector<float>(iou_left.cols()));
-            for(int i = 0; i < iou_left.rows(); i++) {
-                for(int j = 0; j < iou_left.cols(); j++) {
-                    iou_matrix[i][j] = -rematch_scores(i, j);
-                }
+        if(!rematch_trks.empty()) {
+            Eigen::MatrixXf left_dets(unmatched_dets.size(), 7);
+            Eigen::MatrixXf left_dets_spatial(unmatched_dets.size(), dets_first_spatial.cols());
+            int inx_for_dets = 0;
+            for(auto i : unmatched_dets) {
+                left_dets.row(inx_for_dets) = dets_first.row(i);
+                left_dets_spatial.row(inx_for_dets) = dets_first_spatial.row(i);
+                inx_for_dets++;
             }
-            std::vector<int> rowsol, colsol;
-            execLapjv(iou_matrix, rowsol, colsol, true, 0.01, true);
-            std::vector<std::vector<int>> rematched_indices;
-            for(uint32_t i = 0; i < rowsol.size(); i++) {
-                if(rowsol.at(i) >= 0) {
-                    rematched_indices.push_back({colsol.at(rowsol.at(i)), rowsol.at(i)});
-                }
+            Eigen::MatrixXf left_trks(rematch_trks.size(), last_boxes.cols());
+            Eigen::MatrixXf left_trks_spatial(rematch_trks.size(), trks_spatial.cols());
+            int indx_for_trk = 0;
+            for(auto i : rematch_trks) {
+                left_trks.row(indx_for_trk) = last_boxes.row(i);
+                left_trks_spatial.row(indx_for_trk) = trks_spatial.row(i);
+                indx_for_trk++;
             }
-            std::vector<int> to_remove_det_indices;
-            std::vector<int> to_remove_trk_indices;
-            for(auto i : rematched_indices) {
-                int det_ind = unmatched_dets[i.at(0)];
-                int trk_ind = unmatched_trks[i.at(1)];
-                if(iou_left(i.at(0), i.at(1)) < iou_threshold) {
-                    continue;
+            Eigen::MatrixXf iou_left = asso_func(left_dets, left_trks);
+            Eigen::MatrixXf rematch_scores = iou_left;
+            apply_soft_spatial_rematch_score(rematch_scores, left_dets_spatial, left_trks_spatial);
+            if(iou_left.maxCoeff() > iou_threshold) {
+                std::vector<std::vector<float>> iou_matrix(iou_left.rows(), std::vector<float>(iou_left.cols()));
+                for(int i = 0; i < iou_left.rows(); i++) {
+                    for(int j = 0; j < iou_left.cols(); j++) {
+                        iou_matrix[i][j] = -rematch_scores(i, j);
+                    }
                 }
-                Eigen::Matrix<float, 5, 1> tmp_bbox;
-                tmp_bbox = dets_first.block<1, 5>(det_ind, 0);
-                uint32_t index = dets_first(det_ind, 6);
-                trackers.at(trk_ind).update(&tmp_bbox, dets_first(det_ind, 5), &spatialData[index]);
-                tracklets[trk_ind].update(Rect(tmp_bbox(0), tmp_bbox(1), tmp_bbox(2) - tmp_bbox(0), tmp_bbox(3) - tmp_bbox(1)), spatialData[index]);
-                tracklets[trk_ind].srcImgDetection = detections[index].source;
-                sync_tracklet_motion(trk_ind);
-                if(tracklets[trk_ind].status == Tracklet::TrackingStatus::LOST) {
-                    tracklets[trk_ind].updateStatus(Tracklet::TrackingStatus::TRACKED);
-                } else if(tracklets[trk_ind].status == Tracklet::TrackingStatus::NEW && trackers[trk_ind].hit_streak >= min_hits) {
-                    tracklets[trk_ind].updateStatus(Tracklet::TrackingStatus::TRACKED);
+                std::vector<int> rowsol, colsol;
+                execLapjv(iou_matrix, rowsol, colsol, true, 0.01, true);
+                std::vector<std::vector<int>> rematched_indices;
+                for(uint32_t i = 0; i < rowsol.size(); i++) {
+                    if(rowsol.at(i) >= 0) {
+                        rematched_indices.push_back({colsol.at(rowsol.at(i)), rowsol.at(i)});
+                    }
                 }
-                to_remove_det_indices.push_back(det_ind);
-                to_remove_trk_indices.push_back(trk_ind);
+                std::vector<int> to_remove_det_indices;
+                std::vector<int> to_remove_trk_indices;
+                for(auto i : rematched_indices) {
+                    int det_ind = unmatched_dets[i.at(0)];
+                    int trk_ind = rematch_trks[i.at(1)];
+                    if(iou_left(i.at(0), i.at(1)) < iou_threshold) {
+                        continue;
+                    }
+                    Eigen::Matrix<float, 5, 1> tmp_bbox;
+                    tmp_bbox = dets_first.block<1, 5>(det_ind, 0);
+                    uint32_t index = dets_first(det_ind, 6);
+                    trackers.at(trk_ind).update(&tmp_bbox, dets_first(det_ind, 5), &spatialData[index]);
+                    tracklets[trk_ind].update(Rect(tmp_bbox(0), tmp_bbox(1), tmp_bbox(2) - tmp_bbox(0), tmp_bbox(3) - tmp_bbox(1)), spatialData[index]);
+                    tracklets[trk_ind].srcImgDetection = detections[index].source;
+                    sync_tracklet_motion(trk_ind);
+                    if(tracklets[trk_ind].status == Tracklet::TrackingStatus::LOST) {
+                        tracklets[trk_ind].updateStatus(Tracklet::TrackingStatus::TRACKED);
+                    } else if(tracklets[trk_ind].status == Tracklet::TrackingStatus::NEW && trackers[trk_ind].hit_streak >= min_hits) {
+                        tracklets[trk_ind].updateStatus(Tracklet::TrackingStatus::TRACKED);
+                    }
+                    to_remove_det_indices.push_back(det_ind);
+                    to_remove_trk_indices.push_back(trk_ind);
+                }
+                std::vector<int> tmp_res(unmatched_dets.size());
+                sort(unmatched_dets.begin(), unmatched_dets.end());
+                sort(to_remove_det_indices.begin(), to_remove_det_indices.end());
+                auto end =
+                    set_difference(unmatched_dets.begin(), unmatched_dets.end(), to_remove_det_indices.begin(), to_remove_det_indices.end(), tmp_res.begin());
+                tmp_res.resize(end - tmp_res.begin());
+                unmatched_dets = tmp_res;
+                std::vector<int> tmp_res1(unmatched_trks.size());
+                sort(unmatched_trks.begin(), unmatched_trks.end());
+                sort(to_remove_trk_indices.begin(), to_remove_trk_indices.end());
+                auto end1 =
+                    set_difference(unmatched_trks.begin(), unmatched_trks.end(), to_remove_trk_indices.begin(), to_remove_trk_indices.end(), tmp_res1.begin());
+                tmp_res1.resize(end1 - tmp_res1.begin());
+                unmatched_trks = tmp_res1;
             }
-            std::vector<int> tmp_res(unmatched_dets.size());
-            sort(unmatched_dets.begin(), unmatched_dets.end());
-            sort(to_remove_det_indices.begin(), to_remove_det_indices.end());
-            auto end =
-                set_difference(unmatched_dets.begin(), unmatched_dets.end(), to_remove_det_indices.begin(), to_remove_det_indices.end(), tmp_res.begin());
-            tmp_res.resize(end - tmp_res.begin());
-            unmatched_dets = tmp_res;
-            std::vector<int> tmp_res1(unmatched_trks.size());
-            sort(unmatched_trks.begin(), unmatched_trks.end());
-            sort(to_remove_trk_indices.begin(), to_remove_trk_indices.end());
-            auto end1 =
-                set_difference(unmatched_trks.begin(), unmatched_trks.end(), to_remove_trk_indices.begin(), to_remove_trk_indices.end(), tmp_res1.begin());
-            tmp_res1.resize(end1 - tmp_res1.begin());
-            unmatched_trks = tmp_res1;
         }
     }
 

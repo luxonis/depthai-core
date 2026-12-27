@@ -518,5 +518,18 @@ TEST_CASE("ToFDepthConfidenceFilter handles RAW8, RAW16, zero pixels, and clampi
         REQUIRE(paddedConf16->getData().size() == packedOutBytes);
         CHECK(getFrameBytes(paddedDepth16) == getFrameBytes(packedDepth16));
         CHECK(getFrameBytes(paddedConf16) == getFrameBytes(packedConf16));
+
+        // Odd p1Offset and odd stride for RAW16 must stay alignment-safe and match tightly packed output.
+        auto [unalignedOffsetDepth16, unalignedOffsetConf16] = runToFConfidenceFrames(makePaddedOffsetFrame(depth16, dai::ImgFrame::Type::RAW16, 0, 1, 0xAA),
+                                                                                      makePaddedOffsetFrame(amp16, dai::ImgFrame::Type::RAW16, 0, 3, 0x55),
+                                                                                      400.0f);
+        CHECK(getFrameBytes(unalignedOffsetDepth16) == getFrameBytes(packedDepth16));
+        CHECK(getFrameBytes(unalignedOffsetConf16) == getFrameBytes(packedConf16));
+
+        auto [unalignedStrideDepth16, unalignedStrideConf16] = runToFConfidenceFrames(makePaddedOffsetFrame(depth16, dai::ImgFrame::Type::RAW16, 3, 0, 0xBB),
+                                                                                      makePaddedOffsetFrame(amp16, dai::ImgFrame::Type::RAW16, 5, 1, 0x44),
+                                                                                      400.0f);
+        CHECK(getFrameBytes(unalignedStrideDepth16) == getFrameBytes(packedDepth16));
+        CHECK(getFrameBytes(unalignedStrideConf16) == getFrameBytes(packedConf16));
     }
 }

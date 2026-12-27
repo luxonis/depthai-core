@@ -168,6 +168,9 @@ class SharedMemory : public Memory {
         unmapFd();
 #if defined(__unix__) && !defined(__APPLE__)
         if(fd < 0 || ftruncate(static_cast<int>(fd), static_cast<off_t>(size)) < 0) {
+            if(fd >= 0) {
+                mapFd();
+            }
             throw std::runtime_error("Failed to set shared memory size");
         }
 #else
