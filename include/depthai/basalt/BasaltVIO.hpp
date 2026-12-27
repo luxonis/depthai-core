@@ -245,8 +245,9 @@ class BasaltVIO : public DeviceNodeCRTP<DeviceNode, BasaltVIO, BasaltVIOProperti
     /**
      * Reset the Basalt config to the defaults (called by the constructor). They are Basalt's stereo-inertial defaults
      * with the tuned "lux" changes, the config all VIO and SLAM accuracy numbers were measured with:
-     *  - optical_flow_type frame_to_frame, detection grid 40 px with 1 point per cell: more features than 50 or 60 px;
-     *    best or tied for VIO + SLAM on the TUM-VI rooms. Costs CPU: the on-device default may differ.
+     *  - optical_flow_type frame_to_frame, 1 point per detection grid cell.
+     *  - optical_flow_detection_grid_size -1 = 1/16 of the image width, at least 40 px: the number of features does
+     *    not grow with the resolution. A size set in a loaded config is used as given, in pixels.
      *  - optical_flow_image_safe_radius -1 = half the image width, at least 320 px: drops features in the image corners,
      *    where wide lenses distort most. A radius set in a loaded config is used as given, in pixels.
      *  - vio_use_lm and mapper_use_lm false (Gauss-Newton, as in the tuned config).

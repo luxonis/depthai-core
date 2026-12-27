@@ -117,7 +117,8 @@ constexpr int DEFAULT_DETECTION_RETRY_FRAMES = 8;  // fits 60 FPS in about one R
 #else
 constexpr int DEFAULT_DETECTION_RETRY_FRAMES = 1;
 #endif
-constexpr double DEFAULT_SAFE_RADIUS = 320.0;  // px at up to 640 px image width, wider images scale it
+constexpr double DEFAULT_GRID_SIZE = 40;       // px at up to 640 px image width, wider images scale it
+constexpr double DEFAULT_SAFE_RADIUS = 320;    // px at up to 640 px image width, wider images scale it
 constexpr double BNO086_GYRO_BIAS_STD = 3e-6;  // 1 h Allan deviation; Basalt's 1e-4 turns small vision errors into yaw drift
 
 const basalt::PoseState<double>::SE3 OPTICAL_TO_FLU(Eigen::Quaterniond(Eigen::Matrix3d((Eigen::Matrix3d() << 0, 0, 1, -1, 0, 0, 0, -1, 0).finished())),
@@ -550,9 +551,11 @@ void BasaltVIO::initialize(std::vector<std::shared_ptr<ImgFrame>> frames) {
     set3(pimpl->calib->gyro_bias_std, props.gyroBiasStd);
     pimpl->vioConfig = fromJson(props.config);
     if(pimpl->vioConfig.optical_flow_detection_retry_frames < 0) pimpl->vioConfig.optical_flow_detection_retry_frames = DEFAULT_DETECTION_RETRY_FRAMES;
-    if(pimpl->vioConfig.optical_flow_image_safe_radius < 0) {
-        pimpl->vioConfig.optical_flow_image_safe_radius = DEFAULT_SAFE_RADIUS * std::max(1.0, pimpl->calib->resolution.at(0).x() / 640.0);
-    }
+    const double imageScale = std::max(1.0, pimpl->calib->resolution.at(0).x() / 640.0);
+    auto& gridSize = pimpl->vioConfig.optical_flow_detection_grid_size;
+    if(gridSize < 0) gridSize = static_cast<int>(std::lround(DEFAULT_GRID_SIZE * imageScale));
+    auto& safeRadius = pimpl->vioConfig.optical_flow_image_safe_radius;
+    if(safeRadius < 0) safeRadius = DEFAULT_SAFE_RADIUS * imageScale;
     pimpl->vioConfig.num_threads = props.numThreads;
     pimpl->localTransform = std::make_shared<basalt::PoseState<double>::SE3>(
         props.localTransform ? toSE3(props.localTransform->matrix) : basalt::PoseState<double>::SE3(Sophus::SO3d::rotZ(-M_PI / 2), Eigen::Vector3d::Zero()));
@@ -712,7 +715,7 @@ void BasaltVIO::setConfig(const BasaltVIO::VioConfig& config) {
 void BasaltVIO::setDefaultVIOConfig() {
     basalt::VioConfig c;
     c.optical_flow_type = "frame_to_frame";
-    c.optical_flow_detection_grid_size = 40;
+    c.optical_flow_detection_grid_size = -1;     // scaled to the image, resolved in initialize()
     c.optical_flow_detection_retry_frames = -1;  // platform default, resolved in initialize()
     c.optical_flow_detection_num_points_cell = 1;
     c.optical_flow_detection_min_threshold = 5;
