@@ -23,6 +23,8 @@ struct Camera {
     double latencyMs = 40;    // from there to the callback
     std::vector<int> lost{};  // frames that never arrive
     bool fsync = false;
+    std::vector<int> unrequested{};  // pictures without a free buffer: the camera gives them no number
+    double sensorFps = 0;            // 0 = fps
 };
 
 // A device whose cameras deliver frames from their first one to untilMs. The numbers that they get, by the time of the frame
@@ -41,10 +43,14 @@ class Board {
         };
         std::vector<Arrival> arrivals;
         for(const auto& cam : cameras) {
-            for(int i = 0; cam.firstMs + i * 1000 / cam.fps + cam.latencyMs < untilMs; i++) {
-                const double frameMs = cam.firstMs + i * 1000 / cam.fps;
+            const double periodMs = 1000 / (cam.sensorFps > 0 ? cam.sensorFps : cam.fps);
+            int number = 0;
+            for(int i = 0; cam.firstMs + i * periodMs + cam.latencyMs < untilMs; i++) {
+                const double frameMs = cam.firstMs + i * periodMs;
+                if(std::count(cam.unrequested.begin(), cam.unrequested.end(), i) > 0) continue;
+                const int request = number++;
                 if(frameMs + cam.latencyMs < nowMs || std::count(cam.lost.begin(), cam.lost.end(), i) > 0) continue;
-                arrivals.push_back({frameMs + cam.latencyMs, frameMs, &cam, i});
+                arrivals.push_back({frameMs + cam.latencyMs, frameMs, &cam, request});
             }
         }
         std::stable_sort(arrivals.begin(), arrivals.end(), [](const auto& a, const auto& b) { return a.arrivalMs < b.arrivalMs; });
@@ -118,6 +124,83 @@ TEST_CASE("A lost frame does not shift the count of its camera") {
     board.run(3000);
     REQUIRE(board.numbers[0].count(0) == 1);
     board.checkOneCount(board.numbers[0][0]);
+}
+
+TEST_CASE("A picture without a free buffer leaves a gap in the count of its camera") {
+    const auto unrequested = GENERATE(std::vector<int>{1}, std::vector<int>{20}, std::vector<int>{20, 21, 22, 40}, [] {
+        std::vector<int> everySecond;
+        for(int i = 11; i < 150; i += 2) everySecond.push_back(i);
+        return everySecond;
+    }());
+    CAPTURE(unrequested);
+    Board board({{0, 30}, {1, 30, 7, 1000, 45, {}, false, unrequested}});
+    board.run(6000);
+    REQUIRE(board.numbers[0].count(0) == 1);
+    board.checkOneCount(board.numbers[0][0]);
+    CHECK(board.numbers[1].rbegin()->first >= 145);
+}
+
+// One camera with 100 fps, alone on its device: its frames, and the numbers that each output gets
+struct SingleCamera {
+    void push(const std::string& output, uint32_t request, int64_t endMs) {
+        start.push({0, output, request, endMs * 1000000, 7}, 1, [this, output](uint32_t number) { numbers[output].push_back(number); });
+    }
+
+    SingleCamera() {
+        start.addCamera(0, 10000000, false);
+    }
+
+    FrameStart start{{[] { return int64_t{0}; }, [](uint32_t, int64_t, int64_t, int64_t) { return true; }, [](const std::string&) {}}};
+    std::map<std::string, std::vector<uint32_t>> numbers;
+};
+
+TEST_CASE("All outputs of a camera have the same number for a frame") {
+    SingleCamera camera;
+    camera.push("a", 0, 1000);
+    camera.push("a", 1, 1030);  // two pictures before it had no buffer
+    camera.push("b", 0, 1000);  // later than the next frame of the other output
+    camera.push("a", 2, 1050);
+    camera.push("b", 1, 1030);
+    camera.push("b", 2, 1050);
+    CHECK(camera.numbers["a"] == std::vector<uint32_t>{0, 3, 5});
+    CHECK(camera.numbers["b"] == camera.numbers["a"]);
+}
+
+TEST_CASE("A frame with a wrong or unknown time does not move the count") {
+    const int64_t wrongMs = GENERATE(0, 5);
+    CAPTURE(wrongMs);
+    SingleCamera camera;
+    camera.push("a", 0, 100000);
+    camera.push("a", 1, 100010);
+    camera.push("a", 2, wrongMs);
+    camera.push("a", 3, 100030);
+    camera.push("a", 4, 100060);  // two pictures before it had no buffer
+    CHECK(camera.numbers["a"] == std::vector<uint32_t>{0, 1, 2, 3, 6});
+}
+
+TEST_CASE("A first frame with an unknown time is not the start of the count") {
+    SingleCamera camera;
+    camera.push("a", 0, 0);
+    camera.push("a", 1, 100010);
+    camera.push("a", 2, 100020);
+    CHECK(camera.numbers["a"] == std::vector<uint32_t>{0, 1});
+}
+
+TEST_CASE("Pictures without a free buffer before the common start do not move the count") {
+    Board board({{0, 30, 14, 1000, 40, {}, false, {2, 3, 5}}, {1, 30, 14, 1266.7}});
+    board.run(4000);
+    REQUIRE(board.numbers[1].count(0) == 1);
+    board.checkOneCount(board.numbers[1][0]);
+}
+
+TEST_CASE("A sensor that runs faster than requested counts every frame") {
+    Board board({{0, 200, 14, 1000, 40, {30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41}, false, {}, 240}});
+    board.run(2000);
+    const auto& frames = board.numbers[0];
+    CHECK(frames.begin()->first == 0);
+    CHECK(frames.count(29) == 1);
+    CHECK(frames.count(42) == 1);
+    CHECK(frames.count(30) + frames.count(41) == 0);
 }
 
 TEST_CASE("A camera without frames delays the others for a time and they still have one count") {

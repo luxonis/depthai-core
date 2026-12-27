@@ -83,3 +83,26 @@ TEST_CASE("A stopped camera does not delay the others and joins their count") {
     const auto joined = nextFrame(*stoppedQueue);
     CHECK(std::abs(secondsBetween(*first, *joined) * STOPPED_FPS - static_cast<double>(joined->getSequenceNum())) < 1.0);
 }
+
+TEST_CASE("A picture that a camera has no buffer for leaves a gap in its frame numbers") {
+    dai::Pipeline pipeline;
+    const auto sockets = imageSockets(pipeline);
+    constexpr float FPS = 30.0f;
+
+    std::vector<std::shared_ptr<dai::MessageQueue>> queues;
+    for(const auto socket : sockets) {
+        auto camera = pipeline.create<dai::node::Camera>()->build(socket, std::nullopt, FPS);
+        camera->setOutputsNumFramesPool(3);  // too few to get every picture
+        queues.push_back(camera->requestOutput({640, 400})->createOutputQueue(30, false));
+    }
+    pipeline.start();
+
+    for(auto& queue : queues) {
+        const auto first = nextFrame(*queue);
+        for(int i = 0; i < 60; ++i) {
+            const auto frame = nextFrame(*queue);
+            const auto numbers = static_cast<double>(frame->getSequenceNum() - first->getSequenceNum());
+            REQUIRE(std::abs(secondsBetween(*first, *frame) * FPS - numbers) < 0.5);
+        }
+    }
+}

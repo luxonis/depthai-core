@@ -8,6 +8,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace dai {
@@ -36,8 +37,8 @@ class FrameStart {  // the frames of all cameras of this board, or of all device
     struct Frame {
         int cameraId;
         std::string output;
-        uint32_t number;
-        int64_t endNs;      // end of its exposure: that is what the frame sync aligns
+        uint32_t number;    // of its request: a picture without a free buffer has none
+        int64_t endNs;      // end of its exposure: that is what the frame sync aligns. 0 = not known
         size_t poolFrames;  // of its output
     };
     using Send = std::function<void(uint32_t number)>;
@@ -61,13 +62,16 @@ class FrameStart {  // the frames of all cameras of this board, or of all device
     struct Camera {
         int64_t periodNs = 0;
         bool fsync = false;
-        int64_t firstNs = 0;          // its first frame, 0 = not yet
-        int64_t droppedNs = 0;        // the last frame that was dropped, 0 = none
-        size_t maxWaiting = 0;        // frames per output
-        std::optional<int64_t> base;  // the frame that has number 0
+        int64_t firstNs = 0;                                 // its first frame, 0 = not yet
+        int64_t droppedNs = 0;                               // the last frame that was dropped, 0 = none
+        size_t maxWaiting = 0;                               // frames per output
+        std::optional<int64_t> base;                         // the frame that has number 0
+        std::optional<std::pair<uint32_t, int64_t>> newest;  // number and endNs of its newest frame
+        std::map<uint32_t, uint32_t> skipped;                // pictures without a request before the frame with this number, from it on
         std::map<std::string, std::deque<Waiting>> waiting;
     };
 
+    static uint32_t countSkipped(Camera& cam, const Frame& frame);
     void decide(int64_t endNs, size_t registeredCameras);
     struct OwnStart {
         int64_t startNs;

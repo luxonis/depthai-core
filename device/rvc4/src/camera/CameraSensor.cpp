@@ -973,7 +973,8 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                 cam.fps = curFps;
                 logger->trace("before pop: {}", result->frame_number);
                 struct timespec timestamp = {};
-                const auto sendFromStart = [&](int64_t endNs, FrameStart::Send sendFrame) {
+                int64_t endNs{0};  // of the exposure, 0 = not known
+                const auto sendFromStart = [&](FrameStart::Send sendFrame) {
                     const FrameStart::Frame frame{cameraId, outputName, seqNum, endNs, cameraPool->getMaxFrames(buffer->stream)};
                     frameStart().push(frame, CameraSingleton::getInstance().getRegisteredFps().size(), std::move(sendFrame));
                 };
@@ -987,8 +988,9 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                     return;
                 }
                 const auto& meta = *metaMaybe;
+                if(meta.timestamp != 0) endNs = static_cast<int64_t>(meta.timestamp + meta.exposureTime);
                 if(!streamEnabled.load()) {
-                    sendFromStart(static_cast<int64_t>(meta.timestamp + meta.exposureTime), [](uint32_t) {});  // the other cameras do not wait for it
+                    sendFromStart([](uint32_t) {});  // the other cameras do not wait for it
                     return;
                 }
                 logger->trace("after pop: {}", result->frame_number);
@@ -1006,9 +1008,8 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                 GST_TIME_TO_TIMESPEC(meta.timestamp + meta.exposureTime, timestamp);  // meta.timestamp is start of exposure; depthai-core wants end of exposure
 #endif
                 dai::Timestamp ts = {.sec = timestamp.tv_sec, .nsec = timestamp.tv_nsec};
-                const int64_t endNs = static_cast<int64_t>(timestamp.tv_sec) * INT1E9 + timestamp.tv_nsec;
                 const auto send = [&](FrameCallbackArgs args) {
-                    sendFromStart(endNs, [this, args = std::move(args)](uint32_t number) mutable {
+                    sendFromStart([this, args = std::move(args)](uint32_t number) mutable {
                         args.sequenceNumber = number;
                         handleBuffer(std::move(args));
                     });
@@ -1043,7 +1044,6 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                     }
                     const auto* rows = data->getData().data();
                     sendFromStart(
-                        endNs,
                         [socket = cameraDescription.camera.socket,
                          data,
                          rows,

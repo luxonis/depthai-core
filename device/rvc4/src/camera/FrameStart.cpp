@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <utility>
@@ -14,6 +15,7 @@ constexpr int64_t NS_PER_MILLIHZ_PERIOD = 1000000000000;  // period in ns = this
 constexpr int64_t PULSE_WAITER_LEAD_NS = 30000000;        // to the stream-on of a camera that waits for it, prepared
 constexpr size_t CAMERA_BUFFERS = 4;                      // per output that the camera needs, the others can hold frames that wait
 constexpr size_t MAX_SENT_FRAMES = 2;                     // for one that arrives: a callback of the camera has to be short
+constexpr size_t MAX_SKIPS = 64;                          // more than the largest pool: a frame of another output of the camera can arrive later
 
 int64_t gridSlotTime(int64_t slot, int64_t milliFps) {
     return slot / milliFps * NS_PER_MILLIHZ_PERIOD + (slot % milliFps * NS_PER_MILLIHZ_PERIOD + milliFps / 2) / milliFps;
@@ -138,6 +140,20 @@ void FrameStart::decide(int64_t endNs, size_t registeredCameras) {
     }
 }
 
+uint32_t FrameStart::countSkipped(Camera& cam, const Frame& frame) {
+    if(frame.endNs > 0 && (!cam.newest.has_value() || (frame.number > cam.newest->first && frame.endNs > cam.newest->second))) {
+        if(cam.newest.has_value()) {  // more periods than numbers passed. Fewer is normal: some sensors run faster than requested
+            const int64_t periods = std::llround(static_cast<double>(frame.endNs - cam.newest->second) / static_cast<double>(cam.periodNs));
+            const int64_t missing = periods - static_cast<int64_t>(frame.number - cam.newest->first);
+            if(missing > 0) cam.skipped[frame.number] = static_cast<uint32_t>(missing) + (cam.skipped.empty() ? 0 : cam.skipped.rbegin()->second);
+            if(cam.skipped.size() > MAX_SKIPS) cam.skipped.erase(cam.skipped.begin());
+        }
+        cam.newest = {frame.number, frame.endNs};
+    }
+    const auto next = cam.skipped.upper_bound(frame.number);
+    return next == cam.skipped.begin() ? 0 : std::prev(next)->second;
+}
+
 void FrameStart::push(const Frame& frame, size_t registeredCameras, Send send) {
     std::vector<std::pair<uint32_t, Send>> ready;
     {
@@ -148,7 +164,7 @@ void FrameStart::push(const Frame& frame, size_t registeredCameras, Send send) {
         if(firstNs == 0) firstNs = frame.endNs;
         if(startNs == 0) decide(frame.endNs, registeredCameras);
         auto& waiting = cam.waiting[frame.output];
-        waiting.push_back({frame.number, frame.endNs, std::move(send)});
+        waiting.push_back({frame.number + countSkipped(cam, frame), frame.endNs, std::move(send)});
         if(startNs == 0) {
             if(waiting.size() > cam.maxWaiting) {
                 cam.droppedNs = std::max(cam.droppedNs, waiting.front().endNs);
