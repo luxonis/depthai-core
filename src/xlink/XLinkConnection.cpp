@@ -2,7 +2,6 @@
 
 #include <XLink/XLink.h>
 
-#include <array>
 #include <cassert>
 #include <chrono>
 #include <cstring>
@@ -206,7 +205,8 @@ std::vector<DeviceInfo> XLinkConnection::getAllConnectedDevices(XLinkDeviceState
     std::vector<DeviceInfo> devices;
     std::vector<DeviceInfo> devicesFiltered;
     unsigned int numdev = 0;
-    std::array<deviceDesc_t, 64> deviceDescAll = {};
+    constexpr std::size_t MAX_ANSWERS = 1024;
+    std::vector<deviceDesc_t> deviceDescAll(MAX_ANSWERS);
     deviceDesc_t suitableDevice = {};
     suitableDevice.protocol = getDefaultProtocol();
     suitableDevice.platform = getDefaultPlatform();
