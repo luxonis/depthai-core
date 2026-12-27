@@ -1038,16 +1038,19 @@ TEST_CASE("Align MessageGroup validation checks the Y and UV plane spans of a pa
 }
 
 // The planes are remapped on their own, so luma and chroma values that no BGR color has pass through unchanged
-TEST_CASE("Test Align keeps the bytes of NV12 and YUV420p frames for an unchanged view on host") {
+TEST_CASE("Test Align keeps the bytes of a frame with a plane offset for an unchanged view on host") {
     constexpr int W = 64, H = 48;
     const std::array<std::array<float, 3>, 3> k = {{{48.0f, 0.0f, 32.0f}, {0.0f, 48.0f, 24.0f}, {0.0f, 0.0f, 1.0f}}};
     const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
     const dai::Extrinsics extrinsics(identity, {0.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
     const dai::ImgTransformation transformation(W, H, k, dai::CameraModel::Perspective, {}, extrinsics);
-    const auto type = GENERATE(dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::YUV420p);
-    CAPTURE(static_cast<int>(type));
+    using Type = dai::ImgFrame::Type;
+    const auto type = GENERATE(Type::NV12, Type::YUV420p, Type::RAW8, Type::GRAY8, Type::RAW16, Type::BGR888i);
+    const size_t planeOffset = GENERATE(0, 64);
+    CAPTURE(static_cast<int>(type), planeOffset);
 
-    std::vector<uint8_t> bytes(W * H * 3 / 2);
+    const bool yuv = type == Type::NV12 || type == Type::YUV420p;
+    std::vector<uint8_t> bytes(yuv ? W * H * 3 / 2 : W * H * dai::ImgFrame::typeToBpp(type));
     std::mt19937 random(5);
     for(auto& byte : bytes) byte = static_cast<uint8_t>(random());
 
@@ -1066,18 +1069,22 @@ TEST_CASE("Test Align keeps the bytes of NV12 and YUV420p frames for an unchange
         frame->setData(std::move(data));
         return frame;
     };
+    std::vector<uint8_t> data(planeOffset);
+    data.insert(data.end(), bytes.begin(), bytes.end());
+    auto input = makeFrame(type, std::move(data));
+    input->fb.p1Offset = planeOffset;
     pipeline.start();
     targetQueue->send(makeFrame(dai::ImgFrame::Type::GRAY8, std::vector<uint8_t>(W * H)));
-    inputQueue->send(makeFrame(type, bytes));
+    inputQueue->send(input);
     bool timedOut = false;
     auto output = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
     pipeline.stop();
     REQUIRE_FALSE(timedOut);
     REQUIRE(output != nullptr);
     REQUIRE(output->getType() == type);
-    const auto data = output->getData();
-    REQUIRE(data.size() == bytes.size());
-    CHECK(std::equal(bytes.begin(), bytes.end(), data.begin()));
+    const auto aligned = output->getData();
+    REQUIRE(aligned.size() == bytes.size());
+    CHECK(std::equal(bytes.begin(), bytes.end(), aligned.begin()));
 }
 
 TEST_CASE("Test Align keeps depth holes black in NV12 and YUV420p frames of a MessageGroup on host") {
