@@ -7,13 +7,14 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
-#include <opencv2/imgcodecs.hpp>
 #include <optional>
 #include <stdexcept>
+#include <tuple>
 #include <unordered_map>
 
 #include "../utility/Platform.hpp"
 #include "../utility/RecordReplayImpl.hpp"
+#include "ReplayInternal.hpp"
 #include "depthai/device/Platform.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
@@ -542,10 +543,7 @@ MediaProbe probeFrameMedia(const std::vector<std::filesystem::path>& local,
             configured.has_value() ? static_cast<double>(configured.value()) : std::round(1.0 / nominalFromDai(local.front(), local.back(), frameCount));
 #endif
     } else {
-        const auto image = cv::imread(local.front().string(), cv::IMREAD_UNCHANGED | cv::IMREAD_IGNORE_ORIENTATION);
-        if(image.empty()) throw std::runtime_error("ReplayVideo image cannot be read: " + local.front().string());
-        probe.width = image.cols;
-        probe.height = image.rows;
+        std::tie(probe.width, probe.height) = replay::imageFileSize(local.front());
         const auto configured = configuredStreamFps(config, name);
         probe.fps = configured.has_value() ? static_cast<double>(configured.value()) : 30.0;
     }

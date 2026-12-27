@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -20,6 +21,13 @@ using namespace dai;
 namespace fs = std::filesystem;
 using FileLock = dai::platform::FileLock;
 using FolderLock = dai::platform::FolderLock;
+
+TEST_CASE("Each temporary folder is new", "[platform]") {
+    std::set<fs::path> folders;
+    for(int i = 0; i < 30; ++i) folders.insert(dai::platform::getTempPath());
+    for(const auto& folder : folders) fs::remove(folder);
+    REQUIRE(folders.size() == 30);
+}
 
 TEST_CASE("FileLock basic functionality", "[platform]") {
     auto tempFile = fs::path(dai::platform::getTempPath()) / "test_lock_file.txt";
