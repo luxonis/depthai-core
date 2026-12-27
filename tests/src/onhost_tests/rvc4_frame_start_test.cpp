@@ -203,10 +203,20 @@ TEST_CASE("A sensor that runs faster than requested counts every frame") {
     CHECK(frames.count(30) + frames.count(41) == 0);
 }
 
-TEST_CASE("At 120 fps a camera can lose two frames after its first one and still begins with number 0") {
+TEST_CASE("A camera with an earlier first frame that arrives later begins with number 0") {
     const bool fsync = GENERATE(true, false);
     CAPTURE(fsync);
-    Board board({{0, 120, 14, 991.667, 40, {1}, fsync}, {1, 120, 14, 1000, 40, {1, 2}, fsync}}, 991.667);
+    Board board({{0, 30, 14, 1033.333, 40, {1}, fsync}, {1, 30, 14, 1000, 90, {1}, fsync}});
+    board.run(3000);
+    for(const auto& cam : board.cameras) CHECK(board.numbers[cam.id].count(0) == 1);
+    board.checkOneCount(board.numbers[0][0]);
+}
+
+TEST_CASE("At 120 fps a camera can lose four frames after its first one and still begins with number 0") {
+    const bool fsync = GENERATE(true, false);
+    const auto lost = GENERATE(std::vector<int>{1, 2}, std::vector<int>{1, 2, 3, 4});
+    CAPTURE(fsync, lost);
+    Board board({{0, 120, 14, 991.667, 40, {1}, fsync}, {1, 120, 14, 1000, 40, lost, fsync}}, 991.667);
     board.run(2000);
     for(const auto& cam : board.cameras) CHECK(board.numbers[cam.id].count(0) == 1);
     board.checkOneCount(board.numbers[0][0]);

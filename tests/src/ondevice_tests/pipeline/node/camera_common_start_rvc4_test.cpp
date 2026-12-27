@@ -53,7 +53,8 @@ TEST_CASE("All cameras of a device count their frames from one moment") {
         const auto frame = nextFrame(*queue);
         CHECK(frame->getSequenceNum() == 0);
         if(reference == nullptr) reference = frame;
-        CHECK(std::abs(secondsBetween(*reference, *frame)) < 0.5 / 30);
+        // Frame 0 is the one that is nearest to the common moment. An OS without the exact start leaves the cameras at any phase
+        CHECK(std::abs(secondsBetween(*reference, *frame)) < 0.5 / firstFps + 0.5 / 30);
     }
 }
 
