@@ -76,7 +76,7 @@ static std::pair<float, float> computeAutoDepthRange(const cv::Mat& frame) {
     return {percentile(3.0), percentile(95.0)};
 }
 
-const std::array<uint32_t, 256>& packedColormap(cv::ColormapTypes colormap) {
+const std::array<uint32_t, 256>& detail::packedColormap(cv::ColormapTypes colormap) {
     static std::mutex mutex;
     static std::map<int, std::array<uint32_t, 256>> colormaps;  // B | G << 8 | R << 16. Kept, because OpenCV builds a colormap again on every call
     std::lock_guard<std::mutex> lock(mutex);
@@ -125,7 +125,7 @@ static cv::Mat colorizeByTable(const cv::Mat& frame, float minDepth, float maxDe
     }
     cv::Mat levels;
     scaled.convertTo(levels, CV_8U);
-    const auto& colormapColors = packedColormap(colormap);
+    const auto& colormapColors = detail::packedColormap(colormap);
     const std::unique_ptr<uint32_t[]> colors(new uint32_t[NUM_VALUES<T>]);
     colors[0] = 0;  // No depth is black
     for(int i = 1; i < used; ++i) colors[i] = colormapColors[levels.at<uint8_t>(0, i)];

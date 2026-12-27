@@ -923,7 +923,7 @@ bool ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::appl
                     break;
             }
             std::array<uint32_t, 256> colors;  // Bytes R, G, B, 0 in memory: VALID_TYPE_COLOR is RGB888i
-            const auto& bgrColors = utility::packedColormap(cvColormap);
+            const auto& bgrColors = utility::detail::packedColormap(cvColormap);
             for(size_t i = 0; i < colors.size(); ++i) colors[i] = (bgrColors[i] >> 16 & 0xFF) | (bgrColors[i] & 0xFF00) | (bgrColors[i] & 0xFF) << 16;
             const size_t width = base.outputWidth, height = base.outputHeight;
             for(size_t y = 0; y < height; ++y) {
