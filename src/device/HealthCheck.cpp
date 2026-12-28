@@ -509,9 +509,7 @@ void checkImuReadings(std::vector<IMUPacket> packets,
     const auto health = utility::checkImuHealth(packets);
     if(health.accelerometerStuck || health.gyroscopeStuck) {
         metrics.imuFunctionality = HealthCheckResult::FAIL;
-        metrics.issues.emplace_back(HealthCheckIssueType::Error,
-                                    HealthCheckIssueStage::ImuFunctionality,
-                                    std::string("The ") + (health.accelerometerStuck ? "accelerometer" : "gyroscope") + " always reports the same value.");
+        metrics.issues.emplace_back(HealthCheckIssueType::Error, HealthCheckIssueStage::ImuFunctionality, utility::describeStuckImu(health.accelerometerStuck));
         return;
     }
     metrics.imuFunctionality = HealthCheckResult::PASS;
@@ -548,6 +546,7 @@ void runDiagnosticPipeline(const std::shared_ptr<Device>& device,
                            const std::function<bool()>& shouldStop) {
     Pipeline pipeline(device);
     pipeline.setAutoCalibrationMode(Pipeline::AutoCalibrationMode::OFF);
+    pipeline.setHealthMonitoring(false);
     std::vector<std::pair<CameraBoardSocket, std::shared_ptr<MessageQueue>>> cameraQueues;
     std::shared_ptr<MessageQueue> imuQueue;
 
@@ -686,6 +685,7 @@ void runDiagnosticPipeline(const std::shared_ptr<Device>& device,
 void measureBandwidth(const std::shared_ptr<Device>& device, HealthCheckMetrics& metrics, const std::function<bool()>& shouldStop) {
     Pipeline pipeline(device);
     pipeline.setAutoCalibrationMode(Pipeline::AutoCalibrationMode::OFF);
+    pipeline.setHealthMonitoring(false);
 
     auto benchmarkOut = pipeline.create<node::BenchmarkOut>();
     benchmarkOut->setRunOnHost(false);

@@ -1,5 +1,8 @@
 #pragma once
 
+#include <atomic>
+#include <functional>
+
 #include "depthai/pipeline/Node.hpp"
 #include "depthai/pipeline/ThreadedHostNode.hpp"
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
@@ -23,6 +26,8 @@ class XLinkInHost : public NodeCRTP<ThreadedHostNode, XLinkInHost> {
     bool isDisconnected = false;
     bool connectionRefreshed = false;
     std::unique_ptr<XLinkStream> stream;
+    std::function<void(const ADatatype&)> messageObserver;
+    std::atomic<bool> sending{false};
 
     bool parkUntilReconnect(const std::shared_ptr<XLinkConnection>& lostConn, bool streamOpenFailed);  // true: reconnected; false: device gone for good
 
@@ -38,6 +43,8 @@ class XLinkInHost : public NodeCRTP<ThreadedHostNode, XLinkInHost> {
     void setStreamName(const std::string& name);
     void setConnection(std::shared_ptr<XLinkConnection> conn);
     void disconnect();
+    void setMessageObserver(std::function<void(const ADatatype&)> observer);  // Call before the node starts
+    bool isSending() const;                                                   // Stays true while a full blocking queue holds a message back
     void run() override;
 };
 

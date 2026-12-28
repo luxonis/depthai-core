@@ -178,6 +178,21 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .value("DISCONNECTED", DeviceState::DISCONNECTED)
         .value("RECONNECTING", DeviceState::RECONNECTING)
         .value("FAILED", DeviceState::FAILED);
+    py::enum_<HealthStatus>(m, "HealthStatus", DOC(dai, HealthStatus))
+        .value("UNKNOWN", HealthStatus::UNKNOWN)
+        .value("GOOD", HealthStatus::GOOD)
+        .value("WARNING", HealthStatus::WARNING);
+    py::enum_<HealthPart>(m, "HealthPart", DOC(dai, HealthPart))
+        .value("CAMERA", HealthPart::CAMERA)
+        .value("IMU", HealthPart::IMU)
+        .value("TEMPERATURE", HealthPart::TEMPERATURE);
+    py::class_<PartHealth>(m, "PartHealth", DOC(dai, PartHealth))
+        .def(py::init<>())
+        .def_readwrite("deviceId", &PartHealth::deviceId, DOC(dai, PartHealth, deviceId))
+        .def_readwrite("part", &PartHealth::part, DOC(dai, PartHealth, part))
+        .def_readwrite("socket", &PartHealth::socket, DOC(dai, PartHealth, socket))
+        .def_readwrite("status", &PartHealth::status, DOC(dai, PartHealth, status))
+        .def_readwrite("message", &PartHealth::message, DOC(dai, PartHealth, message));
     py::class_<NodesStateApi> nodesStateApi(m, "NodesStateApi", DOC(dai, NodesStateApi));
     py::class_<NodeStateApi> nodeStateApi(m, "NodeStateApi", DOC(dai, NodeStateApi));
     py::class_<Pipeline> pipeline(m, "Pipeline", DOC(dai, Pipeline, 2), py::release_gil_before_calling_cpp_dtor());
@@ -528,6 +543,9 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .def("getDevices", &Pipeline::getDevices, DOC(dai, Pipeline, getDevices))
         .def("getDeviceState", &Pipeline::getDeviceState, py::arg("device"), DOC(dai, Pipeline, getDeviceState))
         .def("setDeviceStateCallback", &Pipeline::setDeviceStateCallback, py::arg("callback"), DOC(dai, Pipeline, setDeviceStateCallback))
+        .def("getHealth", &Pipeline::getHealth, py::call_guard<py::gil_scoped_release>(), DOC(dai, Pipeline, getHealth))
+        .def("setHealthCallback", &Pipeline::setHealthCallback, py::arg("callback"), DOC(dai, Pipeline, setHealthCallback))
+        .def("setHealthMonitoring", &Pipeline::setHealthMonitoring, py::arg("enable"), DOC(dai, Pipeline, setHealthMonitoring))
         .def("setStopOnDeviceLoss", &Pipeline::setStopOnDeviceLoss, py::arg("stop"), DOC(dai, Pipeline, setStopOnDeviceLoss))
         .def("getStopOnDeviceLoss", &Pipeline::getStopOnDeviceLoss, DOC(dai, Pipeline, getStopOnDeviceLoss))
         .def(

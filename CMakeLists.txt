@@ -507,6 +507,7 @@ set(TARGET_CORE_SOURCES
     src/pipeline/datatype/RecordControl.cpp
     src/pipeline/datatype/RecordStatus.cpp
     src/utility/H26xParsers.cpp
+    src/utility/HealthMonitor.cpp
     src/utility/ImageManipImpl.cpp
     src/utility/ObjectTrackerImpl.cpp
     src/utility/ProtoSerializable.cpp
@@ -770,6 +771,7 @@ if(DEPTHAI_UNITY_BUILD)
         src/pipeline/node/Script.cpp
         src/pipeline/node/internal/XLinkInHost.cpp
         src/pipeline/node/internal/XLinkOutHost.cpp
+        src/utility/HealthMonitor.cpp
         src/utility/McapImpl.cpp
         src/utility/OCVPorts.cpp
         src/utility/ObjectTrackerImpl.cpp

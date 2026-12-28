@@ -295,6 +295,9 @@ if(DEPTHAI_PYTHON_TEST_EXAMPLES AND TEST py_health_check)
         ENVIRONMENT "DEPTHAI_LEVEL=info")
 endif()
 
+add_python_example(runtime_health Misc/HealthCheck/runtime_health.py)
+dai_set_example_test_labels(runtime_health ondevice rvc2_all rvc4 rvc4rgb ci)
+
 add_python_example(get_pipeline_state Misc/PipelineDebugging/get_pipeline_state.py)
 dai_set_example_test_labels(get_pipeline_state ondevice rvc2_all rvc4 ci)
 

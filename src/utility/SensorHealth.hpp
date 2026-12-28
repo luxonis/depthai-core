@@ -40,6 +40,7 @@ struct ImuHealth {
 };
 
 ImuHealth checkImuHealth(const std::vector<IMUPacket>& packets);
+std::string describeStuckImu(bool accelerometer);
 
 float getHottestChipTemperature(DeviceBase& device);
 std::string describeHotChip(float temperature);

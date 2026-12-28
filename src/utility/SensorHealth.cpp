@@ -120,6 +120,11 @@ ImuHealth checkImuHealth(const std::vector<IMUPacket>& packets) {
     return health;
 }
 
+std::string describeStuckImu(bool accelerometer) {
+    return std::string("The ") + (accelerometer ? "accelerometer" : "gyroscope")
+           + " always reports the same value. Restart the device; if it happens again, the IMU can be broken.";
+}
+
 float getHottestChipTemperature(DeviceBase& device) {
     const auto chip = device.getChipTemperature();
     const float hottest = std::max({chip.css, chip.mss, chip.upa, chip.dss});
