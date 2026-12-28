@@ -355,7 +355,7 @@ class RepoHygieneGitTests(unittest.TestCase):
         self.write("tests/src/onhost_tests/orphan_test.cpp", "int main() { return 0; }\n")
         self.write(
             "tests/CMakeLists.txt",
-            BASE_CMAKE + '\nfile(GLOB _tests CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/src/onhost_tests/imgproc/*_test.cpp")\n',
+            BASE_CMAKE + '\nfile(GLOB _tests CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/src/onhost_tests/imgproc/*_test.cpp")\nfile(GLOB _top "*_test.cpp")\n',
         )
         self.commit("add glob registered test")
         code, out, _ = self.run_checker("--base", "base")
