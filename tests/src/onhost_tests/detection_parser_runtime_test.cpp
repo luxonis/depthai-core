@@ -140,6 +140,7 @@ TEST_CASE("DetectionParserConfig serialization roundtrip", "[detection-parser-ru
         streamPacketDesc_t packet{};
         packet.data = serialized.data();
         packet.length = serialized.size();
+        packet.fd = -1;
         result = std::dynamic_pointer_cast<dai::DetectionParserConfig>(dai::StreamMessageParser::parseMessage(&packet));
     }
     REQUIRE(result != nullptr);

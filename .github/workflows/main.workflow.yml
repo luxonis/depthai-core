@@ -104,6 +104,8 @@ jobs:
         family: core
         fallback-families: core-tests
 
+    - uses: ./.github/actions/rust-cache
+
     - name: Install dependencies
       run: |
         sudo apt-get update
@@ -142,6 +144,8 @@ jobs:
       with:
         family: core
         fallback-families: core-tests
+
+    - uses: ./.github/actions/rust-cache
 
     - name: Configure minimal build
       run: cmake --preset minimal
@@ -235,11 +239,15 @@ jobs:
         family: core-tests
         fallback-families: core
 
+    - uses: ./.github/actions/rust-cache
+
     - name: Install dependencies
       if: matrix.os == 'macos-15'
       run: |
         brew update # the runner image can pair opencv@4 with an ffmpeg it was not built for
         brew install opencv@4
+        # Homebrew can publish a dependency before it rebuilds opencv@4 for it
+        brew linkage --test opencv@4 || brew reinstall --build-from-source opencv@4
 
     - name: Install dependencies
       if: matrix.os == 'ubuntu-24.04'
@@ -316,6 +324,8 @@ jobs:
       with:
         family: core
         fallback-families: core-tests
+
+    - uses: ./.github/actions/rust-cache
 
     - name: Install dependencies
       if: matrix.os == 'macos-15'
@@ -488,15 +498,16 @@ jobs:
         path: sbom-source
 
     - name: Create release assets
+      env:
+        RELEASE_VERSION: ${{ steps.tag.outputs.version }}
       run: |
-        git-archive-all depthai-core-${{ steps.tag.outputs.version }}.tar.gz
-        git-archive-all depthai-core-${{ steps.tag.outputs.version }}.zip
-        zip -r depthai-core-${{ steps.tag.outputs.version }}-win64.zip depthai-core-${{ steps.tag.outputs.version }}-win64
+        git-archive-all "depthai-core-$RELEASE_VERSION.tar.gz"
+        git-archive-all "depthai-core-$RELEASE_VERSION.zip"
+        zip -r "depthai-core-$RELEASE_VERSION-win64.zip" "depthai-core-$RELEASE_VERSION-win64"
         for format in spdx cdx; do
-          cp sbom-source/depthai-core.$format.json depthai-core-${{ steps.tag.outputs.version }}.$format.json
-          cp depthai-core-${{ steps.tag.outputs.version }}-win64/share/depthai/sbom/depthai-core.$format.json depthai-core-${{ steps.tag.outputs.version }}-win64.$format.json
+          cp "sbom-source/depthai-core.$format.json" "depthai-core-$RELEASE_VERSION.$format.json"
+          cp "depthai-core-$RELEASE_VERSION-win64/share/depthai/sbom/depthai-core.$format.json" "depthai-core-$RELEASE_VERSION-win64.$format.json"
         done
-        # zip -r depthai-core-${{ steps.tag.outputs.version }}-win32-no-opencv.zip depthai-core-${{ steps.tag.outputs.version }}-win32-no-opencv
 
     - name: Create draft release and upload assets
       env:

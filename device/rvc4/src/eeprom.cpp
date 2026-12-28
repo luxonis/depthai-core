@@ -16,12 +16,16 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <mutex>
 #include <thread>
 
+#include "DistortionRefinementStore.hpp"
 #include "ImuModelData.hpp"
 #include "camera/CameraSingleton.hpp"
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/CameraModel.hpp"
+#include "utilities/OSUtils.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 
 #define EEPROM_DATA_OFFSET (128)  // EVM boards have 35 bytes written at the start; do not overwrite them
 #define TOTAL_DISTORTION_PARAMETERS (14)
@@ -59,6 +63,8 @@ const char* eeprom_status_to_str(eeprom_status status) {
             return "EEPROM_FIELD_TOO_LONG";
         case EEPROM_NO_BOARD_CONFIG:
             return "EEPROM_NO_BOARD_CONFIG";
+        case EEPROM_REFINEMENT_ERROR:
+            return "EEPROM_REFINEMENT_ERROR";
     }
     return "EEPROM_UNKNOWN_STATUS";
 }
@@ -118,6 +124,16 @@ static void assignFlatImuCalibration(std::vector<std::vector<float>>& calibratio
     }
 }
 
+template <size_t N>
+static bool copyEepromString(char (&dst)[N], const std::string& src) {
+    if(src.size() >= N) {
+        return false;
+    }
+    std::memset(dst, 0, N);
+    std::memcpy(dst, src.data(), src.size());
+    return true;
+}
+
 static eeprom_status eeprom_store(const void* data, size_t size, size_t add_offset, eeprom_area area, dai::CameraBoardSocket camSocket) {
     if(!eeprom_found(camSocket)) {
         return EEPROM_NOT_AVAILABLE;
@@ -127,14 +143,14 @@ static eeprom_status eeprom_store(const void* data, size_t size, size_t add_offs
         return EEPROM_ERROR;
     }
 
-    if(area == EEPROM_AREA_USER) {
-        if(size + add_offset > EEPROM_FACTORY_OFFSET) {
-            return EEPROM_OUT_OF_BOUNDS;
-        }
-    } else if(area == EEPROM_AREA_FACTORY) {
-        add_offset += EEPROM_FACTORY_OFFSET;
-    } else {
+    if(area != EEPROM_AREA_USER && area != EEPROM_AREA_FACTORY) {
         return EEPROM_INVALID_AREA;
+    }
+    if(add_offset > SIZE_OF_CONFIGURATION || size > SIZE_OF_CONFIGURATION - add_offset) {
+        return EEPROM_OUT_OF_BOUNDS;
+    }
+    if(area == EEPROM_AREA_FACTORY) {
+        add_offset += EEPROM_FACTORY_OFFSET;
     }
 
     if(camSocket != dai::CameraBoardSocket::AUTO) {  // CBA EEPROMs share the camera I2C buses with the sensors: direct, paced writes
@@ -146,18 +162,27 @@ static eeprom_status eeprom_store(const void* data, size_t size, size_t add_offs
         return EEPROM_OK;
     }
 
-    int sc;
-    sc = lseek(eeprom->fd, EEPROM_DATA_OFFSET + add_offset, SEEK_SET);
-    if(sc < 0) {
+    const off_t seekPos = lseek(eeprom->fd, static_cast<off_t>(EEPROM_DATA_OFFSET + add_offset), SEEK_SET);
+    if(seekPos < 0) {
         perror("eeprom lseek");
         printf("eeprom lseek error");
         return EEPROM_ERROR;
     }
-    sc = write(eeprom->fd, data, size);
-    if(sc < 0) {
-        perror("eeprom write");
-        printf("eeprom write error");
-        return EEPROM_ERROR;
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    size_t written = 0;
+    while(written < size) {
+        const ssize_t ret = write(eeprom->fd, bytes + written, size - written);
+        if(ret < 0) {
+            if(errno == EINTR) continue;
+            perror("eeprom write");
+            printf("eeprom write error");
+            return EEPROM_ERROR;
+        }
+        if(ret == 0) {
+            printf("eeprom short write error");
+            return EEPROM_ERROR;
+        }
+        written += static_cast<size_t>(ret);
     }
 
     return EEPROM_OK;
@@ -169,12 +194,14 @@ static eeprom_status eeprom_read(void* data, size_t size, size_t add_offset, eep
     }
     const auto* eeprom = getOpenEeprom(camSocket);
 
-    if(area == EEPROM_AREA_USER) {
-        add_offset += 0;
-    } else if(area == EEPROM_AREA_FACTORY) {
-        add_offset += EEPROM_FACTORY_OFFSET;
-    } else {
+    if(area != EEPROM_AREA_USER && area != EEPROM_AREA_FACTORY) {
         return EEPROM_INVALID_AREA;
+    }
+    if(add_offset > SIZE_OF_CONFIGURATION || size > SIZE_OF_CONFIGURATION - add_offset) {
+        return EEPROM_OUT_OF_BOUNDS;
+    }
+    if(area == EEPROM_AREA_FACTORY) {
+        add_offset += EEPROM_FACTORY_OFFSET;
     }
 
     if(!eeprom->image.empty()) {
@@ -195,16 +222,24 @@ static eeprom_status eeprom_read(void* data, size_t size, size_t add_offset, eep
         return EEPROM_OK;
     }
 
-    int sc;
-    sc = lseek(eeprom->fd, EEPROM_DATA_OFFSET + add_offset, SEEK_SET);
-    if(sc < 0) {
+    const off_t seekPos = lseek(eeprom->fd, static_cast<off_t>(EEPROM_DATA_OFFSET + add_offset), SEEK_SET);
+    if(seekPos < 0) {
         perror("eeprom lseek");
         return EEPROM_ERROR;
     }
-    sc = read(eeprom->fd, data, size);
-    if(sc < 0) {
-        perror("eeprom read");
-        return EEPROM_ERROR;
+    auto* bytes = static_cast<uint8_t*>(data);
+    size_t totalRead = 0;
+    while(totalRead < size) {
+        const ssize_t ret = read(eeprom->fd, bytes + totalRead, size - totalRead);
+        if(ret < 0) {
+            if(errno == EINTR) continue;
+            perror("eeprom read");
+            return EEPROM_ERROR;
+        }
+        if(ret == 0) {
+            return EEPROM_ERROR;
+        }
+        totalRead += static_cast<size_t>(ret);
     }
 
     return EEPROM_OK;
@@ -303,6 +338,28 @@ std::tuple<bool, std::string, std::vector<uint8_t>> eeprom_read_raw(eeprom_area 
 }
 
 namespace {
+std::recursive_mutex eepromMtx;  // Keeps an EEPROM area and its refinement file consistent; recursive because storing and resetting also load
+
+std::filesystem::path eeprom_refinement_file(eeprom_area area) {
+    return area == EEPROM_AREA_FACTORY ? "/persist/calibration/distortion-refinement-factory.cbor" : "/persist/calibration/distortion-refinement-user.cbor";
+}
+
+eeprom_status eeprom_store_refinements(eeprom_area area, const dai::DistortionRefinements& refinements) {
+    std::vector<uint8_t> eeprom;  // Only a stored file needs the EEPROM checksum
+    if(!refinements.empty()) {
+        bool ok = false;
+        std::tie(ok, std::ignore, eeprom) = eeprom_read_raw(area);
+        if(!ok) return EEPROM_REFINEMENT_ERROR;
+    }
+    try {
+        dai::storeDistortionRefinements(eeprom_refinement_file(area), eeprom, refinements, dai::gate::getSerialNumber());
+    } catch(const std::exception& ex) {
+        printf("Couldn't store distortion refinements: %s\n", ex.what());
+        return EEPROM_REFINEMENT_ERROR;
+    }
+    return EEPROM_OK;
+}
+
 constexpr size_t I2C_EEPROM_PAGE_SIZE = 32;        // A write must stay within one page, otherwise it wraps to the start of that page
 constexpr size_t I2C_EEPROM_MAX_WRITE_CHUNK = 9;   // The CCI I2C bridge carries at most 11 bytes per write: the 2-byte memory address plus 9 data bytes
 constexpr size_t I2C_EEPROM_MAX_READ_CHUNK = 128;  // Short reads so the CCI never delays the sensors' per-frame register writes
@@ -430,6 +487,7 @@ eeprom_version eeprom_get_version(eeprom_area area, dai::CameraBoardSocket camSo
 }
 
 std::tuple<bool, std::string> eeprom_factory_reset(dai::CameraBoardSocket camSocket) {
+    std::lock_guard<std::recursive_mutex> lock(eepromMtx);
     if(!eeprom_found(camSocket)) {
         return {false, "EEPROM not available to do a factory reset"};
     }
@@ -454,15 +512,41 @@ std::tuple<bool, std::string> eeprom_factory_reset(dai::CameraBoardSocket camSoc
         return {false, "Couldn't flash factory defaults to USER area, error: " + std::string(eeprom_status_to_str(status))};
     }
 
+    if(camSocket == dai::CameraBoardSocket::AUTO
+       && (status = eeprom_store_refinements(EEPROM_AREA_USER, board_data_config.distortionRefinements)) != EEPROM_OK) {
+        return {false, "Couldn't restore factory distortion refinements to USER area, error: " + std::string(eeprom_status_to_str(status))};
+    }
+
     return {true, ""};
 }
 
-eeprom_status eeprom_store_config(
-    dai::EepromData& board_data_config, eeprom_area area, bool factory_permissions, bool protected_permissions, dai::CameraBoardSocket camSocket) {
+eeprom_status eeprom_store_config(dai::EepromData& board_data_config,
+                                  eeprom_area area,
+                                  bool factory_permissions,
+                                  bool protected_permissions,
+                                  dai::CameraBoardSocket camSocket,
+                                  std::string* errorDetail) {
+    auto failInvalid = [errorDetail](const std::string& detail) -> eeprom_status {
+        if(errorDetail != nullptr) {
+            *errorDetail = detail;
+        }
+        return EEPROM_INVALID_DATA;
+    };
+    std::lock_guard<std::recursive_mutex> lock(eepromMtx);
     if(!eeprom_found(camSocket)) {
         return EEPROM_NOT_AVAILABLE;
     }
 
+    if(!board_data_config.distortionRefinements.empty() && (camSocket != dai::CameraBoardSocket::AUTO || (board_data_config.version & 0xFFFFu) < 5)) {
+        printf("Distortion refinements need the device EEPROM, version 5 or later\n");
+        return failInvalid("distortion refinements require device EEPROM version 5 or later");
+    }
+    try {
+        for(const auto& [socket, refinement] : board_data_config.distortionRefinements) dai::utility::validateDistortionRefinement(refinement);
+    } catch(const std::invalid_argument& ex) {
+        printf("Invalid distortion refinement: %s\n", ex.what());
+        return EEPROM_INVALID_DATA;
+    }
     eeprom_status ret = EEPROM_OK;
 
     if(area == EEPROM_AREA_FACTORY && !factory_permissions) {
@@ -477,21 +561,32 @@ eeprom_status eeprom_store_config(
         }
     }
 
-    auto matrix_to_1D = [](std::vector<std::vector<float>>& src, void* dest_unaligned) {
-        float dest[3 * 3];
-        for(int j = 0; j < 3; j++) {
-            for(int k = 0; k < 3; k++) {
-                if(src.size() == 0) {
-                    dest[3 * j + k] = 0;
-                } else {
+    auto matrix_to_1D = [](const std::vector<std::vector<float>>& src, void* dest_unaligned) -> bool {
+        float dest[3 * 3] = {};
+        if(!src.empty()) {
+            if(src.size() != 3) {
+                return false;
+            }
+            for(size_t j = 0; j < 3; j++) {
+                if(src[j].size() != 3) {
+                    return false;
+                }
+                for(size_t k = 0; k < 3; k++) {
                     dest[3 * j + k] = src[j][k];
                 }
             }
         }
-        memcpy(dest_unaligned, &dest, sizeof dest);
-        return;
+        std::memcpy(dest_unaligned, &dest, sizeof dest);
+        return true;
     };
-    uint32_t version = board_data_config.version | 0x55AA0000;
+    const uint32_t versionHighBits = board_data_config.version & 0xFFFF0000u;
+    if(versionHighBits != 0u && versionHighBits != 0x55AA0000u) {
+        return failInvalid("version upper 16 bits must be 0 or 0x55AA");
+    }
+    const uint32_t version = board_data_config.version | 0x55AA0000u;
+    if(!eeprom_version_is_valid(version)) {
+        return failInvalid("unsupported EEPROM version");
+    }
     if(version == EEPROM_VERSION_V7 || version == EEPROM_VERSION_V6 || version == EEPROM_VERSION_V5) {
         gen2_eeprom_data board_data = {};
 
@@ -501,15 +596,12 @@ eeprom_status eeprom_store_config(
             board_data.header.version = version;
         }
 
-        if(board_data_config.boardName.size() > sizeof(board_data.board_name) - 1) {
+        if(!copyEepromString(board_data.board_name, board_data_config.boardName)) {
             return EEPROM_FIELD_TOO_LONG;
         }
-        std::strncpy(board_data.board_name, board_data_config.boardName.c_str(), sizeof(board_data.board_name) - 1);
-
-        if(board_data_config.boardRev.size() > sizeof(board_data.board_rev) - 1) {
+        if(!copyEepromString(board_data.board_rev, board_data_config.boardRev)) {
             return EEPROM_FIELD_TOO_LONG;
         }
-        std::strncpy(board_data.board_rev, board_data_config.boardRev.c_str(), sizeof(board_data.board_rev) - 1);
 
         if(board_data_config.cameraData.size() > MAX_CAMERAS) {
             return EEPROM_FIELD_TOO_LONG;
@@ -523,7 +615,9 @@ eeprom_status eeprom_store_config(
             dai::CameraInfo& cam_info = cam_it.second;
             board_data.camera_data[cam_idx].camera_id = static_cast<int8_t>(cam_it.first);
 
-            matrix_to_1D(cam_info.intrinsicMatrix, board_data.camera_data[cam_idx].intrinsics);
+            if(!matrix_to_1D(cam_info.intrinsicMatrix, board_data.camera_data[cam_idx].intrinsics)) {
+                return failInvalid("camera " + std::to_string(static_cast<int>(cam_it.first)) + " intrinsicMatrix must be empty or 3x3");
+            }
 
             if(cam_info.distortionCoeff.size()
                > sizeof(board_data.camera_data[cam_idx].distortion_coeff) / sizeof(board_data.camera_data[cam_idx].distortion_coeff[0])) {
@@ -545,7 +639,9 @@ eeprom_status eeprom_store_config(
             board_data.camera_data[cam_idx].width = cam_info.width;
             board_data.camera_data[cam_idx].lens_position = cam_info.lensPosition;
 
-            matrix_to_1D(cam_info.extrinsics.rotationMatrix, board_data.camera_data[cam_idx].extrinsics.rotation);
+            if(!matrix_to_1D(cam_info.extrinsics.rotationMatrix, board_data.camera_data[cam_idx].extrinsics.rotation)) {
+                return failInvalid("camera " + std::to_string(static_cast<int>(cam_it.first)) + " extrinsics.rotationMatrix must be empty or 3x3");
+            }
             board_data.camera_data[cam_idx].extrinsics.to_camera_socket = static_cast<int8_t>(cam_info.extrinsics.toCameraSocket);
 
             if(version == EEPROM_VERSION_V6 || version == EEPROM_VERSION_V7) {
@@ -556,8 +652,12 @@ eeprom_status eeprom_store_config(
             cam_idx++;
         }
 
-        matrix_to_1D(board_data_config.stereoRectificationData.rectifiedRotationLeft, board_data.stereo_data.rectified_rotation_left);
-        matrix_to_1D(board_data_config.stereoRectificationData.rectifiedRotationRight, board_data.stereo_data.rectified_rotation_right);
+        if(!matrix_to_1D(board_data_config.stereoRectificationData.rectifiedRotationLeft, board_data.stereo_data.rectified_rotation_left)) {
+            return failInvalid("stereoRectificationData.rectifiedRotationLeft must be empty or 3x3");
+        }
+        if(!matrix_to_1D(board_data_config.stereoRectificationData.rectifiedRotationRight, board_data.stereo_data.rectified_rotation_right)) {
+            return failInvalid("stereoRectificationData.rectifiedRotationRight must be empty or 3x3");
+        }
         board_data.stereo_data.left_camera_socket = static_cast<int8_t>(board_data_config.stereoRectificationData.leftCameraSocket);
         board_data.stereo_data.right_camera_socket = static_cast<int8_t>(board_data_config.stereoRectificationData.rightCameraSocket);
 
@@ -568,45 +668,33 @@ eeprom_status eeprom_store_config(
         board_data.imu_extrinsics.measured_translation.y = board_data_config.imuExtrinsics.specTranslation.y;
         board_data.imu_extrinsics.measured_translation.z = board_data_config.imuExtrinsics.specTranslation.z;
 
-        matrix_to_1D(board_data_config.imuExtrinsics.rotationMatrix, board_data.imu_extrinsics.rotation);
+        if(!matrix_to_1D(board_data_config.imuExtrinsics.rotationMatrix, board_data.imu_extrinsics.rotation)) {
+            return failInvalid("imuExtrinsics.rotationMatrix must be empty or 3x3");
+        }
         board_data.imu_extrinsics.to_camera_socket = static_cast<int8_t>(board_data_config.imuExtrinsics.toCameraSocket);
 
         gen2_eeprom_ex_data ex_data = {};
 
-        if(board_data_config.productName.size() > sizeof(ex_data.product_name) - 1) {
+        if(!copyEepromString(ex_data.product_name, board_data_config.productName) || !copyEepromString(ex_data.board_conf, board_data_config.boardConf)
+           || !copyEepromString(ex_data.hardware_conf, board_data_config.hardwareConf)
+           || !copyEepromString(ex_data.board_custom, board_data_config.boardCustom)) {
             return EEPROM_FIELD_TOO_LONG;
         }
-        std::strncpy(ex_data.product_name, board_data_config.productName.c_str(), sizeof(ex_data.product_name) - 1);
-
-        if(board_data_config.boardConf.size() > sizeof(ex_data.board_conf) - 1) {
-            return EEPROM_FIELD_TOO_LONG;
-        }
-        std::strncpy(ex_data.board_conf, board_data_config.boardConf.c_str(), sizeof(ex_data.board_conf) - 1);
-
-        if(board_data_config.hardwareConf.size() > sizeof(ex_data.hardware_conf) - 1) {
-            return EEPROM_FIELD_TOO_LONG;
-        }
-        std::strncpy(ex_data.hardware_conf, board_data_config.hardwareConf.c_str(), sizeof(ex_data.hardware_conf) - 1);
-
-        if(board_data_config.boardCustom.size() > sizeof(ex_data.board_custom) - 1) {
-            return EEPROM_FIELD_TOO_LONG;
-        }
-        std::strncpy(ex_data.board_custom, board_data_config.boardCustom.c_str(), sizeof(ex_data.board_custom) - 1);
 
         ex_data.batch_time = board_data_config.batchTime;
         ex_data.board_options = board_data_config.boardOptions;
 
-        if(board_data_config.deviceName.size() > sizeof(ex_data.batch2_name) - 1 + sizeof(ex_data.batch2_name) - 1) {
+        constexpr size_t batchNameCapacity = sizeof(ex_data.batch_name) - 1;
+        constexpr size_t batch2NameCapacity = sizeof(ex_data.batch2_name) - 1;
+        if(board_data_config.deviceName.size() > batchNameCapacity + batch2NameCapacity) {
             return EEPROM_FIELD_TOO_LONG;
         }
-        std::string deviceName = board_data_config.deviceName.substr(0, sizeof(ex_data.batch_name) - 1);
-
-        std::string deviceName2;
-        if(!board_data_config.deviceName.empty() && board_data_config.deviceName.size() - 1 >= sizeof(ex_data.batch_name)) {
-            deviceName2 = board_data_config.deviceName.substr(sizeof(ex_data.batch_name) - 1);
+        const std::string deviceName = board_data_config.deviceName.substr(0, batchNameCapacity);
+        const std::string deviceName2 =
+            board_data_config.deviceName.size() > batchNameCapacity ? board_data_config.deviceName.substr(batchNameCapacity) : std::string{};
+        if(!copyEepromString(ex_data.batch_name, deviceName) || !copyEepromString(ex_data.batch2_name, deviceName2)) {
+            return EEPROM_FIELD_TOO_LONG;
         }
-        std::strncpy(ex_data.batch_name, deviceName.c_str(), sizeof(ex_data.batch_name) - 1);
-        std::strncpy(ex_data.batch2_name, deviceName2.c_str(), sizeof(ex_data.batch2_name) - 1);
 
         ex_data.housing_extrinsics.translation.x = board_data_config.housingExtrinsics.translation.x;
         ex_data.housing_extrinsics.translation.y = board_data_config.housingExtrinsics.translation.y;
@@ -614,7 +702,9 @@ eeprom_status eeprom_store_config(
         ex_data.housing_extrinsics.measured_translation.x = board_data_config.housingExtrinsics.specTranslation.x;
         ex_data.housing_extrinsics.measured_translation.y = board_data_config.housingExtrinsics.specTranslation.y;
         ex_data.housing_extrinsics.measured_translation.z = board_data_config.housingExtrinsics.specTranslation.z;
-        matrix_to_1D(board_data_config.housingExtrinsics.rotationMatrix, ex_data.housing_extrinsics.rotation);
+        if(!matrix_to_1D(board_data_config.housingExtrinsics.rotationMatrix, ex_data.housing_extrinsics.rotation)) {
+            return failInvalid("housingExtrinsics.rotationMatrix must be empty or 3x3");
+        }
         ex_data.housing_extrinsics.to_camera_socket = static_cast<int8_t>(board_data_config.housingExtrinsics.toCameraSocket);
 
         ex_data.vertical_camera_socket = static_cast<int8_t>(board_data_config.verticalCameraSocket);
@@ -665,31 +755,54 @@ eeprom_status eeprom_store_config(
             }
         }
 
-        return EEPROM_OK;
+        return camSocket == dai::CameraBoardSocket::AUTO ? eeprom_store_refinements(area, board_data_config.distortionRefinements) : EEPROM_OK;
     } else {
-        eeprom_data board_data;
+        eeprom_data board_data = {};
         board_data.version = version;
+        const auto getCameraInfo = [&](dai::CameraBoardSocket socket) -> dai::CameraInfo {
+            const auto it = board_data_config.cameraData.find(socket);
+            return it != board_data_config.cameraData.end() ? it->second : dai::CameraInfo{};
+        };
+        const auto camA = getCameraInfo(dai::CameraBoardSocket::CAM_A);
+        const auto camB = getCameraInfo(dai::CameraBoardSocket::CAM_B);
+        const auto camC = getCameraInfo(dai::CameraBoardSocket::CAM_C);
         switch(version) {
             case EEPROM_VERSION_V4:
-                matrix_to_1D(board_data_config.stereoRectificationData.rectifiedRotationRight, board_data.calib_R2_right);
-                matrix_to_1D(board_data_config.cameraData[dai::CameraBoardSocket::CAM_B].intrinsicMatrix, board_data.calib_M1_left);
-                matrix_to_1D(board_data_config.cameraData[dai::CameraBoardSocket::CAM_C].intrinsicMatrix, board_data.calib_M2_right);
-
-                matrix_to_1D(board_data_config.cameraData[dai::CameraBoardSocket::CAM_B].extrinsics.rotationMatrix, board_data.calib_R);
-                board_data.calib_T[0] = board_data_config.cameraData[dai::CameraBoardSocket::CAM_B].extrinsics.translation.x;
-                board_data.calib_T[1] = board_data_config.cameraData[dai::CameraBoardSocket::CAM_B].extrinsics.translation.y;
-                board_data.calib_T[2] = board_data_config.cameraData[dai::CameraBoardSocket::CAM_B].extrinsics.translation.z;
+                if(!matrix_to_1D(board_data_config.stereoRectificationData.rectifiedRotationRight, board_data.calib_R2_right)) {
+                    return failInvalid("stereoRectificationData.rectifiedRotationRight must be empty or 3x3");
+                }
+                if(!matrix_to_1D(camB.intrinsicMatrix, board_data.calib_M1_left)) {
+                    return failInvalid("CAM_B intrinsicMatrix must be empty or 3x3");
+                }
+                if(!matrix_to_1D(camC.intrinsicMatrix, board_data.calib_M2_right)) {
+                    return failInvalid("CAM_C intrinsicMatrix must be empty or 3x3");
+                }
+                if(!matrix_to_1D(camB.extrinsics.rotationMatrix, board_data.calib_R)) {
+                    return failInvalid("CAM_B extrinsics.rotationMatrix must be empty or 3x3");
+                }
+                board_data.calib_T[0] = camB.extrinsics.translation.x;
+                board_data.calib_T[1] = camB.extrinsics.translation.y;
+                board_data.calib_T[2] = camB.extrinsics.translation.z;
+                __attribute__((fallthrough));
+            case EEPROM_VERSION_V3:
                 __attribute__((fallthrough));
             case EEPROM_VERSION_V2:
-                std::strcpy(board_data.board_name, board_data_config.boardName.c_str());
-                std::strcpy(board_data.board_rev, board_data_config.boardRev.c_str());
-                board_data.rgb_fov_deg = board_data_config.cameraData[dai::CameraBoardSocket::CAM_A].specHfovDeg;
+                if(!copyEepromString(board_data.board_name, board_data_config.boardName)
+                   || !copyEepromString(board_data.board_rev, board_data_config.boardRev)) {
+                    return EEPROM_FIELD_TOO_LONG;
+                }
+                board_data.rgb_fov_deg = camA.specHfovDeg;
                 __attribute__((fallthrough));
             case EEPROM_VERSION_V1:
-                board_data.left_fov_deg = board_data_config.cameraData[dai::CameraBoardSocket::CAM_B].specHfovDeg;
-                matrix_to_1D(board_data_config.stereoRectificationData.rectifiedRotationLeft, board_data.calib_R1_left);
-                board_data.left_to_right_distance_m = board_data_config.cameraData[dai::CameraBoardSocket::CAM_B].extrinsics.specTranslation.x / 100;
-                board_data.left_to_rgb_distance_m = board_data_config.cameraData[dai::CameraBoardSocket::CAM_C].extrinsics.specTranslation.x / 100;
+                board_data.left_fov_deg = camB.specHfovDeg;
+                if(!matrix_to_1D(board_data_config.stereoRectificationData.rectifiedRotationLeft, board_data.calib_R1_left)) {
+                    return failInvalid("stereoRectificationData.rectifiedRotationLeft must be empty or 3x3");
+                }
+                board_data.left_to_right_distance_m = camB.extrinsics.specTranslation.x / 100;
+                board_data.left_to_rgb_distance_m = camC.extrinsics.specTranslation.x / 100;
+                break;
+            default:
+                return EEPROM_INVALID_DATA;
         }
         switch(version) {
             case EEPROM_VERSION_V1:
@@ -714,17 +827,17 @@ eeprom_status eeprom_store_config(
                 memset(board_data.calib_d1_left, 0, sizeof(board_data.calib_d1_left));
                 memset(board_data.calib_d2_right, 0, sizeof(board_data.calib_d2_right));
                 memset(board_data.calib_d3_rgb, 0, sizeof(board_data.calib_d3_rgb));
+                break;
+            default:
+                return EEPROM_INVALID_DATA;
         }
 
-        if(eeprom_store(&board_data, sizeof(board_data), 0, area, camSocket) == 0) {
-            return EEPROM_OK;
-        } else {
-            return EEPROM_ERROR;
-        }
+        return eeprom_store(&board_data, sizeof(board_data), 0, area, camSocket);
     }
 }
 
 eeprom_status eeprom_load_config(dai::EepromData& board_data_config, eeprom_area area, dai::CameraBoardSocket camSocket) {
+    std::lock_guard<std::recursive_mutex> lock(eepromMtx);
     if(!eeprom_found(camSocket)) {
         return EEPROM_NOT_AVAILABLE;
     }
@@ -768,15 +881,16 @@ eeprom_status eeprom_load_config(dai::EepromData& board_data_config, eeprom_area
         ret = eeprom_read(&board_data.imu.params, sizeof(board_data.imu.params), offsetof(gen2_eeprom_data, imu), area, camSocket);
         if(ret != EEPROM_OK) return ret;
 
-        if(header.misc_data_size > EEPROM_MEM_SIZE) header.misc_data_size = 0;  // Corrupted EEPROM data can make this a huge number
+        size_t misc_offset = sizeof(board_data) - ((MAX_CAMERAS - header.num_cameras) * sizeof(lux_camera_info));
+        if(version == EEPROM_VERSION_V7) {
+            misc_offset = misc_offset + sizeof(gen2_eeprom_ex_data);
+        }
+        const size_t maxMiscSize = misc_offset < SIZE_OF_CONFIGURATION ? SIZE_OF_CONFIGURATION - misc_offset : 0;
+        if(header.misc_data_size > maxMiscSize) header.misc_data_size = 0;  // Corrupted EEPROM data can exceed remaining area
 
         std::vector<uint8_t> misc_data(header.misc_data_size);
 
         if(header.misc_data_size != 0) {
-            size_t misc_offset = sizeof(board_data) - ((MAX_CAMERAS - header.num_cameras) * sizeof(lux_camera_info));
-            if(version == EEPROM_VERSION_V7) {
-                misc_offset = misc_offset + sizeof(gen2_eeprom_ex_data);
-            }
             ret = eeprom_read(misc_data.data(), header.misc_data_size, misc_offset, area, camSocket);
             if(ret != EEPROM_OK) return ret;
         }
@@ -957,8 +1071,11 @@ eeprom_status eeprom_load_config(dai::EepromData& board_data_config, eeprom_area
 
     } else {
         eeprom_data board_data = {};
-        int readStatus = eeprom_read(&board_data, sizeof(board_data), 0, area, camSocket);
+        const eeprom_status readStatus = eeprom_read(&board_data, sizeof(board_data), 0, area, camSocket);
         printf("EEPROM read status %d\n", readStatus);
+        if(readStatus != EEPROM_OK) {
+            return readStatus;
+        }
 
         printf("EEPROM data version: %u\n", board_data_config.version);
 
@@ -1019,6 +1136,8 @@ eeprom_status eeprom_load_config(dai::EepromData& board_data_config, eeprom_area
                 board_data_config.stereoRectificationData.rightCameraSocket = right;
                 left_camera.extrinsics.toCameraSocket = right;
                 __attribute__((fallthrough));
+            case EEPROM_VERSION_V3:
+                __attribute__((fallthrough));
             case EEPROM_VERSION_V2:
                 board_data_config.boardName.assign(board_data.board_name, std::find(board_data.board_name, board_data.board_name + 16, '\0'));
                 board_data_config.boardRev.assign(board_data.board_rev, std::find(board_data.board_rev, board_data.board_rev + 10, '\0'));
@@ -1031,6 +1150,9 @@ eeprom_status eeprom_load_config(dai::EepromData& board_data_config, eeprom_area
                 right_camera.extrinsics.specTranslation = dai::Point3f((board_data.left_to_right_distance_m - board_data.left_to_rgb_distance_m) * 100, 0, 0);
                 left_camera.specHfovDeg = board_data.left_fov_deg;
                 right_camera.specHfovDeg = board_data.left_fov_deg;
+                break;
+            default:
+                return EEPROM_INVALID_DATA;
         }
 
         board_data_config.cameraData[left] = left_camera;
@@ -1039,10 +1161,22 @@ eeprom_status eeprom_load_config(dai::EepromData& board_data_config, eeprom_area
         board_data_config.cameraData[dai::CameraBoardSocket::CAM_A].lensPosition = 135;
     }
 
+    board_data_config.distortionRefinements.clear();
+    std::error_code noFile;
+    if(camSocket == dai::CameraBoardSocket::AUTO && std::filesystem::exists(eeprom_refinement_file(area), noFile)) {
+        auto [ok, message, eeprom] = eeprom_read_raw(area);
+        try {
+            if(ok) board_data_config.distortionRefinements = dai::loadDistortionRefinements(eeprom_refinement_file(area), eeprom, dai::gate::getSerialNumber());
+        } catch(const std::exception& ex) {
+            printf("Distortion refinements unavailable: %s\n", ex.what());
+        }
+    }
+
     return EEPROM_OK;
 }
 
 std::tuple<bool, std::string> eeprom_clear(eeprom_area area, bool protectedPermissions, bool factoryPermissions, dai::CameraBoardSocket camSocket) {
+    std::lock_guard<std::recursive_mutex> lock(eepromMtx);
     if(!protectedPermissions) {
         return {false, "No Protected permissions to clear EEPROM"};
     }
@@ -1058,6 +1192,9 @@ std::tuple<bool, std::string> eeprom_clear(eeprom_area area, bool protectedPermi
 
     switch(status) {
         case EEPROM_OK:
+            if(camSocket == dai::CameraBoardSocket::AUTO && eeprom_store_refinements(area, {}) != EEPROM_OK) {
+                return {false, "Cleared EEPROM but couldn't clear the distortion refinements"};
+            }
             return {true, ""};
         case EEPROM_NOT_AVAILABLE:
             printf("EEPROM not available to perform a clear\n");
@@ -1071,7 +1208,7 @@ std::tuple<bool, std::string> eeprom_clear(eeprom_area area, bool protectedPermi
 eeprom_status eeprom_load_board_options(uint32_t& options, eeprom_area area, dai::CameraBoardSocket camSocket) {
     uint32_t version = eeprom_get_version(area, camSocket);
     if(version == EEPROM_VERSION_V7 && version < EEPROM_VERSION_UNPROGRAMMED) {
-        gen2_eeprom_ex_data ex_data;
+        gen2_eeprom_ex_data ex_data = {};
         static_assert(sizeof(gen2_eeprom_data) == 1810);  // The ex_data offset is correct only while gen2_eeprom_data keeps this size
         int ret = eeprom_read(&ex_data, sizeof(ex_data), sizeof(gen2_eeprom_data), area, camSocket);
         if(ret) {

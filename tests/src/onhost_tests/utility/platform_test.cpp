@@ -1,5 +1,6 @@
 #include "../../../src/utility/Platform.hpp"
 
+#include <array>
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
@@ -7,10 +8,13 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <set>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #include "../../../include/subprocess/subprocess.hpp"
+#include "depthai/utility/SharedMemory.hpp"
 
 #ifndef _WIN32
     #include <sys/wait.h>
@@ -20,6 +24,13 @@ using namespace dai;
 namespace fs = std::filesystem;
 using FileLock = dai::platform::FileLock;
 using FolderLock = dai::platform::FolderLock;
+
+TEST_CASE("Each temporary folder is new", "[platform]") {
+    std::set<fs::path> folders;
+    for(int i = 0; i < 30; ++i) folders.insert(dai::platform::getTempPath());
+    for(const auto& folder : folders) fs::remove(folder);
+    REQUIRE(folders.size() == 30);
+}
 
 TEST_CASE("FileLock basic functionality", "[platform]") {
     auto tempFile = fs::path(dai::platform::getTempPath()) / "test_lock_file.txt";
@@ -214,4 +225,128 @@ TEST_CASE("selectLocalIpAddress uses a link-local address only as a fallback", "
 
 TEST_CASE("getLocalIpAddress returns an IPv4 address", "[platform]") {
     REQUIRE(dai::platform::isIPv4Address(dai::platform::getLocalIpAddress()));
+}
+
+TEST_CASE("SharedMemory enforces Rule of Five and safe lifecycle", "[platform][SharedMemory]") {
+    static_assert(!std::is_copy_constructible_v<dai::SharedMemory>);
+    static_assert(!std::is_copy_assignable_v<dai::SharedMemory>);
+    static_assert(std::is_move_constructible_v<dai::SharedMemory>);
+    static_assert(std::is_move_assignable_v<dai::SharedMemory>);
+
+    dai::SharedMemory empty;
+    REQUIRE(empty.getFd() == -1);
+    REQUIRE(empty.getSize() == 0);
+    REQUIRE(empty.getMaxSize() == 0);
+    REQUIRE(empty.getOffset() == 0);
+    REQUIRE(empty.getData().empty());
+
+#if defined(__linux__)
+    auto countOpenFds = []() {
+        size_t count = 0;
+        for(const auto& entry : fs::directory_iterator("/proc/self/fd")) {
+            (void)entry;
+            ++count;
+        }
+        return count;
+    };
+
+    SECTION("Named zero-size and resized mappings roundtrip data without MAP_FAILED UB") {
+        dai::SharedMemory zeroNamed("dai_test_shm_zero");
+        REQUIRE(zeroNamed.getFd() >= 0);
+        REQUIRE(zeroNamed.getSize() == 0);
+        REQUIRE(zeroNamed.getData().empty());
+
+        zeroNamed.setSize(64);
+        REQUIRE(zeroNamed.getSize() == 64);
+        auto data = zeroNamed.getData();
+        REQUIRE(data.size() == 64);
+        for(size_t i = 0; i < data.size(); ++i) {
+            data[i] = static_cast<uint8_t>(i);
+        }
+
+        const auto& constRef = zeroNamed;
+        REQUIRE(constRef.getData().size() == 64);
+        REQUIRE(constRef.getData()[63] == 63);
+
+        zeroNamed.setSize(0);
+        REQUIRE(zeroNamed.getSize() == 0);
+        REQUIRE(zeroNamed.getData().empty());
+    }
+
+    SECTION("Sized constructor, move semantics, getOffset, and operator=(long) do not leak FDs") {
+        const size_t fdsBefore = countOpenFds();
+        {
+            dai::SharedMemory shm("dai_test_shm_sized", 32);
+            REQUIRE(shm.getFd() >= 0);
+            REQUIRE(shm.getSize() == 32);
+            shm.getData()[0] = 0xAB;
+            shm.getData()[31] = 0xCD;
+
+            // Calling getOffset() repeatedly must not leak FILE* / FDs.
+            REQUIRE(lseek(static_cast<int>(shm.getFd()), 5, SEEK_SET) == 5);
+            for(int i = 0; i < 64; ++i) {
+                REQUIRE(shm.getOffset() == 5);
+            }
+            REQUIRE(countOpenFds() == fdsBefore + 1);
+
+            // Move construction transfers ownership cleanly.
+            dai::SharedMemory moved(std::move(shm));
+            REQUIRE(shm.getFd() == -1);
+            REQUIRE(shm.getData().empty());
+            REQUIRE(moved.getSize() == 32);
+            REQUIRE(moved.getData()[0] == 0xAB);
+            REQUIRE(moved.getData()[31] == 0xCD);
+
+            // Move assignment into an existing mapping closes the old FD, empties the source, and preserves source bytes.
+            dai::SharedMemory target("dai_test_shm_target", 16);
+            REQUIRE(target.getFd() >= 0);
+            target.getData()[0] = 0x11;
+            REQUIRE(countOpenFds() == fdsBefore + 2);
+            const long sourceFd = moved.getFd();
+            target = std::move(moved);
+            REQUIRE(moved.getFd() == -1);
+            REQUIRE(moved.getData().empty());
+            REQUIRE(target.getFd() == sourceFd);
+            REQUIRE(target.getSize() == 32);
+            REQUIRE(target.getData()[0] == 0xAB);
+            REQUIRE(target.getData()[31] == 0xCD);
+            REQUIRE(countOpenFds() == fdsBefore + 1);
+            moved = std::move(target);
+            REQUIRE(target.getFd() == -1);
+            REQUIRE(moved.getFd() == sourceFd);
+            REQUIRE(countOpenFds() == fdsBefore + 1);
+
+            // Self-assignment of the same FD must not close it.
+            const long sameFd = moved.getFd();
+            moved = sameFd;
+            REQUIRE(moved.getFd() == sameFd);
+            REQUIRE(moved.getData()[31] == 0xCD);
+
+            // Assigning a new FD closes the old FD instead of leaking it.
+            int replacementFd = memfd_create("dai_test_shm_replacement", 0);
+            REQUIRE(replacementFd >= 0);
+            REQUIRE(ftruncate(replacementFd, 16) == 0);
+            moved = replacementFd;
+            REQUIRE(moved.getFd() == replacementFd);
+            REQUIRE(moved.getSize() == 16);
+            REQUIRE(countOpenFds() == fdsBefore + 1);
+        }
+        REQUIRE(countOpenFds() == fdsBefore);
+    }
+
+    SECTION("Mapping a non-empty read-only fd throws instead of silently returning an empty span") {
+        const auto tmpPath = fs::temp_directory_path() / "dai_test_shm_readonly.bin";
+        {
+            std::ofstream out(tmpPath, std::ios::binary);
+            const std::array<char, 16> payload{};
+            out.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+        }
+        const int roFd = open(tmpPath.c_str(), O_RDONLY);
+        REQUIRE(roFd >= 0);
+        REQUIRE_THROWS_AS(dai::SharedMemory(static_cast<long>(roFd)), std::runtime_error);
+        close(roFd);
+        std::error_code ec;
+        fs::remove(tmpPath, ec);
+    }
+#endif
 }

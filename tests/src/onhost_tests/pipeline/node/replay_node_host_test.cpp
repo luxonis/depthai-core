@@ -626,27 +626,30 @@ TEST_CASE("pacing, isRunning, and stop-at-end", "[replay][host]") {
     }
     {
         HostReplay fx;
-        fx.frames(64, 48, 10);
+        const auto source = fx.dir.path / "png";
+        std::filesystem::create_directories(source);
+        for(int index = 0; index < 10; ++index) {
+            REQUIRE(cv::imwrite((source / ("cam_" + std::to_string(index) + ".png")).string(), cv::Mat(48, 64, CV_8UC1, cv::Scalar(20 * index))));
+        }
+        setSource(*fx.node, source);
+        setFast(*fx.node);
         setFps(*fx.node, 10.f);
         fx.queueOf(1, true);
         fx.start();
-        std::vector<std::chrono::steady_clock::time_point> arrivals;
-        std::vector<std::int64_t> sequences;
+        auto frames = takeFrames(fx.out, 4);
+        std::this_thread::sleep_for(std::chrono::milliseconds(350));
+        const auto released = std::chrono::steady_clock::now();
+        const auto rest = takeFrames(fx.out, 6);
+        frames.insert(frames.end(), rest.begin(), rest.end());
+        const auto period = std::chrono::milliseconds(100);
+        const auto sent = [&](int index) { return frames[static_cast<std::size_t>(index)]->getTimestamp(); };
         for(int index = 0; index < 10; ++index) {
-            if(index == 4) std::this_thread::sleep_for(std::chrono::milliseconds(350));
-            auto frame = record_test::getFor<dai::ImgFrame>(*fx.out, std::chrono::seconds(10));
-            REQUIRE(frame != nullptr);
-            arrivals.push_back(std::chrono::steady_clock::now());
-            sequences.push_back(frame->getSequenceNum());
+            CHECK(frames[static_cast<std::size_t>(index)]->getSequenceNum() == index);
+            CHECK(closeTo(meanY(*frames[static_cast<std::size_t>(index)]), 20.0 * index, 2.0));
+            CHECK(sent(index) - sent(0) >= index * period);
         }
-        for(int index = 0; index < 10; ++index) CHECK(sequences[static_cast<std::size_t>(index)] == index);
-        const auto gap = [](const std::chrono::steady_clock::time_point& left, const std::chrono::steady_clock::time_point& right) {
-            return std::chrono::duration<double, std::milli>(right - left).count();
-        };
-        CHECK(gap(arrivals[4], arrivals[5]) < 50.0);
-        CHECK(gap(arrivals[5], arrivals[6]) < 50.0);
-        CHECK(gap(arrivals[7], arrivals[8]) >= 90.0);
-        CHECK(gap(arrivals[8], arrivals[9]) >= 90.0);
+        CHECK(sent(6) >= released);
+        CHECK(sent(9) - released < 4 * period);
     }
     {
         HostReplay fx;

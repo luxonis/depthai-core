@@ -5,6 +5,7 @@
 
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/CameraInfo.hpp"
+#include "depthai/common/DistortionRefinement.hpp"
 #include "depthai/common/Extrinsics.hpp"
 #include "depthai/common/ImuParameters.hpp"
 #include "depthai/common/Point3f.hpp"
@@ -43,6 +44,8 @@ struct EepromData {
     bool stereoEnableDistortionCorrection{false};
     CameraBoardSocket verticalCameraSocket = dai::CameraBoardSocket::AUTO;
     ImuCalibrationParams imuCalibrationParams;
+    /// Optional distortion refinement per camera, on top of the OpenCV model in cameraData
+    std::unordered_map<CameraBoardSocket, DistortionRefinement> distortionRefinements;
 };
 
 DEPTHAI_SERIALIZE_OPTIONAL_EXT_DECL(EepromData,
@@ -65,6 +68,7 @@ DEPTHAI_SERIALIZE_OPTIONAL_EXT_DECL(EepromData,
                                     stereoUseSpecTranslation,
                                     stereoEnableDistortionCorrection,
                                     verticalCameraSocket,
-                                    imuCalibrationParams);
+                                    imuCalibrationParams,
+                                    distortionRefinements);
 
 }  // namespace dai

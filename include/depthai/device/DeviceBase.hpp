@@ -922,6 +922,8 @@ class DeviceBase {
     /**
      * Stores the Calibration and Device information to the CBA EEPROM
      *
+     * Reloads calibration from EEPROM after a successful flash, replacing runtime calibration overrides.
+     *
      * @throws std::runtime_error if failed to flash the calibration
      * @param calibrationObj CBACalibrationHandler object which is loaded with calibration information.
      * @param camSocket CameraBoardSocket of the CBA (Camera Board Assembly)

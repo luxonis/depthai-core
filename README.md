@@ -114,6 +114,10 @@ leave them unset (`any`) when mixing local and remote devices.
 ## Dependencies
 - CMake >= 3.20
 - C/C++17 compiler
+- Rust, for the image kernels in `rust/imgproc`: the build downloads Rust 1.89.0 (about 110 MB, checked with SHA-256)
+  into `<build>/rust`, or into the folder of the environment variable `DEPTHAI_RUST_CACHE_DIR`. For a native build on
+  another system than Linux x86-64 and arm64 (glibc), macOS and Windows x64 (MSVC), or without a network, set
+  `-D DEPTHAI_RUSTC=<path>` to a `rustc` >= 1.89.
 - [Linux] libudev >= 1.0.0
 - [optional] OpenCV 4 (required if building examples and for record and replay)
 - [optional] PCL (required for point cloud example)
@@ -172,6 +176,38 @@ To build a dynamic version of the library configure with the following option ad
 cmake -S . -B build -D'BUILD_SHARED_LIBS=ON'
 cmake --build build --parallel [num CPU cores]
 ```
+
+### Building with a local Basalt source
+
+To iterate on a local checkout of Basalt instead of letting vcpkg fetch it from GitHub, build and install `luxonis/basalt-headers` (`vcpkg_deps` branch) and `luxonis/basalt` (`depthai` branch) into a shared install prefix, then point `depthai-core` to that prefix.
+
+**Prerequisites:** CMake `CONFIG` packages for `Eigen3` (>= 3.4), `Sophus`, `cereal`, `fmt`, `TBB`, `magic_enum`, and `OpenCV` (`core`, `imgproc`, `calib3d`, `highgui`) must be discoverable via your system paths or `CMAKE_PREFIX_PATH` (for example, from a prior `vcpkg_installed/<triplet>` directory).
+
+1. Clone and install `basalt-headers` (use the `vcpkg_deps` branch, which provides CMake install/export rules):
+   ```
+   git clone -b vcpkg_deps https://github.com/luxonis/basalt-headers.git
+   cmake -S basalt-headers -B basalt-headers/build \
+       -DCMAKE_INSTALL_PREFIX=/path/to/basalt-install
+   cmake --build basalt-headers/build --target install --parallel [num CPU cores]
+   ```
+2. Clone and install `basalt` (use the `depthai` branch, which provides the `basalt_sdk` target):
+   ```
+   git clone -b depthai https://github.com/luxonis/basalt.git
+   cmake -S basalt -B basalt/build \
+       -DBASALT_SDK_ONLY=ON \
+       -DCMAKE_PREFIX_PATH=/path/to/basalt-install \
+       -DCMAKE_INSTALL_PREFIX=/path/to/basalt-install
+   cmake --build basalt/build --target install --parallel [num CPU cores]
+   ```
+3. Configure and build `depthai-core` with `DEPTHAI_BASALT_SUPPORT=ON` and `CMAKE_PREFIX_PATH` set to the install prefix:
+   ```
+   cmake -S . -B build \
+       -DDEPTHAI_BASALT_SUPPORT=ON \
+       -DCMAKE_PREFIX_PATH=/path/to/basalt-install
+   cmake --build build --parallel [num CPU cores]
+   ```
+
+> ℹ️ By default (`DEPTHAI_VCPKG_INTERNAL_ONLY=ON`), vcpkg does not pull `basalt` and CMake resolves `basalt-headers` and `basalt_sdk` from `CMAKE_PREFIX_PATH`. If you build with `-DDEPTHAI_VCPKG_INTERNAL_ONLY=OFF`, vcpkg enables the `basalt` feature automatically; remove `"basalt"` from `vcpkg.json` (or `cmake/depthaiVcpkgFeatures.cmake`) while iterating locally.
 
 ## Building the FW
 
@@ -269,6 +305,11 @@ g++ -std=c++17 main.cpp -o main \
     -L[path/to/install/dir]/lib -Wl,-rpath,[path/to/install/dir]/lib \
     -ldepthai-core -lopencv_core
 ```
+
+A static library (`-D BUILD_SHARED_LIBS=OFF`) also needs the archive of the image kernels and the system libraries of
+the Rust standard library, after `-ldepthai-core`: `-ldai_imgproc -lgcc_s -lutil -lrt -lpthread -lm -ldl` (Linux),
+`-ldai_imgproc -lSystem` (macOS), `dai_imgproc.lib kernel32.lib ntdll.lib userenv.lib ws2_32.lib dbghelp.lib`
+(Windows). CMake users get them from the `depthai::core` target.
 
 `definitions.hpp` has only the definitions of the `depthai::core` target. A build with `-D'DEPTHAI_MERGED_TARGET=OFF'` puts the OpenCV and PCL definitions on the separate targets `depthai::opencv` and `depthai::pcl`, so they are not in the header. This section does not cover that build.
 

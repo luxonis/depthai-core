@@ -16,6 +16,14 @@ using namespace dai;
 
 namespace {
 
+struct TempDir {
+    std::filesystem::path path = dai::platform::getTempPath();
+    ~TempDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+};
+
 // Expose the protected helper for direct testing without changing
 // CalibrationHandler's production API visibility.
 struct CalibrationHandlerTestAccess : CalibrationHandler {
@@ -559,13 +567,7 @@ TEST_CASE("Calibration availability depends on version and camera entries", "[ha
 }
 
 TEST_CASE("Loading a JSON file that is not calibration data throws", "[CalibrationHandler][eepromToJsonFile]") {
-    struct TempDir {
-        std::filesystem::path path = dai::platform::getTempPath();
-        ~TempDir() {
-            std::error_code ec;
-            std::filesystem::remove_all(path, ec);
-        }
-    } tempDir;
+    const TempDir tempDir;
     const auto path = tempDir.path / "calibration.json";
 
     std::ofstream(path) << R"({"foo":1})";
@@ -586,6 +588,32 @@ TEST_CASE("Loading a JSON file that is not calibration data throws", "[Calibrati
     REQUIRE(calibration.eepromToJsonFile(path));
     const CalibrationHandler loaded(path);
     REQUIRE(loaded.eepromToJson() == calibration.eepromToJson());
+}
+
+TEST_CASE("Legacy calibration JSON loads and exports without distortion refinements", "[CalibrationHandler][eepromToJsonFile]") {
+    auto legacyJson = loadValidCalibJson();
+    legacyJson["version"] = 7;
+    const auto fromJson = CalibrationHandler::fromJson(legacyJson, true);
+    const TempDir tempDir;
+    const auto path = tempDir.path / "legacy_calibration.json";
+    std::ofstream(path) << legacyJson;
+    const CalibrationHandler fromFile(path, true);
+
+    CHECK(fromFile.getEepromData().distortionRefinements.empty());
+    const auto exportedJson = fromJson.eepromToJson();
+    CHECK_FALSE(exportedJson.contains("distortionRefinements"));
+    CHECK(exportedJson == fromFile.eepromToJson());
+    for(const auto& camera : legacyJson.at("cameraData")) {
+        const auto socket = camera.at(0).get<CameraBoardSocket>();
+        const auto& data = camera.at(1);
+        CHECK(fromFile.getDefaultIntrinsics(socket)
+              == std::make_tuple(data.at("intrinsicMatrix").get<std::vector<std::vector<float>>>(), data.at("width").get<int>(), data.at("height").get<int>()));
+        CHECK(fromFile.getDistortionCoefficients(socket) == data.at("distortionCoeff").get<std::vector<float>>());
+    }
+
+    REQUIRE(fromFile.eepromToJsonFile(path));
+    std::ifstream saved(path);
+    CHECK(nlohmann::json::parse(saved) == exportedJson);
 }
 
 TEST_CASE("Lowest camera id lookup throws for empty camera calibration", "[getCameraWithLowestId]") {

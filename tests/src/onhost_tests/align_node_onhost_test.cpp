@@ -12,6 +12,85 @@
 #include "pipeline/utilities/Alignment/RectifiedBounds.hpp"
 
 namespace {
+
+dai::imgproc::Mat3 mat3Of(const cv::Mat& m) {
+    cv::Matx33d k;
+    m.convertTo(k, CV_64F);
+    return dai::imgproc::Mat3({k(0, 0), k(0, 1), k(0, 2), k(1, 0), k(1, 1), k(1, 2), k(2, 0), k(2, 1), k(2, 2)});
+}
+
+cv::Mat rectifiedCameraMatrixOf(const cv::Mat& sourceK) {
+    const auto k = dai::detail::rectifiedCameraMatrix(mat3Of(sourceK));
+    cv::Mat rectifiedK;
+    cv::Mat(3, 3, CV_64F, const_cast<double*>(k.values().data())).convertTo(rectifiedK, sourceK.type());
+    return rectifiedK;
+}
+
+std::vector<double> coefficientsOf(const cv::Mat& m) {
+    if(m.empty()) return {};
+    cv::Mat values;
+    m.convertTo(values, CV_64F);
+    return std::vector<double>(values.ptr<double>(), values.ptr<double>() + values.total());
+}
+
+void initRectifyMapOf(
+    const cv::Mat& sourceK, const cv::Mat& sourceDistortion, const cv::Mat& rotation, const cv::Mat& newK, cv::Size size, cv::Mat& mapX, cv::Mat& mapY) {
+    mapX.create(size, CV_32FC1);
+    mapY.create(size, CV_32FC1);
+    const auto view = [](cv::Mat& m) {
+        return dai::imgproc::ImageView::wrap(
+            m.data, m.step[0] * static_cast<size_t>(m.rows), m.cols, m.rows, static_cast<std::int64_t>(m.step[0]), dai::imgproc::Elem::F32, 1);
+    };
+    dai::detail::initRectifyMap(mat3Of(sourceK), coefficientsOf(sourceDistortion), mat3Of(rotation), mat3Of(newK), view(mapX), view(mapY));
+}
+
+void undistortToNormalizedOf(
+    const std::vector<cv::Point2d>& pixels, std::vector<cv::Point2d>& normalized, const cv::Mat& cameraMatrix, const cv::Mat& distortion, int iterations) {
+    std::vector<std::array<double, 2>> points(pixels.size());
+    for(size_t i = 0; i < pixels.size(); ++i) points[i] = {pixels[i].x, pixels[i].y};
+    const auto result = dai::detail::undistortToNormalized(points, mat3Of(cameraMatrix), coefficientsOf(distortion), iterations);
+    normalized.resize(result.size());
+    for(size_t i = 0; i < result.size(); ++i) normalized[i] = {result[i][0], result[i][1]};
+}
+
+cv::Rect rectifiedBoundsOf(cv::Size sourceSize,
+                           const cv::Mat& sourceK,
+                           const cv::Mat& sourceDistortion,
+                           const cv::Mat& sourceRotation,
+                           cv::Size targetSize,
+                           const cv::Mat& targetK,
+                           const cv::Mat& targetRotation,
+                           const cv::Mat& rectifiedK = cv::Mat()) {
+    const auto r = dai::detail::rectifiedBounds({sourceSize.width, sourceSize.height},
+                                                mat3Of(sourceK),
+                                                coefficientsOf(sourceDistortion),
+                                                mat3Of(sourceRotation),
+                                                {targetSize.width, targetSize.height},
+                                                mat3Of(targetK),
+                                                mat3Of(targetRotation),
+                                                nullptr,
+                                                rectifiedK.empty() ? std::nullopt : std::optional<dai::imgproc::Mat3>(mat3Of(rectifiedK)));
+    return {r.x, r.y, r.width, r.height};
+}
+
+}  // namespace
+
+namespace {
+cv::Mat shiftAlongX(const cv::Mat& image, float shift) {
+    const int origin = static_cast<int>(std::lrint(-static_cast<double>(shift) * 1024.0)) + 16;
+    cv::Mat shifted(image.size(), CV_8UC1);
+    for(int y = 0; y < image.rows; ++y) {
+        for(int x = 0; x < image.cols; ++x) {
+            const int position = (x * 1024 + origin) >> 5;
+            const int left = position >> 5;
+            const int weight = (position & 31) * 1024;
+            const auto at = [&](int column) { return column >= 0 && column < image.cols ? image.at<uint8_t>(y, column) : 0; };
+            shifted.at<uint8_t>(y, x) = static_cast<uint8_t>((at(left) * (32768 - weight) + at(left + 1) * weight + 16384) >> 15);
+        }
+    }
+    return shifted;
+}
+
 void runRotatedCoverageTest(bool runOnHost, bool distorted = false) {
     const std::array<std::array<float, 3>, 3> depthK = {{{64.0f, 0.0f, 32.0f}, {0.0f, 64.0f, 24.0f}, {0.0f, 0.0f, 1.0f}}};
     auto imageK = depthK;
@@ -360,7 +439,7 @@ void runTurnedSourceTest(bool runOnHost) {
         cv::Mat expected = plain;
         if(turn.staticDepthPlane != 0) {
             const float shift = turn.baseline * k[0][0] / turn.staticDepthPlane;
-            cv::warpAffine(plain, expected, cv::Matx23f(1.0f, 0.0f, shift, 0.0f, 1.0f, 0.0f), plain.size(), cv::INTER_LINEAR);
+            if(!isDepth) expected = shiftAlongX(plain, shift);
         }
         // Compare the center of the image, which the turned image shows completely
         const auto compare = [&](const cv::Mat& a, const cv::Mat& b) {
@@ -597,6 +676,56 @@ void runAlignUnusableBoundsTest(bool runOnHost) {
 }
 }  // namespace
 
+TEST_CASE("Test Align uses a new static depth plane for gray and depth frames on host") {
+    constexpr int W = 320, H = 200;
+    const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    const std::array<std::array<float, 3>, 3> k = {{{200, 0, W / 2}, {0, 200, H / 2}, {0, 0, 1}}};
+    const auto transformation = [&](float x) {
+        const dai::Extrinsics extrinsics(identity, {x, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+        return dai::ImgTransformation(W, H, k, dai::CameraModel::Perspective, {}, extrinsics);
+    };
+    const auto lastFrame = [&](dai::ImgFrame::Type type, const std::vector<uint16_t>& planes) {
+        cv::Mat image(H, W, type == dai::ImgFrame::Type::RAW16 ? CV_16UC1 : CV_8UC1);
+        cv::RNG(5).fill(image, cv::RNG::UNIFORM, 1, 250);
+        dai::Pipeline pipeline(false);
+        auto align = pipeline.create<dai::node::Align>();
+        align->setRunOnHost(true);
+        align->inputConfig.setWaitForMessage(true);
+        auto configQueue = align->inputConfig.createInputQueue();
+        auto inputQueue = align->input.createInputQueue();
+        auto targetQueue = align->inputAlignTo.createInputQueue();
+        auto outputQueue = align->outputAligned.createOutputQueue();
+        pipeline.start();
+        cv::Mat aligned;
+        for(const uint16_t plane : planes) {
+            auto config = std::make_shared<dai::AlignConfig>();
+            config->staticDepthPlane = plane;
+            configQueue->send(config);
+            auto input = std::make_shared<dai::ImgFrame>();
+            input->setCvFrame(image, type);
+            input->setTransformation(transformation(75.0f));
+            auto target = std::make_shared<dai::ImgFrame>();
+            target->setType(dai::ImgFrame::Type::GRAY8);
+            target->setSize(W, H);
+            target->setTransformation(transformation(0.0f));
+            target->setData(std::vector<uint8_t>(W * H));
+            targetQueue->send(target);
+            inputQueue->send(input);
+            bool timedOut = false;
+            auto output = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+            REQUIRE_FALSE(timedOut);
+            aligned = output->getFrame(true);
+        }
+        return aligned;
+    };
+    for(const auto type : {dai::ImgFrame::Type::GRAY8, dai::ImgFrame::Type::RAW16}) {
+        CAPTURE(static_cast<int>(type));
+        const cv::Mat expected = lastFrame(type, {600});
+        CHECK(cv::norm(lastFrame(type, {1000}), expected, cv::NORM_INF) > 0);
+        CHECK(cv::norm(lastFrame(type, {1000, 600}), expected, cv::NORM_INF) == 0);
+    }
+}
+
 TEST_CASE("Test Align falls back to the input canvas for unusable rectified bounds on host") {
     runAlignUnusableBoundsTest(true);
 }
@@ -690,7 +819,7 @@ TEST_CASE("Test alignment rejects unsafe rectified bounds") {
         const cv::Mat translation = (cv::Mat_<double>(3, 1) << 70, 0, 0);
         cv::Mat r1, r2, p1, p2, q;
         cv::stereoRectify(k, distortion, k, distortion, {64, 48}, rotation, translation, r1, r2, p1, p2, q);
-        REQUIRE(dai::detail::rectifiedBounds({64, 48}, k, distortion, r1, {64, 48}, k, r2) == cv::Rect(0, 0, 64, 48));
+        REQUIRE(rectifiedBoundsOf({64, 48}, k, distortion, r1, {64, 48}, k, r2) == cv::Rect(0, 0, 64, 48));
     }
     // Chroma padding can exceed the pixel budget even when the unpadded size fits.
     REQUIRE(dai::detail::isRectifiedSizeSupported(4095, 4097));
@@ -710,8 +839,8 @@ TEST_CASE("Test alignment rejects rectified rays behind the camera") {
             const double angle = yaw * CV_PI / 180;
             cv::Mat rotation = (cv::Mat_<double>(3, 3) << std::cos(angle), 0, std::sin(angle), 0, 1, 0, -std::sin(angle), 0, std::cos(angle));
             rotation.convertTo(rotation, type);
-            REQUIRE(dai::detail::rectifiedBounds({64, 48}, k, {}, rotation, {64, 48}, k, identity) == cv::Rect(0, 0, 64, 48));
-            REQUIRE(dai::detail::rectifiedBounds({64, 48}, k, {}, identity, {64, 48}, k, rotation) == cv::Rect(0, 0, 64, 48));
+            REQUIRE(rectifiedBoundsOf({64, 48}, k, {}, rotation, {64, 48}, k, identity) == cv::Rect(0, 0, 64, 48));
+            REQUIRE(rectifiedBoundsOf({64, 48}, k, {}, identity, {64, 48}, k, rotation) == cv::Rect(0, 0, 64, 48));
         }
     }
 }
@@ -736,7 +865,7 @@ TEST_CASE("Test alignment preserves bounds for forward rectified rays") {
         std::vector<cv::Point2f> projected;
         cv::undistortPoints(border, projected, k, distortion, rotation, k, cv::TermCriteria(cv::TermCriteria::COUNT, 30, 0.01));
         const cv::Rect expected = cv::boundingRect(projected) | cv::Rect(0, 0, 65, 49);
-        REQUIRE(dai::detail::rectifiedBounds({64, 48}, k, distortion, rotation, {64, 48}, k, identity) == expected);
+        REQUIRE(rectifiedBoundsOf({64, 48}, k, distortion, rotation, {64, 48}, k, identity) == expected);
     }
 }
 
@@ -747,7 +876,7 @@ TEST_CASE("Test alignment rejects rectified rays too close to the horizon") {
     const double angle = std::acos(5e-7);
     const cv::Mat rotation = (cv::Mat_<double>(3, 3) << std::cos(angle), 0, std::sin(angle), 0, 1, 0, -std::sin(angle), 0, std::cos(angle));
     // The tiny projection focal length keeps pixel coordinates in range despite near-zero ray depth.
-    REQUIRE(dai::detail::rectifiedBounds({64, 48}, sourceK, {}, identity, {64, 48}, targetK, rotation) == cv::Rect(0, 0, 64, 48));
+    REQUIRE(rectifiedBoundsOf({64, 48}, sourceK, {}, identity, {64, 48}, targetK, rotation) == cv::Rect(0, 0, 64, 48));
 }
 
 TEST_CASE("Test alignment bounds of a turned source hold the whole turned image") {
@@ -766,8 +895,7 @@ TEST_CASE("Test alignment bounds of a turned source hold the whole turned image"
         }
         cv::perspectiveTransform(border, plainBorder, dai::matrix::matrix3x3ToCvMat(turned.getMatrixInv()));
         const cv::Rect expected = cv::boundingRect(plainBorder) | cv::Rect(0, 0, 65, 65);
-        const cv::Rect bounds =
-            dai::detail::rectifiedBounds({64, 64}, turnedK, {}, identity, {64, 64}, plainK, identity, nullptr, dai::detail::rectifiedCameraMatrix(turnedK));
+        const cv::Rect bounds = rectifiedBoundsOf({64, 64}, turnedK, {}, identity, {64, 64}, plainK, identity, rectifiedCameraMatrixOf(turnedK));
         CAPTURE(expected, bounds);
         CHECK(std::abs(bounds.x - expected.x) <= 1);
         CHECK(std::abs(bounds.y - expected.y) <= 1);
@@ -784,8 +912,8 @@ TEST_CASE("Test alignment bounds of a turned source fall back to its footprint")
     const cv::Mat identity = cv::Mat::eye(3, 3, CV_32F);
     const double angle = 100.0 * CV_PI / 180.0;  // Target rays behind the rectified camera: the geometry gives no usable bounds
     const cv::Mat behind = (cv::Mat_<float>(3, 3) << std::cos(angle), 0, std::sin(angle), 0, 1, 0, -std::sin(angle), 0, std::cos(angle));
-    const cv::Rect bounds = dai::detail::rectifiedBounds(
-        {80, 40}, turnedK, {}, identity, {80, 40}, dai::matrix::matrix3x3ToCvMat(k), behind, nullptr, dai::detail::rectifiedCameraMatrix(turnedK));
+    const cv::Rect bounds =
+        rectifiedBoundsOf({80, 40}, turnedK, {}, identity, {80, 40}, dai::matrix::matrix3x3ToCvMat(k), behind, rectifiedCameraMatrixOf(turnedK));
     const cv::Rect expected(20, -20, 40, 80);  // The 80x40 image turned about its centre stands 40 wide and 80 high
     CAPTURE(bounds);
     CHECK(std::abs(bounds.x - expected.x) <= 1);
@@ -798,15 +926,13 @@ TEST_CASE("Test alignment bounds of a turned source throw when its footprint is 
     const std::array<std::array<float, 3>, 3> k = {{{3000.0f, 0.0f, 2000.0f}, {0.0f, 3000.0f, 1500.0f}, {0.0f, 0.0f, 1.0f}}};
     const cv::Mat plainK = dai::matrix::matrix3x3ToCvMat(k);
     const cv::Mat identity = cv::Mat::eye(3, 3, CV_32F);
-    REQUIRE_NOTHROW(
-        dai::detail::rectifiedBounds({4000, 3000}, plainK, {}, identity, {4000, 3000}, plainK, identity, nullptr, dai::detail::rectifiedCameraMatrix(plainK)));
+    REQUIRE_NOTHROW(rectifiedBoundsOf({4000, 3000}, plainK, {}, identity, {4000, 3000}, plainK, identity, rectifiedCameraMatrixOf(plainK)));
 
     dai::ImgTransformation turned(4000, 3000, k);
     turned.addRotation(45.0f, dai::Point2f(2000.0f, 1500.0f, false));  // The footprint is about 4950x4950, more than the 16 M pixel limit
     const cv::Mat turnedK = dai::matrix::matrix3x3ToCvMat(turned.getIntrinsicMatrix());
-    REQUIRE_THROWS_WITH(
-        dai::detail::rectifiedBounds({4000, 3000}, turnedK, {}, identity, {4000, 3000}, plainK, identity, nullptr, dai::detail::rectifiedCameraMatrix(turnedK)),
-        Catch::Matchers::ContainsSubstring("larger than the limit"));
+    REQUIRE_THROWS_WITH(rectifiedBoundsOf({4000, 3000}, turnedK, {}, identity, {4000, 3000}, plainK, identity, rectifiedCameraMatrixOf(turnedK)),
+                        Catch::Matchers::ContainsSubstring("larger than the limit"));
 }
 
 namespace {
@@ -836,14 +962,14 @@ bool checkTurnedSourceMaps(unsigned seed) {  // Returns false when the camera mo
         return result;
     };
 
-    const cv::Mat rectifiedK = dai::detail::rectifiedCameraMatrix(turnedK);
+    const cv::Mat rectifiedK = rectifiedCameraMatrixOf(turnedK);
     REQUIRE(rectifiedK.at<float>(0, 0) > 0.0f);
     REQUIRE(rectifiedK.at<float>(1, 1) > 0.0f);
 
     // Map: every rectified pixel samples the turned image where the camera model projects its ray
     const cv::Size mapSize(41, 31);
     cv::Mat mapX, mapY;
-    dai::detail::initRectifyMap(turnedK, distortionMat, identity, rectifiedK, mapSize, mapX, mapY);
+    initRectifyMapOf(turnedK, distortionMat, identity, rectifiedK, mapSize, mapX, mapY);
     REQUIRE(mapX.size() == mapSize);
     REQUIRE(mapX.type() == CV_32FC1);
     std::vector<cv::Point3f> rays;
@@ -875,7 +1001,7 @@ bool checkTurnedSourceMaps(unsigned seed) {  // Returns false when the camera mo
     for(int i = 0; i < 64; ++i) plainInside.emplace_back(float(uniform(0.1, 0.9) * width), float(uniform(0.1, 0.9) * height));
     const auto turnedInside = plainToTurned(plainInside);
     std::vector<cv::Point2d> turnedPixels(turnedInside.begin(), turnedInside.end()), normalized;
-    dai::detail::undistortToNormalized(turnedPixels, normalized, turnedK, distortionMat, criteria);
+    undistortToNormalizedOf(turnedPixels, normalized, turnedK, distortionMat, criteria.maxCount);
     std::vector<cv::Point2f> plainNormalized, plainReprojected;
     cv::undistortPoints(plainInside, plainNormalized, plainK, distortionMat, cv::noArray(), cv::noArray(), criteria);
     std::vector<cv::Point3f> plainRays;
@@ -891,20 +1017,13 @@ bool checkTurnedSourceMaps(unsigned seed) {  // Returns false when the camera mo
     // Bounds hold every pixel of the turned source, and the target on the rectified canvas
     const std::array<std::array<float, 3>, 3> smallTargetK = {{{k[0][0], 0.0f, 2.0f}, {0.0f, k[1][1], 2.0f}, {0.0f, 0.0f, 1.0f}}};
     const auto [turnedWidth, turnedHeight] = turned.getSize();
-    const cv::Rect bounds = dai::detail::rectifiedBounds({int(turnedWidth), int(turnedHeight)},
-                                                         turnedK,
-                                                         distortionMat,
-                                                         identity,
-                                                         {4, 4},
-                                                         dai::matrix::matrix3x3ToCvMat(smallTargetK),
-                                                         identity,
-                                                         nullptr,
-                                                         rectifiedK);
+    const cv::Rect bounds = rectifiedBoundsOf(
+        {int(turnedWidth), int(turnedHeight)}, turnedK, distortionMat, identity, {4, 4}, dai::matrix::matrix3x3ToCvMat(smallTargetK), identity, rectifiedK);
     std::vector<cv::Point2d> allTurned, allNormalized;
     for(int y = 0; y <= int(turnedHeight); y += 2) {
         for(int x = 0; x <= int(turnedWidth); x += 2) allTurned.emplace_back(x, y);
     }
-    dai::detail::undistortToNormalized(allTurned, allNormalized, turnedK, distortionMat, criteria);
+    undistortToNormalizedOf(allTurned, allNormalized, turnedK, distortionMat, criteria.maxCount);
     std::vector<cv::Point3f> allRays;
     for(const auto& n : allNormalized) allRays.emplace_back(float(n.x), float(n.y), 1.0f);
     std::vector<cv::Point2f> allReprojected;
@@ -985,4 +1104,179 @@ TEST_CASE("Align MessageGroup validation checks the Y and UV plane spans of a pa
     };
     CHECK_NOTHROW(dai::detail::validateAlignGroup(groupWithYuv420(132), *depth, transformation));
     CHECK_THROWS_WITH(dai::detail::validateAlignGroup(groupWithYuv420(131), *depth, transformation), Catch::Matchers::ContainsSubstring("smaller than"));
+}
+
+TEST_CASE("Test Align reads a planar frame with a padded stride or with only p1Offset as the tight frame on host") {
+    const std::array<std::array<float, 3>, 3> k = {{{60.0f, 0.0f, 32.0f}, {0.0f, 60.0f, 24.0f}, {0.0f, 0.0f, 1.0f}}};
+    const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+    const dai::Extrinsics sourceExtrinsics(identity, {3.0f, 1.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::CENTIMETER);
+    const dai::Extrinsics targetExtrinsics(identity, {0.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::CENTIMETER);
+    const dai::ImgTransformation sourceTransformation(64, 48, k, dai::CameraModel::Perspective, {}, sourceExtrinsics);
+    const dai::ImgTransformation targetTransformation(64, 48, k, dai::CameraModel::Perspective, {}, targetExtrinsics);
+    const auto align = [&](unsigned int stride, unsigned int p1) {
+        dai::Pipeline pipeline(false);
+        auto node = pipeline.create<dai::node::Align>();
+        node->setRunOnHost(true);
+        node->initialConfig->staticDepthPlane = 500;
+        auto inputQueue = node->input.createInputQueue();
+        auto alignToQueue = node->inputAlignTo.createInputQueue();
+        auto outputQueue = node->outputAligned.createOutputQueue();
+        auto image = std::make_shared<dai::ImgFrame>();
+        image->setType(dai::ImgFrame::Type::BGR888p);
+        image->setSize(64, 48);
+        image->setInstanceNum(static_cast<unsigned int>(dai::CameraBoardSocket::CAM_B));
+        image->setTransformation(sourceTransformation);
+        std::vector<uint8_t> data(p1 + 3 * stride * 48, 99);
+        for(unsigned int plane = 0; plane < 3; ++plane)
+            for(unsigned int y = 0; y < 48; ++y)
+                for(unsigned int x = 0; x < 64; ++x) data[p1 + (plane * 48 + y) * stride + x] = static_cast<uint8_t>(x * 3 + y * 5 + plane * 70);
+        image->setData(std::move(data));
+        image->fb.stride = stride;
+        image->fb.p1Offset = p1;
+        auto target = std::make_shared<dai::ImgFrame>();
+        target->setType(dai::ImgFrame::Type::GRAY8);
+        target->setSize(64, 48);
+        target->setInstanceNum(static_cast<unsigned int>(dai::CameraBoardSocket::CAM_A));
+        target->setTransformation(targetTransformation);
+        target->setData(std::vector<uint8_t>(64 * 48));
+        pipeline.start();
+        alignToQueue->send(target);
+        inputQueue->send(image);
+        bool timedOut = false;
+        auto aligned = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+        pipeline.stop();
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(aligned != nullptr);
+        const auto bytes = aligned->getData();
+        return std::vector<uint8_t>(bytes.begin(), bytes.end());
+    };
+    const auto tight = align(64, 0);
+    CHECK(align(72, 0) == tight);
+    CHECK(align(64, 16) == tight);
+}
+
+// The planes are remapped on their own, so luma and chroma values that no BGR color has pass through unchanged
+TEST_CASE("Test Align keeps the bytes of a frame with a plane offset for an unchanged view on host") {
+    constexpr int W = 64, H = 48;
+    const std::array<std::array<float, 3>, 3> k = {{{48.0f, 0.0f, 32.0f}, {0.0f, 48.0f, 24.0f}, {0.0f, 0.0f, 1.0f}}};
+    const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+    const dai::Extrinsics extrinsics(identity, {0.0f, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation transformation(W, H, k, dai::CameraModel::Perspective, {}, extrinsics);
+    using Type = dai::ImgFrame::Type;
+    const auto type = GENERATE(Type::NV12, Type::YUV420p, Type::RAW8, Type::GRAY8, Type::RAW16, Type::BGR888i);
+    const size_t planeOffset = GENERATE(0, 64);
+    CAPTURE(static_cast<int>(type), planeOffset);
+
+    const bool yuv = type == Type::NV12 || type == Type::YUV420p;
+    std::vector<uint8_t> bytes(yuv ? W * H * 3 / 2 : W * H * dai::ImgFrame::typeToBpp(type));
+    std::mt19937 random(5);
+    for(auto& byte : bytes) byte = static_cast<uint8_t>(random());
+
+    dai::Pipeline pipeline(false);
+    auto align = pipeline.create<dai::node::Align>();
+    align->setRunOnHost(true);
+    align->setInterpolation(dai::Interpolation::BILINEAR);
+    auto inputQueue = align->input.createInputQueue();
+    auto targetQueue = align->inputAlignTo.createInputQueue();
+    auto outputQueue = align->outputAligned.createOutputQueue();
+    const auto makeFrame = [&](dai::ImgFrame::Type frameType, std::vector<uint8_t> data) {
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setType(frameType);
+        frame->setSize(W, H);
+        frame->setTransformation(transformation);
+        frame->setData(std::move(data));
+        return frame;
+    };
+    std::vector<uint8_t> data(planeOffset);
+    data.insert(data.end(), bytes.begin(), bytes.end());
+    auto input = makeFrame(type, std::move(data));
+    input->fb.p1Offset = planeOffset;
+    pipeline.start();
+    targetQueue->send(makeFrame(dai::ImgFrame::Type::GRAY8, std::vector<uint8_t>(W * H)));
+    inputQueue->send(input);
+    bool timedOut = false;
+    auto output = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+    pipeline.stop();
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(output != nullptr);
+    REQUIRE(output->getType() == type);
+    const auto aligned = output->getData();
+    REQUIRE(aligned.size() == bytes.size());
+    CHECK(std::equal(bytes.begin(), bytes.end(), aligned.begin()));
+}
+
+TEST_CASE("Test Align keeps depth holes black in NV12 and YUV420p frames of a MessageGroup on host") {
+    constexpr int W = 64, H = 48;
+    constexpr uint8_t LUMA = 120, U = 60, V = 200;
+    const std::array<std::array<float, 3>, 3> k = {{{50.0f, 0.0f, 32.0f}, {0.0f, 50.0f, 24.0f}, {0.0f, 0.0f, 1.0f}}};
+    const std::vector<std::vector<float>> identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+    const auto transformationAt = [&](float x) {
+        return dai::ImgTransformation(
+            W, H, k, dai::CameraModel::Perspective, {}, dai::Extrinsics(identity, {x, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER));
+    };
+    const auto source = transformationAt(40.0f), target = transformationAt(0.0f);  // 2 pixels of shift at a depth of 1 m
+    const auto type = GENERATE(dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::YUV420p);
+    CAPTURE(static_cast<int>(type));
+    const bool interleaved = type == dai::ImgFrame::Type::NV12;
+    const auto chromaIndex = [&](int x, int y, int channel) {
+        const int pixel = y * (W / 2) + x;
+        return W * H + (interleaved ? 2 * pixel + channel : channel * (W * H / 4) + pixel);
+    };
+
+    std::vector<uint8_t> color(W * H * 3 / 2, LUMA);
+    for(int y = 0; y < H / 2; ++y) {
+        for(int x = 0; x < W / 2; ++x) {
+            color[chromaIndex(x, y, 0)] = U;
+            color[chromaIndex(x, y, 1)] = V;
+        }
+    }
+    std::vector<uint8_t> depth(W * H * 2);
+    for(int y = 0; y < H; ++y) {
+        for(int x = 0; x < W; ++x) {
+            const uint16_t millimeters = (x >= 20 && x < 44 && y >= 12 && y < 36) ? 0 : 1000;
+            depth[2 * (y * W + x)] = static_cast<uint8_t>(millimeters);
+            depth[2 * (y * W + x) + 1] = static_cast<uint8_t>(millimeters >> 8);
+        }
+    }
+
+    dai::Pipeline pipeline(false);
+    auto align = pipeline.create<dai::node::Align>();
+    align->setRunOnHost(true);
+    auto inputQueue = align->input.createInputQueue();
+    auto targetQueue = align->inputAlignTo.createInputQueue();
+    auto outputQueue = align->outputAligned.createOutputQueue();
+    const auto makeFrame = [&](dai::ImgFrame::Type frameType, std::vector<uint8_t> data, const dai::ImgTransformation& transformation) {
+        auto frame = std::make_shared<dai::ImgFrame>();
+        frame->setType(frameType);
+        frame->setSize(W, H);
+        frame->setTransformation(transformation);
+        frame->setData(std::move(data));
+        return frame;
+    };
+    auto group = std::make_shared<dai::MessageGroup>();
+    group->add("depth", makeFrame(dai::ImgFrame::Type::RAW16, depth, source));
+    group->add("color", makeFrame(type, color, source));
+    pipeline.start();
+    targetQueue->send(makeFrame(dai::ImgFrame::Type::GRAY8, std::vector<uint8_t>(W * H), target));
+    inputQueue->send(group);
+    bool timedOut = false;
+    auto output = outputQueue->get<dai::MessageGroup>(std::chrono::seconds(10), timedOut);
+    pipeline.stop();
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(output != nullptr);
+    const auto aligned = output->get<dai::ImgFrame>("color");
+    REQUIRE(aligned != nullptr);
+    REQUIRE(aligned->getType() == type);
+    const auto data = aligned->getData();
+    REQUIRE(data.size() == color.size());
+    const auto checkPixel = [&](int x, int y, int luma, int u, int v) {
+        CAPTURE(x, y);
+        CHECK(static_cast<int>(data[y * W + x]) == luma);
+        CHECK(static_cast<int>(data[chromaIndex(x / 2, y / 2, 0)]) == u);
+        CHECK(static_cast<int>(data[chromaIndex(x / 2, y / 2, 1)]) == v);
+    };
+    for(int y = 16; y < 32; y += 2) {
+        for(int x = 26; x < 38; x += 2) checkPixel(x, y, 0, 128, 128);
+        for(int x = 8; x < 14; x += 2) checkPixel(x, y, LUMA, U, V);
+    }
 }

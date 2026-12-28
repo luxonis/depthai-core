@@ -1,5 +1,7 @@
 #include <catch2/catch_all.hpp>
+#include <chrono>
 #include <depthai/depthai.hpp>
+#include <depthai/pipeline/datatype/StreamMessageParser.hpp>
 #include <depthai/utility/Serialization.hpp>
 
 #include "beta/node/MultiDeviceCalibrationUtils.hpp"
@@ -27,6 +29,46 @@ TEST_CASE("Multi-device calibration control exposes only lifecycle commands") {
     REQUIRE(std::holds_alternative<MultiDeviceCalibrationControl::Commands::Start>(start->command));
     REQUIRE(std::holds_alternative<MultiDeviceCalibrationControl::Commands::Stop>(stop->command));
     REQUIRE(std::holds_alternative<MultiDeviceCalibrationControl::Commands::Reset>(reset->command));
+}
+
+TEST_CASE("Multi-device calibration control round-trips command payload and buffer metadata") {
+    const auto now = std::chrono::steady_clock::now();
+    const auto sysNow = std::chrono::system_clock::now();
+
+    const std::vector<MultiDeviceCalibrationControl::Command> commands = {
+        std::monostate{},
+        MultiDeviceCalibrationControl::Commands::Start{},
+        MultiDeviceCalibrationControl::Commands::Stop{},
+        MultiDeviceCalibrationControl::Commands::Reset{},
+    };
+
+    for(const auto& cmd : commands) {
+        MultiDeviceCalibrationControl source(cmd);
+        source.setSequenceNum(77);
+        source.setTimestamp(now);
+        source.setTimestampDevice(now + std::chrono::milliseconds(3));
+        source.setTimestampSystem(sysNow);
+
+        for(const auto serializationType : {SerializationType::LIBNOP, SerializationType::JSON}) {
+            const auto serialized = utility::serialize(source, serializationType);
+            MultiDeviceCalibrationControl roundTrip;
+            REQUIRE(utility::deserialize(serialized, roundTrip, serializationType));
+            REQUIRE(roundTrip.command.index() == source.command.index());
+            REQUIRE(roundTrip.getSequenceNum() == 77);
+            REQUIRE(roundTrip.getTimestamp() == source.getTimestamp());
+            REQUIRE(roundTrip.getTimestampDevice() == source.getTimestampDevice());
+            REQUIRE(roundTrip.getTimestampSystem() == source.getTimestampSystem());
+        }
+
+        const auto wire = StreamMessageParser::serializeMetadata(source);
+        auto parsed = std::dynamic_pointer_cast<MultiDeviceCalibrationControl>(StreamMessageParser::parseMessage(wire));
+        REQUIRE(parsed != nullptr);
+        REQUIRE(parsed->command.index() == source.command.index());
+        REQUIRE(parsed->getSequenceNum() == 77);
+        REQUIRE(parsed->getTimestamp() == source.getTimestamp());
+        REQUIRE(parsed->getTimestampDevice() == source.getTimestampDevice());
+        REQUIRE(parsed->getTimestampSystem() == source.getTimestampSystem());
+    }
 }
 
 #if defined(DEPTHAI_HAVE_BETA) && defined(DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT)

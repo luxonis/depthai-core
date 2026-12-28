@@ -84,21 +84,14 @@ void WarpDispatcher::SetWarpMesh(std::vector<double>& rawGridX, std::vector<doub
     DAI_CHECK_DEVICE(UNIT, dai_device_warp_set_mesh(handle.get(), rawGridX.data(), rawGridY.data(), rawGridX.size(), inputIndex));
 }
 
-void WarpDispatcher::SetWarpMesh(cv::Mat mesh_x, cv::Mat mesh_y, size_t inputIndex) {
+void WarpDispatcher::SetWarpMesh(const dai::imgproc::ConstImageView& mesh_x, const dai::imgproc::ConstImageView& mesh_y, size_t inputIndex) {
     std::vector<double> rawGridX, rawGridY;
 
-    if(mesh_x.type() == CV_32FC1 && mesh_y.type() == CV_32FC1) {
-        for(int i = 0; i < mesh_x.rows; i++) {
-            for(int j = 0; j < mesh_x.cols; j++) {
-                rawGridX.push_back(mesh_x.at<float>(i, j));
-                rawGridY.push_back(mesh_y.at<float>(i, j));
-            }
-        }
-    } else if(mesh_x.type() == CV_64FC1 && mesh_y.type() == CV_64FC1) {
-        for(int i = 0; i < mesh_x.rows; i++) {
-            for(int j = 0; j < mesh_x.cols; j++) {
-                rawGridX.push_back(mesh_x.at<double>(i, j));
-                rawGridY.push_back(mesh_y.at<double>(i, j));
+    if(mesh_x.elem() == dai::imgproc::Elem::F32 && mesh_y.elem() == dai::imgproc::Elem::F32) {
+        for(int i = 0; i < mesh_x.height(); i++) {
+            for(int j = 0; j < mesh_x.width(); j++) {
+                rawGridX.push_back(mesh_x.row<float>(i)[j]);
+                rawGridY.push_back(mesh_y.row<float>(i)[j]);
             }
         }
     } else {
@@ -108,9 +101,15 @@ void WarpDispatcher::SetWarpMesh(cv::Mat mesh_x, cv::Mat mesh_y, size_t inputInd
     SetWarpMesh(rawGridX, rawGridY, inputIndex);
 }
 
-void WarpDispatcher::SetWarpMeshFromMaps(
-    const cv::Mat& mapX, const cv::Mat& mapY, uint32_t width, uint32_t height, uint32_t step, float meshPointOffsetFromPixelCenter, size_t inputIndex) {
-    if(mapX.type() != CV_32FC1 || mapY.type() != CV_32FC1 || mapX.size() != mapY.size() || mapX.cols < 2 || mapX.rows < 2 || step == 0) {
+void WarpDispatcher::SetWarpMeshFromMaps(const dai::imgproc::ConstImageView& mapX,
+                                         const dai::imgproc::ConstImageView& mapY,
+                                         uint32_t width,
+                                         uint32_t height,
+                                         uint32_t step,
+                                         float meshPointOffsetFromPixelCenter,
+                                         size_t inputIndex) {
+    if(mapX.elem() != dai::imgproc::Elem::F32 || mapY.elem() != dai::imgproc::Elem::F32 || mapX.size() != mapY.size() || mapX.width() < 2 || mapX.height() < 2
+       || step == 0) {
         throw std::invalid_argument("Warp mesh requires two float maps of one size and a mesh step");
     }
     struct Position {
@@ -127,12 +126,13 @@ void WarpDispatcher::SetWarpMeshFromMaps(
     gridX.reserve(meshSize);
     gridY.reserve(meshSize);
     for(uint32_t y = 0; y <= height; y += step) {
-        const auto row = position(y, mapX.rows);
+        const auto row = position(y, mapX.height());
         for(uint32_t x = 0; x <= width; x += step) {
-            const auto col = position(x, mapX.cols);
-            const auto sample = [&](const cv::Mat& map) {
-                const float top = (1 - col.fraction) * map.at<float>(row.first, col.first) + col.fraction * map.at<float>(row.first, col.first + 1);
-                const float bottom = (1 - col.fraction) * map.at<float>(row.first + 1, col.first) + col.fraction * map.at<float>(row.first + 1, col.first + 1);
+            const auto col = position(x, mapX.width());
+            const auto sample = [&](const dai::imgproc::ConstImageView& map) {
+                const float top = (1 - col.fraction) * map.row<float>(row.first)[col.first] + col.fraction * map.row<float>(row.first)[col.first + 1];
+                const float bottom =
+                    (1 - col.fraction) * map.row<float>(row.first + 1)[col.first] + col.fraction * map.row<float>(row.first + 1)[col.first + 1];
                 return (1 - row.fraction) * top + row.fraction * bottom + meshPointOffsetFromPixelCenter;
             };
             gridX.push_back(sample(mapX));

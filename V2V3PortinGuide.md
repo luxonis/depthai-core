@@ -26,9 +26,18 @@ This document describes the changes between the v2 and v3 APIs of DepthAI and ho
 
 * Remove the explicit creation of `dai.Device` (unless you intentionally pass a live device handle via the pipeline constructor – a rare edge case).
 * Remove explicit XLink nodes.
-* Replace `dai.Device(pipeline)` with `pipeline.start()`.
+* Replace `dai.Device(pipeline)` and `device.startPipeline(pipeline)` with `pipeline.start()`.
 * Replace any `.getOutputQueue()` calls with `output.createOutputQueue()`.
 * Replace any `.getInputQueue()` calls with `input.createInputQueue()`.
+
+### `Device.startPipeline` is not exposed in v3
+
+In v3, `Device.startPipeline(pipeline)` is intentionally not exposed in the Python bindings and will not be re-added. Although `DeviceBase::startPipeline` still exists in C++, it is used internally by `Pipeline::start()`.
+
+Unlike v2, a v3 `Pipeline` binds to live device(s) during construction and node building (for example, to query sensor features and allocate host/device resources), so a single `Pipeline` instance cannot be reused across devices via `device.startPipeline(pipeline)`. Instead:
+
+* For a single device, construct `dai.Pipeline()` (or `dai.Pipeline(device)`) and call `pipeline.start()`.
+* For multiple devices in one process, either drive them from one pipeline with `pipeline.addDevice(...)` (see [Multiple devices in one pipeline](./README.md#multiple-devices-in-one-pipeline)) or create a `dai.Pipeline(device)` per device.
 
 ## RVC2 standalone applications
 

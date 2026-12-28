@@ -271,7 +271,7 @@ TEST_CASE("RVC4 NeuralNetwork quantizes a float input with the scale and zero po
     }
     constexpr float textsScale = 0.0039256965f;
     constexpr int textsZeroPoint = 90;
-    const dai::NNArchive archive{dai::getModelFromZoo(dai::NNModelDescription{"luxonis/yolo-world-l:640x640-host-decoding", "RVC4"})};
+    const dai::NNArchive archive{dai::getModelFromZoo(dai::NNModelDescription{"luxonis/yolo-world-l:640x640-host-decoding:a6752b0", "RVC4"})};
 
     auto nn = pipeline.create<dai::node::NeuralNetwork>();
     nn->setNNArchive(archive);
@@ -331,4 +331,132 @@ TEST_CASE("RVC4 NeuralNetwork quantizes a float input with the scale and zero po
         textsQueue->send(rawBuffer(textsQuantized));
         CHECK(outputDigest(outputQueue) == quantizedOnHost);
     }
+}
+
+TEST_CASE("RVC4 NeuralNetwork runs multiple networks and inference threads after releasing model buffers", "[rvc4]") {
+    dai::Pipeline pipeline;
+    if(!isRvc4(pipeline)) {
+        SKIP("RVC4-only test");
+    }
+    const dai::NNArchive archive{dai::getModelFromZoo(dai::NNModelDescription{"yolov6-nano", "RVC4"})};
+    const auto inputSize = archive.getInputSize();
+    REQUIRE(inputSize.has_value());
+
+    auto nnSingle = pipeline.create<dai::node::NeuralNetwork>();
+    nnSingle->setNNArchive(archive);
+    nnSingle->setNumInferenceThreads(1);
+
+    auto nnMulti = pipeline.create<dai::node::NeuralNetwork>();
+    nnMulti->setNNArchive(archive);
+    nnMulti->setNumInferenceThreads(2);
+
+    auto singleIn = nnSingle->input.createInputQueue();
+    auto singleOut = nnSingle->out.createOutputQueue();
+    auto multiIn = nnMulti->input.createInputQueue();
+    auto multiOut = nnMulti->out.createOutputQueue();
+
+    pipeline.start();
+
+    std::mt19937 rng(11);
+    const std::vector<size_t> shape{1, static_cast<size_t>(inputSize->second), static_cast<size_t>(inputSize->first), 3};
+    const auto bytes = randomBytes(shape, rng);
+    const auto frame = bgrFrame(bytes);
+
+    singleIn->send(frame);
+    const auto reference = outputDigest(singleOut);
+
+    for(int i = 0; i < 4; ++i) {
+        singleIn->send(frame);
+        multiIn->send(frame);
+        CHECK(outputDigest(singleOut) == reference);
+        CHECK(outputDigest(multiOut) == reference);
+    }
+}
+
+TEST_CASE("RVC4 multi-threaded NeuralNetwork stops cleanly without deadlocking", "[rvc4]") {
+    std::optional<dai::NNArchive> archive;
+    std::shared_ptr<dai::ImgFrame> frame;
+
+    for(const bool burstBeforeStop : {false, true}) {
+        CAPTURE(burstBeforeStop);
+        dai::Pipeline pipeline;
+        if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) {
+            SKIP("RVC4-only test");
+        }
+        if(!archive) {
+            archive.emplace(dai::getModelFromZoo(dai::NNModelDescription{"yolov6-nano", "RVC4"}));
+            const auto inputSize = archive->getInputSize();
+            REQUIRE(inputSize.has_value());
+            std::mt19937 rng(19);
+            const std::vector<size_t> shape{1, static_cast<size_t>(inputSize->second), static_cast<size_t>(inputSize->first), 3};
+            frame = bgrFrame(randomBytes(shape, rng));
+        }
+
+        auto nn = pipeline.create<dai::node::NeuralNetwork>();
+        nn->setNNArchive(*archive);
+        nn->setNumInferenceThreads(2);
+        auto inQ = nn->input.createInputQueue();
+        auto outQ = nn->out.createOutputQueue(2, false);
+
+        pipeline.start();
+        inQ->send(frame);
+        REQUIRE_FALSE(outputDigest(outQ).empty());
+
+        if(burstBeforeStop) {
+            for(int i = 0; i < 4; ++i) {
+                inQ->send(frame);
+            }
+        }
+
+        const auto stopStart = std::chrono::steady_clock::now();
+        pipeline.stop();
+        pipeline.wait();
+        const auto stopElapsed = std::chrono::steady_clock::now() - stopStart;
+        CHECK(stopElapsed < std::chrono::seconds(20));
+        REQUIRE_FALSE(pipeline.isRunning());
+    }
+}
+
+TEST_CASE("RVC4 multi-threaded NeuralNetwork unwinds cleanly on invalid input without deadlocking", "[rvc4]") {
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) {
+        SKIP("RVC4-only test");
+    }
+    const dai::NNArchive archive{dai::getModelFromZoo(dai::NNModelDescription{"yolov6-nano", "RVC4"})};
+    const auto inputSize = archive.getInputSize();
+    REQUIRE(inputSize.has_value());
+
+    std::mt19937 rng(23);
+    const std::vector<size_t> shape{1, static_cast<size_t>(inputSize->second), static_cast<size_t>(inputSize->first), 3};
+    const auto validFrame = bgrFrame(randomBytes(shape, rng));
+    auto undersizedBuffer = std::make_shared<dai::Buffer>();
+    undersizedBuffer->setData(std::vector<uint8_t>(16, 0x5A));
+
+    auto nn = pipeline.create<dai::node::NeuralNetwork>();
+    nn->setNNArchive(archive);
+    nn->setNumInferenceThreads(2);
+    auto inQ = nn->input.createInputQueue();
+    auto outQ = nn->out.createOutputQueue(4, false);
+
+    pipeline.start();
+    inQ->send(validFrame);
+    REQUIRE_FALSE(outputDigest(outQ).empty());
+
+    // Trigger an exception in one worker (undersized buffer) while a sibling worker queues behind it.
+    // Shutdown initiated by stopPipeline() may close the input/output queues before the follow-up sends complete.
+    bool timedOut = false;
+    try {
+        inQ->send(undersizedBuffer);
+        inQ->send(validFrame);
+        inQ->send(validFrame);
+        (void)outQ->get<dai::NNData>(std::chrono::seconds(3), timedOut);
+    } catch(const dai::MessageQueue::QueueException&) {
+    }
+
+    const auto stopStart = std::chrono::steady_clock::now();
+    pipeline.stop();
+    pipeline.wait();
+    const auto stopElapsed = std::chrono::steady_clock::now() - stopStart;
+    CHECK(stopElapsed < std::chrono::seconds(20));
+    REQUIRE_FALSE(pipeline.isRunning());
 }

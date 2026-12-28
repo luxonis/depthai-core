@@ -81,7 +81,7 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
                                                     const std::shared_ptr<Memory>& colorMemory);
 
         template <typename PointT>
-        static void gatherPoints(const PointT* dense, size_t count, bool organized, std::vector<PointT>& points);
+        void gatherPoints(const PointT* dense, size_t count, bool organized, std::vector<PointT>& points);
 
         template <typename PointT>
         static void compactValidPoints(std::vector<PointT>& points);
@@ -98,6 +98,8 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
         void computePoints(const uint8_t* depthData, const uint8_t* colorData, bool organized, std::vector<Point3fRGBA>& points);
 
         void setLengthUnit(dai::LengthUnit lengthUnit);
+        bool computeVoxelsOnGpu(const ImgFrame& depth, const ImgFrame* color, float edge, std::vector<uint8_t>& data);
+        void setDepthRange(float minimum, float maximum, bool preserveTransformed = false);
         void useCPU();
         void useCPUMT(uint32_t numThreads);
         /**
@@ -144,6 +146,9 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
         static constexpr float DEFAULT_LENGTH_UNIT_MULTIPLIER = getLengthUnitMultiplier(LengthUnit::MILLIMETER);
         static constexpr float MM_MULTIPLIER = getLengthUnitMultiplier(LengthUnit::MILLIMETER);
 
+        std::pair<uint32_t, uint32_t> rawDepthRange() const;
+        float minDistance = 0, maxDistance = 0;
+        bool preserveTransformed = false;
         float scaleFactor = DEFAULT_LENGTH_UNIT_MULTIPLIER / MM_MULTIPLIER;  // = 1.0 (mm to mm by default)
         float lengthUnitMultiplier = DEFAULT_LENGTH_UNIT_MULTIPLIER;
 
@@ -271,7 +276,8 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
     std::vector<std::string> getDepthInputNames() const;
 
     /**
-     * Moves the Sync subnode to the host when depth streams come from more than one device.
+     * Moves the Sync subnode to the host when PointCloud runs on the host or when streams
+     * come from multiple devices and Sync uses the default timestamp source.
      */
     void buildStage1() override;
 #endif
@@ -412,6 +418,7 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
         std::unique_ptr<Impl> impl;
         bool initialized = false;
         std::optional<ImgTransformation> lastTransformation;
+        std::pair<unsigned int, unsigned int> lastSize;
         std::optional<Extrinsics> targetExtrinsics;
         Extrinsics outputCoordinateSystem;
         std::vector<Point3f> points;  // Reused across frames to avoid large allocations and page faults per frame
@@ -450,7 +457,7 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
     void computeColorized(Impl& impl, const ImgFrame& depthFrame, const ImgFrame& colorFrame, bool organized, std::vector<Point3fRGBA>& points);
 
     template <typename PointT>  // Host: one thread per extra stream; device and GPU: sequential. Returns point count
-    size_t computeStreams(const std::vector<StreamFrames>& frames, bool organized, PointCloudData& output);
+    size_t computeStreams(const std::vector<StreamFrames>& frames, bool organized, class VoxelGrid* grid, PointCloudData& output);
 
     bool runOnHostVar = true;
     bool coordinateSystemMismatchWarned = false;
@@ -460,6 +467,7 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
     unsigned computeTimeCount = 0;
     bool mixedColorWarned = false;
     bool organizedLayoutWarned = false;
+    bool frameSizeMismatchWarned = false;
 
     std::map<std::string, DepthStream> depthStreams;
     std::map<std::string, CalibrationHandler> deviceCalibrations;
