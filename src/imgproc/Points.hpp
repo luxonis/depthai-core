@@ -37,6 +37,7 @@ std::size_t pointCloud(const ConstImageView& depthBytes,
                        std::uint32_t minDepth,
                        std::uint32_t maxDepth,
                        bool organized,
+                       bool raysRepeat,  // Every row has the x of the first row, and one y: no lens distortion
                        float* points);
 
 std::array<float, 6> pointBounds(const std::uint8_t* points, std::size_t bytes, std::size_t pointBytes);

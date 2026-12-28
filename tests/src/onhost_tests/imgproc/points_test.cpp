@@ -71,7 +71,8 @@ std::vector<float> grid(int width, int height, float sx, float sy, bool normaliz
     return xy;
 }
 
-golden::Result cloud(int width, int height, bool color, bool transform, bool organized, std::uint32_t minDepth, std::uint32_t maxDepth, float scale) {
+golden::Result cloud(
+    int width, int height, bool color, bool transform, bool organized, std::uint32_t minDepth, std::uint32_t maxDepth, float scale, bool raysRepeat = false) {
     golden::Rng g(static_cast<std::uint64_t>(width * 131 + height));
     std::vector<std::uint8_t> depth(2 * static_cast<std::size_t>(width) * height + 1), colors(3 * static_cast<std::size_t>(width) * height);
     for(std::size_t i = 0; i + 1 < depth.size(); i += 2) {
@@ -87,6 +88,8 @@ golden::Result cloud(int width, int height, bool color, bool transform, bool org
             rays[i] = (x - 0.4f * width) / 400.5f;
             rays[i + 1] = (y - 0.6f * height) / 401.25f;
             rays[i + 2] = std::numeric_limits<float>::quiet_NaN();
+            if(raysRepeat && y > 0) rays[i] = std::numeric_limits<float>::quiet_NaN();
+            if(raysRepeat && x > 0) rays[i + 1] = std::numeric_limits<float>::quiet_NaN();
         }
     const float e[12] = {0.99f, 0.1f, 0.01f, 0.1f, -0.1f, 0.99f, 0, -7.5f, 0, -0.01f, 1, 0.1f};
     const auto count = static_cast<std::size_t>(width) * height;
@@ -94,8 +97,8 @@ golden::Result cloud(int width, int height, bool color, bool transform, bool org
     const auto rayView = dai::imgproc::ConstImageView::wrap(rays.data(), rays.size() * sizeof(float), width, height, 12 * width, Elem::F32, 3);
     const auto colorView = dai::imgproc::ConstImageView::wrap(colors.data(), colors.size(), width, height, 3 * width, Elem::U8, 3);
     std::vector<float> out((color ? 4 : 3) * count + 8, -1.0f);
-    const auto n =
-        dai::imgproc::pointCloud(depthView, rayView, color ? &colorView : nullptr, transform ? e : nullptr, scale, minDepth, maxDepth, organized, out.data());
+    const auto n = dai::imgproc::pointCloud(
+        depthView, rayView, color ? &colorView : nullptr, transform ? e : nullptr, scale, minDepth, maxDepth, organized, raysRepeat, out.data());
     golden::Result r;
     r.add(&n, sizeof n);
     r.add(out.data(), n * (color ? 4 : 3) * sizeof(float), Elem::F32);
@@ -174,6 +177,18 @@ std::vector<std::pair<ImgTransformation, ImgTransformation>> pairs() {
 
 TEST_CASE("points: the point clouds equal the recorded hashes", "[imgproc][points]") {
     CHECK_THAT(golden::failures(cases, DAI_IMGPROC_TEST_DATA_DIR "/points.tsv"), Catch::Matchers::IsEmpty());
+}
+
+TEST_CASE("points: with rays that repeat, one x per column and one y per row give the same cloud", "[imgproc][points]") {
+    const bool color = GENERATE(false, true), transform = GENERATE(false, true), organized = GENERATE(false, true);
+    for(int level = 0; level <= static_cast<int>(dai::imgproc::SimdLevel::Avx512); ++level) {
+        if(static_cast<int>(dai::imgproc::setSimdCap(static_cast<dai::imgproc::SimdLevel>(level))) != level) break;
+        for(const int width : {1, 7, 16, 131}) {
+            const auto own = cloud(width, 5, color, transform, organized, 0, 65535, 0.001f, false);
+            CHECK(own.bytes == cloud(width, 5, color, transform, organized, 0, 65535, 0.001f, true).bytes);
+        }
+    }
+    dai::imgproc::setSimdCap(dai::imgproc::SimdLevel::Avx512);
 }
 
 TEST_CASE("points: a batch gives the points of remapPointTo for each camera model pair", "[imgproc][points]") {

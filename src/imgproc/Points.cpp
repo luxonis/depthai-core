@@ -29,11 +29,21 @@ std::size_t pointCloud(const ConstImageView& depthBytes,
                        std::uint32_t minDepth,
                        std::uint32_t maxDepth,
                        bool organized,
+                       bool raysRepeat,
                        float* points) {
     std::uint64_t count = 0;
-    check(
-        dai_points_cloud(depthBytes.abi(), rays.abi(), color ? color->abi() : nullptr, transform, scale, minDepth, maxDepth, organized ? 1 : 0, points, &count),
-        "pointCloud");
+    check(dai_points_cloud(depthBytes.abi(),
+                           rays.abi(),
+                           color ? color->abi() : nullptr,
+                           transform,
+                           scale,
+                           minDepth,
+                           maxDepth,
+                           organized ? 1 : 0,
+                           raysRepeat ? 1 : 0,
+                           points,
+                           &count),
+          "pointCloud");
     return static_cast<std::size_t>(count);
 }
 
