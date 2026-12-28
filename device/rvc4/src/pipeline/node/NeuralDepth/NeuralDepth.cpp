@@ -1,37 +1,87 @@
 #include "NeuralDepth.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 #include <unordered_map>
+#include <vector>
 
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
 #include "depthai/pipeline/datatype/NeuralDepthConfig.hpp"
 #include "imgproc/Arith.hpp"
+#include "imgproc/Convert.hpp"
 #include "imgproc/Depth.hpp"
 #include "imgproc/FrameViews.hpp"
 #include "imgproc/Image.hpp"
+#include "imgproc/Runtime.hpp"
 #include "pipeline/NodeTiming.hpp"
 
 namespace {
 
-dai::imgproc::ImageView tensorView(xt::xarray<float>& x) {
-    auto squeezed = xt::squeeze(x);
+constexpr int STRIP_ROWS = 8;
+constexpr double STRIP_NS_PER_PIXEL = 1.5;
 
-    if(squeezed.dimension() != 2) {
-        throw std::runtime_error("tensorToMat32F: expected a 2-D tensor after squeezing, got " + std::to_string(squeezed.dimension()) + " dimensions");
+struct OutputTensor {
+    dai::imgproc::ConstImageView values;
+    bool quantized;
+    float zeroPoint;
+    float scale;
+
+    void readRows(int firstRow, const dai::imgproc::ImageView& rows) const {
+        dai::imgproc::convertScale(values.roi({0, firstRow, rows.width(), rows.height()}), rows);
+        if(!quantized) return;
+        for(int y = 0; y < rows.height(); ++y) {
+            auto* row = rows.row<float>(y);
+            for(int x = 0; x < rows.width(); ++x) row[x] = (row[x] - zeroPoint) * scale;
+        }
     }
+};
 
-    int rows = static_cast<int>(squeezed.shape(0));
-    int cols = static_cast<int>(squeezed.shape(1));
+dai::imgproc::Elem elemOf(dai::TensorInfo::DataType type) {
+    using DataType = dai::TensorInfo::DataType;
+    using dai::imgproc::Elem;
+    switch(type) {
+        case DataType::FP16:
+            return Elem::F16;
+        case DataType::U8F:
+            return Elem::U8;
+        case DataType::INT:
+            return Elem::S32;
+        case DataType::FP32:
+            return Elem::F32;
+        case DataType::I8:
+            return Elem::S8;
+        case DataType::FP64:
+            return Elem::F64;
+        case DataType::U16F:
+            return Elem::U16;
+    }
+    throw std::runtime_error("NeuralDepth: unknown tensor data type");
+}
 
-    const auto rowBytes = static_cast<std::int64_t>(cols) * static_cast<std::int64_t>(sizeof(float));
-    return dai::imgproc::ImageView::wrap(squeezed.data(), static_cast<size_t>(rowBytes) * rows, cols, rows, rowBytes, dai::imgproc::Elem::F32, 1);
+OutputTensor outputTensor(const dai::NNData& nnData, const std::string& name) {
+    const auto info = nnData.getTensorInfo(name);
+    if(!info) throw std::runtime_error("NeuralDepth: the network has no output tensor '" + name + "'");
+    std::vector<int> size;
+    std::copy_if(info->dims.begin(), info->dims.end(), std::back_inserter(size), [](unsigned dim) { return dim != 1; });
+    if(size.size() != 2) {
+        throw std::runtime_error("NeuralDepth: expected a 2-D tensor '" + name + "' after squeezing, got " + std::to_string(size.size()) + " dimensions");
+    }
+    const auto bytes = nnData.data->getData();
+    if(info->offset > bytes.size()) throw std::runtime_error("NeuralDepth: tensor '" + name + "' does not fit in the NNData buffer");
+    const auto stride = static_cast<std::int64_t>(size[1]) * static_cast<std::int64_t>(info->getDataTypeSize());
+    return {dai::imgproc::ConstImageView::wrap(bytes.data() + info->offset, bytes.size() - info->offset, size[1], size[0], stride, elemOf(info->dataType), 1),
+            info->quantization,
+            info->qpZp,
+            info->qpScale};
 }
 
 std::shared_ptr<dai::ImgFrame> makeOutputFrame(
@@ -78,8 +128,11 @@ void NeuralDepth::run() {
     dai::ImgTransformation leftCalibrationTransformation;
     dai::ImgTransformation rightCalibrationTransformation;
     dai::NeuralDepthConfig config = *initialConfig;
+    dai::imgproc::Image disparityImage;
     const bool depthConnected = !depth.getConnections().empty();
-    const bool mapsConnected = !disparity.getConnections().empty() || !confidence.getConnections().empty() || !edge.getConnections().empty();
+    const bool disparityConnected = !disparity.getConnections().empty();
+    const bool confidenceConnected = !confidence.getConnections().empty();
+    const bool edgeConnected = !edge.getConnections().empty();
 
     while(mainLoop()) {
         if(!initialized) {
@@ -144,21 +197,48 @@ void NeuralDepth::run() {
             rightCalibrationTransformation = rightTransformation;
         }
 
-        auto disparityTensor = nnResult->getTensor<float>("disparity", true);
-        auto confidenceTensor = nnResult->getTensor<float>("confidence", true);
-        auto edgeTensor = nnResult->getTensor<float>("edge", true);
-
-        const auto disparityView = tensorView(disparityTensor);
-        const auto confidenceView = tensorView(confidenceTensor);
-        const auto edgeView = tensorView(edgeTensor);
-
-        float confidenceThreshold = config.postProcessing.confidenceThreshold / 255.0f;
-        float edgeThreshold = static_cast<float>(config.postProcessing.edgeThreshold);
-        const bool temporalEnabled = config.postProcessing.temporalFilter.enable;
-        if(temporalEnabled || !mapsConnected) {
-            dai::imgproc::neuralMask(disparityView, confidenceView, edgeView, confidenceThreshold, edgeThreshold);
+        const auto disparityTensor = outputTensor(*nnResult, "disparity");
+        const auto confidenceTensor = outputTensor(*nnResult, "confidence");
+        const auto edgeTensor = outputTensor(*nnResult, "edge");
+        const int width = disparityTensor.values.width();
+        const int height = disparityTensor.values.height();
+        for(const auto* tensor : {&confidenceTensor, &edgeTensor}) {
+            if(tensor->values.width() != width || tensor->values.height() != height) {
+                throw std::runtime_error("NeuralDepth: the disparity, confidence and edge tensors have different sizes");
+            }
         }
-        if(temporalEnabled) {
+
+        const auto disparityView = dai::imgproc::ensureImage(disparityImage, width, height, dai::imgproc::Elem::F32, 1);
+        std::shared_ptr<dai::ImgFrame> depthFrame, disparityFrame, confidenceFrame, edgeFrame;
+        dai::imgproc::ImageView confidenceOut, edgeOut;
+        if(confidenceConnected) {
+            confidenceFrame = makeOutputFrame(*alignedFrame, nnResult, width, height, dai::ImgFrame::Type::RAW8, sizeof(uint8_t));
+            confidenceOut = dai::imgproc::planeView(*confidenceFrame, 0);
+        }
+        if(edgeConnected) {
+            edgeFrame = makeOutputFrame(*alignedFrame, nnResult, width, height, dai::ImgFrame::Type::RAW8, sizeof(uint8_t));
+            edgeOut = dai::imgproc::planeView(*edgeFrame, 0);
+        }
+
+        const float confidenceThreshold = config.postProcessing.confidenceThreshold / 255.0f;
+        const float edgeThreshold = static_cast<float>(config.postProcessing.edgeThreshold);
+        const int strips = (height + STRIP_ROWS - 1) / STRIP_ROWS;
+        dai::imgproc::parallelFor(strips, STRIP_NS_PER_PIXEL * width * height, [&](int strip) {
+            const int firstRow = strip * STRIP_ROWS;
+            const int rows = std::min(STRIP_ROWS, height - firstRow);
+            const dai::imgproc::RectI stripRect{0, firstRow, width, rows};
+            const auto disparityRows = disparityView.roi(stripRect);
+            dai::imgproc::Image confidenceRows(width, rows, dai::imgproc::Elem::F32, 1);
+            dai::imgproc::Image edgeRows(width, rows, dai::imgproc::Elem::F32, 1);
+            disparityTensor.readRows(firstRow, disparityRows);
+            confidenceTensor.readRows(firstRow, confidenceRows.view());
+            edgeTensor.readRows(firstRow, edgeRows.view());
+            dai::imgproc::neuralMask(disparityRows, confidenceRows.view(), edgeRows.view(), confidenceThreshold, edgeThreshold);
+            if(confidenceConnected) dai::imgproc::convertScale(confidenceRows.view(), confidenceOut.roi(stripRect), 255.0);
+            if(edgeConnected) dai::imgproc::convertScale(edgeRows.view(), edgeOut.roi(stripRect));
+        });
+
+        if(config.postProcessing.temporalFilter.enable) {
             if(newConfigReceived) {
                 size_t frameMemorySize = static_cast<size_t>(disparityView.width()) * disparityView.height() * sizeof(float);
                 float alpha = config.postProcessing.temporalFilter.alpha;
@@ -173,22 +253,9 @@ void NeuralDepth::run() {
             temporalFilter.process(disparityData, frameHeight, frameWidth);
         }
 
-        const int width = disparityView.width();
-        const int height = disparityView.height();
-        std::shared_ptr<dai::ImgFrame> depthFrame, disparityFrame, confidenceFrame, edgeFrame;
-        if(mapsConnected) {
+        if(disparityConnected) {
             disparityFrame = makeOutputFrame(*alignedFrame, nnResult, width, height, dai::ImgFrame::Type::RAW16, sizeof(uint16_t));
-            confidenceFrame = makeOutputFrame(*alignedFrame, nnResult, width, height, dai::ImgFrame::Type::RAW8, sizeof(uint8_t));
-            edgeFrame = makeOutputFrame(*alignedFrame, nnResult, width, height, dai::ImgFrame::Type::RAW8, sizeof(uint8_t));
-            dai::imgproc::neuralOutputs(disparityView,
-                                        confidenceView,
-                                        edgeView,
-                                        dai::imgproc::planeView(*disparityFrame, 0),
-                                        dai::imgproc::planeView(*confidenceFrame, 0),
-                                        dai::imgproc::planeView(*edgeFrame, 0),
-                                        !temporalEnabled,
-                                        confidenceThreshold,
-                                        edgeThreshold);
+            dai::imgproc::convertScale(disparityView, dai::imgproc::planeView(*disparityFrame, 0), 16.0);
         }
         if(depthConnected) {
             depthFrame = makeOutputFrame(*alignedFrame, nnResult, width, height, dai::ImgFrame::Type::RAW16, sizeof(uint16_t));
@@ -200,11 +267,9 @@ void NeuralDepth::run() {
         auto tProcessed = std::chrono::steady_clock::now();
         {
             auto blockEvent = this->outputBlockEvent();
-            if(mapsConnected) {
-                disparity.send(disparityFrame);
-                confidence.send(confidenceFrame);
-                edge.send(edgeFrame);
-            }
+            if(disparityConnected) disparity.send(disparityFrame);
+            if(confidenceConnected) confidence.send(confidenceFrame);
+            if(edgeConnected) edge.send(edgeFrame);
             if(depthConnected) depth.send(depthFrame);
         }
 
