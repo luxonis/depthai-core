@@ -39,6 +39,7 @@ option(DEPTHAI_PYTHON_ENABLE_TESTS "Enable tests" OFF)
 option(DEPTHAI_PYTHON_ENABLE_EXAMPLES "Enable examples" OFF)
 option(DEPTHAI_PYTHON_BUILD_DOCSTRINGS "Generate docstrings from header files if module 'pybind11_mkdoc' available" ON)
 option(DEPTHAI_PYTHON_EMBEDDED_MODULE "Create an embeddable module" OFF)
+option(DEPTHAI_PYTHON_STABLE_ABI "Build Python bindings against Python's Stable ABI (abi3, Python 3.12+)" OFF)
 option(DEPTHAI_PYTHON_GIL_FREE "Declare Python bindings safe to run with the GIL disabled" OFF)
 include(CMakeDependentOption)
 cmake_dependent_option(DEPTHAI_PYTHON_TEST_GIL_DISABLED
@@ -251,7 +252,7 @@ endif()
 
 if(DEPTHAI_OPENCV_SUPPORT)
     list(APPEND SOURCE_LIST
-        external/pybind11_opencv_numpy/ndarray_converter.cpp
+        src/utility/NDArrayConverter.cpp
     )
 endif()
 
@@ -288,6 +289,17 @@ endif()
 # Only the module entry point needs the GIL declaration switch.
 set_property(SOURCE src/py_bindings.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     "DEPTHAI_PYTHON_GIL_FREE=$<BOOL:${DEPTHAI_PYTHON_GIL_FREE}>")
+set(DEPTHAI_PYTHON_STABLE_ABI_ARG "")
+if(DEPTHAI_PYTHON_STABLE_ABI)
+    if(DEPTHAI_PYTHON_EMBEDDED_MODULE)
+        message(FATAL_ERROR "DEPTHAI_PYTHON_STABLE_ABI is not supported with DEPTHAI_PYTHON_EMBEDDED_MODULE")
+    endif()
+    if(DEPTHAI_PYTHON_GIL_FREE)
+        message(FATAL_ERROR "DEPTHAI_PYTHON_STABLE_ABI is not supported with DEPTHAI_PYTHON_GIL_FREE")
+    endif()
+    set(DEPTHAI_PYTHON_STABLE_ABI_ARG STABLE_ABI)
+endif()
+
 if(DEPTHAI_PYTHON_EMBEDDED_MODULE)
     add_library(${TARGET_NAME} ${SOURCE_LIST})
     # pybind11_add_module sets this for the normal module. pybind11 declares its namespace with hidden visibility,
@@ -301,7 +313,7 @@ else()
         set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
         set(DEPTHAI_PYTHON_GCC_PARALLEL_LTO ON)
     endif()
-    pybind11_add_module(${TARGET_NAME} ${SOURCE_LIST})
+    pybind11_add_module(${TARGET_NAME} ${DEPTHAI_PYTHON_STABLE_ABI_ARG} ${SOURCE_LIST})
     if(DEPTHAI_PYTHON_GCC_PARALLEL_LTO)
         target_compile_options(${TARGET_NAME} PRIVATE "$<$<CONFIG:Release,MinSizeRel>:-flto=auto;-fno-fat-lto-objects>")
         target_link_options(${TARGET_NAME} PRIVATE "$<$<CONFIG:Release,MinSizeRel>:-flto=auto>")
@@ -332,7 +344,7 @@ if(DEPTHAI_UNITY_BUILD)
     # HostNodeBindings.cpp has a file-scope using-directive. NNDataBindings.cpp must define
     # FORCE_IMPORT_ARRAY before its first include.
     set_source_files_properties(src/pipeline/node/HostNodeBindings.cpp src/pipeline/datatype/NNDataBindings.cpp
-        external/pybind11_opencv_numpy/ndarray_converter.cpp
+        src/utility/NDArrayConverter.cpp
         PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
     )
 endif()
