@@ -144,13 +144,13 @@ TEST_CASE("lut: tables, colour maps and colorizeDepthFrame equal the recorded Op
 
 TEST_CASE("lut: depths far behind a very narrow range get the farthest color", "[imgproc][lut]") {
     const std::uint16_t depths[4] = {500, 1000, 1001, 65535};
+    const float floatDepths[4] = {500, 1000, 1001, 65535};
+    const bool asFloat = GENERATE(false, true);
+    const auto src = asFloat ? ip::ConstImageView::wrap(floatDepths, sizeof floatDepths, 4, 1, sizeof floatDepths, Elem::F32, 1)
+                             : ip::ConstImageView::wrap(depths, sizeof depths, 4, 1, sizeof depths, Elem::U16, 1);
     std::uint8_t colors[4][3];
-    ip::DepthColorizer().colorize(ip::ConstImageView::wrap(depths, sizeof depths, 4, 1, sizeof depths, Elem::U16, 1),
-                                  ip::ImageView::wrap(colors, sizeof colors, 4, 1, sizeof colors, Elem::U8, 3),
-                                  1000,
-                                  1000.005f,
-                                  2,
-                                  false);
+    ip::DepthColorizer().colorize(src, ip::ImageView::wrap(colors, sizeof colors, 4, 1, sizeof colors, Elem::U8, 3), 1000, 1000.005f, 2, false);
+    CAPTURE(asFloat);
     CHECK(std::equal(colors[2], colors[2] + 3, colors[3]));
     CHECK_FALSE(std::equal(colors[1], colors[1] + 3, colors[3]));
 }

@@ -46,8 +46,12 @@ impl Scale {
 
     #[inline(always)]
     fn index(&self, f: f32) -> u8 {
-        let v = if self.log { log32f(f + EPS) } else { f };
-        (v * self.k + self.b).sat()
+        self.level(if self.log { log32f(f + EPS) } else { f })
+    }
+
+    #[inline(always)]
+    fn level(&self, v: f32) -> u8 {
+        ((v * self.k + self.b).max(0.0).min(255.0) + 8_388_608.0 - 8_388_608.0) as u8
     }
 }
 
@@ -119,10 +123,9 @@ fn fill_table(table: &mut [u32], colors: &[u32; 256], scale: Scale, max: f32) {
     let fill = |table: &mut [u32], from: usize| {
         for (n, out) in table.chunks_mut(256).enumerate() {
             let (at, mut levels) = (from + 256 * n, [0u8; 256]);
-            let level = |v: f32| ((v * scale.k + scale.b).max(0.0).min(255.0) + 8_388_608.0 - 8_388_608.0) as u8;
             match logs {
-                Some(logs) => levels.iter_mut().zip(&logs[at..]).for_each(|(l, &v)| *l = level(v)),
-                None => levels.iter_mut().enumerate().for_each(|(k, l)| *l = level((at + k) as f32)),
+                Some(logs) => levels.iter_mut().zip(&logs[at..]).for_each(|(l, &v)| *l = scale.level(v)),
+                None => levels.iter_mut().enumerate().for_each(|(k, l)| *l = scale.level((at + k) as f32)),
             }
             out.iter_mut().zip(&levels).for_each(|(o, &l)| *o = colors[l as usize]);
         }
