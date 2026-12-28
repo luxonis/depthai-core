@@ -112,6 +112,37 @@ fn black(d: &mut PlaneMut<u8>) -> Result {
     Ok(())
 }
 
+static LOGS: std::sync::OnceLock<Vec<f32>> = std::sync::OnceLock::new();
+
+fn fill_table(table: &mut [u32], colors: &[u32; 256], scale: Scale, max: f32) {
+    let logs = scale.log.then(|| &LOGS.get_or_init(|| (0..65536).map(|v| log32f(v as f32 + EPS)).collect())[..]);
+    let fill = |table: &mut [u32], from: usize| {
+        for (n, out) in table.chunks_mut(256).enumerate() {
+            let (at, mut levels) = (from + 256 * n, [0u8; 256]);
+            let level = |v: f32| ((v * scale.k + scale.b).max(0.0).min(255.0) + 8_388_608.0 - 8_388_608.0) as u8;
+            match logs {
+                Some(logs) => levels.iter_mut().zip(&logs[at..]).for_each(|(l, &v)| *l = level(v)),
+                None => levels.iter_mut().enumerate().for_each(|(k, l)| *l = level((at + k) as f32)),
+            }
+            out.iter_mut().zip(&levels).for_each(|(o, &l)| *o = colors[l as usize]);
+        }
+    };
+    simd::dispatch(
+        #[inline(always)]
+        || {
+            // Every depth from the maximum on has the last color
+            let used = (max.ceil().clamp(1.0, 65535.0) as usize + 1).min(table.len());
+            fill(&mut table[..used], 0);
+            if scale.index((used - 1) as f32) == 255 {
+                table[used..].fill(colors[255]);
+            } else {
+                fill(&mut table[used..], used);
+            }
+        },
+    );
+    table[0] = 0;
+}
+
 fn table_path<S: Pixel + Into<usize>>(s: Plane<S>, d: &mut PlaneMut<u8>, o: Opts, st: &mut State) -> Result {
     sizes(&s, d)?;
     let entries = 1usize << (8 * std::mem::size_of::<S>());
@@ -137,21 +168,12 @@ fn table_path<S: Pixel + Into<usize>>(s: Plane<S>, d: &mut PlaneMut<u8>, o: Opts
         return black(d);
     }
     let key = [1 | (entries as u64) << 8 | (o.log as u64) << 32 | (o.map as u64) << 40, min.to_bits() as u64, max.to_bits() as u64];
-    let (table, colors, hist) = (&mut st.table, &st.colors, &st.hist[0]);
-    let color = |v: usize| colors[scale.index(v as f32) as usize];
     if auto {
         st.key[0] = 0;
-        for v in 1..entries {
-            if hist[v] != 0 {
-                table[v] = color(v);
-            }
-        }
-    } else if st.key != key {
-        simd::dispatch(
-            #[inline(always)]
-            || table[1..entries].iter_mut().enumerate().for_each(|(v, o)| *o = color(v + 1)),
-        );
-        st.key = key;
+    }
+    if st.key != key {
+        fill_table(&mut st.table[..entries], &st.colors, scale, max);
+        st.key = if auto { [0; 3] } else { key };
     }
     let table = &st.table;
     let px = d.width() * d.height();

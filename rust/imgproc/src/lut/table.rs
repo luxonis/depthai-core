@@ -46,14 +46,14 @@ pub fn colormap(map: i32, rgb: i32) -> Option<[u8; 768]> {
 
 #[inline(always)]
 pub(crate) fn paint3<S: Copy>(i: &[S], o: &mut [u8], color: impl Fn(S) -> u32) {
-    let n4 = i.len() / 4 * 4;
-    for (p, out) in i[..n4].chunks_exact(4).zip(o.chunks_exact_mut(12)) {
-        let (c0, c1, c2, c3) = (color(p[0]), color(p[1]), color(p[2]), color(p[3]));
-        out[0..4].copy_from_slice(&(c0 | c1 << 24).to_le_bytes());
-        out[4..8].copy_from_slice(&(c1 >> 8 | c2 << 16).to_le_bytes());
-        out[8..12].copy_from_slice(&(c2 >> 16 | c3 << 8).to_le_bytes());
+    let n8 = i.len() / 8 * 8;
+    for (p, out) in i[..n8].chunks_exact(8).zip(o.chunks_exact_mut(24)) {
+        let [c0, c1, c2, c3, c4, c5, c6, c7] = [0, 1, 2, 3, 4, 5, 6, 7].map(|k| color(p[k]) as u64);
+        out[0..8].copy_from_slice(&(c0 | c1 << 24 | c2 << 48).to_le_bytes());
+        out[8..16].copy_from_slice(&(c2 >> 16 | c3 << 8 | c4 << 32 | c5 << 56).to_le_bytes());
+        out[16..24].copy_from_slice(&(c5 >> 8 | c6 << 16 | c7 << 40).to_le_bytes());
     }
-    for (&v, out) in i[n4..].iter().zip(o[3 * n4..].chunks_exact_mut(3)) {
+    for (&v, out) in i[n8..].iter().zip(o[3 * n8..].chunks_exact_mut(3)) {
         out.copy_from_slice(&color(v).to_le_bytes()[..3]);
     }
 }
