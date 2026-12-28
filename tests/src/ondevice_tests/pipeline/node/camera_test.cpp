@@ -1,5 +1,6 @@
 #include "depthai/pipeline/node/Camera.hpp"
 
+#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -357,8 +358,8 @@ TEST_CASE("Camera: Test isp output - Isp fps bigger then maxFPS") {
 
     auto cameraFeatures = device->getConnectedCameraFeatures();
 
-    if(cameraFeatures.size() == 0) {
-        return;
+    if(cameraFeatures.size() < 2) {
+        SKIP("Requires at least two cameras.");
     }
 
     const auto& feature = cameraFeatures[1];
@@ -416,8 +417,8 @@ TEST_CASE("Camera: Test isp output - Only Isp") {
 
     auto cameraFeatures = device->getConnectedCameraFeatures();
 
-    if(cameraFeatures.size() == 0) {
-        return;
+    if(cameraFeatures.size() < 2) {
+        SKIP("Requires at least two cameras.");
     }
 
     const auto& feature = cameraFeatures[1];
@@ -465,8 +466,8 @@ TEST_CASE("Camera: Test isp output - Only Isp default fps") {
 
     auto cameraFeatures = device->getConnectedCameraFeatures();
 
-    if(cameraFeatures.size() == 0) {
-        return;
+    if(cameraFeatures.size() < 2) {
+        SKIP("Requires at least two cameras.");
     }
 
     const auto& feature = cameraFeatures[1];
@@ -504,14 +505,78 @@ TEST_CASE("Camera: Test isp output - Only Isp default fps") {
     REQUIRE(outIspCounter > 0);
 }
 
+TEST_CASE("Camera: a full-size gray output leaves the frames of the isp output in color") {
+    auto device = std::make_shared<dai::Device>();
+    if(device->getPlatform() != dai::Platform::RVC4) SKIP("Only RVC4 has an isp output.");
+    dai::Pipeline p(device);
+    auto camera = p.create<dai::node::Camera>()->build(device->getConnectedCameraFeatures().front().socket);
+    const std::pair<uint32_t, uint32_t> size{camera->getMaxWidth(), camera->getMaxHeight()};
+    // Sync holds the isp frame on the device until the gray frame of the same moment is made
+    auto sync = p.create<dai::node::Sync>();
+    camera->requestIspOutput()->link(sync->inputs["isp"]);
+    camera->requestOutput(size, dai::ImgFrame::Type::GRAY8)->link(sync->inputs["gray"]);
+    auto queue = sync->out.createOutputQueue();
+    p.start();
+
+    for(int i = 0; i < 10; ++i) {
+        const auto frames = queue->get<dai::MessageGroup>();
+        const auto isp = frames->get<dai::ImgFrame>("isp"), gray = frames->get<dai::ImgFrame>("gray");
+        REQUIRE(isp->getType() == dai::ImgFrame::Type::NV12);
+        REQUIRE(isp->getData().size() >= size_t(size.first) * size.second * 3 / 2);
+        REQUIRE(gray->getType() == dai::ImgFrame::Type::GRAY8);
+        REQUIRE(gray->getWidth() == size.first);
+        REQUIRE(gray->getHeight() == size.second);
+    }
+}
+
+TEST_CASE("Camera: stereo outputs with a lower FPS keep the frames of the same moment in the requested format") {
+    for(int start = 0; start < 5; ++start) {  // The cameras do not always start with the same frame
+        auto device = std::make_shared<dai::Device>();
+        if(device->getPlatform() != dai::Platform::RVC4) SKIP("Checks the RVC4 camera.");
+        const auto pairs = device->getStereoPairs();
+        if(pairs.empty()) SKIP("Requires a stereo pair.");
+        dai::Pipeline p(device);
+        std::vector<std::shared_ptr<dai::MessageQueue>> queues;
+        for(const auto socket : {pairs[0].left, pairs[0].right}) {
+            auto camera = p.create<dai::node::Camera>()->build(socket);
+            const std::pair<uint32_t, uint32_t> size{camera->getMaxWidth(), camera->getMaxHeight()};
+            queues.push_back(camera->requestOutput(size, dai::ImgFrame::Type::GRAY8, dai::ImgResizeMode::CROP, 15.f)->createOutputQueue(60, false));
+            camera->requestOutput({640, 400}, dai::ImgFrame::Type::NV12, dai::ImgResizeMode::CROP, 30.f)->createOutputQueue(1, false);
+        }
+        p.start();
+        std::this_thread::sleep_for(std::chrono::seconds(2));
+
+        const auto left = queues[0]->tryGetAll<dai::ImgFrame>(), right = queues[1]->tryGetAll<dai::ImgFrame>();
+        REQUIRE(left.size() > 10);
+        CHECK(left.back()->getType() == dai::ImgFrame::Type::GRAY8);
+        int matched = 0;
+        for(const auto& frame : left) {
+            matched += std::any_of(right.begin(), right.end(), [&frame](const auto& other) {
+                return std::chrono::abs(frame->getTimestampDevice() - other->getTimestampDevice()) < std::chrono::milliseconds(5);
+            });
+        }
+        INFO("start " << start << ": " << matched << " of " << left.size() << " left frames have a right frame of the same moment");
+        CHECK(matched + 4 >= static_cast<int>(left.size()));
+    }
+}
+
+TEST_CASE("Camera: an unsupported output format is an error at the start") {
+    auto device = std::make_shared<dai::Device>();
+    if(device->getPlatform() != dai::Platform::RVC4) SKIP("Checks the RVC4 camera.");
+    dai::Pipeline p(device);
+    auto camera = p.create<dai::node::Camera>()->build(device->getConnectedCameraFeatures().front().socket);
+    camera->requestOutput({640, 400}, dai::ImgFrame::Type::NV21)->createOutputQueue(1, false);
+    REQUIRE_THROWS_WITH(p.start(), Catch::Matchers::ContainsSubstring("Only supported Camera node output formats"));
+}
+
 TEST_CASE("Camera: Test two isp outputs") {
     auto device = std::make_shared<dai::Device>();
     dai::Pipeline p(device);
 
     auto cameraFeatures = device->getConnectedCameraFeatures();
 
-    if(cameraFeatures.size() == 0) {
-        return;
+    if(cameraFeatures.size() < 2) {
+        SKIP("Requires at least two cameras.");
     }
 
     const auto& feature = cameraFeatures[1];
@@ -563,8 +628,8 @@ TEST_CASE("Camera: Test two isp outputs FPS") {
 
     auto cameraFeatures = device->getConnectedCameraFeatures();
 
-    if(cameraFeatures.size() == 0) {
-        return;
+    if(cameraFeatures.size() < 2) {
+        SKIP("Requires at least two cameras.");
     }
 
     const auto& feature = cameraFeatures[1];
@@ -619,8 +684,8 @@ TEST_CASE("Camera: Test three outputs + isp output") {
 
     auto cameraFeatures = device->getConnectedCameraFeatures();
 
-    if(cameraFeatures.size() == 0) {
-        return;
+    if(cameraFeatures.size() < 2) {
+        SKIP("Requires at least two cameras.");
     }
 
     const auto& feature = cameraFeatures[1];

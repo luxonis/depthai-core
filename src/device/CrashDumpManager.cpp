@@ -4,8 +4,8 @@
 
 #include "depthai/build/version.hpp"
 #include "depthai/device/DeviceGate.hpp"
-#include "spdlog/spdlog.h"
 #include "utility/Environment.hpp"
+#include "utility/Logging.hpp"
 #include "utility/Platform.hpp"
 
 namespace dai {
@@ -104,7 +104,7 @@ std::unique_ptr<CrashDump> CrashDumpManager::collectDumpRVC4() {
         dump->data = std::move(gateDump->data);
         dump->filename = std::move(gateDump->filename);
     } else {
-        spdlog::warn("RVC4 crash detected but gate returned no crash dump");
+        logger::warn("RVC4 crash detected but gate returned no crash dump");
     }
     return dump;
 }

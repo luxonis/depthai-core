@@ -24,6 +24,14 @@ Pipeline Node::getParentPipeline() {
     return Pipeline(impl);
 }
 
+Node::PipelineConnectionMap Node::getPipelineConnectionMap() const {
+    auto impl = parent.lock();
+    if(impl == nullptr) {
+        throw std::runtime_error("Pipeline is null");
+    }
+    return impl->getConnectionMap();
+}
+
 Node::Input::~Input() = default;
 
 Node::Connection::Connection(Output out, Input in) {

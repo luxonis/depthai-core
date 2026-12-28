@@ -79,7 +79,6 @@ message(STATUS "RVC4 sysroot: ${DEPTHAI_DEVICE_RVC4_SYSROOT}; QAIRT: ${SNPE_ROOT
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/SysrootOpenCV.cmake")
 depthai_device_fix_sysroot_opencv("${DEPTHAI_DEVICE_RVC4_SYSROOT}" "${CMAKE_CURRENT_BINARY_DIR}/sysroot-fixes")
 
-
 option(DEPTHAI_ASAN_UBSAN "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(DEPTHAI_TSAN "Enable ThreadSanitizer" OFF)
 
@@ -157,7 +156,23 @@ set(DEPTHAI_DEVICE_KB_CORE_PATH "${_depthai_core_default_path}" CACHE PATH "Path
 set(DEPTHAI_PYTHON_EMBEDDED_MODULE ON CACHE BOOL "Set depthai python as embedded module" FORCE)
 set(DEPTHAI_BUILD_PYTHON ON CACHE BOOL "Build depthai python module" FORCE)
 set(DEPTHAI_ENABLE_CURL OFF CACHE BOOL "Enable curl" FORCE)
-set(DEPTHAI_ENABLE_PROTOBUF OFF CACHE BOOL "Enable protobuf" FORCE)
+set(DEPTHAI_ENABLE_PROTOBUF ON CACHE BOOL "Enable protobuf")
+set(DEPTHAI_ENABLE_MP4V2 ON CACHE BOOL "Enable encoded recording" FORCE)
+if(DEPTHAI_ENABLE_PROTOBUF)
+    set(_DEPTHAI_RVC4_PROTOC "/usr/local/oe-sdk-hardcoded-buildpath/sysroots/x86_64-qtisdk-linux/usr/bin/protoc")
+    if(NOT EXISTS "${_DEPTHAI_RVC4_PROTOC}")
+        set(_DEPTHAI_RVC4_PROTOC "/usr/local/bin/protoc")
+    endif()
+    if(NOT EXISTS "${_DEPTHAI_RVC4_PROTOC}" AND DEFINED ENV{DEPTHAI_PROTOC})
+        set(_DEPTHAI_RVC4_PROTOC "$ENV{DEPTHAI_PROTOC}")
+    endif()
+    if(NOT EXISTS "${_DEPTHAI_RVC4_PROTOC}")
+        set(_DEPTHAI_RVC4_PROTOC "${CMAKE_CURRENT_LIST_DIR}/.protoc/bin/protoc")
+    endif()
+    if(EXISTS "${_DEPTHAI_RVC4_PROTOC}")
+        set(Protobuf_PROTOC_EXECUTABLE "${_DEPTHAI_RVC4_PROTOC}" CACHE FILEPATH "Host protoc for the RVC4 sysroot protobuf" FORCE)
+    endif()
+endif()
 set(DEPTHAI_ENABLE_REMOTE_CONNECTION OFF CACHE BOOL "Enable remote connection" FORCE)
 set(DEPTHAI_ENABLE_EVENTS_MANAGER OFF CACHE BOOL "Enable events manager" FORCE)
 set(DEPTHAI_BOOTSTRAP_VCPKG OFF CACHE BOOL "Enable vcpkg" FORCE)
@@ -351,6 +366,31 @@ if(NOT DEPTHAI_DEVICE_TOF_VD55H1)
 endif()
 unset(_tof_available)
 
+# Seek Thermal SDK library (libseekcamera.so.5.2) of the Seek Eagle thermal cores: src/camera/SeekEagle.cpp loads it at
+# run time from seek-eagle/ of the firmware package, nothing links it. It is not in this repository: the vendor module
+# sources have it in seek-sdk/, the prebuilt vendor archive in seek/. Without it the firmware package has only the
+# loader stubs in seek-eagle/, and a Seek Eagle does not start.
+set(DEPTHAI_DEVICE_SEEK_SDK_DIR "")
+if(DEPTHAI_DEVICE_RVC4_VENDOR_SOURCE_DIR AND EXISTS "${DEPTHAI_DEVICE_RVC4_VENDOR_SOURCE_DIR}/seek-sdk/libseekcamera.so.5.2")
+    set(DEPTHAI_DEVICE_SEEK_SDK_DIR "${DEPTHAI_DEVICE_RVC4_VENDOR_SOURCE_DIR}/seek-sdk")
+elseif(DEPTHAI_DEVICE_RVC4_VENDOR_DIR AND EXISTS "${DEPTHAI_DEVICE_RVC4_VENDOR_DIR}/seek/libseekcamera.so.5.2")
+    set(DEPTHAI_DEVICE_SEEK_SDK_DIR "${DEPTHAI_DEVICE_RVC4_VENDOR_DIR}/seek")
+endif()
+set(_seek_available OFF)
+if(DEPTHAI_DEVICE_SEEK_SDK_DIR)
+    set(_seek_available ON)
+endif()
+option(DEPTHAI_DEVICE_SEEK_SDK "Package the Seek Thermal SDK library of the vendor module (Seek Eagle thermal cores)" ${_seek_available})
+if(DEPTHAI_DEVICE_SEEK_SDK AND NOT _seek_available)
+    message(FATAL_ERROR "DEPTHAI_DEVICE_SEEK_SDK is ON, but neither the vendor module sources (seek-sdk/) nor the prebuilt "
+                        "vendor archive (seek/) have the Seek Thermal SDK library. Set DEPTHAI_DEVICE_SEEK_SDK=OFF.")
+endif()
+message(STATUS "Seek Thermal SDK library: ${DEPTHAI_DEVICE_SEEK_SDK}")
+unset(_seek_available)
+if(NOT DEPTHAI_DEVICE_SEEK_SDK)
+    set_source_files_properties(src/camera/SeekEagle.cpp PROPERTIES COMPILE_DEFINITIONS DEPTHAI_DEVICE_SEEK_SDK_STUB)
+endif()
+
 # Add dependencies
 find_package(Eigen3 CONFIG REQUIRED)
 add_subdirectory("external")
@@ -425,9 +465,9 @@ set(DEPTHAI_COMMON_SOURCES
     src/eeprom.cpp
     src/ImuExtrinsicsData.cpp
     src/ImuModelData.cpp
+    src/DistortionRefinementStore.cpp
     src/Timesync.cpp
     src/utilities/GpuAvailability.cpp
-    src/utilities/RectangleRemapUtils.cpp
     src/utilities/FsyncController.cpp
     src/utilities/FsyncRole.cpp
     src/utilities/AuxConnector.cpp
@@ -437,7 +477,6 @@ set(DEPTHAI_COMMON_SOURCES
     src/pipeline/node/DetectionParserNode.cpp
     src/pipeline/node/ImgDetectionsFilter.cpp
     src/pipeline/node/SegmentationParser.cpp
-    src/pipeline/node/NNDataViewer.cpp
     src/pipeline/node/SpatialLocationCalculator.cpp
     src/pipeline/node/MessageDemux/MessageDemux.cpp
     src/pipeline/node/Script/Script.cpp
@@ -480,8 +519,6 @@ endif()
 # ---------------------------------------------------------------------
 
 set(DEPTHAI_PLATFORM_SOURCES
-    src/utilities/RectangleRemapUtils.cpp
-
     # Utilities
     src/utilities/ClockOffset.cpp
     src/utilities/OSUtils.cpp
@@ -506,24 +543,25 @@ set(DEPTHAI_PLATFORM_SOURCES
 
     # Pipeline / nodes
     src/pipeline/node/NeuralNetwork/rvc4/NeuralNetworkRvc4.cpp
-    src/pipeline/node/NeuralNetwork/CreateUserBuffer.cpp
     src/pipeline/node/NeuralDepth/NeuralDepth.cpp
     src/pipeline/node/DynamicCalibration/DynamicCalibration.cpp
     src/pipeline/node/ToFStereoFusion/ToFStereoFusion.cpp
-    src/pipeline/node/GstPipelineInterface.cpp
-    src/pipeline/node/rvc4/GstVaapiEncRvc4.cpp
+    src/pipeline/node/rvc4/TurboJpegEncRvc4.cpp
+    src/pipeline/node/rvc4/V4l2EncRvc4.cpp
     src/pipeline/node/rvc4/VideoEncoderPts.cpp
     src/pipeline/node/VideoEncoder.cpp
+    src/pipeline/node/Replay/Replay.cpp
+    src/pipeline/node/Record/Record.cpp
+    src/utilities/RecordingStoreDevice.cpp
     src/pipeline/node/Sync/Sync.cpp
     src/pipeline/node/ImageManip/rvc4/ImageManipRvc4.cpp
     src/pipeline/node/ImageManip/rvc4/gpu/ImageManipGPU.cpp
-    src/pipeline/node/ImageManip/rvc4/gpu/ImageManipGPUMat.cpp
-    src/pipeline/node/ImageManip/rvc4/gpu/ImageManipGPUMesh.cpp
     src/pipeline/node/PointCloud/PointCloudGpu.cpp
     src/pipeline/node/SystemLogger.cpp
     src/pipeline/node/Measurements.cpp
     src/pipeline/node/SystemResourceCounters.cpp
     src/pipeline/node/Warp/Warp.cpp
+    src/pipeline/node/Rectification.cpp
     src/pipeline/node/PipelineEventAggregation.cpp
     src/pipeline/node/Vpp/Vpp.cpp
     src/pipeline/node/Vpp/VppImpl.cpp
@@ -551,14 +589,13 @@ set(DEPTHAI_PLATFORM_SOURCES
 
     # Camera
     src/camera/CameraSensor.cpp
+    src/camera/SeekEagle.cpp
+    src/pipeline/node/Thermal/Thermal.cpp
     src/camera/IspRouteAllocator.cpp
     src/camera/LuxonisSidechannel.cpp
     src/camera/CameraSingleton.cpp
     src/camera/CameraPool.cpp
     src/camera/HalUtil.cpp
-
-    # Drivers
-    src/driver/spi/spi.c
 )
 
 # ---------------------------------------------------------------------
@@ -623,38 +660,6 @@ add_library("${PROJECT_NAME}::${TARGET_DEVICE_KB_ALIAS}" ALIAS depthai-device-co
 # SNPE library directory (SNPE_ROOT is selected at the top of this file)
 target_link_directories(depthai-device-core PRIVATE ${SNPE_ROOT}/lib/aarch64-oe-linux-gcc11.2)
 target_link_libraries(depthai-device-core PRIVATE gstqtimemorybase gstqtivideobase)
-
-# add_executable("gstMinimalExample"
-# gst_examples/gst_camera.cpp)
-
-# target_link_libraries("gstMinimalExample"
-# PRIVATE
-# ${GST_LIBRARIES}
-# gstallocators-1.0
-# gstapp-1.0
-# gstvideo-1.0
-# )
-
-# target_include_directories("gstMinimalExample"
-# PRIVATE
-# ${GST_INCLUDE_DIRS}
-# )
-
-# add_executable("gstMinimalExampleST"
-# gst_examples/gst_camera_single_thread.cpp)
-
-# target_link_libraries("gstMinimalExampleST"
-# PRIVATE
-# ${GST_LIBRARIES}
-# gstallocators-1.0
-# gstapp-1.0
-# gstvideo-1.0
-# )
-
-# target_include_directories("gstMinimalExampleST"
-# PRIVATE
-# ${GST_INCLUDE_DIRS}
-# )
 
 # Specifies name of generated IMPORTED target (set to alias)
 set_target_properties(depthai-device-core PROPERTIES EXPORT_NAME ${TARGET_DEVICE_KB_ALIAS})
@@ -786,6 +791,7 @@ find_package(pybind11 CONFIG REQUIRED)
 find_package(Threads)
 
 find_package(OpenCL REQUIRED)
+find_package(JPEG REQUIRED)
 
 ## String formatting
 find_package(fmt)
@@ -795,7 +801,7 @@ find_package(spdlog CONFIG REQUIRED)
 message(STATUS "Found spdlog at ${spdlog_DIR}")
 
 find_package(PkgConfig REQUIRED)
-pkg_search_module(GST REQUIRED gstreamer-1.0>=1.4 gstreamer-app-1.0>=1.4 gstallocators-1.0>=1.4)
+pkg_search_module(GST REQUIRED gstreamer-1.0>=1.4 gstreamer-app-1.0>=1.4 gstreamer-video-1.0>=1.4 gstallocators-1.0>=1.4)
 message(STATUS "GST Libraries: ${GST_LIBRARIES}")
 
 # Include directories (for non-CMake targets)
@@ -830,6 +836,7 @@ target_compile_options(depthai-device-core PRIVATE ${DEPTHAI_DEVICE_CAMERA_HAL_C
 target_link_libraries(depthai-device-core
     PRIVATE
     OpenCL::OpenCL
+    JPEG::JPEG
 
     # PRIVATE
     depthai::core
@@ -853,8 +860,6 @@ target_link_libraries(depthai-device-core
     # eigen
     Eigen3::Eigen
     SNPE
-    opencv_core
-    opencv_calib3d
     fastcvopt
 
     # HAL usage dependencies
@@ -862,9 +867,7 @@ target_link_libraries(depthai-device-core
     hardware
     cutils
 
-    # qualcomm qmmf-sdk
     camera_metadata
-    qmmf_camera_metadata
 
     # string formatting (the fmt port of vcpkg; a plain "fmt" would link the libfmt of the OS sysroot)
     fmt::fmt
@@ -877,6 +880,10 @@ target_link_libraries(depthai-device-core
     cutils
 
 )
+
+if(DEPTHAI_ENABLE_PROTOBUF)
+    target_link_libraries(depthai-device-core PRIVATE messages)
+endif()
 
 if(DEPTHAI_ASAN_UBSAN)
     target_compile_options(depthai-device-core PRIVATE ${DEPTHAI_ASAN_UBSAN_FLAGS})
@@ -990,7 +997,7 @@ DepthaiModelsKbDownload(
 set(TARGET_DEVICE_EXECUTABLE depthai-device-rvc4)
 
 add_executable(${TARGET_DEVICE_EXECUTABLE} src/main.cpp)
-# Finds libdynamic_calibration.so next to the executable
+# Finds libdynamic_calibration.so and libdai_imgproc.so next to the executable
 set_target_properties(${TARGET_DEVICE_EXECUTABLE} PROPERTIES BUILD_RPATH "$ORIGIN")
 target_sources(${TARGET_DEVICE_EXECUTABLE}
     PRIVATE
@@ -1026,8 +1033,9 @@ target_link_libraries(${TARGET_DEVICE_EXECUTABLE}
         ${GST_LIBRARIES}
 )
 
-
 target_link_libraries(${TARGET_DEVICE_EXECUTABLE} PRIVATE depthai-device-core)
+
+target_link_options(${TARGET_DEVICE_EXECUTABLE} PRIVATE -Wl,--export-dynamic-symbol=lux_sc_client_eeprom_sensor_select)
 
 # ---------------------------------------------------------------------
 # Post-build packaging and debug info stripping
@@ -1040,6 +1048,24 @@ foreach(_skel IN LISTS DEPTHAI_DEVICE_DSP_SKELS)
     list(APPEND DEPTHAI_DEVICE_DSP_SKEL_COPY_COMMANDS COMMAND ${CMAKE_COMMAND} -E copy "${_skel}" "${DEPTHAI_DEVICE_BINARY_DIR}/${_skel_name}")
     list(APPEND DEPTHAI_DEVICE_DSP_SKELS_IN_FWP "${DEPTHAI_DEVICE_BINARY_DIR}/${_skel_name}")
 endforeach()
+# Seek Eagle thermal cores (src/camera/SeekEagle.cpp): seek-eagle/ next to the executable has the loader stubs of the
+# three v4l-utils libraries that the Seek Thermal SDK library needs (src/camera/seek_stubs), and the library itself
+# (DEPTHAI_DEVICE_SEEK_SDK).
+set(DEPTHAI_DEVICE_SEEK_EAGLE_DIR "${DEPTHAI_DEVICE_BINARY_DIR}/seek-eagle")
+set(DEPTHAI_DEVICE_SEEK_EAGLE_COMMANDS
+    COMMAND ${CMAKE_COMMAND} -E remove_directory "${DEPTHAI_DEVICE_SEEK_EAGLE_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${DEPTHAI_DEVICE_SEEK_EAGLE_DIR}")
+foreach(_stub v4l2 v4l2subdev mediactl)
+    add_library(seek-eagle-stub-${_stub} SHARED src/camera/seek_stubs/seek_sdk_stubs.c)
+    set_target_properties(seek-eagle-stub-${_stub} PROPERTIES OUTPUT_NAME ${_stub} SOVERSION 0)
+    add_dependencies(${TARGET_DEVICE_EXECUTABLE} seek-eagle-stub-${_stub})
+    list(APPEND DEPTHAI_DEVICE_SEEK_EAGLE_COMMANDS
+         COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:seek-eagle-stub-${_stub}>" "${DEPTHAI_DEVICE_SEEK_EAGLE_DIR}/lib${_stub}.so.0")
+endforeach()
+if(DEPTHAI_DEVICE_SEEK_SDK)
+    list(APPEND DEPTHAI_DEVICE_SEEK_EAGLE_COMMANDS
+         COMMAND ${CMAKE_COMMAND} -E copy "${DEPTHAI_DEVICE_SEEK_SDK_DIR}/libseekcamera.so.5.2" "${DEPTHAI_DEVICE_SEEK_EAGLE_DIR}/libseekcamera.so.5.2")
+endif()
 # The license bundle starts with LICENSE.fwp and ends with the legal files of the vendor module (NOTICE.txt, and legal/
 # with the Luxonis DepthAI Vendor Module EULA that covers the module, NOTICE.md and the licence texts):
 # DEPTHAI_DEVICE_RVC4_VENDOR_LEGAL_DIR, which the module sources (target depthai-device-rvc4-vendor-license) or the
@@ -1057,26 +1083,35 @@ if(DEPTHAI_DEVICE_RVC4_VENDOR_SOURCE_DIR)
     list(APPEND DEPTHAI_DEVICE_LICENSE_PRIVATE_MODULE_ARGS --private-module-root "${DEPTHAI_DEVICE_RVC4_VENDOR_SOURCE_DIR}")
 endif()
 # The firmware package itself contains its license (LICENSE.fwp) and the Luxonis DepthAI Vendor Module EULA of the
-# vendor module that it links (legal/DEPTHAI-EULA.txt of the legal files of the module), and the license of the
-# dynamic calibration library that it ships (legal/dynamic_calibration-LICENSE). The full license bundle, with
-# the third-party notices, stays next to the package.
+# vendor module that it links (legal/DEPTHAI-EULA.txt of the legal files of the module), and the licenses of the
+# dynamic calibration library, the Rust standard library and the code ported from OpenCV (legal/*-LICENSE). The full
+# license bundle, with the third-party notices, stays next to the package.
 set(DEPTHAI_DEVICE_FWP_LEGAL_FILES "${DEPTHAI_DEVICE_BINARY_DIR}/LICENSE.fwp" "${DEPTHAI_DEVICE_BINARY_DIR}/legal/DEPTHAI-EULA.txt"
-    "${DEPTHAI_DEVICE_BINARY_DIR}/legal/dynamic_calibration-LICENSE")
+    "${DEPTHAI_DEVICE_BINARY_DIR}/legal/dynamic_calibration-LICENSE" "${DEPTHAI_DEVICE_BINARY_DIR}/legal/rust-std-LICENSE"
+    "${DEPTHAI_DEVICE_BINARY_DIR}/legal/opencv-derived-LICENSE")
 add_custom_command(TARGET ${TARGET_DEVICE_EXECUTABLE} POST_BUILD
     COMMAND ${CMAKE_OBJCOPY} --only-keep-debug "$<TARGET_FILE:${TARGET_DEVICE_EXECUTABLE}>" "$<TARGET_FILE_DIR:${TARGET_DEVICE_EXECUTABLE}>/$<TARGET_FILE_BASE_NAME:${TARGET_DEVICE_EXECUTABLE}>.debug"
     COMMAND ${CMAKE_STRIP} --strip-unneeded "$<TARGET_FILE:${TARGET_DEVICE_EXECUTABLE}>"
     COMMAND ${CMAKE_OBJCOPY} --add-gnu-debuglink="$<TARGET_FILE_DIR:${TARGET_DEVICE_EXECUTABLE}>/$<TARGET_FILE_BASE_NAME:${TARGET_DEVICE_EXECUTABLE}>.debug" "$<TARGET_FILE:${TARGET_DEVICE_EXECUTABLE}>"
     COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:${TARGET_DEVICE_EXECUTABLE}>" "${DEPTHAI_DEVICE_BINARY_DIR}/$<TARGET_FILE_NAME:${TARGET_DEVICE_EXECUTABLE}>"
     ${DEPTHAI_DEVICE_DSP_SKEL_COPY_COMMANDS}
+    ${DEPTHAI_DEVICE_SEEK_EAGLE_COMMANDS}
     COMMAND ${CMAKE_STRIP} --strip-unneeded -o "${DEPTHAI_DEVICE_BINARY_DIR}/libdynamic_calibration.so" "${DYNAMIC_CALIBRATION_RELEASE}"
+    COMMAND ${CMAKE_OBJCOPY} --only-keep-debug "$<TARGET_FILE:dai_imgproc>" "$<TARGET_FILE_DIR:${TARGET_DEVICE_EXECUTABLE}>/libdai_imgproc.so.debug"
+    COMMAND ${CMAKE_STRIP} --strip-unneeded -o "${DEPTHAI_DEVICE_BINARY_DIR}/libdai_imgproc.so" "$<TARGET_FILE:dai_imgproc>"
+    COMMAND ${CMAKE_OBJCOPY} --add-gnu-debuglink="$<TARGET_FILE_DIR:${TARGET_DEVICE_EXECUTABLE}>/libdai_imgproc.so.debug" "${DEPTHAI_DEVICE_BINARY_DIR}/libdai_imgproc.so"
     COMMAND ${CMAKE_COMMAND} -E copy "${DEPTHAI_DEVICE_SOURCE_DIR}/LICENSE.fwp" "${DEPTHAI_DEVICE_BINARY_DIR}/LICENSE.fwp"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${DEPTHAI_DEVICE_BINARY_DIR}/legal"
     COMMAND ${CMAKE_COMMAND} -E copy "${DEPTHAI_DEVICE_RVC4_VENDOR_LEGAL_DIR}/legal/DEPTHAI-EULA.txt" "${DEPTHAI_DEVICE_BINARY_DIR}/legal/DEPTHAI-EULA.txt"
     COMMAND ${CMAKE_COMMAND} -E copy "${DEPTHAI_DEVICE_KB_CORE_PATH}/notices/dynamic_calibration-LICENSE" "${DEPTHAI_DEVICE_BINARY_DIR}/legal/dynamic_calibration-LICENSE"
+    COMMAND ${CMAKE_COMMAND} -E copy "${DEPTHAI_DEVICE_KB_CORE_PATH}/notices/rust-std-LICENSE" "${DEPTHAI_DEVICE_BINARY_DIR}/legal/rust-std-LICENSE"
+    COMMAND ${CMAKE_COMMAND} -E copy "${DEPTHAI_DEVICE_KB_CORE_PATH}/notices/opencv-derived-LICENSE" "${DEPTHAI_DEVICE_BINARY_DIR}/legal/opencv-derived-LICENSE"
     COMMAND ${CMAKE_COMMAND} -E tar cfJ "$<TARGET_FILE_DIR:${TARGET_DEVICE_EXECUTABLE}>/depthai-device-rvc4-fwp.tar.xz"
         "${DEPTHAI_DEVICE_BINARY_DIR}/$<TARGET_FILE_NAME:${TARGET_DEVICE_EXECUTABLE}>"
         ${DEPTHAI_DEVICE_DSP_SKELS_IN_FWP}
+        "${DEPTHAI_DEVICE_SEEK_EAGLE_DIR}"
         "${DEPTHAI_DEVICE_BINARY_DIR}/libdynamic_calibration.so"
+        "${DEPTHAI_DEVICE_BINARY_DIR}/libdai_imgproc.so"
         ${DEPTHAI_MODELS_KB_RESOURCE_LIST}
         ${DEPTHAI_CUSTOM_SCRIPTS_OUTPUT_DIR}
         ${DEPTHAI_DEVICE_FWP_LEGAL_FILES}

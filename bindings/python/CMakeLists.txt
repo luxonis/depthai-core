@@ -152,11 +152,14 @@ set(SOURCE_LIST
     src/pipeline/datatype/EdgeDetectorConfigBindings.cpp
     src/pipeline/datatype/FeatureTrackerConfigBindings.cpp
     src/pipeline/datatype/GateControlBindings.cpp
+    src/pipeline/datatype/RecordControlBindings.cpp
+    src/pipeline/datatype/RecordStatusBindings.cpp
     src/pipeline/datatype/ThermalConfigBindings.cpp
     src/pipeline/datatype/ToFConfigBindings.cpp
     src/pipeline/datatype/ImageManipConfigBindings.cpp
     src/pipeline/datatype/ImgDetectionsBindings.cpp
     src/pipeline/datatype/DetectionParserConfigBindings.cpp
+    src/pipeline/datatype/SyncConfigBindings.cpp
     src/pipeline/datatype/SegmentationParserConfigBindings.cpp
     src/pipeline/datatype/SegmentationMaskBindings.cpp
     src/pipeline/datatype/ImgFrameBindings.cpp
@@ -246,7 +249,7 @@ if(DEPTHAI_BUILD_BETA)
     )
 endif()
 
-if(DEPTHAI_MERGED_TARGET)
+if(DEPTHAI_OPENCV_SUPPORT)
     list(APPEND SOURCE_LIST
         external/pybind11_opencv_numpy/ndarray_converter.cpp
     )
@@ -329,6 +332,7 @@ if(DEPTHAI_UNITY_BUILD)
     # HostNodeBindings.cpp has a file-scope using-directive. NNDataBindings.cpp must define
     # FORCE_IMPORT_ARRAY before its first include.
     set_source_files_properties(src/pipeline/node/HostNodeBindings.cpp src/pipeline/datatype/NNDataBindings.cpp
+        external/pybind11_opencv_numpy/ndarray_converter.cpp
         PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
     )
 endif()
@@ -435,7 +439,7 @@ endif()
 
 # Add include directory
 target_include_directories(${TARGET_NAME} PRIVATE src ${DOCSTRINGS_INCLUDE_PLACEHOLDER_DIR} "${CMAKE_CURRENT_LIST_DIR}/../../src")
-if(DEPTHAI_MERGED_TARGET)
+if(DEPTHAI_OPENCV_SUPPORT)
     target_include_directories(${TARGET_NAME} PRIVATE external/pybind11_opencv_numpy)
 endif()
 
@@ -539,32 +543,55 @@ set_property(SOURCE src/py_bindings.cpp APPEND PROPERTY COMPILE_DEFINITIONS
 )
 set_source_files_properties(src/py_bindings.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 
-# ASAN Settings as we are building and using shared library
-if(SANITIZE_ADDRESS OR SANITIZE_MEMORY OR SANITIZE_THREAD OR SANITIZE_UNDEFINED)
-    # Get asan library to preload
-    if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-        execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=libclang_rt.asan-${CMAKE_HOST_SYSTEM_PROCESSOR}.so OUTPUT_VARIABLE LIBASAN_PATH OUTPUT_STRIP_TRAILING_WHITESPACE)
-    elseif (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+# Sanitizer runtime preload settings for loading the sanitized shared library from Python
+set(ASAN_ENVIRONMENT_VARS "")
+if(SANITIZE_ADDRESS)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        if(APPLE)
+            execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=libclang_rt.asan_osx_dynamic.dylib OUTPUT_VARIABLE LIBASAN_PATH OUTPUT_STRIP_TRAILING_WHITESPACE)
+        else()
+            execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=libclang_rt.asan-${CMAKE_HOST_SYSTEM_PROCESSOR}.so OUTPUT_VARIABLE LIBASAN_PATH OUTPUT_STRIP_TRAILING_WHITESPACE)
+        endif()
+    elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=libasan.so OUTPUT_VARIABLE LIBASAN_PATH OUTPUT_STRIP_TRAILING_WHITESPACE)
         execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=libstdc++.so OUTPUT_VARIABLE LIBSTDCXX_PATH OUTPUT_STRIP_TRAILING_WHITESPACE)
     endif()
-    # Set preload env variable
-    # detect_container_overflow=0: vcpkg dependencies are built without ASan, see test_env in tests/CMakeLists.txt
-    # TODO: remove detect_container_overflow=0 when the vcpkg dependencies are built with ASan
-    if(APPLE)
-        set(ASAN_ENVIRONMENT_VARS "DYLD_INSERT_LIBRARIES=${LIBASAN_PATH}" "ASAN_OPTIONS=leak_check_at_exit=0:detect_container_overflow=0")
-    elseif(UNIX)
-        if(LIBSTDCXX_PATH)
-            set(ASAN_ENVIRONMENT_VARS "LD_PRELOAD=${LIBASAN_PATH}:${LIBSTDCXX_PATH}" "ASAN_OPTIONS=leak_check_at_exit=0:detect_container_overflow=0")
+    if(APPLE AND LIBASAN_PATH AND EXISTS "${LIBASAN_PATH}")
+        list(APPEND ASAN_ENVIRONMENT_VARS "DYLD_INSERT_LIBRARIES=${LIBASAN_PATH}" "ASAN_OPTIONS=leak_check_at_exit=0")
+    elseif(UNIX AND LIBASAN_PATH AND EXISTS "${LIBASAN_PATH}")
+        if(LIBSTDCXX_PATH AND EXISTS "${LIBSTDCXX_PATH}")
+            list(APPEND ASAN_ENVIRONMENT_VARS "LD_PRELOAD=${LIBASAN_PATH}:${LIBSTDCXX_PATH}" "ASAN_OPTIONS=leak_check_at_exit=0")
         else()
-            set(ASAN_ENVIRONMENT_VARS "LD_PRELOAD=${LIBASAN_PATH}" "ASAN_OPTIONS=leak_check_at_exit=0:detect_container_overflow=0")
+            list(APPEND ASAN_ENVIRONMENT_VARS "LD_PRELOAD=${LIBASAN_PATH}" "ASAN_OPTIONS=leak_check_at_exit=0")
         endif()
     endif()
-    # UBSan reports have no stack trace by default
-    if(SANITIZE_UNDEFINED)
-        list(APPEND ASAN_ENVIRONMENT_VARS "UBSAN_OPTIONS=print_stacktrace=1")
+elseif(SANITIZE_THREAD)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        if(APPLE)
+            execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=libclang_rt.tsan_osx_dynamic.dylib OUTPUT_VARIABLE LIBTSAN_PATH OUTPUT_STRIP_TRAILING_WHITESPACE)
+        else()
+            execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=libclang_rt.tsan-${CMAKE_HOST_SYSTEM_PROCESSOR}.so OUTPUT_VARIABLE LIBTSAN_PATH OUTPUT_STRIP_TRAILING_WHITESPACE)
+        endif()
+    elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=libtsan.so OUTPUT_VARIABLE LIBTSAN_PATH OUTPUT_STRIP_TRAILING_WHITESPACE)
+        execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=libstdc++.so OUTPUT_VARIABLE LIBSTDCXX_PATH OUTPUT_STRIP_TRAILING_WHITESPACE)
     endif()
-    message(STATUS "ASAN environment variables: ${ASAN_ENVIRONMENT_VARS}")
+    if(APPLE AND LIBTSAN_PATH AND EXISTS "${LIBTSAN_PATH}")
+        list(APPEND ASAN_ENVIRONMENT_VARS "DYLD_INSERT_LIBRARIES=${LIBTSAN_PATH}")
+    elseif(UNIX AND LIBTSAN_PATH AND EXISTS "${LIBTSAN_PATH}")
+        if(LIBSTDCXX_PATH AND EXISTS "${LIBSTDCXX_PATH}")
+            list(APPEND ASAN_ENVIRONMENT_VARS "LD_PRELOAD=${LIBTSAN_PATH}:${LIBSTDCXX_PATH}")
+        else()
+            list(APPEND ASAN_ENVIRONMENT_VARS "LD_PRELOAD=${LIBTSAN_PATH}")
+        endif()
+    endif()
+endif()
+# UBSan reports have no stack trace by default
+if(SANITIZE_UNDEFINED)
+    list(APPEND ASAN_ENVIRONMENT_VARS "UBSAN_OPTIONS=print_stacktrace=1")
+endif()
+if(ASAN_ENVIRONMENT_VARS)
+    message(STATUS "Sanitizer environment variables: ${ASAN_ENVIRONMENT_VARS}")
 endif()
 
 ########################

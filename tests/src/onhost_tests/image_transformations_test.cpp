@@ -6,6 +6,7 @@
 #include "depthai/pipeline/datatype/StreamMessageParser.hpp"
 #include "depthai/utility/ImageManipImpl.hpp"
 #include "depthai/utility/Serialization.hpp"
+#include "pipeline/utilities/Alignment/AlignmentUtilities.hpp"
 #ifdef DEPTHAI_ENABLE_PROTOBUF
     #include "depthai/schemas/ImgFrame.pb.h"
     #include "utility/ProtoSerialize.hpp"
@@ -209,6 +210,19 @@ int testRotation(dai::Point2f inPoint,
     REQUIRE_THAT(reverseBackPoint.x, Catch::Matchers::WithinAbs(inPoint.x, 0.01));
     REQUIRE_THAT(reverseBackPoint.y, Catch::Matchers::WithinAbs(inPoint.y, 0.01));
     return 0;
+}
+
+TEST_CASE("A mirrored and flipped frame keeps its field of view") {
+    // fx = fy = 500 at 640x480. A mirror and a flip make both focal lengths negative but don't change the field of view.
+    const dai::ImgTransformation upright(640, 480, std::array<std::array<float, 3>, 3>{{{500.0f, 0.0f, 320.0f}, {0.0f, 500.0f, 240.0f}, {0.0f, 0.0f, 1.0f}}});
+    dai::ImgTransformation rotated = upright;
+    rotated.addFlipHorizontal().addFlipVertical();
+    REQUIRE(rotated.getIntrinsicMatrix()[0][0] < 0.0f);
+    REQUIRE(rotated.getIntrinsicMatrix()[1][1] < 0.0f);
+    CHECK_THAT(rotated.getHFov(), Catch::Matchers::WithinAbs(upright.getHFov(), 1e-4));
+    CHECK_THAT(rotated.getVFov(), Catch::Matchers::WithinAbs(upright.getVFov(), 1e-4));
+    CHECK_THAT(rotated.getDFov(), Catch::Matchers::WithinAbs(upright.getDFov(), 1e-4));
+    CHECK_THAT(upright.getHFov(), Catch::Matchers::WithinAbs(65.24, 0.01));
 }
 
 TEST_CASE("testCropping") {
@@ -880,4 +894,100 @@ TEST_CASE("Frame transport preserves calibration after crop and binning", "[cali
         checkReceived(received);
     }
 #endif
+}
+
+TEST_CASE("ImgTransformation::addCrop records source crops in source coordinates", "[ImgTransformation]") {
+    SECTION("Direct crop on an unscaled frame") {
+        dai::ImgTransformation t(200, 120);
+        t.addCrop(40, 20, 80, 60);
+
+        const auto crops = t.getSrcCrops();
+        REQUIRE(crops.size() == 1);
+        CHECK(crops[0].center.x == Catch::Approx(80.0f));
+        CHECK(crops[0].center.y == Catch::Approx(50.0f));
+        CHECK(crops[0].size.width == Catch::Approx(80.0f));
+        CHECK(crops[0].size.height == Catch::Approx(60.0f));
+
+        CHECK(t.getSrcMaskPt(80, 50));
+        CHECK(t.getSrcMaskPt(41, 21));
+        CHECK(t.getSrcMaskPt(119, 79));
+        CHECK_FALSE(t.getSrcMaskPt(10, 10));
+        CHECK_FALSE(t.getSrcMaskPt(150, 90));
+        CHECK(t.getDstMaskPt(40, 30));
+    }
+
+    SECTION("Scale followed by crop maps back to sensor coordinates and satisfies mask equivariance") {
+        dai::ImgTransformation t(800, 600);
+        t.addScale(0.5f, 0.5f);
+        t.addCrop(100, 50, 200, 100);
+
+        // In 400x300 scaled space, crop is [100..300] x [50..150] -> in 800x600 source space, [200..600] x [100..300].
+        const auto crops = t.getSrcCrops();
+        REQUIRE(crops.size() == 1);
+        CHECK(crops[0].center.x == Catch::Approx(400.0f));
+        CHECK(crops[0].center.y == Catch::Approx(200.0f));
+        CHECK(crops[0].size.width == Catch::Approx(400.0f));
+        CHECK(crops[0].size.height == Catch::Approx(200.0f));
+
+        CHECK(t.getSrcMaskPt(400, 200));
+        CHECK_FALSE(t.getSrcMaskPt(100, 50));
+        CHECK_FALSE(t.getSrcMaskPt(700, 400));
+
+        for(const auto& dstPt : {dai::Point2f(20.0f, 20.0f), dai::Point2f(100.0f, 50.0f), dai::Point2f(180.0f, 80.0f)}) {
+            const auto srcPt = t.invTransformPoint(dstPt);
+            CAPTURE(dstPt.x, dstPt.y, srcPt.x, srcPt.y);
+            CHECK(t.getSrcMaskPt(static_cast<size_t>(std::lround(srcPt.x)), static_cast<size_t>(std::lround(srcPt.y)))
+                  == t.getDstMaskPt(static_cast<size_t>(dstPt.x), static_cast<size_t>(dstPt.y)));
+            CHECK(t.getDstMaskPt(static_cast<size_t>(dstPt.x), static_cast<size_t>(dstPt.y)));
+        }
+    }
+
+    SECTION("Padding followed by crop covering only padding produces an empty valid mask") {
+        dai::ImgTransformation t(200, 100);
+        t.addScale(0.5f, 0.5f);
+        t.addPadding(0, 0, 0, 40);
+        t.addCrop(110, 0, 20, 50);
+
+        CHECK_FALSE(t.getSrcMaskPt(0, 0));
+        CHECK_FALSE(t.getSrcMaskPt(100, 50));
+        CHECK_FALSE(t.getDstMaskPt(10, 25));
+    }
+}
+
+TEST_CASE("ImgTransformation remapRectTo preserves the fitter's angle and side ordering", "[ImgTransformation]") {
+    const std::array<std::array<float, 3>, 3> intrinsics = {{{256.0f, 0.0f, 256.0f}, {0.0f, 256.0f, 128.0f}, {0.0f, 0.0f, 1.0f}}};
+    const std::array<std::array<float, 4>, 4> identity = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+    const dai::ImgTransformation t(512, 256, intrinsics, dai::CameraModel::Perspective, {}, dai::Extrinsics(identity, dai::CameraBoardSocket::CAM_A));
+    const bool normalized = GENERATE(false, true);
+    const dai::RotatedRect pixels(dai::Point2f(256, 128, false), dai::Size2f(100, 40, false), 60);
+    const auto result = t.remapRectTo(t, normalized ? pixels.normalize(512, 256) : pixels);
+    REQUIRE(result.isNormalized() == normalized);
+    const auto box = result.denormalize(512, 256);
+    REQUIRE_THAT(box.center.x, Catch::Matchers::WithinAbs(256, .001));
+    REQUIRE_THAT(box.center.y, Catch::Matchers::WithinAbs(128, .001));
+    REQUIRE_THAT(box.size.width, Catch::Matchers::WithinAbs(100, .001));
+    REQUIRE_THAT(box.size.height, Catch::Matchers::WithinAbs(40, .001));
+    REQUIRE_THAT(box.angle, Catch::Matchers::WithinAbs(60, .001));
+}
+
+TEST_CASE("rayToPixel distinguishes unprojectable pinhole rays from panorama directions", "[ImgTransformation]") {
+    const std::array<std::array<float, 3>, 3> intrinsics = {{{256.0f, 0.0f, 256.0f}, {0.0f, 256.0f, 256.0f}, {0.0f, 0.0f, 1.0f}}};
+    const std::array<std::array<float, 4>, 4> identity = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+    dai::ImgTransformation target(512, 512, intrinsics, dai::CameraModel::Perspective, {}, dai::Extrinsics(identity, dai::CameraBoardSocket::CAM_A));
+    const float z = GENERATE(-1.0f, 0.0f, 1.0f);
+    const auto point = rayToPixel({1, 0, z}, target);
+    if(z <= 0) {
+        REQUIRE(std::isnan(point.x));
+        REQUIRE(std::isnan(point.y));
+    } else {
+        REQUIRE_THAT(point.x, Catch::Matchers::WithinAbs(512, .001));
+        REQUIRE_THAT(point.y, Catch::Matchers::WithinAbs(256, .001));
+    }
+    const auto model = GENERATE(dai::CameraModel::Equirectangular, dai::CameraModel::Cylindrical);
+    target.setDistortionModel(model);
+    const auto panorama = rayToPixel({1, 0, z}, target);
+    REQUIRE(std::isfinite(panorama.x));
+    REQUIRE(std::isfinite(panorama.y));
+    REQUIRE_THAT(panorama.x, Catch::Matchers::WithinAbs(256 + 256 * std::atan2(1.0f, z), .001));
+    REQUIRE_THAT(panorama.y, Catch::Matchers::WithinAbs(256, .001));
 }

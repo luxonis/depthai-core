@@ -106,19 +106,29 @@ std::shared_ptr<AcceleratorMemory> AcceleratorMemory::convertZeroCopy(std::share
     if(auto accelBuf = std::dynamic_pointer_cast<AcceleratorMemory>(data); accelBuf != nullptr) {
         return accelBuf;
     }
-    int fd = -1;
-    if(auto hal = std::dynamic_pointer_cast<dai::gate::HalBufferMemory>(data); hal != nullptr) {
-        fd = hal->privHnd->fd;
-    } else if(auto dmaHeap = std::dynamic_pointer_cast<dai::gate::DmaHeapMemory>(data); dmaHeap != nullptr) {
-        fd = dmaHeap->fd();
-    } else if(auto gst = std::dynamic_pointer_cast<dai::gate::GstBufferMemory>(data); gst != nullptr) {
-        fd = gst_fd_memory_get_fd(gst->map.memory);
-    }
+    const int fd = dmaBufFd(*data);
     if(fd == -1) return nullptr;
     auto bytes = data->getData();
     dai_device_mem* mem = nullptr;
     DAI_CHECK_DEVICE(UNIT, dai_device_mem_import(fd, bytes.data(), bytes.size(), &mem));
     return std::make_shared<AcceleratorMemory>(Private{}, mem, bytes.size(), std::move(data));
+}
+
+int AcceleratorMemory::dmaBufFd(const Memory& data) {
+    if(auto* accel = dynamic_cast<const AcceleratorMemory*>(&data); accel != nullptr) {
+        return accel->getOffset() == 0 ? accel->fd() : -1;
+    }
+    if(auto* hal = dynamic_cast<const dai::gate::HalBufferMemory*>(&data); hal != nullptr) {
+        return hal->privHnd != nullptr ? hal->privHnd->fd : -1;
+    }
+    if(auto* dmaHeap = dynamic_cast<const dai::gate::DmaHeapMemory*>(&data); dmaHeap != nullptr) {
+        return dmaHeap->fd();
+    }
+    if(auto* gst = dynamic_cast<const dai::gate::GstBufferMemory*>(&data); gst != nullptr) {
+        GstMemory* memory = gst->map.memory;
+        return memory != nullptr && gst_is_fd_memory(memory) && memory->offset == 0 ? gst_fd_memory_get_fd(memory) : -1;
+    }
+    return -1;
 }
 
 std::shared_ptr<AcceleratorMemory> AcceleratorMemory::convert(std::shared_ptr<Memory> data, std::size_t size) {

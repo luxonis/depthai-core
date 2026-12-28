@@ -12,6 +12,7 @@
 #include "depthai/depthai.hpp"
 #include "depthai/utility/ImageAlignDepth.hpp"
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+    #include <opencv2/calib3d.hpp>
     #include <opencv2/imgproc.hpp>
 
     #include "pipeline/utilities/Alignment/ImageAlignCpu.hpp"
@@ -89,21 +90,30 @@ void runImageAlignTest(bool useDepth, bool runOnHost, dai::ImgResizeMode resizeM
         align->setRunOnHost(true);
     }
 
-    auto alignedQueue = align->outputAligned.createOutputQueue();
-    auto passthroughQueue = align->passthroughInput.createOutputQueue();
+    auto alignedQueue = align->outputAligned.createOutputQueue(16, true);
+    auto passthroughQueue = align->passthroughInput.createOutputQueue(16, true);
     auto alignToQueue = rgbOut->createOutputQueue();
     p.start();
 
-    auto alignToFrame = alignToQueue->get<dai::ImgFrame>();
+    constexpr auto frameTimeout = std::chrono::seconds(10);
+    bool timedOut = false;
+    auto alignToFrame = alignToQueue->get<dai::ImgFrame>(frameTimeout, timedOut);
+    UNSCOPED_INFO("Timed out waiting for the RGB reference frame on alignToQueue");
+    REQUIRE_FALSE(timedOut);
     REQUIRE(alignToFrame != nullptr);
     const auto alignToIntrinsics = alignToFrame->transformation.getIntrinsicMatrix();
 
     constexpr size_t N = 20;
-    for(size_t i = 0; i < N; ++i) {
-        auto aligned = alignedQueue->get<dai::ImgFrame>();
+    for(size_t pairIndex = 0; pairIndex < N; ++pairIndex) {
+        CAPTURE(pairIndex);
+        auto aligned = alignedQueue->get<dai::ImgFrame>(frameTimeout, timedOut);
+        UNSCOPED_INFO("Timed out waiting for an aligned frame on alignedQueue");
+        REQUIRE_FALSE(timedOut);
         REQUIRE(aligned != nullptr);
         requireAlignedFrameMetadata(*aligned, *alignToFrame);
-        auto inputFrame = passthroughQueue->get<dai::ImgFrame>();
+        auto inputFrame = passthroughQueue->get<dai::ImgFrame>(frameTimeout, timedOut);
+        UNSCOPED_INFO("Timed out waiting for a passthrough frame on passthroughQueue");
+        REQUIRE_FALSE(timedOut);
         REQUIRE(inputFrame != nullptr);
         requireInputMetadata(*aligned, *inputFrame);
         REQUIRE(aligned->transformation.isAlignedTo(alignToFrame->transformation));
@@ -279,7 +289,8 @@ void requireProjectedDepthPoints(bool runOnHost, dai::Backend backend = dai::Bac
 }  // namespace
 
 TEST_CASE("ImageAlign synthetic 3D point projections on host") {
-    for(auto backend : {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW}) requireProjectedDepthPoints<dai::node::ImageAlign>(true, backend);
+    for(auto backend : {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW})
+        requireProjectedDepthPoints<dai::node::ImageAlign>(true, backend);
 }
 TEST_CASE("ImageAlign synthetic 3D point projections on device") {
     requireProjectedDepthPoints<dai::node::ImageAlign>(false, dai::Backend::AUTO);
@@ -1011,6 +1022,37 @@ TEST_CASE("ImageAlign refreshes stride and static-depth caches on host") {
     pipeline.stop();
 }
 
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+TEST_CASE("ImageAlign keeps the colors of NV12 and YUV420p images on host") {
+    constexpr int width = 320, height = 240;
+    const std::array<std::array<float, 3>, 3> intrinsics = {{{250, 0, 160}, {0, 250, 120}, {0, 0, 1}}};
+    const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    const auto transformation = [&](float x) {
+        const dai::Extrinsics extrinsics(identity, {x, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+        return dai::ImgTransformation(width, height, intrinsics, dai::CameraModel::Perspective, {}, extrinsics);
+    };
+
+    cv::Mat bgr(height, width, CV_8UC3, cv::Scalar(0, 0, 255));
+    bgr.colRange(width / 2, width).setTo(cv::Scalar(255, 0, 0));
+
+    for(const auto type : {dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::YUV420p}) {
+        CAPTURE(type);
+        auto input = makeRuntimeTransformationFrame(transformation(75), dai::CameraBoardSocket::CAM_B, dai::ImgFrame::Type::GRAY8, 1);
+        input->setCvFrame(bgr, type);
+        const auto image = makeRuntimeTransformationFrame(transformation(0), dai::CameraBoardSocket::CAM_A, dai::ImgFrame::Type::GRAY8, 1);
+
+        const cv::Mat expected = input->getCvFrame();
+        const cv::Mat output = alignSyntheticFrame(true, input, image)->getCvFrame();
+
+        REQUIRE(output.size() == expected.size());
+        for(const auto& point : {cv::Point(40, 40), cv::Point(80, 200), cv::Point(240, 40), cv::Point(280, 200)}) {
+            CAPTURE(point.x, point.y, expected.at<cv::Vec3b>(point), output.at<cv::Vec3b>(point));
+            REQUIRE(cv::norm(output.at<cv::Vec3b>(point), expected.at<cv::Vec3b>(point), cv::NORM_INF) <= 3);
+        }
+    }
+}
+#endif
+
 TEST_CASE("ImageAlign backend preferences serialize on host") {
     dai::Pipeline pipeline(false);
     auto align = pipeline.create<dai::node::ImageAlign>();
@@ -1054,8 +1096,14 @@ TEST_CASE("Fused ImageAlign depth matches staged remaps with padded input") {
                 x2.at<float>(y, x) = x * 2 + .3f;
                 y2.at<float>(y, x) = y * 2 - 1.4f;
             }
-        const auto first = dai::detail::nearestDepthOffsets(x1, y1, input.size(), input.step1());
-        const auto second = dai::detail::nearestDepthOffsets(x2, y2, rectifiedSize, rectifiedSize.width);
+        const auto view = [](const cv::Mat& m, dai::imgproc::Elem elem) {
+            return dai::imgproc::ImageView::wrap(
+                m.data, m.step[0] * (m.rows - 1) + m.cols * m.elemSize(), m.cols, m.rows, static_cast<std::int64_t>(m.step[0]), elem, 1);
+        };
+        const auto first = dai::imgproc::GatherMap::fromFloat(
+            view(x1, dai::imgproc::Elem::F32), view(y1, dai::imgproc::Elem::F32), {input.cols, input.rows}, static_cast<int>(input.step1()), 1);
+        const auto second = dai::imgproc::GatherMap::fromFloat(
+            view(x2, dai::imgproc::Elem::F32), view(y2, dai::imgproc::Elem::F32), {rectifiedSize.width, rectifiedSize.height}, rectifiedSize.width, 1);
         std::vector<float> rays(x1.total()), scales(x2.total());
         for(size_t i = 0; i < rays.size(); ++i) rays[i] = i % 31 ? 1.0f + (i % x1.cols) * .0001f : 0;
         for(size_t i = 0; i < scales.size(); ++i) scales[i] = i % 47 ? 1.01f : 0;
@@ -1082,10 +1130,16 @@ TEST_CASE("Fused ImageAlign depth matches staged remaps with padded input") {
                 }
             cv::remap(shifted, expected, x2, y2, cv::INTER_NEAREST, cv::BORDER_CONSTANT);
             dai::impl::imageAlignConvertDepth(expected.data, expected.cols, expected.rows, expected.step, scales.data(), -30);
-            cv::Mat fusedShift, outputStorage(targetSize.height, targetSize.width + 4, CV_16UC1, cv::Scalar(123));
+            cv::Mat fusedShift(rectifiedSize, CV_16UC1), outputStorage(targetSize.height, targetSize.width + 4, CV_16UC1, cv::Scalar(123));
             auto actual = outputStorage.colRange(0, targetSize.width);
-            dai::detail::remapAndShiftDepth(input, fusedShift, rectifiedSize, first, lut, shift > 0, rays);
-            dai::detail::remapAndConvertDepth(fusedShift, actual, second, scales, -30);
+            dai::detail::remapAndShiftDepth(view(input, dai::imgproc::Elem::U16),
+                                            view(fusedShift, dai::imgproc::Elem::U16),
+                                            first.view().offsets.row<int32_t>(0),
+                                            lut,
+                                            shift > 0,
+                                            rays.data());
+            dai::detail::remapAndConvertDepth(
+                view(fusedShift, dai::imgproc::Elem::U16), view(actual, dai::imgproc::Elem::U16), second.view().offsets.row<int32_t>(0), scales.data(), -30.0f);
             REQUIRE(cv::countNonZero(fusedShift != shifted) == 0);
             REQUIRE(cv::countNonZero(actual != expected) == 0);
             REQUIRE(cv::countNonZero(outputStorage.colRange(targetSize.width, outputStorage.cols) != 123) == 0);
@@ -1200,3 +1254,132 @@ TEST_CASE("ImageAlign axial depth conversion preserves holes and padded rows") {
     REQUIRE(image[4] == 0);
     REQUIRE(image[5] == 0xbbbb);
 }
+
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+namespace {
+template <typename Node>
+void runFourPixelProjectionTest(bool runOnHost) {
+    constexpr int width = 64, height = 64;
+    const std::array<std::array<float, 3>, 3> k = {{{32, 0, 32}, {0, 32, 32}, {0, 0, 1}}};
+    const cv::Matx33d cameraMatrix(32, 0, 32, 0, 32, 32, 0, 0, 1);
+    const std::vector<float> distortion = {0.5f, 0, 0, 0, 0};
+    const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    const dai::Extrinsics targetExtrinsics(identity, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation targetTransformation(width, height, k, dai::CameraModel::Perspective, {}, targetExtrinsics);
+    for(const float baseline : {-70.0f, 70.0f}) {
+        CAPTURE(baseline);
+        const dai::Extrinsics sourceExtrinsics(identity, {baseline, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+        const dai::ImgTransformation sourceTransformation(width, height, k, dai::CameraModel::Perspective, distortion, sourceExtrinsics);
+        auto input = std::make_shared<dai::ImgFrame>();
+        input->setType(dai::ImgFrame::Type::RAW16);
+        input->setSize(width, height);
+        input->setInstanceNum(static_cast<unsigned int>(dai::CameraBoardSocket::CAM_B));
+        input->setTransformation(sourceTransformation);
+        std::vector<uint8_t> pixels(width * height * 2, 0);
+        const std::array<uint16_t, 4> depths = {1000, 2000, 4000, 8000};
+        size_t marker = 0;
+        for(const int y : {12, 52}) {
+            for(const int x : {12, 52}) {
+                const size_t offset = 2 * (y * width + x);
+                pixels[offset] = static_cast<uint8_t>(depths[marker]);
+                pixels[offset + 1] = static_cast<uint8_t>(depths[marker++] >> 8);
+            }
+        }
+        input->setData(std::move(pixels));
+
+        // Independently deproject the actual depth image; do not use the node's rectification maps.
+        std::vector<cv::Point2d> observed, rays;
+        std::vector<uint16_t> observedDepths;
+        const auto& sourceData = input->getData();
+        for(int y = 0; y < height; ++y) {
+            for(int x = 0; x < width; ++x) {
+                const size_t offset = 2 * (y * width + x);
+                const uint16_t depth = sourceData[offset] | (static_cast<uint16_t>(sourceData[offset + 1]) << 8);
+                if(depth == 0) continue;
+                observed.emplace_back(x, y);
+                observedDepths.push_back(depth);
+            }
+        }
+        REQUIRE(observed.size() == 4);
+        cv::undistortPoints(observed,
+                            rays,
+                            cameraMatrix,
+                            distortion,
+                            cv::noArray(),
+                            cv::noArray(),
+                            cv::TermCriteria(cv::TermCriteria::COUNT | cv::TermCriteria::EPS, 100, 1e-12));
+        std::vector<cv::Point3d> points;
+        for(size_t i = 0; i < rays.size(); ++i) {
+            points.emplace_back(rays[i].x * observedDepths[i], rays[i].y * observedDepths[i], observedDepths[i]);
+        }
+        std::vector<cv::Point2d> projected;
+        cv::projectPoints(points, cv::Vec3d(0, 0, 0), cv::Vec3d(baseline, 0, 0), cameraMatrix, cv::noArray(), projected);
+
+        std::vector<uint16_t> expected(width * height, 0);
+        for(size_t i = 0; i < projected.size(); ++i) {
+            const int x = static_cast<int>(std::lround(projected[i].x));
+            const int y = static_cast<int>(std::lround(projected[i].y));
+            REQUIRE(x > 0);
+            REQUIRE(x < width - 1);
+            REQUIRE(y >= 0);
+            REQUIRE(y < height);
+            expected[y * width + x] = observedDepths[i];
+            // Nonzero integer depth shifts retain the node's existing adjacent-pixel splat.
+            const int sourceX = static_cast<int>(std::lround(32 * rays[i].x + 32));
+            if(x != sourceX) expected[y * width + x + (baseline > 0 ? 1 : -1)] = observedDepths[i];
+        }
+
+        dai::Pipeline pipeline(!runOnHost);
+        auto align = pipeline.create<Node>();
+        align->setRunOnHost(runOnHost);
+        auto inputQueue = align->input.createInputQueue();
+        auto targetQueue = align->inputAlignTo.createInputQueue();
+        std::shared_ptr<dai::MessageQueue> outputQueue = align->outputAligned.createOutputQueue();
+        auto target = std::make_shared<dai::ImgFrame>();
+        target->setType(dai::ImgFrame::Type::GRAY8);
+        target->setSize(width, height);
+        target->setInstanceNum(static_cast<unsigned int>(dai::CameraBoardSocket::CAM_A));
+        target->setTransformation(targetTransformation);
+        target->setData(std::vector<uint8_t>(width * height));
+        pipeline.start();
+        targetQueue->send(target);
+        inputQueue->send(input);
+        bool timedOut = false;
+        auto output = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+        pipeline.stop();
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(output != nullptr);
+        REQUIRE(output->getType() == dai::ImgFrame::Type::RAW16);
+        REQUIRE(output->getWidth() == width);
+        REQUIRE(output->getHeight() == height);
+        const auto data = output->getData();
+        REQUIRE(data.size() == width * height * 2);
+        std::array<double, 4> nearest;
+        nearest.fill(std::numeric_limits<double>::infinity());
+        for(int y = 0; y < height; ++y) {
+            for(int x = 0; x < width; ++x) {
+                CAPTURE(x, y);
+                const size_t index = y * width + x;
+                const uint16_t actual = data[2 * index] | (static_cast<uint16_t>(data[2 * index + 1]) << 8);
+                CHECK(actual == expected[index]);
+                for(size_t i = 0; i < projected.size(); ++i) {
+                    if(actual == observedDepths[i]) nearest[i] = std::min(nearest[i], cv::norm(cv::Point2d(x, y) - projected[i]));
+                }
+            }
+        }
+        for(size_t i = 0; i < nearest.size(); ++i) {
+            CAPTURE(i, observedDepths[i], projected[i].x, projected[i].y, nearest[i]);
+            CHECK(nearest[i] <= std::sqrt(0.5) + 1e-6);
+        }
+    }
+}
+}  // namespace
+
+TEST_CASE("Test ImageAlign matches four distorted 3D projections on host") {
+    runFourPixelProjectionTest<dai::node::ImageAlign>(true);
+}
+
+TEST_CASE("Test ImageAlign matches four distorted 3D projections on device") {
+    runFourPixelProjectionTest<dai::node::ImageAlign>(false);
+}
+#endif

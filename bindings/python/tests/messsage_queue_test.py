@@ -1,3 +1,4 @@
+import datetime
 import pytest
 import threading
 import time
@@ -133,6 +134,26 @@ def test_callbacks():
     queue.send(msg)
     time.sleep(0.1)
     assert callback_count == 1
+
+
+@pytest.mark.parametrize(
+    "send",
+    [
+        lambda queue, msg: queue.send(msg),
+        lambda queue, msg: queue.send(msg, datetime.timedelta(milliseconds=10)),
+        lambda queue, msg: queue.trySend(msg),
+    ],
+    ids=["send", "send with timeout", "trySend"],
+)
+def test_send_to_closed_queue_skips_callbacks(send):
+    queue = MessageQueue("test", maxSize=10, blocking=True)
+    received = []
+    queue.addCallback(received.append)
+    queue.close()
+
+    with pytest.raises(MessageQueue.QueueException):
+        send(queue, Buffer())
+    assert received == []
 
 
 def test_try_get_all():
@@ -419,6 +440,24 @@ def test_callbacks_with_blocking_queue():
     thread.start()
     thread.join()
 
+
+
+def test_send_to_a_full_queue_calls_callbacks_once():
+    queue = MessageQueue("test", maxSize=1, blocking=True)
+    queue.send(Buffer())
+    calls = []
+    queue.addCallback(calls.append)
+
+    # Longer than the 100 ms steps in which the binding waits for space
+    assert not queue.send(Buffer(), datetime.timedelta(milliseconds=350))
+    assert len(calls) == 1
+
+    consumer = threading.Timer(0.35, queue.get)
+    consumer.start()
+    queue.send(Buffer())
+    consumer.join()
+    assert len(calls) == 2
+    assert queue.getSize() == 1
 
 
 def test_callbacks_on_empty_unblocking_queue_then_send_message():

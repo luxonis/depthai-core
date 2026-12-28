@@ -1,6 +1,8 @@
 #include <catch2/catch_all.hpp>
 #include <cmath>
 #include <depthai/device/CalibrationHandler.hpp>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
@@ -8,10 +10,19 @@
 #include <vector>
 
 #include "../../../src/device/StereoPairUtils.hpp"
+#include "utility/Platform.hpp"
 
 using namespace dai;
 
 namespace {
+
+struct TempDir {
+    std::filesystem::path path = dai::platform::getTempPath();
+    ~TempDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+};
 
 // Expose the protected helper for direct testing without changing
 // CalibrationHandler's production API visibility.
@@ -555,6 +566,56 @@ TEST_CASE("Calibration availability depends on version and camera entries", "[ha
     REQUIRE_FALSE(valid.hasCameraCalibration(CameraBoardSocket::CAM_B));
 }
 
+TEST_CASE("Loading a JSON file that is not calibration data throws", "[CalibrationHandler][eepromToJsonFile]") {
+    const TempDir tempDir;
+    const auto path = tempDir.path / "calibration.json";
+
+    std::ofstream(path) << R"({"foo":1})";
+    REQUIRE_THROWS_WITH(CalibrationHandler(path), Catch::Matchers::ContainsSubstring("not calibration data"));
+
+    std::ofstream(path) << "[]";
+    REQUIRE_THROWS_WITH(CalibrationHandler(path), Catch::Matchers::ContainsSubstring("must contain a JSON object"));
+
+    std::ofstream(path) << R"({"boardName":"DM9098","productName":"OAK-D-W","version":7})";
+    REQUIRE(CalibrationHandler(path).getEepromData().boardName == "DM9098");
+
+    CalibrationHandler empty;  // What the library writes for a device without calibration still loads
+    REQUIRE(empty.eepromToJsonFile(path));
+    REQUIRE_NOTHROW(CalibrationHandler(path));
+
+    CalibrationHandler calibration;
+    addTestCamera(calibration, CameraBoardSocket::CAM_B);
+    REQUIRE(calibration.eepromToJsonFile(path));
+    const CalibrationHandler loaded(path);
+    REQUIRE(loaded.eepromToJson() == calibration.eepromToJson());
+}
+
+TEST_CASE("Legacy calibration JSON loads and exports without distortion refinements", "[CalibrationHandler][eepromToJsonFile]") {
+    auto legacyJson = loadValidCalibJson();
+    legacyJson["version"] = 7;
+    const auto fromJson = CalibrationHandler::fromJson(legacyJson, true);
+    const TempDir tempDir;
+    const auto path = tempDir.path / "legacy_calibration.json";
+    std::ofstream(path) << legacyJson;
+    const CalibrationHandler fromFile(path, true);
+
+    CHECK(fromFile.getEepromData().distortionRefinements.empty());
+    const auto exportedJson = fromJson.eepromToJson();
+    CHECK_FALSE(exportedJson.contains("distortionRefinements"));
+    CHECK(exportedJson == fromFile.eepromToJson());
+    for(const auto& camera : legacyJson.at("cameraData")) {
+        const auto socket = camera.at(0).get<CameraBoardSocket>();
+        const auto& data = camera.at(1);
+        CHECK(fromFile.getDefaultIntrinsics(socket)
+              == std::make_tuple(data.at("intrinsicMatrix").get<std::vector<std::vector<float>>>(), data.at("width").get<int>(), data.at("height").get<int>()));
+        CHECK(fromFile.getDistortionCoefficients(socket) == data.at("distortionCoeff").get<std::vector<float>>());
+    }
+
+    REQUIRE(fromFile.eepromToJsonFile(path));
+    std::ifstream saved(path);
+    CHECK(nlohmann::json::parse(saved) == exportedJson);
+}
+
 TEST_CASE("Lowest camera id lookup throws for empty camera calibration", "[getCameraWithLowestId]") {
     dai::CalibrationHandler handler;
     REQUIRE_THROWS_WITH(handler.getCameraWithLowestId(), Catch::Matchers::ContainsSubstring("No camera data available"));
@@ -689,6 +750,38 @@ TEST_CASE("Setting camera intrinsics uses the same validation contract", "[setCa
     REQUIRE_THROWS_WITH(
         handler.setCameraIntrinsics(CameraBoardSocket::CAM_A, {{-1000.0f, 0.0f, 960.0f}, {0.0f, 1000.0f, 540.0f}, {0.0f, 0.0f, 1.0f}}, 1920, 1080),
         Catch::Matchers::ContainsSubstring("Invalid Intrinsic Matrix"));
+}
+
+TEST_CASE("Setting camera intrinsics stores the full uint16_t resolution range", "[setCameraIntrinsics]") {
+    const std::vector<std::vector<float>> intrinsics = {{1000.0f, 0.0f, 960.0f}, {0.0f, 1000.0f, 540.0f}, {0.0f, 0.0f, 1.0f}};
+    const int maxDimension = std::numeric_limits<uint16_t>::max();
+    CalibrationHandler handler;
+
+    // New camera entry
+    handler.setCameraIntrinsics(CameraBoardSocket::CAM_A, intrinsics, maxDimension, 1);
+    REQUIRE(handler.getEepromData().cameraData.at(CameraBoardSocket::CAM_A).width == maxDimension);
+    REQUIRE(handler.getEepromData().cameraData.at(CameraBoardSocket::CAM_A).height == 1);
+
+    // Existing camera entry
+    handler.setCameraIntrinsics(CameraBoardSocket::CAM_A, intrinsics, 1, maxDimension);
+    REQUIRE(handler.getEepromData().cameraData.at(CameraBoardSocket::CAM_A).width == 1);
+    REQUIRE(handler.getEepromData().cameraData.at(CameraBoardSocket::CAM_A).height == maxDimension);
+}
+
+TEST_CASE("Distortion coefficients are padded with zeros to 14", "[setDistortionCoefficients][getDistortionCoefficients]") {
+    auto handler = loadValidHandler();
+
+    handler.setDistortionCoefficients(CameraBoardSocket::CAM_A, {0.1f, 0.2f, 0.3f, 0.4f, 0.5f});
+    const std::vector<float> expected = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    REQUIRE(handler.getDistortionCoefficients(CameraBoardSocket::CAM_A) == expected);
+
+    // The fisheye getter reads the first 4 coefficients, so fewer must not read out of bounds
+    handler.setCameraType(CameraBoardSocket::CAM_A, CameraModel::Fisheye);
+    handler.setDistortionCoefficients(CameraBoardSocket::CAM_A, {0.1f});
+    REQUIRE(handler.getDistortionCoefficients(CameraBoardSocket::CAM_A) == std::vector<float>{0.1f, 0.0f, 0.0f, 0.0f});
+
+    REQUIRE_THROWS_WITH(handler.setDistortionCoefficients(CameraBoardSocket::CAM_A, std::vector<float>(15, 0.0f)),
+                        Catch::Matchers::ContainsSubstring("Too many distortion coefficients"));
 }
 
 TEST_CASE("Invalid camera ID throws", "[getCameraIntrinsics]") {

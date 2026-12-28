@@ -57,6 +57,10 @@ cmake -S . -B build -DDEPTHAI_CLANG_TIDY=ON -DCLANG_TIDY_BIN=/usr/bin/clang-tidy
 # consistency gates (depthai-core only  - these are hard CI gates)
 bash ci/check_datatype_enum_consistency.sh
 bash ci/check_protobuf_consistency.sh
+
+# comment lint (depthai-core only - a hard CI gate on the changed lines)
+pip install -r ci/requirements-binding-check.txt   # once, for tree-sitter
+python ci/check_comments.py                        # against origin/develop; --base <ref> for another base
 ```
 
 Report analyser findings alongside your own. Do not simply relay the tool
@@ -113,6 +117,20 @@ noise here.
 - **Formatting is enforced by CI, not by opinion.**
   `ci/check_format.sh <builddir>` fails on any diff after
   `--target clangformat`. Do not hand-format; do not fight the tool.
+  Severity: MEDIUM
+
+- **Comments are linted by CI (depthai-core).**
+  `ci/check_comments.py` (the `Comment lint` workflow) fails on a comment
+  that stands on a line of its own in the changed lines of every C++ and
+  Python file except `tests/`, `examples/`, `3rdparty/`, `external/`,
+  `shared/`, `generated/`, `src/bspatch/`, the vendor headers and
+  dot-folders. Allowed: a Doxygen comment on a public or protected
+  declaration in `include/**/*.hpp`, the `} // namespace` comments of
+  clang-format, tool directives (NOLINT, clang-format off/on, noqa,
+  type: ignore) and license text. Comments at the end of a line of code
+  and TODOs are not checked for now. Flag every such comment in the diff
+  and suggest how the code can say it instead: a name, a function, a
+  type, a test.
   Severity: MEDIUM
 
 ## D. Adding a datatype (depthai-core)
@@ -383,6 +401,7 @@ clang-format-18:      <clean | n files would change>
 clang-tidy-18:        <n> findings (<n> actionable)
 datatype consistency: <PASS | FAIL | n/a>
 protobuf consistency: <PASS | FAIL | n/a>
+comment lint:         <PASS | n comments not allowed | n/a>
 build:                <clean | n warnings>
 
 ## Findings

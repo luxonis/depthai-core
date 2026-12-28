@@ -1,5 +1,8 @@
 #pragma once
 
+#include <nop/base/array.h>
+#include <nop/base/encoding.h>
+
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <variant>

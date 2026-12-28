@@ -79,9 +79,9 @@ class ToFStereoFusion : public DeviceNodeCRTP<DeviceNode, ToFStereoFusion, ToFSt
 
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     /** Left camera input used when the node runs outside the RVC4 device build. */
-    Input& inputLeft{neuralDepth->sync->inputs["left"]};
+    Input& inputLeft{neuralDepth->left};
     /** Right camera input used when the node runs outside the RVC4 device build. */
-    Input& inputRight{neuralDepth->sync->inputs["right"]};
+    Input& inputRight{neuralDepth->right};
 #endif
 
    protected:

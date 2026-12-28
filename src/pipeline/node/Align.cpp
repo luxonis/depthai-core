@@ -1,37 +1,39 @@
 #include "depthai/pipeline/node/Align.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
-#include <cstring>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <stdexcept>
-#include <tuple>
 #include <utility>
 #include <vector>
 
 #include "common/ImgTransformations.hpp"
 #include "depthai/device/Device.hpp"
 #include "depthai/utility/ImageAlignDepth.hpp"
+#include "imgproc/Calib.hpp"
+#include "imgproc/FrameViews.hpp"
+#include "imgproc/Geometry.hpp"
+#include "imgproc/Image.hpp"
+#include "imgproc/Remap.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/datatype/AprilTags.hpp"
 #include "pipeline/datatype/DatatypeEnum.hpp"
 #include "pipeline/datatype/ImgDetections.hpp"
 #include "pipeline/datatype/ImgFrame.hpp"
+#include "pipeline/datatype/MessageGroup.hpp"
 #include "pipeline/datatype/PointCloudData.hpp"
 #include "pipeline/datatype/SegmentationMask.hpp"
 #include "pipeline/datatype/SpatialImgDetections.hpp"
 #include "pipeline/datatype/Tracklets.hpp"
-
-#if defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-    #include <opencv2/calib3d.hpp>
-    #include <opencv2/core/types.hpp>
-    #include <opencv2/imgproc/imgproc.hpp>
-
-    #include "pipeline/utilities/Alignment/ImageAlignCpu.hpp"
-    #include "pipeline/utilities/Alignment/RectifiedBounds.hpp"
-#endif
+#include "pipeline/utilities/Alignment/AlignGroup.hpp"
+#include "pipeline/utilities/Alignment/FrameRemap.hpp"
+#include "pipeline/utilities/Alignment/ImageAlignCpu.hpp"
+#include "pipeline/utilities/Alignment/RectifiedBounds.hpp"
+#include "pipeline/utilities/Alignment/StereoMatrices.hpp"
 
 namespace dai {
 namespace node {
@@ -81,6 +83,8 @@ void Align::run() {
 #else  // DEPTHAI_HAVE_OPENCV_SUPPORT
 
 namespace {
+
+using Matrix3x3f = detail::Matrix3x3f;
 
 bool isTransformableDatatype(DatatypeEnum datatype) {
     return datatype == DatatypeEnum::Transformable || isDatatypeSubclassOf(DatatypeEnum::Transformable, datatype);
@@ -141,6 +145,16 @@ ImgTransformation extractTransformationFromBuffer(const std::shared_ptr<Buffer>&
     return transform;
 }
 
+using dai::detail::doublesOf;
+using dai::detail::product;
+using dai::detail::productTransposedB;
+using dai::detail::transposed;
+
+struct CachedFrameMap {
+    int map = 0;
+    detail::FrameMap frameMap;
+};
+
 struct ImgFrameRunState {
     bool inputIsDepth = false;
     std::vector<float> depthShiftLut =
@@ -149,26 +163,37 @@ struct ImgFrameRunState {
     float alignedDepthOffset = 0.0f;
     bool degenerateStereoTransform = false;
     bool rotationOnlyDegenerateTransform = false;
-    std::array<std::array<float, 3>, 3> inputIntrinsics = {};
     std::array<std::array<float, 4>, 4> inputToAlignExtrinsics = {};
     uint16_t staticDepthPlane = 0;
-    int shiftFactor = 0;
     int alignWidth = 0;
     int alignHeight = 0;
 
-    cv::Size inputSize;
-    cv::Mat mapX1;
-    cv::Mat mapY1;
-    cv::Mat mapX2;
-    cv::Mat mapY2;
+    imgproc::Size inputSize;
+    imgproc::Size rectifiedSize;
+    Matrix3x3f inputIntrinsics{}, rectificationR1{}, rectifiedIntrinsics{};
+    std::vector<float> inputDistortion;
+    imgproc::Image mapX1, mapY1;
+    imgproc::Image mapX2, mapY2;
+    std::vector<CachedFrameMap> frameMaps;
+
+    detail::FrameMap& frameMap(int map, const detail::FrameMapOptions& options) {
+        for(auto& cached : frameMaps) {
+            const auto& o = cached.frameMap.options();
+            if(cached.map == map && o.interp == options.interp && o.border == options.border && o.yuv == options.yuv) return cached.frameMap;
+        }
+        const auto& x = map == 1 ? mapX1 : mapX2;
+        const auto& y = map == 1 ? mapY1 : mapY2;
+        frameMaps.push_back({map, detail::FrameMap(x.view(), y.view(), options)});
+        return frameMaps.back().frameMap;
+    }
 };
 
-template <typename T>
-std::vector<T> flatten(const std::vector<std::vector<T> >& orig) {
-    std::vector<T> ret;
-    for(const auto& v : orig) ret.insert(ret.end(), v.begin(), v.end());
-    return ret;
-}
+struct ShiftMaps {
+    imgproc::Image x, y;
+    bool empty() const {
+        return x.width() == 0;
+    }
+};
 
 float alignFrameTypeBytesPerPixel(ImgFrame::Type type) {
     if(type == ImgFrame::Type::YUV420p || type == ImgFrame::Type::NV12 || type == ImgFrame::Type::NV21) {
@@ -177,7 +202,7 @@ float alignFrameTypeBytesPerPixel(ImgFrame::Type type) {
     if(type == ImgFrame::Type::GRAY8 || type == ImgFrame::Type::RAW8) {
         return 1.0f;
     }
-    if(type == ImgFrame::Type::RAW16) {
+    if(type == ImgFrame::Type::RAW16 || type == ImgFrame::Type::GRAYF16) {
         return 2.0f;
     }
     if(type == ImgFrame::Type::RGB888i || type == ImgFrame::Type::BGR888i || type == ImgFrame::Type::RGB888p || type == ImgFrame::Type::BGR888p) {
@@ -186,79 +211,60 @@ float alignFrameTypeBytesPerPixel(ImgFrame::Type type) {
     return 0.0f;
 }
 
-cv::Mat vecToCvMat(int rows, int cols, int type, const std::vector<std::vector<float> >& orig) {
-    std::vector<float> flat = flatten(orig);
-    cv::Mat cvMat = cv::Mat(rows, cols, type);
-    memcpy(cvMat.data, flat.data(), flat.size() * sizeof(flat[0]));
-    return cvMat;
-}
-
-cv::Mat vecToCvMat(int rows, int cols, int type, const std::vector<float>& orig) {
-    cv::Mat cvMat = cv::Mat(rows, cols, type);
-    memcpy(cvMat.data, orig.data(), orig.size() * sizeof(orig[0]));
-    return cvMat;
-}
-
-cv::Mat arrayToCvMat(const std::array<std::array<float, 3>, 3>& orig) {
-    cv::Mat cvMat = cv::Mat(3, 3, CV_32FC1);
-    memcpy(cvMat.data, orig.data(), orig.size() * sizeof(orig[0]));
-    return cvMat;
-}
-
-std::pair<cv::Mat, cv::Mat> computeRectificationMatrices(const cv::Mat& inputIntrinsics,
-                                                         const cv::Mat& inputDistortion,
-                                                         const cv::Mat& alignIntrinsics,
-                                                         const cv::Mat& alignDistortion,
-                                                         cv::Size imageSize,
-                                                         const cv::Mat& rotation,
-                                                         const cv::Mat& translation) {
-    cv::Mat m1, m2, d1, d2, r, t;
-    inputIntrinsics.convertTo(m1, CV_64FC1);
-    alignIntrinsics.convertTo(m2, CV_64FC1);
-    inputDistortion.convertTo(d1, CV_64FC1);
-    alignDistortion.convertTo(d2, CV_64FC1);
-    rotation.convertTo(r, CV_64FC1);
-    translation.convertTo(t, CV_64FC1);
-    t = t.t();
-
-    cv::Mat r1, r2, p1, p2, q;
-    cv::stereoRectify(m1, d1, m2, d2, imageSize, r, t, r1, r2, p1, p2, q);  // todo expose alpha param to user for increased fov, maybe flags?
-
-    cv::Mat rectificationR1, rectificationR2;
-    r1.convertTo(rectificationR1, CV_32FC1);
-    r2.convertTo(rectificationR2, CV_32FC1);
-
-    return std::make_pair(rectificationR1, rectificationR2);
-}
-
-void updateShiftFactor(ImgFrameRunState& state, uint16_t staticDepthPlane) {
-    int nextShiftFactor = 0;
+void shiftRectifiedMap(ImgFrameRunState& state, uint16_t staticDepthPlane) {
+    auto shiftedProjection = state.rectifiedIntrinsics;  // Shift the projection, not mapX1: after rotation rectified X/Y can map to both source axes
     if(staticDepthPlane != 0) {
-        nextShiftFactor = roundf((state.inputToAlignExtrinsics[0][3] * state.inputIntrinsics[0][0]) / static_cast<float>(staticDepthPlane));
+        shiftedProjection[0][2] += state.inputToAlignExtrinsics[0][3] * state.rectifiedIntrinsics[0][0] / static_cast<float>(staticDepthPlane);
+        shiftedProjection[1][2] += state.inputToAlignExtrinsics[1][3] * state.rectifiedIntrinsics[1][1] / static_cast<float>(staticDepthPlane);
     }
-
-    const int shiftDelta = nextShiftFactor - state.shiftFactor;
-    if(shiftDelta != 0) {
-        state.mapX1 = state.mapX1 + cv::Scalar(-shiftDelta);
+    if(state.mapX1.width() != state.rectifiedSize.width || state.mapX1.height() != state.rectifiedSize.height) {
+        state.mapX1 = imgproc::Image(state.rectifiedSize.width, state.rectifiedSize.height, imgproc::Elem::F32, 1);
+        state.mapY1 = imgproc::Image(state.rectifiedSize.width, state.rectifiedSize.height, imgproc::Elem::F32, 1);
     }
-
+    detail::initRectifyMap(detail::toMat3(state.inputIntrinsics),
+                           doublesOf(state.inputDistortion),
+                           detail::toMat3(state.rectificationR1),
+                           detail::toMat3(shiftedProjection),
+                           state.mapX1.view(),
+                           state.mapY1.view());
+    state.frameMaps.erase(std::remove_if(state.frameMaps.begin(), state.frameMaps.end(), [](const CachedFrameMap& cached) { return cached.map == 1; }),
+                          state.frameMaps.end());
     state.staticDepthPlane = staticDepthPlane;
-    state.shiftFactor = nextShiftFactor;
 }
 
-void shiftDepthImg(ImgFrame& input, ImgFrame& output, const ImgFrameRunState& state) {
+void shiftDepthImg(const ImgFrame& input, ImgFrame& output, const ImgFrameRunState& state, ShiftMaps* shiftMaps = nullptr) {
     const int width = input.getWidth();
     const int height = input.getHeight();
-    const auto source = input.getFrame();
-    auto destination = output.getFrame();
+    const auto source = imgproc::planeView(input, 0);
+    const auto destination = imgproc::planeView(output, 0);
     const bool shiftPositive = state.inputToAlignExtrinsics[0][3] > 0;
-    cv::parallel_for_(
-        cv::Range(0, height),
-        [&](const cv::Range& rows) {
+    if(shiftMaps && (shiftMaps->x.width() != width || shiftMaps->x.height() != height)) {
+        shiftMaps->x = imgproc::Image(width, height, imgproc::Elem::F32, 1);
+        shiftMaps->y = imgproc::Image(width, height, imgproc::Elem::F32, 1);
+    }
+    constexpr float kOutsideAlsoAtHalfResolution = -2.0f;
+    const auto mapX = shiftMaps ? shiftMaps->x.view() : imgproc::ImageView();
+    const auto mapY = shiftMaps ? shiftMaps->y.view() : imgproc::ImageView();
+    detail::ImageAlignCpuParallelFor{}(
+        detail::RowRange(0, height),
+        [&](const detail::RowRange& rows) {
             for(int y = rows.start; y < rows.end; ++y) {
-                const auto* row = source.ptr<uint16_t>(y);
-                auto* aligned = destination.ptr<uint16_t>(y);
+                const auto* row = source.row<uint16_t>(y);
+                auto* aligned = destination.row<uint16_t>(y);
                 std::fill_n(aligned, width, 0);
+                auto* sourceX = shiftMaps ? mapX.row<float>(y) : nullptr;
+                auto* sourceY = shiftMaps ? mapY.row<float>(y) : nullptr;
+                if(shiftMaps) {
+                    std::fill_n(sourceX, width, kOutsideAlsoAtHalfResolution);
+                    std::fill_n(sourceY, width, kOutsideAlsoAtHalfResolution);
+                }
+                const auto write = [&](int column, int sourceColumn) {
+                    aligned[column] = row[sourceColumn];
+                    if(shiftMaps) {
+                        sourceX[column] = static_cast<float>(sourceColumn);
+                        sourceY[column] = static_cast<float>(y);
+                    }
+                };
                 for(int x = shiftPositive ? width - 1 : 0; x >= 0 && x < width; x += shiftPositive ? -1 : 1) {
                     const uint16_t depth = row[x];
                     if(depth == 0) continue;
@@ -268,66 +274,21 @@ void shiftDepthImg(ImgFrame& input, ImgFrame& output, const ImgFrameRunState& st
                     if(!(projectedX > -1.5f && projectedX < width + 0.5f)) continue;
                     const int u = projectedX >= 0.5f ? static_cast<int>(projectedX + 0.5f) : (projectedX <= -0.5f ? -1 : 0);
                     if(u == x) {
-                        aligned[x] = depth;
+                        write(x, x);
                         continue;
                     }
                     for(const int column : {u, u + (shiftPositive ? 1 : -1)}) {
-                        if(column >= 0 && column < width) aligned[column] = depth;
+                        if(column >= 0 && column < width) write(column, x);
                     }
                 }
             }
         },
-        std::max(1.0, static_cast<double>(width) * height / 65536.0));
-}
-
-void remapNv12(const cv::Mat& inputNv12, cv::Mat& outputNv12, const cv::Mat& mapX, const cv::Mat& mapY, int interpolation, const cv::Scalar& bgColor) {
-    cv::Mat bgrFrame;
-    cv::cvtColor(inputNv12, bgrFrame, cv::COLOR_YUV2BGR_NV12);
-
-    cv::Mat remappedBgr;
-    cv::remap(bgrFrame, remappedBgr, mapX, mapY, interpolation, cv::BORDER_CONSTANT, bgColor);
-
-    const int w = remappedBgr.cols;
-    const int h = remappedBgr.rows;
-    if(h % 2 != 0 || w % 2 != 0) {
-        throw std::runtime_error("Remapped image has odd width or height, cannot convert to NV12");
-    }
-
-    cv::Mat yuv420;
-    cv::cvtColor(remappedBgr, yuv420, cv::COLOR_BGR2YUV_I420);
-    CV_Assert(yuv420.isContinuous());
-
-    const int cw = w / 2;
-    const int ch = h / 2;
-
-    cv::Mat yDst(h, w, CV_8UC1, outputNv12.data, outputNv12.step[0]);
-    cv::Mat uvDst(ch, cw, CV_8UC2, outputNv12.data + outputNv12.step[0] * h, outputNv12.step[0]);
-
-    uint8_t* srcY = yuv420.ptr<uint8_t>();
-    uint8_t* srcU = srcY + static_cast<size_t>(w) * h;
-    uint8_t* srcV = srcU + static_cast<size_t>(cw) * ch;
-
-    cv::Mat ySrc(h, w, CV_8UC1, srcY);
-    cv::Mat uSrc(ch, cw, CV_8UC1, srcU);
-    cv::Mat vSrc(ch, cw, CV_8UC1, srcV);
-
-    ySrc.copyTo(yDst);
-    cv::merge(std::vector<cv::Mat>{uSrc, vSrc}, uvDst);
-}
-
-void remapYuv420(const cv::Mat& inputYuv420, cv::Mat& outputYuv420, const cv::Mat& mapX, const cv::Mat& mapY, int interpolation, const cv::Scalar& bgColor) {
-    cv::Mat bgrFrame;
-    cv::cvtColor(inputYuv420, bgrFrame, cv::COLOR_YUV2BGR_IYUV);
-
-    cv::Mat remappedBgr;
-    cv::remap(bgrFrame, remappedBgr, mapX, mapY, interpolation, cv::BORDER_CONSTANT, bgColor);
-
-    cv::cvtColor(remappedBgr, outputYuv420, cv::COLOR_BGR2YUV_I420);
+        std::max(1.0, static_cast<double>(width) * height * 8.0 / 16384.0));
 }
 
 std::shared_ptr<ImgFrame> makeRemapTarget(const ImgFrame& source, int width, int height, uint32_t dataSize) {
     auto frame = std::make_shared<ImgFrame>();
-    frame->setData(std::vector<uint8_t>(dataSize));
+    frame->data = std::make_shared<imgproc::UninitMemory>(dataSize);
 
     frame->fb.type = source.fb.type;
     frame->fb.width = static_cast<unsigned int>(width);
@@ -352,12 +313,37 @@ std::shared_ptr<ImgFrame> makeRemapTarget(const ImgFrame& source, int width, int
     return frame;
 }
 
-std::shared_ptr<ImgFrame> alignImgFrame(ImgFrame& inputImg,
-                                        const ImgFrameRunState& state,
+detail::FrameMapOptions mapOptions(ImgFrame::Type type, imgproc::Interp interp, const imgproc::BorderValue& border) {
+    detail::FrameMapOptions options;
+    options.interp = interp;
+    if(alignFrameTypeBytesPerPixel(type) == 1.5f) {
+        options.yuv = detail::YuvRemap::Planes;
+    } else {
+        options.border = type == ImgFrame::Type::RGB888p ? imgproc::BorderValue{border[2], border[1], border[0], border[3]} : border;
+    }
+    return options;
+}
+
+void remapAlignFrame(const ImgFrame& src, ImgFrame& dst, detail::FrameMap& map) {
+    if(src.getType() == ImgFrame::Type::RGB888p || src.getType() == ImgFrame::Type::BGR888p) {
+        ImgFrame source = src;
+        const auto planeSize = src.getStride() * src.getHeight();
+        source.fb.p2Offset = src.fb.p2Offset > src.fb.p1Offset ? src.fb.p2Offset : src.fb.p1Offset + planeSize;
+        source.fb.p3Offset = src.fb.p3Offset > src.fb.p2Offset ? src.fb.p3Offset : src.fb.p1Offset + 2 * planeSize;
+        detail::remapFrame(source, dst, map);
+        return;
+    }
+    detail::remapFrame(src, dst, map);
+}
+
+std::shared_ptr<ImgFrame> alignImgFrame(const ImgFrame& inputImg,
+                                        ImgFrameRunState& state,
                                         bool isSegmentationMask,
                                         std::array<uint8_t, 3> bgColorRgb,
-                                        Interpolation interpolation = Interpolation::AUTO) {
-    const cv::Scalar bgColor(bgColorRgb[0], bgColorRgb[1], bgColorRgb[2]);
+                                        Interpolation interpolation = Interpolation::AUTO,
+                                        ShiftMaps* shiftMaps = nullptr,
+                                        bool followsDepth = false) {
+    const imgproc::BorderValue bgColor{static_cast<double>(bgColorRgb[0]), static_cast<double>(bgColorRgb[1]), static_cast<double>(bgColorRgb[2]), 0.0};
 
     const ImgFrame::Type inputFrameType = inputImg.getType();
     const float inputFrameBpp = alignFrameTypeBytesPerPixel(inputFrameType);
@@ -367,7 +353,7 @@ std::shared_ptr<ImgFrame> alignImgFrame(ImgFrame& inputImg,
 
     const int width = static_cast<int>(inputImg.getWidth());
     const int height = static_cast<int>(inputImg.getHeight());
-    if(cv::Size(width, height) != state.inputSize) {
+    if(imgproc::Size{width, height} != state.inputSize) {
         throw std::runtime_error(fmt::format("Input frame size {}x{} does not match the size {}x{} the rectification maps were computed for",
                                              width,
                                              height,
@@ -375,73 +361,58 @@ std::shared_ptr<ImgFrame> alignImgFrame(ImgFrame& inputImg,
                                              state.inputSize.height));
     }
 
-    const int rectifiedWidth = state.mapX1.cols;
-    const int rectifiedHeight = state.mapX1.rows;
+    const int rectifiedWidth = state.mapX1.width();
+    const int rectifiedHeight = state.mapX1.height();
     const auto frameSize = static_cast<uint32_t>(roundf(rectifiedWidth * rectifiedHeight * inputFrameBpp));
     const auto outFrameSize = static_cast<uint32_t>(roundf(state.alignWidth * state.alignHeight * inputFrameBpp));
 
-    int interp = cv::INTER_NEAREST;
+    auto interp = imgproc::Interp::Nearest;
     switch(interpolation) {
         case Interpolation::AUTO:
-            if(inputFrameBpp == 1.5f) interp = cv::INTER_LINEAR;
+            if(inputFrameBpp == 1.5f) interp = imgproc::Interp::Linear;
             break;
         case Interpolation::NEAREST_NEIGHBOR:
             break;
         case Interpolation::BILINEAR:
-            interp = cv::INTER_LINEAR;
+            interp = imgproc::Interp::Linear;
             break;
         case Interpolation::BICUBIC:
-            interp = cv::INTER_CUBIC;
+            interp = imgproc::Interp::Cubic;
             break;
         default:
             throw std::invalid_argument("Unsupported Align interpolation");
     }
-    if(isSegmentationMask || inputFrameType == ImgFrame::Type::RAW16) interp = cv::INTER_NEAREST;
+    if(isSegmentationMask || inputFrameType == ImgFrame::Type::RAW16) interp = imgproc::Interp::Nearest;
+    const auto options = mapOptions(inputFrameType, interp, bgColor);
 
-    const auto remapFrame = [&](ImgFrame& src, ImgFrame& dst, const cv::Mat& mapX, const cv::Mat& mapY) {
-        const auto srcFrame = src.getFrame();
-        auto dstFrame = dst.getFrame();
-        if(inputFrameBpp == 1.5f) {
-            if(dst.getType() == ImgFrame::Type::NV12) {
-                remapNv12(srcFrame, dstFrame, mapX, mapY, interp, bgColor);
-            } else {  // YUV420p; no other frame type has 1.5 bytes per pixel
-                remapYuv420(srcFrame, dstFrame, mapX, mapY, interp, bgColor);
-            }
-        } else if(dst.getType() == ImgFrame::Type::RGB888p || dst.getType() == ImgFrame::Type::BGR888p) {
-            const auto planeOffsets = [](ImgFrame& frame) {
-                const size_t planeSize = static_cast<size_t>(frame.getStride()) * frame.getHeight();
-                return std::array<size_t, 3>{frame.fb.p1Offset,
-                                             frame.fb.p2Offset > frame.fb.p1Offset ? frame.fb.p2Offset : frame.fb.p1Offset + planeSize,
-                                             frame.fb.p3Offset > frame.fb.p2Offset ? frame.fb.p3Offset : frame.fb.p1Offset + 2 * planeSize};
-            };
-            const auto srcOffsets = planeOffsets(src);
-            const auto dstOffsets = planeOffsets(dst);
-            for(size_t plane = 0; plane < 3; ++plane) {
-                const cv::Mat srcPlane(src.getHeight(), src.getWidth(), CV_8UC1, src.getData().data() + srcOffsets[plane], src.getStride());
-                cv::Mat dstPlane(dst.getHeight(), dst.getWidth(), CV_8UC1, dst.getData().data() + dstOffsets[plane], dst.getStride());
-                const auto channel = dst.getType() == ImgFrame::Type::RGB888p ? 2 - plane : plane;
-                cv::remap(srcPlane, dstPlane, mapX, mapY, interp, cv::BORDER_CONSTANT, cv::Scalar(bgColor[channel]));
-            }
-        } else {
-            cv::remap(srcFrame, dstFrame, mapX, mapY, interp, cv::BORDER_CONSTANT, bgColor);
-        }
-    };
+    const bool followsGroupDepthShift = followsDepth && shiftMaps != nullptr;
+    const bool isDepth = state.inputIsDepth && !isSegmentationMask && !followsDepth;
 
     auto rectified = makeRemapTarget(inputImg, rectifiedWidth, rectifiedHeight, frameSize);
-    remapFrame(inputImg, *rectified, state.mapX1, state.mapY1);
+    remapAlignFrame(inputImg, *rectified, state.frameMap(1, options));
 
     auto warp2Input = rectified;
-    if(state.inputIsDepth && !isSegmentationMask && state.staticDepthPlane == 0 && !state.degenerateStereoTransform) {
+    if(followsGroupDepthShift) {
+        const bool groupDepthShifted = !shiftMaps->empty();
+        if(groupDepthShifted) {
+            auto shifted = makeRemapTarget(inputImg, rectifiedWidth, rectifiedHeight, frameSize);
+            auto shiftMap =
+                detail::FrameMap::convertEachCall(shiftMaps->x.view(), shiftMaps->y.view(), mapOptions(inputFrameType, imgproc::Interp::Nearest, bgColor));
+            remapAlignFrame(*rectified, *shifted, shiftMap);
+            warp2Input = shifted;
+        }
+    } else if(isDepth && state.staticDepthPlane == 0 && !state.degenerateStereoTransform) {
         auto shifted = makeRemapTarget(inputImg, rectifiedWidth, rectifiedHeight, frameSize);
-        shiftDepthImg(*rectified, *shifted, state);
+        shiftDepthImg(*rectified, *shifted, state, shiftMaps);
         warp2Input = shifted;
     }
 
     auto alignedImg = makeRemapTarget(inputImg, state.alignWidth, state.alignHeight, outFrameSize);
-    remapFrame(*warp2Input, *alignedImg, state.mapX2, state.mapY2);
-    if(state.inputIsDepth && !isSegmentationMask) {
-        auto frame = alignedImg->getFrame();
-        impl::imageAlignConvertDepth(frame.data, frame.cols, frame.rows, frame.step, state.alignedDepthScales.data(), state.alignedDepthOffset);
+    remapAlignFrame(*warp2Input, *alignedImg, state.frameMap(2, options));
+    if(isDepth) {
+        const auto frame = imgproc::planeView(*alignedImg, 0);
+        impl::imageAlignConvertDepth(
+            frame.data(), frame.width(), frame.height(), static_cast<int>(frame.stride()), state.alignedDepthScales.data(), state.alignedDepthOffset);
     }
 
     return alignedImg;
@@ -449,12 +420,12 @@ std::shared_ptr<ImgFrame> alignImgFrame(ImgFrame& inputImg,
 
 ImgFrameRunState prepareRectificationMatrices(const ImgTransformation& inputTransform,
                                               const ImgTransformation& alignToTransform,
+                                              uint16_t staticDepthPlane,
                                               spdlog::async_logger& logger,
                                               bool inputIsDepth) {
     ImgFrameRunState state;
     state.inputIsDepth = inputIsDepth;
     try {
-        state.inputIntrinsics = inputTransform.getIntrinsicMatrix();
         std::array<std::array<float, 3>, 3> alignSourceIntrinsics = alignToTransform.getIntrinsicMatrix();
         state.inputToAlignExtrinsics = inputTransform.getExtrinsics().getExtrinsicsTransformationTo(alignToTransform.getExtrinsics());
         std::vector<float> inputDistortionCoefficients = inputTransform.getDistortionCoefficients();
@@ -463,9 +434,8 @@ ImgFrameRunState prepareRectificationMatrices(const ImgTransformation& inputTran
         int alignWidth = static_cast<int>(alignToTransform.getSize().first);
         int alignHeight = static_cast<int>(alignToTransform.getSize().second);
 
-        std::vector<std::vector<float> > inputToAlignRotation = dai::matrix::matrix3x3ToVectorMatrix(inputTransform.getRotationMatrixTo(alignToTransform));
-        auto translation = inputTransform.getTranslationVectorTo(alignToTransform, false, LengthUnit::MILLIMETER);
-        std::vector<float> inputToAlignTranslation = {translation[0], translation[1], translation[2]};
+        const auto inputToAlignRotation = inputTransform.getRotationMatrixTo(alignToTransform);
+        const auto translation = inputTransform.getTranslationVectorTo(alignToTransform, false, LengthUnit::MILLIMETER);
 
         if(inputDistortionCoefficients.empty()) {
             inputDistortionCoefficients.assign(14, 0.0f);
@@ -473,87 +443,92 @@ ImgFrameRunState prepareRectificationMatrices(const ImgTransformation& inputTran
         int inputWidth = static_cast<int>(inputTransform.getSize().first);
         int inputHeight = static_cast<int>(inputTransform.getSize().second);
 
-        auto inputIntrinsicsMat = arrayToCvMat(state.inputIntrinsics);
-        auto alignIntrinsicsMat = arrayToCvMat(alignSourceIntrinsics);
+        const auto inputIntrinsics = inputTransform.getIntrinsicMatrix();
+        const std::vector<float> noDistortion(alignDistortionCoefficients.size(), 0.0f);  // No distortion for aligned frame
 
-        auto inputDistortion = vecToCvMat(1, inputDistortionCoefficients.size(), CV_32FC1, inputDistortionCoefficients);
-        cv::Mat noDistortion = cv::Mat::zeros(1, static_cast<int>(alignDistortionCoefficients.size()), CV_32FC1);  // No distortion for aligned frame
-
-        auto rotation = vecToCvMat(3, 3, CV_32FC1, inputToAlignRotation);
-        auto translationMat = vecToCvMat(1, 3, CV_32FC1, inputToAlignTranslation);
-
-        const float translationNorm =
-            std::sqrt(inputToAlignTranslation[0] * inputToAlignTranslation[0] + inputToAlignTranslation[1] * inputToAlignTranslation[1]
-                      + inputToAlignTranslation[2] * inputToAlignTranslation[2]);
+        const float translationNorm = std::sqrt(translation[0] * translation[0] + translation[1] * translation[1] + translation[2] * translation[2]);
         state.degenerateStereoTransform = translationNorm <= 1e-6f;
         const std::array<std::array<float, 3>, 3> identityRotation = {{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
-        state.rotationOnlyDegenerateTransform =
-            state.degenerateStereoTransform && !dai::matrix::mateq(dai::matrix::vectorMatrixToMatrix3x3(inputToAlignRotation), identityRotation, 1e-4f);
+        state.rotationOnlyDegenerateTransform = state.degenerateStereoTransform && !dai::matrix::mateq(inputToAlignRotation, identityRotation, 1e-4f);
 
-        cv::Mat rectificationR1;
-        cv::Mat rectificationR2;
-        if(state.degenerateStereoTransform) {
-            rectificationR1 = cv::Mat::eye(3, 3, CV_32FC1);
-            rectificationR2 = cv::Mat::eye(3, 3, CV_32FC1);
-        } else {
-            cv::Size imageSize = cv::Size(inputWidth, inputHeight);
-            std::tie(rectificationR1, rectificationR2) =
-                computeRectificationMatrices(inputIntrinsicsMat, inputDistortion, alignIntrinsicsMat, noDistortion, imageSize, rotation, translationMat);
+        Matrix3x3f rectificationR1 = identityRotation;
+        Matrix3x3f rectificationR2 = identityRotation;
+        if(!state.degenerateStereoTransform) {
+            const auto rectification = detail::computeRectificationMatrices(inputIntrinsics,
+                                                                            inputDistortionCoefficients,
+                                                                            alignSourceIntrinsics,
+                                                                            noDistortion,
+                                                                            {inputWidth, inputHeight},
+                                                                            inputToAlignRotation,
+                                                                            translation);
+            rectificationR1 = rectification.r1;
+            rectificationR2 = rectification.r2;
         }
 
-        cv::Mat newRotation;
-        cv::Mat newTranslation = cv::Mat::zeros(3, 1, CV_32FC1);
+        Matrix3x3f newRotation = identityRotation;
+        std::array<float, 3> newTranslation{};
         if(state.rotationOnlyDegenerateTransform) {
-            newRotation = rotation.clone();
-        } else if(state.degenerateStereoTransform) {
-            newRotation = cv::Mat::eye(3, 3, CV_32FC1);
-        } else {
-            newRotation = rectificationR2 * (rotation * rectificationR1.t());
-            newTranslation = rectificationR2 * translationMat.t();
+            newRotation = inputToAlignRotation;
+        } else if(!state.degenerateStereoTransform) {
+            newRotation = product(rectificationR2, productTransposedB(inputToAlignRotation, rectificationR1));
+            newTranslation = productTransposedB(rectificationR2, translation);
         }
 
         for(size_t i = 0; i < 3; i++) {
             for(size_t j = 0; j < 3; j++) {
-                state.inputToAlignExtrinsics[i][j] = newRotation.at<float>(i, j);
+                state.inputToAlignExtrinsics[i][j] = newRotation[i][j];
             }
         }
         for(size_t i = 0; i < 3; i++) {
-            state.inputToAlignExtrinsics[i][3] = newTranslation.at<float>(i);
+            state.inputToAlignExtrinsics[i][3] = newTranslation[i];
         }
 
-        cv::Mat backRotation;
-        if(state.rotationOnlyDegenerateTransform) {
-            backRotation = rotation.clone();
-        } else {
-            backRotation = rectificationR2.t();
-        }
+        const Matrix3x3f backRotation = state.rotationOnlyDegenerateTransform ? inputToAlignRotation : transposed(rectificationR2);
 
         state.inputSize = {inputWidth, inputHeight};
-        const auto bounds = detail::rectifiedBounds(
-            state.inputSize, inputIntrinsicsMat, inputDistortion, rectificationR1, {alignWidth, alignHeight}, alignIntrinsicsMat, backRotation.t(), &logger);
+        const auto rectifiedK = detail::toMatrix3x3f(detail::rectifiedCameraMatrix(detail::toMat3(inputIntrinsics)));
+        const auto bounds = detail::rectifiedBounds(state.inputSize,
+                                                    detail::toMat3(inputIntrinsics),
+                                                    doublesOf(inputDistortionCoefficients),
+                                                    detail::toMat3(rectificationR1),
+                                                    {alignWidth, alignHeight},
+                                                    detail::toMat3(alignSourceIntrinsics),
+                                                    detail::toMat3(transposed(backRotation)),
+                                                    &logger,
+                                                    detail::toMat3(rectifiedK));
         auto meshSize = bounds.size();
         meshSize.width += meshSize.width % 2;  // Even size: the maps stay valid when the input changes to a chroma-subsampled format
         meshSize.height += meshSize.height % 2;
-        auto targetCamMatrix = inputIntrinsicsMat.clone();
-        targetCamMatrix.at<float>(0, 2) -= bounds.x;
-        targetCamMatrix.at<float>(1, 2) -= bounds.y;
-        cv::initUndistortRectifyMap(inputIntrinsicsMat, inputDistortion, rectificationR1, targetCamMatrix, meshSize, CV_32FC1, state.mapX1, state.mapY1);
+        auto targetCamMatrix = rectifiedK;
+        targetCamMatrix[0][2] -= bounds.x;
+        targetCamMatrix[1][2] -= bounds.y;
+        state.inputIntrinsics = inputIntrinsics;
+        state.inputDistortion = inputDistortionCoefficients;
+        state.rectificationR1 = rectificationR1;
+        state.rectifiedIntrinsics = targetCamMatrix;
+        state.rectifiedSize = meshSize;
 
         if(inputIsDepth) {
-            auto tables =
-                detail::depthAlignTables(rectificationR1, targetCamMatrix, meshSize, rotation, alignIntrinsicsMat, translationMat, {alignWidth, alignHeight});
+            auto tables = detail::depthAlignTables(
+                rectificationR1, targetCamMatrix, meshSize, inputToAlignRotation, alignSourceIntrinsics, translation, {alignWidth, alignHeight});
             state.rectifiedRayZ = std::move(tables.rectifiedRayZ);
             state.alignedDepthScales = std::move(tables.alignedDepthScales);
             state.alignedDepthOffset = tables.alignedDepthOffset;
-            detail::fillDepthShiftLut(state.depthShiftLut, state.inputToAlignExtrinsics[0][3] * state.inputIntrinsics[0][0]);
+            detail::fillDepthShiftLut(state.depthShiftLut, state.inputToAlignExtrinsics[0][3] * targetCamMatrix[0][0]);
         }
 
-        meshSize = cv::Size(alignWidth, alignHeight);
-
-        cv::initUndistortRectifyMap(targetCamMatrix, noDistortion, backRotation, alignIntrinsicsMat, meshSize, CV_32FC1, state.mapX2, state.mapY2);
+        state.mapX2 = imgproc::Image(alignWidth, alignHeight, imgproc::Elem::F32, 1);
+        state.mapY2 = imgproc::Image(alignWidth, alignHeight, imgproc::Elem::F32, 1);
+        const auto newCamera = detail::toMat3(alignSourceIntrinsics).values();
+        imgproc::UndistortMaps maps;
+        maps.x = state.mapX2.view();
+        maps.y = state.mapY2.view();
+        imgproc::initUndistortRectifyMap(
+            {detail::toMat3(targetCamMatrix), doublesOf(noDistortion), detail::toMat3(backRotation), {newCamera.begin(), newCamera.end()}}, maps);
 
         state.alignWidth = alignWidth;
         state.alignHeight = alignHeight;
+        shiftRectifiedMap(state, staticDepthPlane);
 
     } catch(const std::exception& e) {
         throw std::runtime_error(fmt::format("Failed to prepare rectification maps: {}", e.what()));
@@ -565,10 +540,12 @@ ImgFrameRunState prepareRectificationMatrices(const ImgTransformation& inputTran
 std::shared_ptr<Buffer> buildAlignedOutputMessage(const std::shared_ptr<Buffer>& inputMsg,
                                                   DatatypeEnum inputType,
                                                   const ImgTransformation& targetTransform,
-                                                  const ImgFrameRunState& runState,
+                                                  ImgFrameRunState& runState,
                                                   bool& warnedAboutDistortion,
                                                   spdlog::async_logger& logger,
-                                                  Interpolation interpolation) {
+                                                  Interpolation interpolation,
+                                                  ShiftMaps* shiftMaps = nullptr,
+                                                  bool followsDepth = false) {
     const auto alignToDistortion = targetTransform.getDistortionCoefficients();
     bool hasDistortion = std::any_of(alignToDistortion.begin(), alignToDistortion.end(), [](float value) { return std::abs(value) > 0.0f; });
 
@@ -591,7 +568,7 @@ std::shared_ptr<Buffer> buildAlignedOutputMessage(const std::shared_ptr<Buffer>&
 
         warnAboutDistortion();
 
-        auto alignedImg = alignImgFrame(*imgFrameInput, runState, false, {0, 0, 0}, interpolation);
+        auto alignedImg = alignImgFrame(*imgFrameInput, runState, false, {0, 0, 0}, interpolation, shiftMaps, followsDepth);
         const auto [sourceWidth, sourceHeight] = undistortedTransform.getSourceSize();
         alignedImg->setSourceSize(static_cast<unsigned int>(sourceWidth), static_cast<unsigned int>(sourceHeight));
         alignedImg->setTransformation(undistortedTransform);
@@ -670,6 +647,36 @@ std::shared_ptr<Buffer> buildAlignedOutputMessage(const std::shared_ptr<Buffer>&
     throw std::runtime_error(fmt::format("Unsupported datatype for alignment: {}", static_cast<int>(inputType)));
 }
 
+std::shared_ptr<MessageGroup> alignGroup(MessageGroup& group,
+                                         const ImgTransformation& target,
+                                         ImgFrameRunState& state,
+                                         bool& warnedAboutDistortion,
+                                         spdlog::async_logger& logger,
+                                         Interpolation interpolation) {
+    const auto depth = detail::alignGroupDepth(group);
+    detail::validateAlignGroup(group, *depth, target);
+    ShiftMaps shiftMaps;
+    auto output = std::make_shared<MessageGroup>();
+    output->setBufferMetadataFrom(&group);
+    output->setTimestampSource(group.getTimestampSource());
+    output->add(detail::kAlignGroupDepthName,
+                buildAlignedOutputMessage(depth, DatatypeEnum::ImgFrame, target, state, warnedAboutDistortion, logger, interpolation, &shiftMaps));
+    for(const auto& entry : group.group) {
+        if(entry.first == detail::kAlignGroupDepthName) continue;
+        output->add(entry.first,
+                    buildAlignedOutputMessage(std::static_pointer_cast<ImgFrame>(entry.second),
+                                              DatatypeEnum::ImgFrame,
+                                              target,
+                                              state,
+                                              warnedAboutDistortion,
+                                              logger,
+                                              interpolation,
+                                              &shiftMaps,
+                                              true));
+    }
+    return output;
+}
+
 }  // namespace
 
 void Align::run() {
@@ -710,23 +717,26 @@ void Align::run() {
             const DatatypeEnum alignToDatatype = classifyInputDatatype(alignToMsg);
             newAlignToTransform = extractTransformationFromBuffer(alignToMsg, alignToDatatype, *logger);
         }
-        const DatatypeEnum inputDatatype = classifyInputDatatype(inputMsg);
-        ImgTransformation newInputTransform = extractTransformationFromBuffer(inputMsg, inputDatatype, *logger);
+        const auto group = std::dynamic_pointer_cast<MessageGroup>(inputMsg);
+        const std::shared_ptr<Buffer> geometry = group ? detail::alignGroupDepth(*group) : inputMsg;
+        const DatatypeEnum inputDatatype = classifyInputDatatype(geometry);
+        ImgTransformation newInputTransform = extractTransformationFromBuffer(geometry, inputDatatype, *logger);
 
         const bool transformChanged =
             !initialized || !alignToTransform.isEqualTransformation(newAlignToTransform) || !inputTransform.isEqualTransformation(newInputTransform);
 
+        if(transformChanged) warnedAboutDistortion = false;
         if(isFrameLikeDatatype(inputDatatype)) {
-            const bool inputIsDepth = inputDatatype == DatatypeEnum::ImgFrame && castInput<ImgFrame>(inputMsg)->getType() == ImgFrame::Type::RAW16;
+            const bool inputIsDepth = inputDatatype == DatatypeEnum::ImgFrame && castInput<ImgFrame>(geometry)->getType() == ImgFrame::Type::RAW16;
             if(!runStateValid || transformChanged || runState.inputIsDepth != inputIsDepth) {
                 if(runStateValid) {
                     logger->info("Input or alignTo transformation changed, updating rectification maps.");
                 }
-                runState = prepareRectificationMatrices(newInputTransform, newAlignToTransform, *logger, inputIsDepth);
+                runState = prepareRectificationMatrices(newInputTransform, newAlignToTransform, latestConfig->staticDepthPlane, *logger, inputIsDepth);
                 runStateValid = true;
-                warnedAboutDistortion = false;
+            } else if(runState.staticDepthPlane != latestConfig->staticDepthPlane) {
+                shiftRectifiedMap(runState, latestConfig->staticDepthPlane);
             }
-            updateShiftFactor(runState, latestConfig->staticDepthPlane);
         } else if(transformChanged) {
             runStateValid = false;  // Non-frame messages do not use the maps; the next frame rebuilds them from the transforms stored below.
         }
@@ -735,8 +745,13 @@ void Align::run() {
         inputTransform = newInputTransform;
         initialized = true;
 
-        std::shared_ptr<Buffer> alignedInputMsg =
-            buildAlignedOutputMessage(inputMsg, inputDatatype, alignToTransform, runState, warnedAboutDistortion, *logger, properties.interpolation);
+        std::shared_ptr<Buffer> alignedInputMsg;
+        if(group) {
+            alignedInputMsg = alignGroup(*group, alignToTransform, runState, warnedAboutDistortion, *logger, properties.interpolation);
+        } else {
+            alignedInputMsg =
+                buildAlignedOutputMessage(inputMsg, inputDatatype, alignToTransform, runState, warnedAboutDistortion, *logger, properties.interpolation);
+        }
 
         auto tStop = std::chrono::steady_clock::now();
         auto runtime = std::chrono::duration_cast<std::chrono::milliseconds>(tStop - tStart).count();
