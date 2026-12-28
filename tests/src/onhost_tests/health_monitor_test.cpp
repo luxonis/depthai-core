@@ -36,7 +36,7 @@ dai::PartHealth identity(dai::HealthPart part) {
 
 }  // namespace
 
-TEST_CASE("A camera problem is reported after it lasts for a whole window and cleared after it is gone") {
+TEST_CASE("A frozen camera is reported after it lasts for a whole window, a black one is left to the lens check") {
     SensorMonitor monitor(identity(dai::HealthPart::CAMERA), 10.0f);
     monitor.restart(START);
     const int stream = 0;
@@ -49,14 +49,10 @@ TEST_CASE("A camera problem is reported after it lasts for a whole window and cl
         return monitor.evaluate(now);
     };
 
-    CHECK(run(60, false, seconds(5)).status == HealthStatus::UNKNOWN);
-    CHECK(run(60, false, seconds(7)).status == HealthStatus::GOOD);
-    CHECK(run(0, false, seconds(5)).status == HealthStatus::GOOD);
-
-    const auto black = run(0, false, seconds(20));
-    CHECK(black.status == HealthStatus::WARNING);
-    CHECK_THAT(black.message, Catch::Matchers::ContainsSubstring("CAM_B is black"));
-    CHECK(run(60, false, seconds(21)).status == HealthStatus::GOOD);
+    const auto learning = run(60, false, seconds(12));
+    CHECK(learning.status == HealthStatus::UNKNOWN);
+    CHECK_THAT(learning.message, Catch::Matchers::ContainsSubstring("CAM_B is not checked yet"));
+    CHECK(run(0, false, seconds(20)).status == HealthStatus::UNKNOWN);
 
     const auto frozen = run(60, true, seconds(21));
     CHECK(frozen.status == HealthStatus::WARNING);

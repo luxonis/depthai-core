@@ -45,6 +45,41 @@ std::vector<std::uint8_t> sampleLuma(const ImgFrame& frame) {
     return samples;
 }
 
+}  // namespace
+
+bool copyLuma(const ImgFrame& frame, std::vector<std::uint8_t>& luma, std::size_t& width, std::size_t& height) {
+    using Type = ImgFrame::Type;
+    const auto type = frame.getType();
+    const bool planar = type == Type::RGB888p || type == Type::BGR888p;
+    const bool interleaved = type == Type::RGB888i || type == Type::BGR888i;
+    const auto data = frame.getData();
+    const std::size_t w = frame.getWidth(), h = frame.getHeight();
+    const std::size_t stride = std::max<std::size_t>(frame.getStride(), interleaved ? 3 * w : w);
+    const std::size_t first = frame.fb.p1Offset, last = planar ? std::max({first, std::size_t{frame.fb.p2Offset}, std::size_t{frame.fb.p3Offset}}) : first;
+    if(!(hasEightBitLuma(type) || planar || interleaved) || w == 0 || h == 0 || data.size() < last + stride * (h - 1) + (interleaved ? 3 * w : w)) return false;
+
+    const auto pixel = [&](std::size_t x, std::size_t y) -> unsigned {
+        const std::size_t i = y * stride + x;
+        if(planar) return (data[first + i] + 2u * data[frame.fb.p2Offset + i] + data[frame.fb.p3Offset + i]) / 4u;
+        if(interleaved) return (data[first + i + 2 * x] + 2u * data[first + i + 2 * x + 1] + data[first + i + 2 * x + 2]) / 4u;
+        return data[first + i];
+    };
+    const std::size_t step = w > 1920 ? 2 : 1;
+    width = w / step;
+    height = h / step;
+    luma.resize(width * height);
+    for(std::size_t y = 0; y < height; ++y) {
+        for(std::size_t x = 0; x < width; ++x) {
+            const std::size_t sx = x * step, sy = y * step;
+            const unsigned value = step == 1 ? pixel(sx, sy) : (pixel(sx, sy) + pixel(sx + 1, sy) + pixel(sx, sy + 1) + pixel(sx + 1, sy + 1) + 2u) / 4u;
+            luma[y * width + x] = static_cast<std::uint8_t>(value);
+        }
+    }
+    return true;
+}
+
+namespace {
+
 template <typename Get>
 bool isStuck(const std::vector<IMUPacket>& packets, Get get) {
     const auto& first = get(packets.front());
@@ -93,6 +128,31 @@ std::string describeImageProblem(CameraBoardSocket socket, ImageHealth health) {
         default:
             return "";
     }
+}
+
+std::string describeLensHealth(CameraBoardSocket socket, LensHealth health) {
+    const std::string camera = "camera " + toString(socket);
+    switch(health) {
+        case LensHealth::LEARNING:
+            return "The lens of " + camera + " is not checked yet: it first learns how its view looks, from about two minutes of lit images with detail.";
+        case LensHealth::DARK:
+            return "The lens of " + camera + " is not checked: its image is too dark or too bright.";
+        case LensHealth::FEATURELESS:
+            return "The lens of " + camera + " is not checked: its view has too little detail.";
+        case LensHealth::COVERED:
+            return "The lens of " + camera + " is covered. Remove what covers it.";
+        case LensHealth::PARTLY_COVERED:
+            return "Part of the view of " + camera + " is blocked. Remove what is in front of the lens.";
+        case LensHealth::BLURRY:
+            return "The image of " + camera + " is blurry. Clean the lens of dirt, smudges or water; if it stays blurry, check the focus.";
+        case LensHealth::GOOD:
+        default:
+            return "";
+    }
+}
+
+std::string describeUnreadableImage(CameraBoardSocket socket) {
+    return "The lens of camera " + toString(socket) + " is not checked: its images reach the host encoded or in a format other than 8-bit gray, YUV or RGB.";
 }
 
 bool ImuHealth::isGravityPlausible() const {

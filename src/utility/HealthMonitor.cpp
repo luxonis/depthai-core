@@ -66,6 +66,10 @@ void SensorMonitor::restart(TimePoint now) {
     health.status = HealthStatus::UNKNOWN;
     health.message = "Not checked yet.";
     clearWindow(now);
+    lensImage.clear();
+    lensUnreadable = false;
+    lensRestart = true;
+    lens = LensHealth::LEARNING;
 }
 
 void SensorMonitor::postponeSilence(TimePoint now) {
@@ -90,6 +94,7 @@ void SensorMonitor::onMessage(const void* stream, const ADatatype& message, Time
 
     if(const auto* frame = dynamic_cast<const ImgFrame*>(&message)) {
         image.add(*frame);
+        lensUnreadable = !copyLuma(*frame, lensImage, lensWidth, lensHeight);
     } else if(const auto* imu = dynamic_cast<const IMUData*>(&message)) {
         if(imu->packets.empty()) return;
         packets.push_back(imu->packets.back());
@@ -107,10 +112,9 @@ void SensorMonitor::finishWindow() {
     health.status = HealthStatus::GOOD;
     health.message.clear();
     if(health.part == HealthPart::CAMERA) {
-        const auto result = image.result();
-        if(result != ImageHealth::GOOD && result != ImageHealth::UNKNOWN) {
+        if(image.result() == ImageHealth::FROZEN) {  // Black and blank images are left to the lens check, which knows this camera's view
             health.status = HealthStatus::WARNING;
-            health.message = describeImageProblem(health.socket, result);
+            health.message = describeImageProblem(health.socket, ImageHealth::FROZEN);
         }
         return;
     }
@@ -128,8 +132,29 @@ PartHealth SensorMonitor::evaluate(TimePoint now) const {
     if(now - lastMessage > silenceTimeout) {
         result.status = HealthStatus::WARNING;
         result.message = describe(health) + " sends no data. Unless the application stopped it or it waits for a trigger, restart the device.";
+    } else if(health.part == HealthPart::CAMERA && result.status != HealthStatus::WARNING && (lensUnreadable || lens != LensHealth::GOOD)) {
+        const bool isLensProblem = !lensUnreadable && (lens == LensHealth::COVERED || lens == LensHealth::PARTLY_COVERED || lens == LensHealth::BLURRY);
+        result.status = isLensProblem ? HealthStatus::WARNING : HealthStatus::UNKNOWN;
+        result.message = lensUnreadable ? describeUnreadableImage(health.socket) : describeLensHealth(health.socket, lens);
     }
     return result;
+}
+
+void SensorMonitor::checkLens() {
+    std::vector<std::uint8_t> luma;
+    std::size_t width = 0;
+    std::size_t height = 0;
+    {
+        std::lock_guard<std::mutex> lock(mtx);
+        if(std::exchange(lensRestart, false)) lensCheck = {};
+        luma.swap(lensImage);
+        width = lensWidth;
+        height = lensHeight;
+    }
+    if(luma.empty()) return;
+    const auto result = lensCheck.add(luma.data(), width, height, width);
+    std::lock_guard<std::mutex> lock(mtx);
+    if(!lensRestart) lens = result;
 }
 
 HealthMonitor::MonitoredDevice& HealthMonitor::getMonitored(const std::shared_ptr<Device>& device) {
@@ -183,6 +208,7 @@ void HealthMonitor::update(const std::shared_ptr<const Callback>& callback) {
         for(auto& sensor : monitored.sensors) {
             if(!isRunning) sensor.monitor->restart(now);
             if(isHostBusy) sensor.monitor->postponeSilence(now);  // A full blocking queue in the application stops the streams too
+            sensor.monitor->checkLens();
             auto health = sensor.monitor->evaluate(now);
             if(!sensor.reachesHost) {
                 health.status = HealthStatus::UNKNOWN;

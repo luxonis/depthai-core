@@ -575,6 +575,9 @@ dai_set_test_labels(img_transformation_rebase_test onhost ci)
 dai_add_test(sensor_health_test src/onhost_tests/sensor_health_test.cpp)
 dai_set_test_labels(sensor_health_test onhost ci)
 
+dai_add_test(lens_health_test src/onhost_tests/lens_health_test.cpp)
+dai_set_test_labels(lens_health_test onhost ci)
+
 dai_add_test(health_monitor_test src/onhost_tests/health_monitor_test.cpp)
 dai_set_test_labels(health_monitor_test onhost ci)
 

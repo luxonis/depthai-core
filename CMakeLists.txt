@@ -509,6 +509,7 @@ set(TARGET_CORE_SOURCES
     src/utility/H26xParsers.cpp
     src/utility/HealthMonitor.cpp
     src/utility/ImageManipImpl.cpp
+    src/utility/LensHealth.cpp
     src/utility/ObjectTrackerImpl.cpp
     src/utility/ProtoSerializable.cpp
     src/utility/PipelineEventDispatcher.cpp
@@ -772,6 +773,7 @@ if(DEPTHAI_UNITY_BUILD)
         src/pipeline/node/internal/XLinkInHost.cpp
         src/pipeline/node/internal/XLinkOutHost.cpp
         src/utility/HealthMonitor.cpp
+        src/utility/LensHealth.cpp
         src/utility/McapImpl.cpp
         src/utility/OCVPorts.cpp
         src/utility/ObjectTrackerImpl.cpp

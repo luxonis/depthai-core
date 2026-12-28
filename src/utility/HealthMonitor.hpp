@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -31,6 +32,7 @@ class SensorMonitor {  // Fed by the threads that receive the streams, read by t
     void restart(TimePoint now);
     void postponeSilence(TimePoint now);
     PartHealth evaluate(TimePoint now) const;
+    void checkLens();  // Checks the newest sampled image, called by the monitor thread only
 
    private:
     void finishWindow();
@@ -46,6 +48,13 @@ class SensorMonitor {  // Fed by the threads that receive the streams, read by t
     TimePoint windowStart;
     ImageHealthCheck image;
     std::vector<IMUPacket> packets;
+    std::vector<std::uint8_t> lensImage;  // Newest sampled luma, not checked yet
+    std::size_t lensWidth = 0;
+    std::size_t lensHeight = 0;
+    bool lensUnreadable = false;
+    bool lensRestart = true;
+    LensHealth lens = LensHealth::LEARNING;
+    LensHealthCheck lensCheck;
 };
 
 class HealthMonitor {
