@@ -54,11 +54,7 @@ fn fixed_rows(mx: &[f32], my: Option<&[f32]>, xy: &mut [i16], frac: &mut [u16]) 
 
 #[inline(always)]
 fn gather_row(mx: &[f32], my: &[f32], width: i32, height: i32, pitch: i32, channels: i32, out: &mut [i32]) {
-    #[cfg(target_arch = "aarch64")]
-    let done = neon::gather_row(mx, my, width, height, pitch, channels, out);
-    #[cfg(not(target_arch = "aarch64"))]
-    let done = 0;
-    for ((o, &x), &y) in out.iter_mut().zip(mx).zip(my).skip(done) {
+    for ((o, &x), &y) in out.iter_mut().zip(mx).zip(my) {
         let (sx, sy) = (nearest_coord(x), nearest_coord(y));
         let inside = ((sx as u32) < width as u32) & ((sy as u32) < height as u32);
         *o = if inside { sy.wrapping_mul(pitch).wrapping_add(sx.wrapping_mul(channels)) } else { -1 };
@@ -154,25 +150,6 @@ fn compose_one(outer: &Plane<i32>, i: i32, pitch: usize) -> Option<i32> {
 mod neon {
     use super::{INTER_BITS, TAB};
     use std::arch::aarch64::*;
-
-    pub fn gather_row(mx: &[f32], my: &[f32], width: i32, height: i32, pitch: i32, channels: i32, out: &mut [i32]) -> usize {
-        let n = out.len().min(mx.len()).min(my.len()) / 4 * 4;
-        for i in (0..n).step_by(4) {
-            unsafe {
-                let pixel = |p: *const f32| {
-                    let v = vld1q_f32(p);
-                    let v = vbslq_s32(vcaltq_f32(v, vdupq_n_f32(2_147_483_648.0)), vcvtnq_s32_f32(v), vdupq_n_s32(-1));
-                    vminq_s32(v, vdupq_n_s32(32767))
-                };
-                let (x, y) = (pixel(mx.as_ptr().add(i)), pixel(my.as_ptr().add(i)));
-                let inside =
-                    vandq_u32(vcltq_u32(vreinterpretq_u32_s32(x), vdupq_n_u32(width as u32)), vcltq_u32(vreinterpretq_u32_s32(y), vdupq_n_u32(height as u32)));
-                let offset = vmlaq_n_s32(vmulq_n_s32(x, channels), y, pitch);
-                vst1q_s32(out.as_mut_ptr().add(i), vbslq_s32(inside, offset, vdupq_n_s32(-1)));
-            }
-        }
-        n
-    }
 
     pub fn fixed_rows(mx: &[f32], my: Option<&[f32]>, xy: &mut [i16], frac: &mut [u16]) -> usize {
         let n = frac.len() / 8 * 8;
