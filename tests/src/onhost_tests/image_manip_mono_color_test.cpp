@@ -231,7 +231,7 @@ TEST_CASE("ImageManip YUV420p and NV12 of an odd size read chroma only inside th
     const auto from = GENERATE(ImgFrame::Type::YUV420p, ImgFrame::Type::NV12);
     const auto to = GENERATE(ImgFrame::Type::RGB888i, ImgFrame::Type::BGR888i, ImgFrame::Type::RGB888p, ImgFrame::Type::BGR888p, ImgFrame::Type::GRAY8);
     const bool planar = to == ImgFrame::Type::RGB888p || to == ImgFrame::Type::BGR888p;
-    const size_t bytes = to == ImgFrame::Type::GRAY8 ? 9 : 27;
+    const uint32_t bytes = to == ImgFrame::Type::GRAY8 ? 9 : 27;
     auto in = std::make_shared<_ImageManipMemory>(32);
     std::fill(in->getData().begin(), in->getData().end(), 255);
     std::fill(in->getData().begin(), in->getData().begin() + 9, 100);
