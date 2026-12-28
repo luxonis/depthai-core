@@ -176,26 +176,15 @@ inline std::map<TrackedPoint, uint32_t> reidentifyUsingDenseOpticalFlow(const st
     return reidintifiedFeaturesInCurrentFrame;
 }
 
-inline std::vector<DescriptorSearchPosition> convertFpxToDcmFeaturePositions(const std::vector<dai::TrackedFeature>& trackedFeatures,
-                                                                             bool lpfOn,
-                                                                             uint16_t height,
-                                                                             uint16_t width) {
-    if(height == 0 || width == 0) {
-        return {};
-    }
+inline std::vector<DescriptorSearchPosition> convertFpxToDcmFeaturePositions(const std::vector<dai::TrackedFeature>& trackedFeatures, bool lpfOn) {
     const size_t numPositions = std::min<size_t>(trackedFeatures.size(), DescriptorCalculator::MAX_POINTS);
     std::vector<DescriptorSearchPosition> dcmSearchPositions(numPositions);
 
-    const uint32_t offset = lpfOn ? 20u : 18u;
-    const uint32_t unit = 1u;
-    const uint32_t maxX = static_cast<uint32_t>(width) - unit;
-    const uint32_t maxY = static_cast<uint32_t>(height) - unit;
+    const float windowCenterOffset = lpfOn ? 20.0f : 18.0f;
 
     for(size_t i = 0; i < numPositions; i++) {
-        const uint32_t x = static_cast<uint32_t>(std::max(0.0f, trackedFeatures[i].position.x)) + offset;
-        const uint32_t y = static_cast<uint32_t>(std::max(0.0f, trackedFeatures[i].position.y)) + offset;
-        dcmSearchPositions[i].x = static_cast<uint16_t>(std::min(x, maxX));
-        dcmSearchPositions[i].y = static_cast<uint16_t>(std::min(y, maxY));
+        dcmSearchPositions[i].x = static_cast<uint16_t>(std::max(0.0f, trackedFeatures[i].position.x - windowCenterOffset));
+        dcmSearchPositions[i].y = static_cast<uint16_t>(std::max(0.0f, trackedFeatures[i].position.y - windowCenterOffset));
     }
 
     return dcmSearchPositions;
@@ -204,10 +193,8 @@ inline std::vector<DescriptorSearchPosition> convertFpxToDcmFeaturePositions(con
 inline void calculateOrbDescriptors(std::shared_ptr<dai::ImgFrame> inImageCurrentFrame,
                                     DescriptorCalculator& descriptorCalculator,
                                     std::shared_ptr<dai::TrackedFeatures> outFeatures) {
-    std::vector<DescriptorSearchPosition> positionsInCurrentFrame = convertFpxToDcmFeaturePositions(outFeatures->trackedFeatures,
-                                                                                                    descriptorCalculator.descriptorLowPassFilter(),
-                                                                                                    static_cast<uint16_t>(inImageCurrentFrame->getHeight()),
-                                                                                                    static_cast<uint16_t>(inImageCurrentFrame->getWidth()));
+    std::vector<DescriptorSearchPosition> positionsInCurrentFrame =
+        convertFpxToDcmFeaturePositions(outFeatures->trackedFeatures, descriptorCalculator.descriptorLowPassFilter());
     if(positionsInCurrentFrame.empty()) {
         return;
     }

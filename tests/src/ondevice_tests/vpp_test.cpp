@@ -617,8 +617,7 @@ TEST_CASE("RVC4 FeatureTracker non-square ORB descriptor mode computes descripto
     bool matchedTranslatedPair = false;
     const float expectedDx = static_cast<float>(xRight - xLeft);
     for(const auto* lf : leftFeatures) {
-        const bool leftNonZero = std::any_of(lf->descriptor.begin(), lf->descriptor.end(), [](uint8_t byte) { return byte != 0; });
-        if(!leftNonZero) continue;
+        CHECK(std::any_of(lf->descriptor.begin(), lf->descriptor.end(), [](uint8_t byte) { return byte != 0; }));
         for(const auto* rf : rightFeatures) {
             if(std::abs((rf->position.x - lf->position.x) - expectedDx) <= 1.f && std::abs(rf->position.y - lf->position.y) <= 1.f) {
                 CHECK(rf->descriptor == lf->descriptor);
@@ -626,7 +625,6 @@ TEST_CASE("RVC4 FeatureTracker non-square ORB descriptor mode computes descripto
                 break;
             }
         }
-        if(matchedTranslatedPair) break;
     }
     REQUIRE(matchedTranslatedPair);
 
