@@ -318,6 +318,10 @@ TEST_CASE("DynamicCalibration - Commands", "[DynamicCalibrationControl]") {
         auto movableCentersCmd = DCC::startCalibration(1.0f, 10.0f, false);
         auto& movableCenters = std::get<DCC::Commands::StartCalibration>(movableCentersCmd->command);
         REQUIRE(movableCenters.keepCameraCenters == false);
+        REQUIRE(movableCenters.limitYawChange == false);
+
+        auto limitedCmd = DCC::startCalibration(1.0f, 10.0f, true, true);
+        REQUIRE(std::get<DCC::Commands::StartCalibration>(limitedCmd->command).limitYawChange == true);
     }
 
     SECTION("StopCalibration command") {

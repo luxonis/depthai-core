@@ -30,8 +30,8 @@ struct AutoCalibrationTestAccess {
         node.runOnStartMode(std::make_shared<CalibrationHandler>());
     }
 
-    static void update(AutoCalibration& node) {
-        node.updateCalibrationProcess(std::make_shared<CalibrationHandler>());
+    static void update(AutoCalibration& node, const CalibrationHandler& calibration = {}) {
+        node.updateCalibrationProcess(std::make_shared<CalibrationHandler>(calibration));
     }
 
     static std::shared_ptr<MessageQueue> connect(AutoCalibration& node) {
@@ -111,9 +111,11 @@ class UpdateConsumer : public dai::node::AutoCalibration {
             Access::runOnStart(*this);
         } else {
             // runContinuousMode() reads the calibration from a device before each update, so run the update it makes before it sleeps.
-            Access::update(*this);
+            Access::update(*this, calibration);
         }
     }
+
+    dai::CalibrationHandler calibration;
 };
 
 template <typename Consumer>
@@ -225,6 +227,114 @@ TEST_CASE("AutoCalibration resets the calibration data when an update finishes",
         REQUIRE(std::holds_alternative<Commands::ApplyCalibration>(nextCommand()));
     }
     REQUIRE(std::holds_alternative<Commands::ResetData>(nextCommand()));
+}
+
+TEST_CASE("AutoCalibration replaces the calibration only when the new one is clearly better", "[AutoCalibration]") {
+    using Commands = dai::DynamicCalibrationControl::Commands;
+    const auto left = dai::CameraBoardSocket::CAM_B, right = dai::CameraBoardSocket::CAM_C;
+
+    ConsumerFixture<UpdateConsumer> fixture;
+    auto& consumer = *fixture.consumer;
+    consumer.initialConfig->mode = dai::AutoCalibrationConfig::CONTINUOUS;
+    consumer.initialConfig->maxIterations = 2;
+    dai::EepromData eeprom;
+    eeprom.boardName = "current";
+    consumer.calibration = dai::CalibrationHandler(eeprom);
+    consumer.calibration.setCameraIntrinsics(left, {{800.f, 0.f, 640.f}, {0.f, 800.f, 400.f}, {0.f, 0.f, 1.f}}, 1280, 800);
+    auto results = consumer.output.createOutputQueue();
+    auto commands = Access::connect(consumer);
+    const auto nextCommand = [&] {
+        bool timedOut = false;
+        auto command = commands->get<dai::DynamicCalibrationControl>(5s, timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(command != nullptr);
+        return command->command;
+    };
+    const auto score = [&](const std::string& expected, double calibrationConfidence) {
+        const auto command = nextCommand();
+        REQUIRE(std::holds_alternative<Commands::ComputeCalibrationMetrics>(command));
+        REQUIRE(std::get<Commands::ComputeCalibrationMetrics>(command).calibration.getEepromData().boardName == expected);
+        auto metrics = std::make_shared<dai::CalibrationMetrics>();
+        metrics->dataConfidence = 1.0;
+        metrics->calibrationConfidence = calibrationConfidence;
+        Access::sendMetrics(consumer, metrics);
+    };
+    const auto loadValidationData = [&] {
+        REQUIRE(std::holds_alternative<Commands::ResetData>(nextCommand()));
+        for(int i = 0; i < consumer.initialConfig->validationSetSize; ++i) {
+            REQUIRE(std::holds_alternative<Commands::LoadImage>(nextCommand()));
+            Access::sendCoverage(consumer, std::make_shared<dai::CoverageData>());
+        }
+    };
+    const auto recalibrate = [&](std::vector<float> rotationDifference) {
+        const auto command = nextCommand();
+        REQUIRE(std::holds_alternative<Commands::StartCalibration>(command));
+        REQUIRE(std::get<Commands::StartCalibration>(command).limitYawChange);
+        Access::sendCoverage(consumer, std::make_shared<dai::CoverageData>());
+        eeprom.boardName = "new";
+        dai::DynamicCalibrationResult::Data data;
+        data.newCalibration = dai::CalibrationHandler(eeprom);
+        data.dataConfidence = 1.0;
+        data.calibrationDifference.pairwiseRotationDifference[{left, right}] = std::move(rotationDifference);
+        Access::sendResult(consumer, std::make_shared<dai::DynamicCalibrationResult>(data, "Calibration succeeded"));
+        REQUIRE(std::holds_alternative<Commands::ResetData>(nextCommand()));
+    };
+    const auto result = [&] {
+        bool timedOut = false;
+        auto message = results->get<dai::AutoCalibrationResult>(5s, timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(message != nullptr);
+        return message;
+    };
+
+    SECTION("A negligible change keeps the current calibration") {
+        consumer.start();
+        loadValidationData();
+        score("current", 0.5);
+        recalibrate({0.03f, 0.f, 0.03f});  // 0.42 px
+        const auto message = result();
+        REQUIRE(message->passed);
+        REQUIRE(message->calibration.getEepromData().boardName == "current");
+        REQUIRE_FALSE(commands->has());
+    }
+
+    SECTION("A new calibration that scores high but not above the current one is not applied") {
+        consumer.start();
+        loadValidationData();
+        score("current", 0.89);
+        recalibrate({0.f, 0.2f, 0.f});
+        loadValidationData();
+        score("new", 0.97);
+        score("current", 0.94);
+        REQUIRE(std::holds_alternative<Commands::StartCalibration>(nextCommand()));
+    }
+
+    SECTION("A new calibration that beats the current one is applied") {
+        consumer.start();
+        loadValidationData();
+        score("current", 0.3);
+        recalibrate({0.f, 0.2f, 0.f});
+        loadValidationData();
+        score("new", 0.8);
+        score("current", 0.4);
+        const auto command = nextCommand();
+        REQUIRE(std::holds_alternative<Commands::ApplyCalibration>(command));
+        REQUIRE(std::get<Commands::ApplyCalibration>(command).calibration.getEepromData().boardName == "new");
+        REQUIRE(result()->passed);
+    }
+
+    SECTION("World constraints keep the fixed limit, because the score cannot see the yaw they correct") {
+        dai::WorldConstraints constraints;
+        constraints.socketDistances.push_back({37, left, 1.0f});
+        consumer.setWorldConstraints(constraints);
+        consumer.start();
+        loadValidationData();
+        score("current", 0.89);
+        recalibrate({0.f, 0.2f, 0.f});
+        loadValidationData();
+        score("new", 0.92);
+        REQUIRE(std::holds_alternative<Commands::ApplyCalibration>(nextCommand()));
+    }
 }
 
 // The RVC4 firmware constructs the node from these properties and starts from their config; the construction itself

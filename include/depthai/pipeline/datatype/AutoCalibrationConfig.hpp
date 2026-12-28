@@ -64,7 +64,8 @@ struct AutoCalibrationConfig : public Buffer {
     int sleepingTime = 30;
 
     /**
-     * @brief Minimum confidence score (0.0 to 1.0) required to apply a new calibration.
+     * @brief Confidence score (0.0 to 1.0) above which the current calibration is kept. A new calibration is applied when it scores at least 0.05
+     * higher than the current one on the same images, or above this value when world constraints are set.
      */
     double calibrationConfidenceThreshold = 0.9;
 

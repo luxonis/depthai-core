@@ -88,14 +88,20 @@ class DynamicCalibrationControl : public Buffer {
          * @param calibrationPeriod How often calibration should run (seconds)
          */
         struct StartCalibration {
-            explicit StartCalibration(float loadImagePeriod = 0.5f, float calibrationPeriod = 5.0f, bool keepCameraCenters = true)
-                : loadImagePeriod(loadImagePeriod), calibrationPeriod(calibrationPeriod), keepCameraCenters(keepCameraCenters) {}
+            explicit StartCalibration(float loadImagePeriod = 0.5f, float calibrationPeriod = 5.0f, bool keepCameraCenters = true, bool limitYawChange = false)
+                : loadImagePeriod(loadImagePeriod),
+                  calibrationPeriod(calibrationPeriod),
+                  keepCameraCenters(keepCameraCenters),
+                  limitYawChange(limitYawChange) {}
 
             float loadImagePeriod = 0.5f;    ///< Seconds between image loads.
             float calibrationPeriod = 5.0f;  ///< Seconds between calibration cycles.
             bool keepCameraCenters = true;   ///< Keep the position of the cameras.
+            /// Ignore a yaw change of less than 1 px of disparity at an image width of 1280, which an inexact lens model can fake, and
+            /// apply only the part above 1 px of a change up to 2 px. Without effect once world constraints fix the yaw.
+            bool limitYawChange = false;
 
-            DEPTHAI_SERIALIZE_DECL(StartCalibration, loadImagePeriod, calibrationPeriod, keepCameraCenters);
+            DEPTHAI_SERIALIZE_DECL(StartCalibration, loadImagePeriod, calibrationPeriod, keepCameraCenters, limitYawChange);
         };
 
         /**
@@ -211,12 +217,15 @@ class DynamicCalibrationControl : public Buffer {
      *
      * @param loadImagePeriod How often images should be loaded, in seconds.
      * @param calibrationPeriod How often a new calibration should be executed, in seconds.
+     * @param keepCameraCenters Keep the position of the cameras.
+     * @param limitYawChange Ignore a small yaw change that an inexact lens model can fake, see Commands::StartCalibration::limitYawChange.
      * @return Shared pointer to a DynamicCalibrationControl command.
      */
     [[nodiscard]] static std::shared_ptr<DynamicCalibrationControl> startCalibration(float loadImagePeriod = 0.5f,
                                                                                      float calibrationPeriod = 5.0f,
-                                                                                     bool keepCameraCenters = true) {
-        return std::make_shared<DynamicCalibrationControl>(Commands::StartCalibration{loadImagePeriod, calibrationPeriod, keepCameraCenters});
+                                                                                     bool keepCameraCenters = true,
+                                                                                     bool limitYawChange = false) {
+        return std::make_shared<DynamicCalibrationControl>(Commands::StartCalibration{loadImagePeriod, calibrationPeriod, keepCameraCenters, limitYawChange});
     }
 
     /**

@@ -144,6 +144,7 @@ class AutoCalibration : public DeviceNodeCRTP<DeviceNode, AutoCalibration, AutoC
     void loadData(unsigned int numImages);
     void discardQueuedFrames();
     CalibrationHandler readCurrentCalibration();
+    bool hasWorldConstraints() const;
     int gateFps() const;
     void setUp();
 

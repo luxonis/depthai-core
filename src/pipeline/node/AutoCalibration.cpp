@@ -64,6 +64,9 @@ const char* telemetryAutoCalibrationModeName(const AutoCalibrationConfig::Mode m
 }
 
 constexpr int MAX_FAILS_PER_RECALIBRATION_DEFAULT = 5;
+constexpr double RADIANS_PER_DEGREE = 3.14159265358979323846 / 180.0;
+constexpr double MIN_CONFIDENCE_GAIN = 0.05;
+constexpr std::array<double, 3> NEGLIGIBLE_CHANGE_PX = {0.5, 0.1, 0.5};  // Pitch, yaw, roll at a width of 1280
 constexpr int GATE_FPS_DEFAULT = 5;
 constexpr int BYTES_PER_SECOND_LIMIT_DEFAULT = GATE_FPS_DEFAULT * 1280 * 800 * 2;
 constexpr int PACKET_SIZE_DEFAULT = 100000;
@@ -88,6 +91,18 @@ bool areLensesWide(const CalibrationHandler& handler) {
         start = end + 1;
     }
     return false;
+}
+
+bool isNegligibleChange(const std::map<std::pair<CameraBoardSocket, CameraBoardSocket>, std::vector<float>>& rotationDifference,
+                        const CalibrationHandler& handler) {
+    if(rotationDifference.empty()) return false;
+    for(const auto& [sockets, degrees] : rotationDifference) {
+        const float focalLength = handler.getCameraIntrinsics(sockets.first, 1280, 800)[0][0];
+        for(std::size_t axis = 0; axis < NEGLIGIBLE_CHANGE_PX.size(); ++axis) {
+            if(!(degrees.at(axis) * RADIANS_PER_DEGREE * focalLength < NEGLIGIBLE_CHANGE_PX[axis])) return false;
+        }
+    }
+    return true;
 }
 
 void AutoCalibration::logReport(const Report& report, unsigned int iteration) const {
@@ -164,6 +179,7 @@ AutoCalibration::~AutoCalibration() {
 AutoCalibration::Properties& AutoCalibration::getProperties() {
     if(!runOnHost()) {
         properties.initialConfig = *initialConfig;  // A device node starts from this serialized copy
+        properties.hasWorldConstraints = hasWorldConstraints();
     }
     return properties;
 }
@@ -285,6 +301,14 @@ CalibrationHandler AutoCalibration::readCurrentCalibration() {
     return getParentPipeline().getCalibrationData();  // Not cached: DynamicCalibration or setCalibration() can replace it
 #else
     return device->getCalibration();
+#endif
+}
+
+bool AutoCalibration::hasWorldConstraints() const {
+#ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    return properties.hasWorldConstraints;
+#else
+    return getWorldConstraints().has_value();
 #endif
 }
 
@@ -439,7 +463,7 @@ std::shared_ptr<dai::CalibrationHandler> AutoCalibration::getNewCalibration(unsi
     std::shared_ptr<CoverageData> coverage;
     for(unsigned int i = 0; i < maxNumIteration; i++) {
         logger->info("=== AutoCalibration: START recalib {}/{}", i + 1, maxNumIteration);
-        dynamicCalibrationCommandQueue.send(DCC::startCalibration());
+        dynamicCalibrationCommandQueue.send(DCC::startCalibration(0.5f, 5.0f, true, true));
         for(unsigned int numLoadedImages = 0; numLoadedImages < initialConfig->maxImagesPerRecalibration; numLoadedImages++) {
             if(!mainLoop()) return nullptr;
             auto dynCalibrationResult = dynamicCalibrationQueue.get<dai::DynamicCalibrationResult>();
@@ -498,6 +522,7 @@ bool AutoCalibration::updateCalibrationProcess(std::shared_ptr<dai::CalibrationH
         throw std::invalid_argument("AutoCalibration: validationSetSize must be non-negative");
     }
 
+    const auto currentCalibration = calibration;
     unsigned int numIterations = 0;
     while(numIterations < initialConfig->maxIterations && mainLoop()) {
         auto startTime = std::chrono::steady_clock::now();  // Start timer
@@ -529,7 +554,11 @@ bool AutoCalibration::updateCalibrationProcess(std::shared_ptr<dai::CalibrationH
             report.calibrationConfidence = metrics->calibrationConfidence;
             recordAggregateValidationMetrics(report.dataConfidence, report.calibrationConfidence);
             if(metrics->dataConfidence > initialConfig->dataConfidenceThreshold) {
-                if(metrics->calibrationConfidence > initialConfig->calibrationConfidenceThreshold) {
+                const bool hasToBeatCurrent = calibration != currentCalibration && !hasWorldConstraints();  // The score cannot see a yaw corrected by markers
+                const double requiredConfidence = hasToBeatCurrent  // Fitted to this scene, a wrong calibration scores high as well
+                                                      ? getMetrics(currentCalibration)->calibrationConfidence + MIN_CONFIDENCE_GAIN
+                                                      : initialConfig->calibrationConfidenceThreshold;
+                if(metrics->calibrationConfidence > requiredConfidence) {
                     dynamicCalibrationCommandQueue.send(DCC::applyCalibration(*calibration, initialConfig->flashCalibration));
                     if(mainLoop()) dynamicCalibrationCommandQueue.send(DCC::resetData());  // Free the images: the next update comes after a sleep, or never
                     auto resultOutput = std::make_shared<AutoCalibrationResult>(metrics->dataConfidence, metrics->calibrationConfidence, true, *calibration);
@@ -545,6 +574,16 @@ bool AutoCalibration::updateCalibrationProcess(std::shared_ptr<dai::CalibrationH
                 auto newCalibration = getNewCalibration(MAX_FAILS_PER_RECALIBRATION_DEFAULT, report);
                 report.recalibrating = true;
                 if(newCalibration) {
+                    if(isNegligibleChange(report.pairwiseRotationDifference, *currentCalibration)) {
+                        logger->info("Recalibration found only a negligible change, keeping the current calibration");
+                        output.send(
+                            std::make_shared<AutoCalibrationResult>(metrics->dataConfidence, metrics->calibrationConfidence, true, *currentCalibration));
+                        recordAggregateOutput(false);
+                        const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - startTime;
+                        report.elapsedSeconds = elapsed.count();
+                        logReport(report, numIterations + 1);
+                        return true;
+                    }
                     calibration = std::move(newCalibration);
                 }
             }

@@ -246,7 +246,10 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
     void onStart() override;
     void run() override;
 
-    ErrorCode runCalibration(const dai::CalibrationHandler& calibHandler, const bool force = false, const bool keepCameraCenters = true);
+    ErrorCode runCalibration(const dai::CalibrationHandler& calibHandler,
+                             const bool force = false,
+                             const bool keepCameraCenters = true,
+                             const bool limitYawChange = false);
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     ErrorCode runLoadImage(const bool blocking = false);

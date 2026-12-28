@@ -50,10 +50,15 @@ void bind_dynamic_calibration_control(py::module& m, void* pCallstack) {
         .def_readwrite("force", &CalibrationQuality::force);
 
     py::class_<StartCalibration, std::shared_ptr<StartCalibration>>(cmds, "StartCalibration")
-        .def(py::init<float, float, bool>(), py::arg("loadImagePeriod") = 0.5f, py::arg("calibrationPeriod") = 5.0f, py::arg("keepCameraCenters") = true)
+        .def(py::init<float, float, bool, bool>(),
+             py::arg("loadImagePeriod") = 0.5f,
+             py::arg("calibrationPeriod") = 5.0f,
+             py::arg("keepCameraCenters") = true,
+             py::arg("limitYawChange") = false)
         .def_readwrite("loadImagePeriod", &StartCalibration::loadImagePeriod)
         .def_readwrite("calibrationPeriod", &StartCalibration::calibrationPeriod)
-        .def_readwrite("keepCameraCenters", &StartCalibration::keepCameraCenters);
+        .def_readwrite("keepCameraCenters", &StartCalibration::keepCameraCenters)
+        .def_readwrite("limitYawChange", &StartCalibration::limitYawChange);
 
     py::class_<StopCalibration, std::shared_ptr<StopCalibration>>(cmds, "StopCalibration").def(py::init<>());
 
@@ -99,10 +104,11 @@ void bind_dynamic_calibration_control(py::module& m, void* pCallstack) {
            "Create a DynamicCalibrationControl with a CalibrationQuality command.");
     cls.def_static(
            "startCalibration",
-           &DCC::startCalibration,
+           py::overload_cast<float, float, bool, bool>(&DCC::startCalibration),
            py::arg("loadImagePeriod") = 0.5f,
            py::arg("calibrationPeriod") = 5.0f,
            py::arg("keepCameraCenters") = true,
+           py::arg("limitYawChange") = false,
            "Create a DynamicCalibrationControl with a StartCalibration command.");
     cls.def_static(
            "stopCalibration",

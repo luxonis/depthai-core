@@ -23,6 +23,8 @@ void bind_auto_calibration(pybind11::module& m, void* pCallstack) {
 
     AutoCalibrationProperties.def_readwrite(
         "initialConfig", &dai::AutoCalibrationProperties::initialConfig, DOC(dai, AutoCalibrationProperties, initialConfig));
+    AutoCalibrationProperties.def_readwrite(
+        "hasWorldConstraints", &dai::AutoCalibrationProperties::hasWorldConstraints, DOC(dai, AutoCalibrationProperties, hasWorldConstraints));
 
     dynamicCalibrationWorker.def("build", &AutoCalibration::build, py::arg("cameraLeft"), py::arg("cameraRight"), DOC(dai, node, AutoCalibration, build))
         .def("setRunOnHost", &AutoCalibration::setRunOnHost, py::arg("runOnHost"), DOC(dai, node, AutoCalibration, setRunOnHost))

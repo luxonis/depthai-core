@@ -966,7 +966,8 @@ void DynamicCalibration::computeMetrics(const CalibrationHandler& handler) {
 
 DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::CalibrationHandler& currentHandler,
                                                                  const bool force,
-                                                                 const bool keepCameraCenters) {
+                                                                 const bool keepCameraCenters,
+                                                                 const bool limitYawChange) {
     dcl::PerformanceMode pm = force ? dcl::PerformanceMode::SKIP_CHECKS : DclUtils::daiPerformanceModeToDclPerformanceMode(performanceMode);
     logger->trace("Running calibration (force={} mode={})", force, static_cast<int>(pm));
 
@@ -1040,7 +1041,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
     }
 
     auto dclResult = pimplDCL->dynCalibImpl.findNewCalibration(
-        syncedSensors, pm, keepCameraCenters, keptBaselineEdges, pimplDCL->perpendicularOpticalAxis, worldConstraints);
+        syncedSensors, pm, keepCameraCenters, keptBaselineEdges, pimplDCL->perpendicularOpticalAxis, worldConstraints, limitYawChange);
     if(!dclResult.passed()) {
         if(isExpectedCalibrationInfoMessage(dclResult.errorMessage())) {
             logger->info("Calibration failed: {}", dclResult.errorMessage());
@@ -1727,7 +1728,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::doWork(std::chrono::steady_clo
     if(loadingAndCalibrationRequired) {
         computeCoverage();
         previousLoadingAndCalibrationTime = std::chrono::steady_clock::now();
-        error = runCalibration(calibrationHandler, false, startCalibrationCommand->keepCameraCenters);
+        error = runCalibration(calibrationHandler, false, startCalibrationCommand->keepCameraCenters, startCalibrationCommand->limitYawChange);
         if(error == DynamicCalibration::ErrorCode::OK) {
             startCalibrationCommand.reset();
         }
