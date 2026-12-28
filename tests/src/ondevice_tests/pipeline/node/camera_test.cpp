@@ -358,8 +358,8 @@ TEST_CASE("Camera: Test isp output - Isp fps bigger then maxFPS") {
 
     auto cameraFeatures = device->getConnectedCameraFeatures();
 
-    if(cameraFeatures.size() == 0) {
-        return;
+    if(cameraFeatures.size() < 2) {
+        SKIP("Requires at least two cameras.");
     }
 
     const auto& feature = cameraFeatures[1];
@@ -417,8 +417,8 @@ TEST_CASE("Camera: Test isp output - Only Isp") {
 
     auto cameraFeatures = device->getConnectedCameraFeatures();
 
-    if(cameraFeatures.size() == 0) {
-        return;
+    if(cameraFeatures.size() < 2) {
+        SKIP("Requires at least two cameras.");
     }
 
     const auto& feature = cameraFeatures[1];
@@ -466,8 +466,8 @@ TEST_CASE("Camera: Test isp output - Only Isp default fps") {
 
     auto cameraFeatures = device->getConnectedCameraFeatures();
 
-    if(cameraFeatures.size() == 0) {
-        return;
+    if(cameraFeatures.size() < 2) {
+        SKIP("Requires at least two cameras.");
     }
 
     const auto& feature = cameraFeatures[1];
@@ -575,8 +575,8 @@ TEST_CASE("Camera: Test two isp outputs") {
 
     auto cameraFeatures = device->getConnectedCameraFeatures();
 
-    if(cameraFeatures.size() == 0) {
-        return;
+    if(cameraFeatures.size() < 2) {
+        SKIP("Requires at least two cameras.");
     }
 
     const auto& feature = cameraFeatures[1];
@@ -628,8 +628,8 @@ TEST_CASE("Camera: Test two isp outputs FPS") {
 
     auto cameraFeatures = device->getConnectedCameraFeatures();
 
-    if(cameraFeatures.size() == 0) {
-        return;
+    if(cameraFeatures.size() < 2) {
+        SKIP("Requires at least two cameras.");
     }
 
     const auto& feature = cameraFeatures[1];
@@ -684,8 +684,8 @@ TEST_CASE("Camera: Test three outputs + isp output") {
 
     auto cameraFeatures = device->getConnectedCameraFeatures();
 
-    if(cameraFeatures.size() == 0) {
-        return;
+    if(cameraFeatures.size() < 2) {
+        SKIP("Requires at least two cameras.");
     }
 
     const auto& feature = cameraFeatures[1];

@@ -21,6 +21,8 @@
 #endif
 
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/utility/Memory.hpp"
+#include "depthai/utility/SharedMemory.hpp"
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     #include "depthai/pipeline/Pipeline.hpp"
     #include "depthai/pipeline/datatype/PointCloudData.hpp"
@@ -1322,13 +1324,13 @@ TEST_CASE("Benchmark ImgFrame getCvFrame NV12/NV21 vs OpenCV", "[.][ImgFrame][Op
     using Type = dai::ImgFrame::Type;
 
     auto procCpuMs = []() -> double {
-#if defined(CLOCK_PROCESS_CPUTIME_ID)
+    #if defined(CLOCK_PROCESS_CPUTIME_ID)
         timespec ts{};
         clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
         return static_cast<double>(ts.tv_sec) * 1e3 + static_cast<double>(ts.tv_nsec) * 1e-6;
-#else
+    #else
         return 0.0;
-#endif
+    #endif
     };
 
     struct BenchCase {
@@ -1409,3 +1411,136 @@ TEST_CASE("Benchmark ImgFrame getCvFrame NV12/NV21 vs OpenCV", "[.][ImgFrame][Op
     }
 }
 #endif
+
+TEST_CASE("Buffer::setData(const vector&) updates size on grow, shrink, empty, reuse, and null backing", "[Buffer]") {
+    dai::Buffer buffer;
+
+    const std::vector<uint8_t> initial{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    buffer.setData(initial);
+    REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == initial);
+
+    const std::vector<uint8_t> smaller{10, 20, 30, 40};
+    buffer.setData(smaller);
+    REQUIRE(buffer.getData().size() == smaller.size());
+    REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == smaller);
+
+    const std::vector<uint8_t> empty{};
+    buffer.setData(empty);
+    REQUIRE(buffer.getData().empty());
+
+    const std::vector<uint8_t> reused{41, 42, 43, 44, 45, 46, 47, 48, 49, 50};
+    buffer.setData(reused);
+    REQUIRE(buffer.getData().size() == reused.size());
+    REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == reused);
+
+    const std::vector<uint8_t> grown(256, 0x5A);
+    buffer.setData(grown);
+    REQUIRE(buffer.getData().size() == grown.size());
+    REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == grown);
+
+    buffer.data.reset();
+    const std::vector<uint8_t> afterNull{7, 8, 9};
+    buffer.setData(afterNull);
+    REQUIRE(buffer.getData().size() == afterNull.size());
+    REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == afterNull);
+
+    // Invalid SharedMemory(-1) has getMaxSize() == 0; setData({}) must not call setSize(0) and throw.
+    dai::Buffer invalidShm(-1L);
+    REQUIRE_NOTHROW(invalidShm.setData(empty));
+    REQUIRE(invalidShm.getData().empty());
+    invalidShm.setData(afterNull);
+    REQUIRE(std::vector<uint8_t>(invalidShm.getData().begin(), invalidShm.getData().end()) == afterNull);
+
+    // A Memory backing whose mapping fails after setSize() returns an empty/null span; setData() must fall back instead of calling memcpy(nullptr, ...).
+    struct NullMappingMemory : public dai::Memory {
+        std::size_t requestedSize = 0;
+        dai::span<std::uint8_t> getData() override {
+            return {};
+        }
+        dai::span<const std::uint8_t> getData() const override {
+            return {};
+        }
+        std::size_t getMaxSize() const override {
+            return 64;
+        }
+        std::size_t getOffset() const override {
+            return 0;
+        }
+        void setSize(std::size_t size) override {
+            requestedSize = size;
+        }
+    };
+    buffer.data = std::make_shared<NullMappingMemory>();
+    const std::vector<uint8_t> afterFailedMap{9, 8, 7, 6};
+    REQUIRE_NOTHROW(buffer.setData(afterFailedMap));
+    REQUIRE(buffer.getData().size() == afterFailedMap.size());
+    REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == afterFailedMap);
+
+    // A Memory backing whose setSize() throws or ignores resizes must fall back to VectorMemory with the requested bytes and size.
+    struct FixedSizeMemory : public dai::Memory {
+        std::vector<uint8_t> storage = std::vector<uint8_t>(64, 0xEE);
+        bool throwOnResize = false;
+        dai::span<std::uint8_t> getData() override {
+            return {storage.data(), storage.size()};
+        }
+        dai::span<const std::uint8_t> getData() const override {
+            return {storage.data(), storage.size()};
+        }
+        std::size_t getMaxSize() const override {
+            return storage.size();
+        }
+        std::size_t getOffset() const override {
+            return 0;
+        }
+        void setSize(std::size_t) override {
+            if(throwOnResize) {
+                throw std::runtime_error("Cannot resize backing");
+            }
+        }
+    };
+
+    auto throwingMem = std::make_shared<FixedSizeMemory>();
+    throwingMem->throwOnResize = true;
+    buffer.data = throwingMem;
+    const std::vector<uint8_t> afterThrowingResize{5, 4, 3, 2};
+    REQUIRE_NOTHROW(buffer.setData(afterThrowingResize));
+    REQUIRE(buffer.getData().size() == afterThrowingResize.size());
+    REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == afterThrowingResize);
+
+    auto ignoringMem = std::make_shared<FixedSizeMemory>();
+    buffer.data = ignoringMem;
+    const std::vector<uint8_t> afterIgnoredResize{11, 22, 33};
+    REQUIRE_NOTHROW(buffer.setData(afterIgnoredResize));
+    REQUIRE(buffer.getData().size() == afterIgnoredResize.size());
+    REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == afterIgnoredResize);
+
+#if defined(__linux__) && defined(MFD_ALLOW_SEALING) && defined(F_ADD_SEALS) && defined(F_SEAL_SHRINK)
+    // SharedMemory-backed buffers must not be truncated or mutated in place by Buffer::setData(const vector&).
+    const int shmFd = memfd_create("dai_test_shm_preserve", 0);
+    REQUIRE(shmFd >= 0);
+    REQUIRE(ftruncate(shmFd, 8192) == 0);
+    const int dupFd = dup(shmFd);
+    REQUIRE(dupFd >= 0);
+    {
+        dai::Buffer shmBuffer(static_cast<long>(shmFd));
+        const std::vector<uint8_t> smallData{1, 2, 3, 4};
+        REQUIRE_NOTHROW(shmBuffer.setData(smallData));
+        REQUIRE(shmBuffer.getData().size() == smallData.size());
+        REQUIRE(std::vector<uint8_t>(shmBuffer.getData().begin(), shmBuffer.getData().end()) == smallData);
+        struct stat st {};
+        REQUIRE(fstat(dupFd, &st) == 0);
+        REQUIRE(st.st_size == 8192);
+    }
+    close(dupFd);
+
+    const int sealedFd = memfd_create("dai_test_sealed_buffer", MFD_ALLOW_SEALING);
+    REQUIRE(sealedFd >= 0);
+    REQUIRE(ftruncate(sealedFd, 8192) == 0);
+    REQUIRE(fcntl(sealedFd, F_ADD_SEALS, F_SEAL_SHRINK) == 0);
+    dai::Buffer sealedBuffer(static_cast<long>(sealedFd));
+    const std::vector<uint8_t> sealedSmall{1, 2, 3, 4};
+    REQUIRE_NOTHROW(sealedBuffer.setData(sealedSmall));
+    REQUIRE(sealedBuffer.getData().size() == sealedSmall.size());
+    REQUIRE(std::vector<uint8_t>(sealedBuffer.getData().begin(), sealedBuffer.getData().end()) == sealedSmall);
+#endif
+}

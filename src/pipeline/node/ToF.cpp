@@ -67,8 +67,11 @@ std::vector<CameraBoardSocket> getAllToFSockets(const std::vector<CameraFeatures
     return tofSockets;
 }
 
-bool isSocketAlreadyConnected(const Pipeline& pipeline, CameraBoardSocket boardSocket) {
+bool isSocketAlreadyConnected(const Pipeline& pipeline, const std::shared_ptr<Device>& device, CameraBoardSocket boardSocket) {
     for(const auto& node : pipeline.getAllNodes()) {
+        const auto deviceNode = std::dynamic_pointer_cast<DeviceNode>(node);
+        if(!deviceNode || deviceNode->getDevice() != device) continue;
+
         auto camera = std::dynamic_pointer_cast<Camera>(node);
         if(camera) {
             try {
@@ -225,16 +228,16 @@ std::shared_ptr<ToFBase> ToFBase::build(CameraBoardSocket boardSocket, ToFConfig
     if(boardSocket == CameraBoardSocket::AUTO) {
         bool foundAvailableSocket = false;
         for(const auto& tofSocket : tofSockets) {
-            if(!isSocketAlreadyConnected(pipeline, tofSocket)) {
+            if(!isSocketAlreadyConnected(pipeline, device, tofSocket)) {
                 properties.boardSocket = tofSocket;
                 foundAvailableSocket = true;
                 break;
             }
         }
-        DAI_CHECK_V(foundAvailableSocket, "All ToF-capable sensors are already used by other Camera or ToF nodes in this pipeline.");
+        DAI_CHECK_V(foundAvailableSocket, "All ToF-capable sensors of the device are already used by other Camera or ToF nodes in this pipeline.");
     } else {
-        DAI_CHECK_V(!isSocketAlreadyConnected(pipeline, boardSocket),
-                    "Camera socket {} is already used by another Camera node in this pipeline.",
+        DAI_CHECK_V(!isSocketAlreadyConnected(pipeline, device, boardSocket),
+                    "Camera socket {} of the device is already used by another Camera node in this pipeline.",
                     static_cast<int>(boardSocket));
         const bool isToFSocket = std::find(tofSockets.begin(), tofSockets.end(), boardSocket) != tofSockets.end();
         DAI_CHECK_V(isToFSocket, "Camera socket {} is not a ToF-capable socket on the connected device.", static_cast<int>(boardSocket));

@@ -8,10 +8,6 @@ pub trait Lane<T>: Copy {
     unsafe fn ld(p: *const T) -> Self {
         unsafe { Self::load(std::slice::from_raw_parts(p, Self::N)) }
     }
-    #[inline(always)]
-    unsafe fn st(self, p: *mut T) {
-        self.store(unsafe { std::slice::from_raw_parts_mut(p, Self::N) })
-    }
 }
 
 pub trait Body<T> {

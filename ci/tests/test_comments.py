@@ -199,6 +199,62 @@ class CppCommentTests(unittest.TestCase):
         source = 'const char* url = "http://example.com // no";\nconst char* c = "/* no */";\n'
         self.assertEqual(kinds(source), [])
 
+    def test_todo_does_not_shield_commented_out_cpp_code(self):
+        source = """\
+            // TODO: clean up
+            int keep = 1;
+            // TODO: remove old path
+            // int dead = 1;
+            // foo(dead);
+
+            // TODO: remove indented old path
+            //       int still_dead = 2;
+            //       if (still_dead > 0) {
+            //           bar();
+            //       }
+
+            // int before_todo = 3;
+            // TODO: trailing todo cannot shield lines above
+            /*
+             * TODO: block comment with dead code
+             * int block_dead = 4;
+             */
+            // throw std::invalid_argument("TODO");
+            //     // TODO(nested): still commented out
+            //     int nested_dead = 5;
+            """
+        expected = [
+            (1, "todo"),
+            (3, "todo"),
+            (4, "comment"),
+            (7, "todo"),
+            (8, "comment"),
+            (13, "comment"),
+            (14, "todo"),
+            (15, "comment"),
+            (19, "comment"),
+        ]
+        self.assertEqual(kinds(source), expected)
+
+    def test_todo_without_body_or_unindented_follow_up_does_not_merge(self):
+        source = """\
+            // TODO(author)
+            // watchdog_keepalive();
+            // TODO: revisit
+            // this unindented note is flagged
+            // TODO: first item
+            // TODO: second item
+            """
+        expected = [
+            (1, "todo"),
+            (2, "comment"),
+            (3, "todo"),
+            (4, "comment"),
+            (5, "todo"),
+            (6, "todo"),
+        ]
+        self.assertEqual(kinds(source), expected)
+
 
 class PythonCommentTests(unittest.TestCase):
     def test_python_comments(self):
@@ -215,6 +271,37 @@ class PythonCommentTests(unittest.TestCase):
             # TODO: rename
             '''
         expected = [(1, "directive"), (2, "directive"), (4, "directive"), (6, "comment"), (8, "trailing"), (9, "directive"), (10, "todo")]
+        self.assertEqual(kinds(source, "scripts/tool.py"), expected)
+
+    def test_todo_does_not_shield_commented_out_python_code(self):
+        source = """\
+            # TODO: clean up
+            keep = 1
+            # TODO: remove old path
+            # dead = 1
+            # foo(dead)
+
+            # TODO: remove indented old path
+            #       if dead:
+            #           return dead
+
+            # old_call()
+            # TODO: bottom todo cannot shield code above
+            # TODO: remove after the next release
+            #       when the firmware supports it
+            # # TODO: doubly commented line
+            """
+        expected = [
+            (1, "todo"),
+            (3, "todo"),
+            (4, "comment"),
+            (7, "todo"),
+            (8, "comment"),
+            (11, "comment"),
+            (12, "todo"),
+            (13, "todo"),
+            (15, "comment"),
+        ]
         self.assertEqual(kinds(source, "scripts/tool.py"), expected)
 
 
@@ -350,6 +437,18 @@ class CommandLineTests(unittest.TestCase):
         for kind, problem in (("todo", "src/later.cpp:1:1: TODO comment not allowed"), ("trailing", "src/later.cpp:2:9: trailing comment not allowed")):
             with self.subTest(kind=kind), patch.object(checker, "ALLOWED_KINDS", checker.ALLOWED_KINDS - {kind}):
                 self.assertEqual(self.run_checker("--base", "base")[:2], (1, [problem]))
+
+    def test_todo_followed_by_commented_code_fails_cli(self):
+        self.write("src/todo_only.cpp", "// TODO: clean up\nint ok = 1;\n")
+        self.write("src/todo_code.cpp", "// TODO: remove old path\n// int dead = 1;\n// bar(dead);\nint ok = 1;\n")
+        self.write("scripts/todo_code.py", "# TODO: remove old path\n# dead = 1\n# bar(dead)\nok = 1\n")
+        self.commit("todo tests")
+        code, out, _ = self.run_checker("--base", "base")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, [
+            "scripts/todo_code.py:2:1: comment not allowed",
+            "src/todo_code.cpp:2:1: comment not allowed",
+        ])
 
     def test_errors_exit_with_two(self):
         self.assertEqual(self.run_checker("--base", "missing")[0], 2)

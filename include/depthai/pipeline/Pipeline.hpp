@@ -76,7 +76,8 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     std::optional<HolisticReplayOnEnd> holisticReplayOnEnd;
     bool enableHolisticRecordReplay = false;
     std::unordered_map<std::string, std::filesystem::path> recordReplayFilenames;
-    bool removeRecordReplayFiles = true;
+    /// Folder with the unpacked or repacked files of a holistic replay. The destructor removes it.
+    std::filesystem::path replayScratch;
     /// A device recording download failed. Holistic packing must not build a partial archive.
     bool recordTransferFailed = false;
     /// finishHolisticRecordAndReplay skips packing when wait() already packed the archive.

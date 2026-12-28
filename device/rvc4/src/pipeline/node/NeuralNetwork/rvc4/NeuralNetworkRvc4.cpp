@@ -1,6 +1,3 @@
-#include "../CreateUserBuffer.hpp"
-#include "../NeuralNetwork.hpp"
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -22,6 +19,7 @@
 #include <variant>
 #include <vector>
 
+#include "../NeuralNetwork.hpp"
 #include "DlSystem/DlError.hpp"
 #include "DlSystem/IBufferAttributes.hpp"
 #include "DlSystem/IUserBuffer.hpp"
@@ -47,16 +45,13 @@ std::atomic<bool> ignoredStrideWarned{false};
 
 constexpr const size_t SEED_LEN = 64;
 
-uint8_t seed[SEED_LEN] = {
-    0x6c,0xcd,0x4f,0x27,0x67,0x97,0xed,0x20,0x4c,0xc9,0xa2,0x03,0xd4,0x0f,0xa9,0xd6,
-    0x7a,0xb4,0x4d,0xc7,0xda,0xaf,0xf4,0x65,0xec,0x8c,0xac,0x6e,0xe7,0xe5,0xcb,0xd8,
-    0x72,0xa1,0x55,0x4a,0xa8,0x31,0xf7,0x9b,0x3f,0x76,0x15,0xab,0x48,0x12,0xa6,0x25,
-    0x5d,0x04,0xa1,0xc2,0xba,0x35,0x59,0x1e,0xb1,0x13,0x76,0x10,0x80,0x62,0x42,0xd6
-};
+uint8_t seed[SEED_LEN] = {0x6c, 0xcd, 0x4f, 0x27, 0x67, 0x97, 0xed, 0x20, 0x4c, 0xc9, 0xa2, 0x03, 0xd4, 0x0f, 0xa9, 0xd6, 0x7a, 0xb4, 0x4d, 0xc7, 0xda, 0xaf,
+                          0xf4, 0x65, 0xec, 0x8c, 0xac, 0x6e, 0xe7, 0xe5, 0xcb, 0xd8, 0x72, 0xa1, 0x55, 0x4a, 0xa8, 0x31, 0xf7, 0x9b, 0x3f, 0x76, 0x15, 0xab,
+                          0x48, 0x12, 0xa6, 0x25, 0x5d, 0x04, 0xa1, 0xc2, 0xba, 0x35, 0x59, 0x1e, 0xb1, 0x13, 0x76, 0x10, 0x80, 0x62, 0x42, 0xd6};
 
 std::vector<uint8_t> xor_file_with_seed(const std::string& input_path) {
     std::ifstream in(input_path, std::ios::binary);
-    if (!in) {
+    if(!in) {
         throw std::runtime_error("Cannot open file: " + input_path);
     }
 
@@ -64,12 +59,12 @@ std::vector<uint8_t> xor_file_with_seed(const std::string& input_path) {
     std::streamsize size = in.tellg();
     in.seekg(0, std::ios::beg);
 
-    if (size < 0) {
+    if(size < 0) {
         throw std::runtime_error("Invalid file size");
     }
 
     std::vector<uint8_t> data(static_cast<size_t>(size));
-    if (!in.read(reinterpret_cast<char*>(data.data()), size)) {
+    if(!in.read(reinterpret_cast<char*>(data.data()), size)) {
         throw std::runtime_error("Failed to read file");
     }
 
@@ -80,7 +75,7 @@ std::vector<uint8_t> xor_file_with_seed(const std::string& input_path) {
     if(0) {
         std::string tmpPath = "/tmp/model.dlc";
         std::ofstream debug_out(tmpPath, std::ios::binary);
-        if (debug_out) {
+        if(debug_out) {
             debug_out.write(reinterpret_cast<const char*>(data.data()), data.size());
             std::cout << "[DEBUG] Wrote " << data.size() << " bytes to " << tmpPath << "\n";
         }
@@ -209,8 +204,7 @@ std::unordered_map<dai::DeviceModelZoo, std::vector<std::string>> const NeuralNe
      {"/etc/models/luxonis/LENS_UDO_2XL_input_600x960_output_600x960_v1_3_2410.dlc",
       "/etc/models/luxonis/LENS_2XL_input_600x960_output_600x960_v1.2.2410.dlc"}},
     {dai::DeviceModelZoo::NEURAL_DEPTH_864X540,
-     {"/etc/models/luxonis/LENS_UDO_XL_input_540x864_output_540x864_v1_3_2410.dlc",
-      "/etc/models/luxonis/LENS_XL_input_540x864_output_540x864_v1.2.2410.dlc"}},
+     {"/etc/models/luxonis/LENS_UDO_XL_input_540x864_output_540x864_v1_3_2410.dlc", "/etc/models/luxonis/LENS_XL_input_540x864_output_540x864_v1.2.2410.dlc"}},
     {dai::DeviceModelZoo::NEURAL_DEPTH_768X480,
      {"/etc/models/luxonis/LENS_UDO_L_input_480x768_output_480x768_v1_3_2410.dlc",
       "/etc/models/luxonis/LENS_L_input_480x768_output_480x768_v1.2.2410.dlc",
@@ -227,18 +221,14 @@ std::unordered_map<dai::DeviceModelZoo, std::vector<std::string>> const NeuralNe
      {"/etc/models/luxonis/LENS_UDO_N_input_240x384_output_240x384_v1_3_2410.dlc",
       "/etc/models/luxonis/LENS_N_input_240x384_output_240x384_v1.2.2410.dlc",
       "/etc/models/luxonis/SMv4_N_input_240x384_output_240x384_v9_snpe_2320.dlc"}},
-    {dai::DeviceModelZoo::NEURAL_DEPTH_288X180,
-     {"/etc/models/luxonis/LENS_XN_input_180x288_output_180x288_v1.2.2410.dlc"}},
-    {dai::DeviceModelZoo::NEURAL_DEPTH_192X120,
-     {"/etc/models/luxonis/LENS_2XN_input_120x192_output_120x192_v1.2.2410.dlc"}},
+    {dai::DeviceModelZoo::NEURAL_DEPTH_288X180, {"/etc/models/luxonis/LENS_XN_input_180x288_output_180x288_v1.2.2410.dlc"}},
+    {dai::DeviceModelZoo::NEURAL_DEPTH_192X120, {"/etc/models/luxonis/LENS_2XN_input_120x192_output_120x192_v1.2.2410.dlc"}},
     {dai::DeviceModelZoo::TOF_NEURAL_FUSION_672X804, {"TOF_NEURAL_FUSION_804x672_M.dlc"}},
 };
 
 std::string NeuralNetwork::resolveModelPath(dai::DeviceModelZoo modelType) {
     const auto& candidatePaths = NeuralNetwork::modelPaths.at(modelType);
-    const auto pathIt = std::find_if(candidatePaths.begin(), candidatePaths.end(), [](const auto& path) {
-        return isDeviceModelInstalled(path);
-    });
+    const auto pathIt = std::find_if(candidatePaths.begin(), candidatePaths.end(), [](const auto& path) { return isDeviceModelInstalled(path); });
 
     if(pathIt == candidatePaths.end()) {
         throw std::runtime_error("No model available for requested device model (DLC or required LENS UDO libraries missing).");
@@ -253,9 +243,7 @@ bool NeuralNetwork::isModelAvailable(dai::DeviceModelZoo modelType) {
         return false;
     }
 
-    return std::any_of(it->second.begin(), it->second.end(), [](const auto& path) {
-        return isDeviceModelInstalled(path);
-    });
+    return std::any_of(it->second.begin(), it->second.end(), [](const auto& path) { return isDeviceModelInstalled(path); });
 }
 
 void NeuralNetwork::logModelInfo(const std::unique_ptr<zdl::SNPE::SNPE>& model) {
@@ -425,6 +413,15 @@ void NeuralNetwork::run() {
     SNPEBackendRun();
 }
 
+void NeuralNetwork::stop() {
+    ThreadedNode::stop();
+    {
+        std::lock_guard<std::mutex> lock(queueMtx);
+        threadsRunning = false;
+    }
+    taskDoneCondVar.notify_all();
+}
+
 void NeuralNetwork::threadedRun(int threadId) {
     ConversionBuffers conversionBuffers;
 
@@ -435,12 +432,49 @@ void NeuralNetwork::threadedRun(int threadId) {
         inputs = std::map<std::string, std::shared_ptr<dai::Buffer>>();  // Initialize the inputs to an empty map
     }
 
+    struct TaskQueueGuard {
+        std::mutex& mtx;
+        std::deque<uint32_t>& queue;
+        std::condition_variable& cv;
+        uint32_t id = 0;
+        bool active = false;
+
+        TaskQueueGuard(std::mutex& mtx, std::deque<uint32_t>& queue, std::condition_variable& cv) : mtx(mtx), queue(queue), cv(cv) {}
+        TaskQueueGuard(const TaskQueueGuard&) = delete;
+        TaskQueueGuard& operator=(const TaskQueueGuard&) = delete;
+
+        void push(uint32_t taskId) {
+            std::lock_guard<std::mutex> lock(mtx);
+            id = taskId;
+            queue.push_back(taskId);
+            active = true;
+        }
+
+        void remove() {
+            if(!active) return;
+            {
+                std::lock_guard<std::mutex> lock(mtx);
+                auto it = std::find(queue.begin(), queue.end(), id);
+                if(it != queue.end()) {
+                    queue.erase(it);
+                }
+                active = false;
+            }
+            cv.notify_all();
+        }
+
+        ~TaskQueueGuard() {
+            remove();
+        }
+    };
+
     while(isRunning() && threadsRunning) {
         auto tAbsoluteBeginning = std::chrono::steady_clock::now();
         this->pipelineEventDispatcher->endTrackedEvent(PipelineEvent::Type::LOOP, "_mainLoop", threadId);
         this->pipelineEventDispatcher->startTrackedEvent(PipelineEvent::Type::LOOP, "_mainLoop", threadId);
         bool skipInference = false;
         uint32_t taskId = 0;
+        TaskQueueGuard taskGuard{queueMtx, taskQueue, taskDoneCondVar};
         {
             std::lock_guard<std::mutex> uTaskMtx(commonTaskMtx);
             taskId = ++lastTaskId;  // Wrap-around is fine
@@ -457,10 +491,7 @@ void NeuralNetwork::threadedRun(int threadId) {
                 logger->error("Error while getting NN inputs.");
                 continue;
             }
-            {
-                std::lock_guard<std::mutex> l(queueMtx);
-                taskQueue.push(taskId);
-            }
+            taskGuard.push(taskId);
         }
         auto tGotInput = std::chrono::steady_clock::now();
         auto nnData = std::make_shared<dai::NNData>();
@@ -490,24 +521,27 @@ void NeuralNetwork::threadedRun(int threadId) {
 
         {
             std::unique_lock<std::mutex> uLock(queueMtx);
-            auto condition = [&]() { return !taskQueue.empty() && taskQueue.front() == taskId; };
+            auto condition = [&]() { return !threadsRunning || (!taskQueue.empty() && taskQueue.front() == taskId); };
 
             taskDoneCondVar.wait(uLock, condition);  // Outputs leave in input order: wait until this task is first in the queue
-
-            if(!skipInference) {
-                auto tBeforeSendOutputs = std::chrono::steady_clock::now();
-                {
-                    auto blockEvent = this->outputBlockEvent();
-                    sendOutputs(inputs, nnData);
-                }
-                auto tAfterSendOutputs = std::chrono::steady_clock::now();
-                logger->debug("Sending outputs took: {} ms",
-                              std::chrono::duration_cast<std::chrono::microseconds>(tAfterSendOutputs - tBeforeSendOutputs).count() / 1000.0);
-            }
-
-            taskQueue.pop();
-            taskDoneCondVar.notify_all();
         }
+
+        if(!threadsRunning) {
+            break;
+        }
+
+        if(!skipInference) {
+            auto tBeforeSendOutputs = std::chrono::steady_clock::now();
+            {
+                auto blockEvent = this->outputBlockEvent();
+                sendOutputs(inputs, nnData);
+            }
+            auto tAfterSendOutputs = std::chrono::steady_clock::now();
+            logger->debug("Sending outputs took: {} ms",
+                          std::chrono::duration_cast<std::chrono::microseconds>(tAfterSendOutputs - tBeforeSendOutputs).count() / 1000.0);
+        }
+
+        taskGuard.remove();
         auto tAbsoluteEnd = std::chrono::steady_clock::now();
         dai::gate::logTiming(logger, this->getName(), tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);
     }
@@ -710,7 +744,7 @@ std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std:
             auto stepExactly0 = userBufferEncodingTf8->getStepExactly0();
             auto quantizedStepSize = userBufferEncodingTf8->getQuantizedStepSize();
             bool stepExactly0CloseEnough = stepExactly0 <= 1;
-            bool quantizedStepSizeCloseEnough = (quantizedStepSize >= (253/255.0f)) && (quantizedStepSize <= (257/255.0f));
+            bool quantizedStepSizeCloseEnough = (quantizedStepSize >= (253 / 255.0f)) && (quantizedStepSize <= (257 / 255.0f));
             if(!stepExactly0CloseEnough || !quantizedStepSizeCloseEnough) {
                 logger->warn("Custom TF8 encoding is not yet supported. DAI expects stepExactly0 to be 0 and quantizedStepSize to be 1.");
                 logger->warn("stepExactly0: {}, quantizedStepSize: {}", stepExactly0, quantizedStepSize);
@@ -1393,37 +1427,56 @@ std::unique_ptr<zdl::DlContainer::IDlContainer> NeuralNetwork::SNPEBackendBuild(
 
 void NeuralNetwork::SNPEBackendRun() {
     logger->debug("Running SNPE backend");
-    try {
-        std::vector<std::thread> runningThreads;
-
-        int numThreads = getNumInferenceThreads();
-        if(numThreads == 0) {
-            numThreads = 1;
-        }
-        auto runAndCatchExceptions = [this](int threadId) {
-            try {
-                this->threadedRun(threadId);
-            } catch(const dai::MessageQueue::QueueException& e) {
-                logger->info("Queue closed - {}", e.what());
-                this->threadsRunning = false;
-            } catch(const std::exception& e) {
-                logger->error("Node threw exception {}", e.what());
-                this->threadsRunning = false;
-            }
-        };
-
-        for(int i = 0; i < numThreads; i++) {
-            std::thread runningThread(runAndCatchExceptions, i);
-            runningThreads.push_back(std::move(runningThread));
-        }
-        for(auto& thread : runningThreads) {
-            thread.join();
-        }
-
-    } catch(const std::exception& ex) {
-        logger->info("Crash exception: {}", ex.what());
-        abort();
+    int numThreads = getNumInferenceThreads();
+    if(numThreads < 1) {
+        numThreads = 1;
     }
+    if(numThreads > static_cast<int>(models.size())) {
+        numThreads = static_cast<int>(models.size());
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(queueMtx);
+        threadsRunning = isRunning();
+        taskQueue.clear();
+    }
+
+    std::vector<std::thread> runningThreads;
+    runningThreads.reserve(static_cast<size_t>(numThreads));
+    auto joinAll = [&]() {
+        for(auto& thread : runningThreads) {
+            if(thread.joinable()) {
+                thread.join();
+            }
+        }
+    };
+
+    auto runAndCatchExceptions = [this](int threadId) {
+        try {
+            this->threadedRun(threadId);
+        } catch(const dai::MessageQueue::QueueException& e) {
+            logger->info("Queue closed - {}", e.what());
+            this->stop();
+        } catch(const std::exception& e) {
+            logger->error("Node threw exception {}", e.what());
+            this->stop();
+            this->stopPipeline();
+        }
+    };
+
+    try {
+        for(int i = 0; i < numThreads; i++) {
+            runningThreads.emplace_back(runAndCatchExceptions, i);
+        }
+    } catch(const std::exception& ex) {
+        logger->error("Failed to start SNPE inference threads: {}", ex.what());
+        this->stop();
+        this->stopPipeline();
+        joinAll();
+        throw;
+    }
+
+    joinAll();
 }
 
 void NeuralNetwork::getModel(std::filesystem::path& modelPath) {

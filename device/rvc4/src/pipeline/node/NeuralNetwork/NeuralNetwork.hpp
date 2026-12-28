@@ -1,16 +1,12 @@
 #pragma once
 
+#include <condition_variable>
 #include <cstddef>
+#include <deque>
 #include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
-
-#include "depthai/pipeline/node/NeuralNetwork.hpp"
-
-#include "depthai/pipeline/datatype/NNData.hpp"
-#include "depthai/properties/NeuralNetworkProperties.hpp"
-#include "depthai/utility/LockingQueue.hpp"
 
 #include "DlContainer/IDlContainer.hpp"
 #include "DlSystem/DlEnums.hpp"
@@ -21,7 +17,10 @@
 #include "SNPE/SNPE.hpp"
 #include "SNPE/SNPEBuilder.hpp"
 #include "SNPE/SNPEFactory.hpp"
-
+#include "depthai/pipeline/datatype/NNData.hpp"
+#include "depthai/pipeline/node/NeuralNetwork.hpp"
+#include "depthai/properties/NeuralNetworkProperties.hpp"
+#include "depthai/utility/LockingQueue.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 
 namespace dai {
@@ -52,7 +51,7 @@ class NeuralNetwork : public node::NeuralNetwork {
 
     uint32_t lastTaskId = 0;
     std::mutex queueMtx;
-    std::queue<uint32_t> taskQueue;
+    std::deque<uint32_t> taskQueue;
 
     std::condition_variable taskDoneCondVar;
 
@@ -76,6 +75,7 @@ class NeuralNetwork : public node::NeuralNetwork {
     void setModelDataView(const uint8_t* data, std::size_t size, std::shared_ptr<std::vector<uint8_t>> owner);
 
     void run() override;
+    void stop() override;
 
     void getModel(std::filesystem::path& modelPath);  // Writes the model to a temporary file; modelPath is set to it
 

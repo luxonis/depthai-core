@@ -2,6 +2,7 @@
 
 #include <nop/base/encoding.h>
 
+#include <array>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <variant>

@@ -383,5 +383,7 @@
   "dai::toString(ArucoDictionary)": "Python has the ArucoDictionary enum itself (str(enum)); C++/JSON-only helper.",
   "dai::toString(MarkerType)": "Python has the MarkerType enum itself (str(enum)); C++/JSON-only helper.",
   "dai::device::XLINK_CHANNEL_ASSET_STORAGE": "Internal stream names of the device connection, used by the library only.",
-  "dai::device::XLINK_CHANNELS_INTERNAL": "Internal stream names of the device connection, used by the library only."
+  "dai::device::XLINK_CHANNELS_INTERNAL": "Internal stream names of the device connection, used by the library only.",
+  "dai::utility::EventsManager::EventsManager(constchar*,bool)": "Only for C++ text literals; a Python str uses the std::string constructor.",
+  "dai::SharedMemory::SharedMemory(SharedMemory&&)": "C++ RAII move constructor for internal SharedMemory backing; SharedMemory is not exposed to Python."
 }

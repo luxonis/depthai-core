@@ -156,8 +156,6 @@ imgproc::ConstImageView VppImpl::getDisparityMask(const imgproc::ConstImageView&
         imgproc::ensureImage(lowConfidenceMask, confidence.width(), confidence.height(), imgproc::Elem::U8, 1);
         imgproc::compare(confidence, lowConfidenceMask.view(), imgproc::CmpOp::Gt, parameters.injectionParameters.confidenceThreshold);
         imgproc::bitwise(highTexture, lowConfidenceMask.view(), combinedMask.view(), imgproc::BitwiseOp::And);
-    } else if(energy.size() != disparity.size()) {
-        throw std::runtime_error("VPP node: the disparity needs the size of the image when there is no confidence");
     }
 
     if(parameters.injectionParameters.useMorphology) {

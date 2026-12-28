@@ -33,8 +33,6 @@ class FeatureTracker : public ::dai::node::FeatureTracker {
     uint32_t minumumHarrisScore = 0;
 
     std::map<TrackedPoint, uint32_t> motionTrackedFeaturesInPreviousFrame;
-
-    bool enableDescriptorCalculation = false;
 };
 
 }  // namespace gate

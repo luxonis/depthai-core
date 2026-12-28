@@ -1,5 +1,6 @@
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <opencv2/calib3d.hpp>
@@ -319,4 +320,216 @@ TEST_CASE("ImageFilters TemporalFilter gives a frame of a new size or type the s
                                     raw16(makeDepthPattern16(800, 1280)));
     CAPTURE(next->getWidth(), next->getHeight(), next->getType());
     CHECK(runFilter(params, {earlier, next}) == runFilter(params, {next}));
+}
+
+TEST_CASE("ToFDepthConfidenceFilter handles RAW8, RAW16, zero pixels, and clamping without overflow", "[onhost]") {
+    auto runToFConfidence = [](const cv::Mat& depthMat, dai::ImgFrame::Type depthType, const cv::Mat& ampMat, dai::ImgFrame::Type ampType, float threshold) {
+        dai::Pipeline pipeline(false);
+        auto node = pipeline.create<dai::node::ToFDepthConfidenceFilter>();
+        node->setRunOnHost(true);
+        node->initialConfig->confidenceThreshold = threshold;
+        auto depthQueue = node->filteredDepth.createOutputQueue();
+        auto confQueue = node->confidence.createOutputQueue();
+        pipeline.start();
+
+        node->depth.send(makeFrame(depthMat, depthType, 1));
+        node->amplitude.send(makeFrame(ampMat, ampType, 1));
+
+        bool timedOut = false;
+        auto outDepth = depthQueue->get<dai::ImgFrame>(std::chrono::seconds(3), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(outDepth != nullptr);
+
+        auto outConf = confQueue->get<dai::ImgFrame>(std::chrono::seconds(3), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(outConf != nullptr);
+
+        pipeline.stop();
+        pipeline.wait();
+        return std::make_pair(outDepth, outConf);
+    };
+
+    constexpr int width = 16;
+    constexpr int height = 12;
+    constexpr std::size_t expectedBytes = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * sizeof(uint16_t);
+    constexpr unsigned int expectedStride = static_cast<unsigned int>(width * sizeof(uint16_t));
+
+    SECTION("RAW8 inputs produce exact RAW16 outputs without buffer overflow") {
+        cv::Mat depth8(height, width, CV_8UC1, cv::Scalar(200));
+        cv::Mat amp8(height, width, CV_8UC1, cv::Scalar(10));
+
+        // Pixel (0, 0): d=200, a=10 -> conf = (10 / sqrt(100)) * 100 = 100 >= 50 -> keep depth
+        // Pixel (0, 1): d=200, a=1 -> conf = (1 / 10) * 100 = 10 < 50 -> filtered to 0
+        amp8.at<uint8_t>(0, 1) = 1;
+        // Pixel (0, 2): zero amplitude -> conf = 65535 (no UB), keep depth
+        depth8.at<uint8_t>(0, 2) = 120;
+        amp8.at<uint8_t>(0, 2) = 0;
+        // Pixel (0, 3): zero depth -> conf = 65535 (no UB), depth = 0
+        depth8.at<uint8_t>(0, 3) = 0;
+        amp8.at<uint8_t>(0, 3) = 50;
+
+        auto [outDepth, outConf] = runToFConfidence(depth8, dai::ImgFrame::Type::RAW8, amp8, dai::ImgFrame::Type::RAW8, 50.0f);
+        REQUIRE(outDepth->getType() == dai::ImgFrame::Type::RAW16);
+        REQUIRE(outConf->getType() == dai::ImgFrame::Type::RAW16);
+        REQUIRE(outDepth->getStride() == expectedStride);
+        REQUIRE(outConf->getStride() == expectedStride);
+        REQUIRE(outDepth->getData().size() == expectedBytes);
+        REQUIRE(outConf->getData().size() == expectedBytes);
+
+        const cv::Mat filtered = outDepth->getCvFrame();
+        const cv::Mat conf = outConf->getCvFrame();
+        REQUIRE(filtered.type() == CV_16UC1);
+        REQUIRE(conf.type() == CV_16UC1);
+        CHECK(filtered.at<uint16_t>(0, 0) == 200);
+        CHECK(conf.at<uint16_t>(0, 0) == 100);
+        CHECK(filtered.at<uint16_t>(0, 1) == 0);
+        CHECK(conf.at<uint16_t>(0, 1) == 10);
+        CHECK(filtered.at<uint16_t>(0, 2) == 120);
+        CHECK(conf.at<uint16_t>(0, 2) == 65535);
+        CHECK(filtered.at<uint16_t>(0, 3) == 0);
+        CHECK(conf.at<uint16_t>(0, 3) == 65535);
+    }
+
+    SECTION("RAW16 inputs allocate exact RAW16 size and clamp overflowing confidence") {
+        cv::Mat depth16(height, width, CV_16UC1, cv::Scalar(2000));
+        cv::Mat amp16(height, width, CV_16UC1, cv::Scalar(200));
+
+        // Pixel (0, 1): low confidence (d=2000, a=10 -> conf ~ 31 < 500 -> filtered to 0)
+        amp16.at<uint16_t>(0, 1) = 10;
+        // Pixel (0, 2): zero amplitude -> conf = 65535
+        depth16.at<uint16_t>(0, 2) = 1500;
+        amp16.at<uint16_t>(0, 2) = 0;
+        // Pixel (0, 3): zero depth -> conf = 65535
+        depth16.at<uint16_t>(0, 3) = 0;
+        amp16.at<uint16_t>(0, 3) = 500;
+        // Pixel (0, 4): huge confidence (a=60000, d=2 -> 6e6 -> clamped to 65535 without UB)
+        depth16.at<uint16_t>(0, 4) = 2;
+        amp16.at<uint16_t>(0, 4) = 60000;
+
+        auto [outDepth, outConf] = runToFConfidence(depth16, dai::ImgFrame::Type::RAW16, amp16, dai::ImgFrame::Type::RAW16, 500.0f);
+        REQUIRE(outDepth->getType() == dai::ImgFrame::Type::RAW16);
+        REQUIRE(outConf->getType() == dai::ImgFrame::Type::RAW16);
+        REQUIRE(outDepth->getStride() == expectedStride);
+        REQUIRE(outConf->getStride() == expectedStride);
+        REQUIRE(outDepth->getData().size() == expectedBytes);
+        REQUIRE(outConf->getData().size() == expectedBytes);
+
+        const cv::Mat filtered = outDepth->getCvFrame();
+        const cv::Mat conf = outConf->getCvFrame();
+        CHECK(filtered.at<uint16_t>(0, 0) == 2000);
+        CHECK(conf.at<uint16_t>(0, 0) == static_cast<uint16_t>((200.0f / std::sqrt(1000.0f)) * 100.0f));
+        CHECK(filtered.at<uint16_t>(0, 1) == 0);
+        CHECK(conf.at<uint16_t>(0, 1) == static_cast<uint16_t>((10.0f / std::sqrt(1000.0f)) * 100.0f));
+        CHECK(filtered.at<uint16_t>(0, 2) == 1500);
+        CHECK(conf.at<uint16_t>(0, 2) == 65535);
+        CHECK(filtered.at<uint16_t>(0, 3) == 0);
+        CHECK(conf.at<uint16_t>(0, 3) == 65535);
+        CHECK(filtered.at<uint16_t>(0, 4) == 2);
+        CHECK(conf.at<uint16_t>(0, 4) == 65535);
+    }
+
+    SECTION("Padded stride and non-zero p1Offset inputs match tightly packed outputs") {
+        auto makePaddedOffsetFrame = [](const cv::Mat& mat, dai::ImgFrame::Type type, unsigned int extraRowBytes, unsigned int p1Offset, uint8_t poison) {
+            const std::size_t rowBytes = static_cast<std::size_t>(mat.cols) * mat.elemSize();
+            const std::size_t stride = rowBytes + extraRowBytes;
+            std::vector<uint8_t> bytes(p1Offset + static_cast<std::size_t>(mat.rows) * stride, poison);
+            for(int y = 0; y < mat.rows; ++y) {
+                const auto* srcRow = mat.ptr<uint8_t>(y);
+                std::copy(srcRow, srcRow + rowBytes, bytes.data() + p1Offset + static_cast<std::size_t>(y) * stride);
+            }
+            auto frame = std::make_shared<dai::ImgFrame>();
+            frame->setType(type);
+            frame->setSize(static_cast<unsigned int>(mat.cols), static_cast<unsigned int>(mat.rows));
+            frame->fb.stride = static_cast<unsigned int>(stride);
+            frame->fb.p1Offset = p1Offset;
+            frame->setData(std::move(bytes));
+            frame->setSequenceNum(7);
+            return frame;
+        };
+
+        auto runToFConfidenceFrames = [](const std::shared_ptr<dai::ImgFrame>& depthFrame, const std::shared_ptr<dai::ImgFrame>& ampFrame, float threshold) {
+            dai::Pipeline pipeline(false);
+            auto node = pipeline.create<dai::node::ToFDepthConfidenceFilter>();
+            node->setRunOnHost(true);
+            node->initialConfig->confidenceThreshold = threshold;
+            auto depthQueue = node->filteredDepth.createOutputQueue();
+            auto confQueue = node->confidence.createOutputQueue();
+            pipeline.start();
+
+            node->depth.send(depthFrame);
+            node->amplitude.send(ampFrame);
+
+            bool timedOut = false;
+            auto outDepth = depthQueue->get<dai::ImgFrame>(std::chrono::seconds(3), timedOut);
+            REQUIRE_FALSE(timedOut);
+            REQUIRE(outDepth != nullptr);
+
+            auto outConf = confQueue->get<dai::ImgFrame>(std::chrono::seconds(3), timedOut);
+            REQUIRE_FALSE(timedOut);
+            REQUIRE(outConf != nullptr);
+
+            pipeline.stop();
+            pipeline.wait();
+            return std::make_pair(outDepth, outConf);
+        };
+
+        constexpr int paddedW = 13;
+        constexpr int paddedH = 11;
+        constexpr unsigned int packedOutStride = static_cast<unsigned int>(paddedW * sizeof(uint16_t));
+        constexpr std::size_t packedOutBytes = static_cast<std::size_t>(paddedW) * static_cast<std::size_t>(paddedH) * sizeof(uint16_t);
+
+        cv::Mat depth8(paddedH, paddedW, CV_8UC1);
+        cv::Mat amp8(paddedH, paddedW, CV_8UC1);
+        for(int y = 0; y < paddedH; ++y) {
+            for(int x = 0; x < paddedW; ++x) {
+                depth8.at<uint8_t>(y, x) = static_cast<uint8_t>((x + y) % 9 == 0 ? 0 : (50 + ((x * 11 + y * 17) % 180)));
+                amp8.at<uint8_t>(y, x) = static_cast<uint8_t>((x + y) % 7 == 0 ? 0 : (1 + ((x * 5 + y * 13) % 40)));
+            }
+        }
+        auto [packedDepth8, packedConf8] = runToFConfidence(depth8, dai::ImgFrame::Type::RAW8, amp8, dai::ImgFrame::Type::RAW8, 50.0f);
+        auto [paddedDepth8, paddedConf8] = runToFConfidenceFrames(
+            makePaddedOffsetFrame(depth8, dai::ImgFrame::Type::RAW8, 7, 48, 0xA5), makePaddedOffsetFrame(amp8, dai::ImgFrame::Type::RAW8, 11, 32, 0x5A), 50.0f);
+        REQUIRE(paddedDepth8->fb.p1Offset == 0);
+        REQUIRE(paddedConf8->fb.p1Offset == 0);
+        REQUIRE(paddedDepth8->getStride() == packedOutStride);
+        REQUIRE(paddedConf8->getStride() == packedOutStride);
+        REQUIRE(paddedDepth8->getData().size() == packedOutBytes);
+        REQUIRE(paddedConf8->getData().size() == packedOutBytes);
+        CHECK(getFrameBytes(paddedDepth8) == getFrameBytes(packedDepth8));
+        CHECK(getFrameBytes(paddedConf8) == getFrameBytes(packedConf8));
+
+        cv::Mat depth16(paddedH, paddedW, CV_16UC1);
+        cv::Mat amp16(paddedH, paddedW, CV_16UC1);
+        for(int y = 0; y < paddedH; ++y) {
+            for(int x = 0; x < paddedW; ++x) {
+                depth16.at<uint16_t>(y, x) = static_cast<uint16_t>((x + y) % 11 == 0 ? 0 : (2 + ((x * 131 + y * 257) % 4000)));
+                amp16.at<uint16_t>(y, x) = static_cast<uint16_t>((x + y) % 8 == 0 ? 0 : (5 + ((x * 313 + y * 509) % 8000)));
+            }
+        }
+        auto [packedDepth16, packedConf16] = runToFConfidence(depth16, dai::ImgFrame::Type::RAW16, amp16, dai::ImgFrame::Type::RAW16, 400.0f);
+        auto [paddedDepth16, paddedConf16] = runToFConfidenceFrames(makePaddedOffsetFrame(depth16, dai::ImgFrame::Type::RAW16, 10, 64, 0xCC),
+                                                                    makePaddedOffsetFrame(amp16, dai::ImgFrame::Type::RAW16, 14, 20, 0x33),
+                                                                    400.0f);
+        REQUIRE(paddedDepth16->fb.p1Offset == 0);
+        REQUIRE(paddedConf16->fb.p1Offset == 0);
+        REQUIRE(paddedDepth16->getStride() == packedOutStride);
+        REQUIRE(paddedConf16->getStride() == packedOutStride);
+        REQUIRE(paddedDepth16->getData().size() == packedOutBytes);
+        REQUIRE(paddedConf16->getData().size() == packedOutBytes);
+        CHECK(getFrameBytes(paddedDepth16) == getFrameBytes(packedDepth16));
+        CHECK(getFrameBytes(paddedConf16) == getFrameBytes(packedConf16));
+
+        // Odd p1Offset and odd stride for RAW16 must stay alignment-safe and match tightly packed output.
+        auto [unalignedOffsetDepth16, unalignedOffsetConf16] = runToFConfidenceFrames(makePaddedOffsetFrame(depth16, dai::ImgFrame::Type::RAW16, 0, 1, 0xAA),
+                                                                                      makePaddedOffsetFrame(amp16, dai::ImgFrame::Type::RAW16, 0, 3, 0x55),
+                                                                                      400.0f);
+        CHECK(getFrameBytes(unalignedOffsetDepth16) == getFrameBytes(packedDepth16));
+        CHECK(getFrameBytes(unalignedOffsetConf16) == getFrameBytes(packedConf16));
+
+        auto [unalignedStrideDepth16, unalignedStrideConf16] = runToFConfidenceFrames(makePaddedOffsetFrame(depth16, dai::ImgFrame::Type::RAW16, 3, 0, 0xBB),
+                                                                                      makePaddedOffsetFrame(amp16, dai::ImgFrame::Type::RAW16, 5, 1, 0x44),
+                                                                                      400.0f);
+        CHECK(getFrameBytes(unalignedStrideDepth16) == getFrameBytes(packedDepth16));
+        CHECK(getFrameBytes(unalignedStrideConf16) == getFrameBytes(packedConf16));
+    }
 }

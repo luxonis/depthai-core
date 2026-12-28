@@ -9,6 +9,7 @@
 #include "depthai/beta/datatype/MPPalmDetectionParserConfig.hpp"
 #include "depthai/beta/datatype/Map2D.hpp"
 #include "depthai/beta/datatype/MapOutputParserConfig.hpp"
+#include "depthai/beta/datatype/MultiDeviceCalibrationControl.hpp"
 #include "depthai/beta/datatype/MultiDeviceCalibrationResult.hpp"
 #include "depthai/beta/datatype/PPTextDetectionParserConfig.hpp"
 #include "depthai/beta/datatype/Predictions.hpp"
@@ -36,6 +37,7 @@ DEPTHAI_SERIALIZE_DEFINE(MLSDParserConfig)
 DEPTHAI_SERIALIZE_DEFINE(MPPalmDetectionParserConfig)
 DEPTHAI_SERIALIZE_DEFINE(Map2D)
 DEPTHAI_SERIALIZE_DEFINE(MapOutputParserConfig)
+DEPTHAI_SERIALIZE_DEFINE(MultiDeviceCalibrationControl)
 DEPTHAI_SERIALIZE_DEFINE(MultiDeviceCalibrationResult)
 DEPTHAI_SERIALIZE_DEFINE(PPTextDetectionParserConfig)
 DEPTHAI_SERIALIZE_DEFINE(Prediction)

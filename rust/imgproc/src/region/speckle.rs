@@ -10,6 +10,9 @@ use super::scan;
 
 const MAX_SIDE: usize = 32767;
 const FLAG_PAD: usize = 8;
+const WORD: usize = 64;
+const ONES: u64 = 0x0101_0101_0101_0101;
+const PACK: u64 = 0x0102_0408_1020_4080;
 
 export! {
     fn dai_region_speckle_work_bytes(width: i32, height: i32, bytes: *mut u64) {
@@ -59,7 +62,8 @@ impl Disparity for i16 {
 }
 
 fn work_bytes(w: usize, h: usize) -> usize {
-    8 + 8 * w * h + 4 * (h + 1) + 4 * w + w + w + FLAG_PAD
+    let padded = w.div_ceil(WORD) * WORD;
+    16 + 8 * w * h + 4 * (h + 1) + 4 * w + w + 3 * padded + FLAG_PAD + 4 * padded / 8
 }
 
 struct Work<'a> {
@@ -67,8 +71,11 @@ struct Work<'a> {
     runs: &'a mut [u32],
     rows: &'a mut [u32],
     alone: &'a mut [u32],
+    bits: &'a mut [u64],
     lone: &'a mut [u8],
     flags: &'a mut [u8],
+    up: &'a mut [u8],
+    down: &'a mut [u8],
 }
 
 fn take<'a, T>(buf: &mut &'a mut [u8], n: usize) -> &'a mut [T] {
@@ -91,8 +98,11 @@ impl<'a> Work<'a> {
             runs: take(&mut buf, w * h),
             rows: take(&mut buf, h + 1),
             alone: take(&mut buf, w),
+            bits: take(&mut buf, 4 * w.div_ceil(WORD)),
             lone: take(&mut buf, w),
-            flags: take(&mut buf, w + FLAG_PAD),
+            flags: take(&mut buf, w.div_ceil(WORD) * WORD + FLAG_PAD),
+            up: take(&mut buf, w.div_ceil(WORD) * WORD),
+            down: take(&mut buf, w.div_ceil(WORD) * WORD),
         })
     }
 }
@@ -124,7 +134,10 @@ fn label<T: Disparity>(img: &mut PlaneMut<T>, limit: T::Diff, max_size: usize, w
     let (w, h) = (img.width(), img.height());
     let mut n = 0usize;
     let mut dense = false;
+    let mut linked_above = false;
     wk.flags[w..].fill(2);
+    wk.up[w..].fill(0);
+    wk.down[w..].fill(0);
     for y in 0..h {
         wk.rows[y] = n as u32;
         let start = n;
@@ -135,17 +148,25 @@ fn label<T: Disparity>(img: &mut PlaneMut<T>, limit: T::Diff, max_size: usize, w
             let down: &[T] = if y + 1 < h { img.row(y + 1) } else { &[] };
             row_flags(row, limit, wk.flags);
             if dense {
-                lone_pixels(wk.flags, wk.lone, [up, row, if down.is_empty() { row } else { down }], limit);
-            }
-            (n, alone) = if dense {
-                dense_runs(wk.flags, [up, row, down], (limit, max_size), n, (wk.runs, wk.parent, wk.alone))
+                // The links to the row above are the links that the row above found to this row
+                std::mem::swap(&mut wk.up, &mut wk.down);
+                if !linked_above {
+                    links(up, row, limit, wk.up);
+                }
+                links(down, row, limit, wk.down);
+                lone_pixels(wk.flags, wk.lone, wk.up, wk.down);
+                (n, alone) = dense_runs(wk, w, max_size, n);
+                if y > 0 {
+                    join_links(wk, w, wk.rows[y - 1] as usize, start);
+                }
             } else {
-                (row_runs(wk.flags, w, n, wk.runs, wk.parent), 0)
-            };
-            if y > 0 {
-                let above = wk.rows[y - 1] as usize..start;
-                join_rows(wk, above, start..n, up, row, limit);
+                (n, alone) = (row_runs(wk.flags, w, n, wk.runs, wk.parent), 0);
+                if y > 0 {
+                    let above = wk.rows[y - 1] as usize..start;
+                    join_rows(wk, above, start..n, up, row, limit);
+                }
             }
+            linked_above = dense;
         }
         let mut found = n - start + alone;
         let row = img.row_mut(y);
@@ -159,17 +180,27 @@ fn label<T: Disparity>(img: &mut PlaneMut<T>, limit: T::Diff, max_size: usize, w
     wk.rows[h] = n as u32;
 }
 
+// out[x] = 1 where the pixels of the two rows are in one region. `other` is empty above the first and below the last row
 #[inline(always)]
-fn lone_pixels<T: Disparity>(flags: &mut [u8], lone: &mut [u8], [up, row, down]: [&[T]; 3], limit: T::Diff) {
-    let w = row.len();
+fn links<T: Disparity>(other: &[T], row: &[T], limit: T::Diff, out: &mut [u8]) {
     let zero = T::default();
-    let (flags, lone, up, down) = (&mut flags[..w + 1], &mut lone[..w], &up[..w], &down[..w]);
+    let out = &mut out[..row.len()];
+    if other.is_empty() {
+        out.fill(0);
+        return;
+    }
+    for ((o, &a), &b) in out.iter_mut().zip(row).zip(other) {
+        *o = ((a != zero) & (b != zero) & (a.diff(b) <= limit)) as u8;
+    }
+}
+
+#[inline(always)]
+fn lone_pixels(flags: &mut [u8], lone: &mut [u8], up: &[u8], down: &[u8]) {
+    let w = lone.len();
+    let (flags, up, down) = (&mut flags[..w + 1], &up[..w], &down[..w]);
     for x in 0..w {
         let (f, right) = (flags[x], flags[x + 1]);
-        let (a, u, d) = (row[x], up[x], down[x]);
-        let vu = (u != zero) & (a.diff(u) <= limit);
-        let vd = (d != zero) & (a.diff(d) <= limit);
-        let l = (f == 2) & (right != 1) & !vu & !vd;
+        let l = (f == 2) & (right != 1) & ((up[x] | down[x]) == 0);
         lone[x] = l as u8;
         flags[x] = if l { 0 } else { f };
     }
@@ -192,11 +223,6 @@ fn row_flags<T: Disparity>(row: &[T], limit: T::Diff, flags: &mut [u8]) {
 }
 
 #[inline(always)]
-fn linked<T: Disparity>(other: &[T], row: &[T], x: usize, limit: T::Diff) -> bool {
-    x < other.len() && other[x] != T::default() && row[x].diff(other[x]) <= limit
-}
-
-#[inline(always)]
 fn row_runs(flags: &[u8], w: usize, mut n: usize, runs: &mut [u32], parent: &mut [i32]) -> usize {
     let mut x = 0;
     loop {
@@ -212,33 +238,63 @@ fn row_runs(flags: &[u8], w: usize, mut n: usize, runs: &mut [u32], parent: &mut
     }
 }
 
+// out bit x = bit `bit` of bytes[x]. The bytes come in whole words of 64 and only have the bits 0 and 1
 #[inline(always)]
-fn dense_runs<T: Disparity>(
-    flags: &[u8],
-    rows: [&[T]; 3],
-    (limit, max_size): (T::Diff, usize),
-    mut n: usize,
-    (runs, parent, lone): (&mut [u32], &mut [i32], &mut [u32]),
-) -> (usize, usize) {
-    let [up, row, down] = rows;
-    let (w, mut alone, mut x) = (row.len(), 0, 0);
-    loop {
-        x = scan::find_ne(flags, x, 0);
-        if x >= w {
-            return (n, alone);
+fn pack(bytes: &[u8], bit: u32, out: &mut [u64]) {
+    for (o, word) in out.iter_mut().zip(bytes.chunks_exact(WORD)) {
+        *o = 0;
+        for (k, b) in word.chunks_exact(8).enumerate() {
+            let v = u64::from_le_bytes(b.try_into().unwrap()) >> bit & ONES;
+            *o |= (v.wrapping_mul(PACK) >> 56) << (8 * k);
         }
-        let end = scan::find_ne(flags, x + 1, 1);
-        let run = x as u32 | (end as u32) << 16;
-        if end - x <= max_size && !(x..end).any(|i| linked(up, row, i, limit) || linked(down, row, i, limit)) {
-            lone[alone] = run;
-            alone += 1;
-        } else {
-            runs[n] = run;
-            parent[n] = -((end - x) as i32);
-            n += 1;
-        }
-        x = end;
     }
+}
+
+// Rows of short runs: the flags and links become one bit per pixel, and the runs come from the set bits of whole words
+#[inline(always)]
+fn dense_runs(wk: &mut Work, w: usize, max_size: usize, mut n: usize) -> (usize, usize) {
+    let words = w.div_ceil(WORD);
+    let (start, rest) = wk.bits.split_at_mut(words);
+    let (cont, rest) = rest.split_at_mut(words);
+    let (link, up) = rest.split_at_mut(words);
+    pack(wk.flags, 1, start);
+    pack(wk.flags, 0, cont);
+    pack(wk.up, 0, up);
+    pack(wk.down, 0, link);
+    link.iter_mut().zip(up.iter()).for_each(|(l, &u)| *l |= u);
+    if w % WORD != 0 {
+        start[words - 1] &= (1 << (w % WORD)) - 1;
+    }
+    let (mut alone, mut first, mut begins) = (0, 0, start[0]);
+    for k in 0..words {
+        let next = if k + 1 < words { cont[k + 1] } else { 0 };
+        let mut ends = (start[k] | cont[k]) & !(cont[k] >> 1 | next << 63);
+        while ends != 0 {
+            let end = k * WORD + ends.trailing_zeros() as usize + 1;
+            ends &= ends - 1;
+            while begins == 0 {
+                first += 1;
+                begins = start[first];
+            }
+            let x = first * WORD + begins.trailing_zeros() as usize;
+            begins &= begins - 1;
+            let linked = if first == k {
+                link[k] >> (x % WORD) & (!0 >> (WORD - (end - x))) != 0
+            } else {
+                link[first] >> (x % WORD) != 0 || link[first + 1..k].iter().any(|&l| l != 0) || link[k] & (!0 >> (WORD - 1 - (end - 1) % WORD)) != 0
+            };
+            let run = x as u32 | (end as u32) << 16;
+            if end - x <= max_size && !linked {
+                wk.alone[alone] = run;
+                alone += 1;
+            } else {
+                wk.runs[n] = run;
+                wk.parent[n] = -((end - x) as i32);
+                n += 1;
+            }
+        }
+    }
+    (n, alone)
 }
 
 #[inline(always)]
@@ -259,6 +315,32 @@ fn join_rows<T: Disparity>(wk: &mut Work, above: Range<usize>, here: Range<usize
             i += 1;
         } else {
             j += 1;
+        }
+    }
+}
+
+// Joins the runs of two rows at the link bits that dense_runs stored. A linked pixel is inside a run of both rows: single
+// pixels and runs without a link are not in the lists. After a link, the rest of the overlap of the two runs is skipped.
+#[inline(always)]
+fn join_links(wk: &mut Work, w: usize, mut i: usize, mut j: usize) {
+    let words = w.div_ceil(WORD);
+    let up = &wk.bits[3 * words..];
+    let mut skip = 0;
+    for (k, &word) in up.iter().enumerate() {
+        let base = k * WORD;
+        let after = |skip: usize| if skip >= base + WORD { 0 } else { !0u64 << (skip.max(base) - base) };
+        let mut links = word & after(skip);
+        while links != 0 {
+            let x = base + links.trailing_zeros() as usize;
+            while span(wk.runs[i]).1 <= x {
+                i += 1;
+            }
+            while span(wk.runs[j]).1 <= x {
+                j += 1;
+            }
+            union(wk.parent, i, j);
+            skip = span(wk.runs[i]).1.min(span(wk.runs[j]).1);
+            links &= after(skip);
         }
     }
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+
 #include "depthai/common/EepromData.hpp"
 
 #define MAX_CAMERAS (10 - 2)  // The last two legacy camera slots are reserved for IMU calibration parameters
@@ -170,7 +171,8 @@ struct gen2_eeprom_data {
 
 int eeprom_open(dai::CameraBoardSocket camSocket = dai::CameraBoardSocket::AUTO);
 int eeprom_open_cba(dai::CameraBoardSocket camSocket, int bus, uint16_t address);  // Doesn't need CameraSingleton: works while it is still initializing
-int eeprom_open_image(dai::CameraBoardSocket camSocket, std::vector<uint8_t> image);  // Read-only, from EEPROM content at address 0 (e.g. what CamX read); doesn't need CameraSingleton
+int eeprom_open_image(dai::CameraBoardSocket camSocket,
+                      std::vector<uint8_t> image);  // Read-only, from EEPROM content at address 0 (e.g. what CamX read); doesn't need CameraSingleton
 int eeprom_close(dai::CameraBoardSocket camSocket = dai::CameraBoardSocket::AUTO);
 bool eeprom_found(dai::CameraBoardSocket camSocket = dai::CameraBoardSocket::AUTO);
 
@@ -179,7 +181,8 @@ eeprom_status eeprom_store_config(dai::EepromData& board_data_config,
                                   eeprom_area area,
                                   bool factory_permissions,
                                   bool protected_permissions,
-                                  dai::CameraBoardSocket camSocket = dai::CameraBoardSocket::AUTO);
+                                  dai::CameraBoardSocket camSocket = dai::CameraBoardSocket::AUTO,
+                                  std::string* errorDetail = nullptr);
 eeprom_status eeprom_load_config(dai::EepromData& board_data_config, eeprom_area area, dai::CameraBoardSocket camSocket = dai::CameraBoardSocket::AUTO);
 std::tuple<bool, std::string> eeprom_factory_reset(dai::CameraBoardSocket camSocket = dai::CameraBoardSocket::AUTO);
 const char* eeprom_status_to_str(eeprom_status status);
