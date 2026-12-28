@@ -312,7 +312,7 @@ TEST_CASE("AprilTagConfig serialization roundtrip preserves all fields") {
 }
 
 TEST_CASE("StreamPacketDesc move semantics deallocate overwritten data and reset moved-from fd") {
-    constexpr std::uint32_t kLen = 64;
+    static constexpr std::uint32_t kLen = 64;
     auto makePacket = [](long fdVal, uint8_t fill) {
         dai::StreamPacketDesc p;
         p.length = kLen;
