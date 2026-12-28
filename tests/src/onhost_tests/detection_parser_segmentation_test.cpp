@@ -310,7 +310,7 @@ TEST_CASE("SegmentationParserUtils handles non-divisible stepSize without overfl
     auto logger = makeSegNullLogger();
     constexpr int kWidth = 5;
     constexpr int kHeight = 3;
-    constexpr int kChannels = 3;
+    static constexpr int kChannels = 3;
 
     // Class winner at (h, w) is (h + w) % kChannels.
     auto winnerAt = [](int h, int w) { return (h + w) % kChannels; };
