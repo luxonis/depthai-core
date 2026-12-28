@@ -76,7 +76,7 @@ struct CameraFeatures {
     std::optional<CameraSensorConfig> calibrationResolution = std::nullopt;
 
     /**
-     * Whether the sensor can follow the hardware frame sync (FSYNC) pulse. Without it, AUTO frame sync uses TIME_PTP on RVC4.
+     * Whether the sensor can follow the hardware frame sync (FSYNC) pulse.
      * True when the device does not report it.
      */
     bool hasHardwareFrameSync = true;
