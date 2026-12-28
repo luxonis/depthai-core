@@ -351,7 +351,8 @@ std::function<std::tuple<bool, std::string>(std::optional<std::vector<dai::Multi
 std::function<std::tuple<bool, std::string>(dai::EepromData, bool, bool, dai::CameraBoardSocket)> storeToEeprom =
     [](dai::EepromData localEepromData, bool factoryPermissions, bool protectedPermissions, dai::CameraBoardSocket skt) -> std::tuple<bool, std::string> {
     pipelineBuilder.getSystemLogger()->info("Store to EEPROM");
-    eeprom_status res = eeprom_store_config(localEepromData, EEPROM_AREA_USER, factoryPermissions, protectedPermissions, skt);
+    std::string errorDetail;
+    eeprom_status res = eeprom_store_config(localEepromData, EEPROM_AREA_USER, factoryPermissions, protectedPermissions, skt, &errorDetail);
     if(res == EEPROM_NO_PROTECTED_PERMISSIONS) {
         return {false, "No PROTECTED permissions to override protected EEPROM fields"};
     }
@@ -368,8 +369,9 @@ std::function<std::tuple<bool, std::string>(dai::EepromData, bool, bool, dai::Ca
         pipelineBuilder.getSystemLogger()->info("Setting EEPROM data succesfull");
         return {true, ""};
     } else {
-        pipelineBuilder.getSystemLogger()->warn("Setting EEPROM data unsuccesfull, return code: {}", eeprom_status_to_str(res));
-        return {false, "Error flashing calibration to USER area, error: " + std::string(eeprom_status_to_str(res))};
+        const std::string detailSuffix = errorDetail.empty() ? "" : " (" + errorDetail + ")";
+        pipelineBuilder.getSystemLogger()->warn("Setting EEPROM data unsuccesfull, return code: {}{}", eeprom_status_to_str(res), detailSuffix);
+        return {false, "Error flashing calibration to USER area, error: " + std::string(eeprom_status_to_str(res)) + detailSuffix};
     }
 };
 
@@ -377,7 +379,8 @@ std::function<std::tuple<bool, std::string>(dai::EepromData, bool, bool, dai::Ca
     [](dai::EepromData localEepromData, bool factoryPermissions, bool protectedPermissions, dai::CameraBoardSocket skt) -> std::tuple<bool, std::string> {
     pipelineBuilder.getSystemLogger()->info("Storing factory eeprom data");
 
-    eeprom_status res = eeprom_store_config(localEepromData, EEPROM_AREA_FACTORY, factoryPermissions, protectedPermissions, skt);
+    std::string errorDetail;
+    eeprom_status res = eeprom_store_config(localEepromData, EEPROM_AREA_FACTORY, factoryPermissions, protectedPermissions, skt, &errorDetail);
     if(res == EEPROM_OK) {
         return {true, ""};
     } else if(res == EEPROM_NO_PROTECTED_PERMISSIONS) {
@@ -385,7 +388,8 @@ std::function<std::tuple<bool, std::string>(dai::EepromData, bool, bool, dai::Ca
     } else if(res == EEPROM_NO_FACTORY_PERMISSIONS) {
         return {false, "No FACTORY permissions to flash FACTORY area"};
     } else {
-        return {false, "Error flashing calibration to FACTORY area, error: " + std::string(eeprom_status_to_str(res))};
+        const std::string detailSuffix = errorDetail.empty() ? "" : " (" + errorDetail + ")";
+        return {false, "Error flashing calibration to FACTORY area, error: " + std::string(eeprom_status_to_str(res)) + detailSuffix};
     }
 };
 
@@ -1048,50 +1052,50 @@ int main(int argc, char** args) {
         rpcHandle(*mainRpc, "getOSVersion", []() { return dai::gate::getOSVersionString(); });
         rpcHandle(*mainRpc, "onInit", onInit);
 
-        // TODO(themarpe) - deprecate
-        rpcHandle(*mainRpc, "readFromXLink", [](std::string streamName, std::uint32_t mem, std::uint32_t size) {
-            std::uint8_t* dest = (std::uint8_t*)mem;
-
-            auto streamId = XLinkOpenStream(0, streamName.c_str(), 1);
-            std::uint32_t offset = 0;
-            do {
-                std::uint32_t toRead = std::min((std::uint32_t)dai::device::XLINK_USB_BUFFER_MAX_SIZE, size - offset);
-                streamPacketDesc_t* packet = nullptr;
-                auto status = XLinkReadData(streamId, &packet);
-                if(status == X_LINK_SUCCESS) {
-                    watchdogKeepalive();  // RPC handlers are not preemptive: a long one would let the watchdog expire
-                    memcpy(dest + offset, packet->data, packet->length);
-                    XLinkReleaseData(streamId);
-                    offset += toRead;
-                } else {
-                    using namespace std::chrono_literals;
-                    std::this_thread::sleep_for(10ms);
-                    continue;
-                }
-            } while(offset < size);
-        });
-
         std::function<void(std::string, std::uint32_t)> readAssetStorageFromXLink = [](std::string streamName, std::uint32_t size) {
-            assetStorageVector = std::make_shared<std::vector<uint8_t>>(std::vector<uint8_t>(size));
-            std::uint8_t* dest = (std::uint8_t*)assetStorageVector->data();
+            if(size == 0) {
+                assetStorageVector.reset();
+                assets.setStorage(nullptr);
+                return;
+            }
 
-            auto streamId = XLinkOpenStream(0, streamName.c_str(), 1);
+            auto storage = std::make_shared<std::vector<uint8_t>>(size);
+            std::uint8_t* dest = storage->data();
+
+            const streamId_t streamId = XLinkOpenStream(0, streamName.c_str(), 1);
+            if(streamId == INVALID_STREAM_ID) {
+                throw std::runtime_error("Failed to open asset storage XLink stream: " + streamName);
+            }
+
             std::uint32_t offset = 0;
-            do {
-                std::uint32_t toRead = std::min((std::uint32_t)dai::device::XLINK_USB_BUFFER_MAX_SIZE, size - offset);
-                streamPacketDesc_t* packet = nullptr;
-                auto status = XLinkReadData(streamId, &packet);
-                if(status == X_LINK_SUCCESS) {
-                    watchdogKeepalive();  // RPC handlers are not preemptive: a long one would let the watchdog expire
-                    memcpy(dest + offset, packet->data, packet->length);
-                    XLinkReleaseData(streamId);
-                    offset += toRead;
-                } else {
-                    using namespace std::chrono_literals;
-                    std::this_thread::sleep_for(10ms);
-                    continue;
+            while(offset < size) {
+                if(!isRunning) {
+                    throw std::runtime_error("Device shutting down during asset storage transfer");
                 }
-            } while(offset < size);
+                streamPacketDesc_t* packet = nullptr;
+                const auto status = XLinkReadData(streamId, &packet);
+                if(status != X_LINK_SUCCESS) {
+                    throw std::runtime_error("Failed to read asset storage from XLink stream: " + streamName);
+                }
+                if(packet == nullptr) {
+                    XLinkReleaseData(streamId);
+                    throw std::runtime_error("Asset storage XLink stream returned null packet");
+                }
+                const auto packetLength = static_cast<std::uint64_t>(packet->length);
+                if(packetLength == 0 || packet->data == nullptr) {
+                    XLinkReleaseData(streamId);
+                    throw std::runtime_error("Asset storage XLink stream received empty packet");
+                }
+                if(packetLength > static_cast<std::uint64_t>(size - offset)) {
+                    XLinkReleaseData(streamId);
+                    throw std::runtime_error("Asset storage XLink stream sent more bytes than announced");
+                }
+                std::memcpy(dest + offset, packet->data, static_cast<std::size_t>(packetLength));
+                XLinkReleaseData(streamId);
+                offset += static_cast<std::uint32_t>(packetLength);
+            }
+
+            assetStorageVector = std::move(storage);
             assets.setStorage(dest);
         };
 

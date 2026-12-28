@@ -514,3 +514,213 @@ TEST_CASE("DepthAI VPP projects the same pattern as OpenCV on the camera", "[dep
         CHECK(checksum == checksums[i]);
     }
 }
+
+namespace {
+
+std::shared_ptr<ImgFrame> makeFeatureTrackerGridFrame(unsigned width, unsigned height, unsigned shiftX, int64_t seq) {
+    cv::Mat gray(static_cast<int>(height), static_cast<int>(width), CV_8UC1, cv::Scalar(32));
+    constexpr int cell = 32;
+    for(int y = 0; y < gray.rows; ++y) {
+        auto* row = gray.ptr<uint8_t>(y);
+        for(int x = 0; x < gray.cols; ++x) {
+            const int gx = (x + static_cast<int>(shiftX)) / cell;
+            const int gy = y / cell;
+            const bool dark = ((gx + gy) % 2) == 0;
+            row[x] = dark ? 30 : 225;
+        }
+    }
+    auto frame = std::make_shared<ImgFrame>();
+    frame->setCvFrame(gray, ImgFrame::Type::GRAY8);
+    frame->setSequenceNum(seq);
+    frame->setTimestamp(std::chrono::steady_clock::now());
+    return frame;
+}
+
+std::shared_ptr<ImgFrame> makeFeatureTrackerTwinPatchFrame(unsigned width, unsigned height, int xLeft, int xRight, int yCenter, int64_t seq) {
+    cv::Mat gray(static_cast<int>(height), static_cast<int>(width), CV_8UC1, cv::Scalar(128));
+    // Place two identical isolated asymmetric corner patterns at the same y, one at x < height and one at x > height.
+    auto stampPatch = [&](int cx, int cy) {
+        cv::rectangle(gray, cv::Rect(cx - 12, cy - 12, 12, 12), cv::Scalar(20), cv::FILLED);
+        cv::rectangle(gray, cv::Rect(cx, cy, 12, 12), cv::Scalar(240), cv::FILLED);
+        cv::rectangle(gray, cv::Rect(cx - 12, cy, 12, 12), cv::Scalar(200), cv::FILLED);
+        cv::rectangle(gray, cv::Rect(cx, cy - 12, 12, 12), cv::Scalar(40), cv::FILLED);
+        cv::rectangle(gray, cv::Rect(cx + 4, cy - 10, 6, 6), cv::Scalar(235), cv::FILLED);
+    };
+    stampPatch(xLeft, yCenter);
+    stampPatch(xRight, yCenter);
+
+    auto frame = std::make_shared<ImgFrame>();
+    frame->setCvFrame(gray, ImgFrame::Type::GRAY8);
+    frame->setSequenceNum(seq);
+    frame->setTimestamp(std::chrono::steady_clock::now());
+    return frame;
+}
+
+}  // namespace
+
+TEST_CASE("RVC4 FeatureTracker non-square ORB descriptor mode computes descriptors without swapping width and height", "[feature_tracker][rvc4]") {
+    Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != Platform::RVC4) {
+        SKIP("RVC4-only FeatureTracker test");
+    }
+
+    constexpr unsigned width = 640;
+    constexpr unsigned height = 384;
+    constexpr int xLeft = 160;
+    constexpr int xRight = 480;
+    constexpr int yCenter = 192;
+    constexpr int32_t maxFeatures = 128;
+
+    auto featureTracker = pipeline.create<node::FeatureTracker>();
+    featureTracker->initialConfig->setMotionEstimator(false);
+    FeatureTrackerConfig::CornerDetector cornerDetector{};
+    cornerDetector.type = FeatureTrackerConfig::CornerDetector::Type::HARRIS;
+    cornerDetector.numMaxFeatures = maxFeatures;
+    cornerDetector.numTargetFeatures = maxFeatures;
+    cornerDetector.thresholds.initialValue = 1000.f;
+    featureTracker->initialConfig->setCornerDetector(cornerDetector);
+
+    auto imageQueue = featureTracker->inputImage.createInputQueue();
+    auto featuresQueue = featureTracker->outputFeatures.createOutputQueue();
+
+    pipeline.start();
+
+    imageQueue->send(makeFeatureTrackerTwinPatchFrame(width, height, xLeft, xRight, yCenter, 1));
+    bool timedOut = false;
+    auto tracked = featuresQueue->get<TrackedFeatures>(std::chrono::seconds(10), timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(tracked != nullptr);
+    REQUIRE_FALSE(tracked->trackedFeatures.empty());
+    CHECK(tracked->trackedFeatures.size() <= static_cast<size_t>(maxFeatures));
+
+    std::vector<const TrackedFeature*> leftFeatures;
+    std::vector<const TrackedFeature*> rightFeatures;
+    for(const auto& feature : tracked->trackedFeatures) {
+        CHECK(feature.position.x >= 0.f);
+        CHECK(feature.position.x < static_cast<float>(width));
+        CHECK(feature.position.y >= 0.f);
+        CHECK(feature.position.y < static_cast<float>(height));
+        if(std::abs(feature.position.x - static_cast<float>(xLeft)) <= 20.f && std::abs(feature.position.y - static_cast<float>(yCenter)) <= 20.f) {
+            leftFeatures.push_back(&feature);
+        }
+        if(feature.position.x > static_cast<float>(height) && std::abs(feature.position.x - static_cast<float>(xRight)) <= 20.f
+           && std::abs(feature.position.y - static_cast<float>(yCenter)) <= 20.f) {
+            rightFeatures.push_back(&feature);
+        }
+    }
+
+    REQUIRE_FALSE(leftFeatures.empty());
+    REQUIRE_FALSE(rightFeatures.empty());
+
+    // Find a corresponding corner pair at the same relative (dx, dy) within the two identical patches.
+    // On unpatched firmware, xRight > height was clamped to height - 1 so the right descriptor sampled uniform background instead of the patch.
+    bool matchedTranslatedPair = false;
+    const float expectedDx = static_cast<float>(xRight - xLeft);
+    for(const auto* lf : leftFeatures) {
+        const bool leftNonZero = std::any_of(lf->descriptor.begin(), lf->descriptor.end(), [](uint8_t byte) { return byte != 0; });
+        if(!leftNonZero) continue;
+        for(const auto* rf : rightFeatures) {
+            if(std::abs((rf->position.x - lf->position.x) - expectedDx) <= 1.f && std::abs(rf->position.y - lf->position.y) <= 1.f) {
+                CHECK(rf->descriptor == lf->descriptor);
+                matchedTranslatedPair = true;
+                break;
+            }
+        }
+        if(matchedTranslatedPair) break;
+    }
+    REQUIRE(matchedTranslatedPair);
+
+    pipeline.stop();
+    pipeline.wait();
+}
+
+TEST_CASE("RVC4 FeatureTracker accepts runtime config updates while motionEstimator is enabled", "[feature_tracker][rvc4]") {
+    Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != Platform::RVC4) {
+        SKIP("RVC4-only FeatureTracker test");
+    }
+
+    constexpr unsigned width = 640;
+    constexpr unsigned height = 384;
+    constexpr int32_t initialMaxFeatures = 128;
+    constexpr int32_t updatedMaxFeatures = 64;
+
+    auto featureTracker = pipeline.create<node::FeatureTracker>();
+    featureTracker->initialConfig->setMotionEstimator(true);
+    FeatureTrackerConfig::CornerDetector cornerDetector{};
+    cornerDetector.type = FeatureTrackerConfig::CornerDetector::Type::HARRIS;
+    cornerDetector.numMaxFeatures = initialMaxFeatures;
+    cornerDetector.numTargetFeatures = initialMaxFeatures;
+    cornerDetector.thresholds.initialValue = 1000.f;
+    featureTracker->initialConfig->setCornerDetector(cornerDetector);
+
+    auto imageQueue = featureTracker->inputImage.createInputQueue();
+    auto configQueue = featureTracker->inputConfig.createInputQueue();
+    auto featuresQueue = featureTracker->outputFeatures.createOutputQueue();
+
+    pipeline.start();
+
+    auto sendAndVerify = [&](int seq, unsigned shiftX, size_t maxExpected, bool requireDescriptors = false) {
+        imageQueue->send(makeFeatureTrackerGridFrame(width, height, shiftX, seq));
+        bool timedOut = false;
+        auto tracked = featuresQueue->get<TrackedFeatures>(std::chrono::seconds(10), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(tracked != nullptr);
+        REQUIRE_FALSE(tracked->trackedFeatures.empty());
+        CHECK(tracked->trackedFeatures.size() <= maxExpected);
+        bool sawNonZeroDescriptor = false;
+        for(const auto& feature : tracked->trackedFeatures) {
+            CHECK(feature.position.x >= 0.f);
+            CHECK(feature.position.x < static_cast<float>(width));
+            CHECK(feature.position.y >= 0.f);
+            CHECK(feature.position.y < static_cast<float>(height));
+            if(std::any_of(feature.descriptor.begin(), feature.descriptor.end(), [](uint8_t byte) { return byte != 0; })) {
+                sawNonZeroDescriptor = true;
+            }
+        }
+        if(requireDescriptors) {
+            CHECK(sawNonZeroDescriptor);
+        }
+        return tracked;
+    };
+
+    bool sawAgedTrack = false;
+    for(int i = 0; i < 3; ++i) {
+        const auto tracked = sendAndVerify(i + 1, static_cast<unsigned>(i * 2), static_cast<size_t>(initialMaxFeatures));
+        if(i > 0) {
+            for(const auto& feature : tracked->trackedFeatures) {
+                if(feature.age > 1) {
+                    sawAgedTrack = true;
+                    break;
+                }
+            }
+        }
+    }
+    CHECK(sawAgedTrack);
+
+    // Runtime config update with motionEstimator still enabled must not touch uninitialized descriptorCalculator.
+    auto updatedConfig = std::make_shared<FeatureTrackerConfig>();
+    updatedConfig->setMotionEstimator(true);
+    cornerDetector.numMaxFeatures = updatedMaxFeatures;
+    cornerDetector.numTargetFeatures = updatedMaxFeatures;
+    cornerDetector.thresholds.initialValue = 2000.f;
+    updatedConfig->setCornerDetector(cornerDetector);
+    configQueue->send(updatedConfig);
+
+    for(int i = 3; i < 6; ++i) {
+        sendAndVerify(i + 1, static_cast<unsigned>(i * 2), static_cast<size_t>(initialMaxFeatures));
+    }
+    sendAndVerify(7, 14, static_cast<size_t>(updatedMaxFeatures));
+
+    // Switching motionEstimator off at runtime must initialize and run ORB descriptors cleanly.
+    auto descriptorConfig = std::make_shared<FeatureTrackerConfig>();
+    descriptorConfig->setMotionEstimator(false);
+    descriptorConfig->setCornerDetector(cornerDetector);
+    configQueue->send(descriptorConfig);
+
+    sendAndVerify(8, 14, static_cast<size_t>(updatedMaxFeatures));
+    sendAndVerify(9, 16, static_cast<size_t>(updatedMaxFeatures), true);
+
+    pipeline.stop();
+    pipeline.wait();
+}

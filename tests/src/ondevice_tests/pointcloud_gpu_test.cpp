@@ -473,3 +473,31 @@ TEST_CASE("On-device point cloud throughput, GPU vs CPU", "[PointCloud][GPU][Thr
     const double gpuFps = measure(true);
     WARN("Throughput GPU / CPU: " << gpuFps / cpuFps);
 }
+
+TEST_CASE("On-device GPU point cloud handles output resize and repeated restarts cleanly", "[PointCloud][GPU]") {
+    const std::array<std::array<float, 3>, 3> smallIntrinsics = {{{FX / 2.f, 0.f, CX / 2.f}, {0.f, FY / 2.f, CY / 2.f}, {0.f, 0.f, 1.f}}};
+    const dai::Extrinsics extrinsics({{0, -1, 0}, {1, 0, 0}, {0, 0, 1}}, {15.f, -25.f, 35.f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation smallTransformation(W / 2, H / 2, smallIntrinsics, dai::CameraModel::Perspective, {0.05f, -0.01f}, extrinsics);
+
+    for(unsigned cycle = 0; cycle < 2; ++cycle) {
+        CAPTURE(cycle);
+        TwoNodes nodes(true, false);
+        if(skipUnlessRvc4(nodes.pipeline)) return;
+        nodes.pipeline.start();
+
+        auto [gpuLarge, cpuLarge] = nodes.sendAndReceive(cycle * 10 + 1, false);
+        REQUIRE(gpuLarge->getWidth() == W);
+        REQUIRE(gpuLarge->getHeight() == H);
+        requireSamePoints(gpuLarge->getPoints(), cpuLarge->getPoints());
+
+        auto [gpuSmall, cpuSmall] = nodes.sendAndReceive(cycle * 10 + 2, false, smallTransformation);
+        REQUIRE(gpuSmall->getWidth() == W / 2);
+        REQUIRE(gpuSmall->getHeight() == H / 2);
+        requireSamePoints(gpuSmall->getPoints(), cpuSmall->getPoints());
+
+        requireGpuPathAsExpected(*nodes.pipeline.getDefaultDevice(), *nodes.logs);
+        nodes.pipeline.stop();
+        nodes.pipeline.wait();
+        REQUIRE_FALSE(nodes.logs->contains(GPU_FAILED_LOG));
+    }
+}

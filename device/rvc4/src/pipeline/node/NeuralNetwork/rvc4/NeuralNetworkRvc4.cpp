@@ -413,6 +413,15 @@ void NeuralNetwork::run() {
     SNPEBackendRun();
 }
 
+void NeuralNetwork::stop() {
+    ThreadedNode::stop();
+    {
+        std::lock_guard<std::mutex> lock(queueMtx);
+        threadsRunning = false;
+    }
+    taskDoneCondVar.notify_all();
+}
+
 void NeuralNetwork::threadedRun(int threadId) {
     ConversionBuffers conversionBuffers;
 
@@ -423,12 +432,49 @@ void NeuralNetwork::threadedRun(int threadId) {
         inputs = std::map<std::string, std::shared_ptr<dai::Buffer>>();  // Initialize the inputs to an empty map
     }
 
+    struct TaskQueueGuard {
+        std::mutex& mtx;
+        std::deque<uint32_t>& queue;
+        std::condition_variable& cv;
+        uint32_t id = 0;
+        bool active = false;
+
+        TaskQueueGuard(std::mutex& mtx, std::deque<uint32_t>& queue, std::condition_variable& cv) : mtx(mtx), queue(queue), cv(cv) {}
+        TaskQueueGuard(const TaskQueueGuard&) = delete;
+        TaskQueueGuard& operator=(const TaskQueueGuard&) = delete;
+
+        void push(uint32_t taskId) {
+            std::lock_guard<std::mutex> lock(mtx);
+            id = taskId;
+            queue.push_back(taskId);
+            active = true;
+        }
+
+        void remove() {
+            if(!active) return;
+            {
+                std::lock_guard<std::mutex> lock(mtx);
+                auto it = std::find(queue.begin(), queue.end(), id);
+                if(it != queue.end()) {
+                    queue.erase(it);
+                }
+                active = false;
+            }
+            cv.notify_all();
+        }
+
+        ~TaskQueueGuard() {
+            remove();
+        }
+    };
+
     while(isRunning() && threadsRunning) {
         auto tAbsoluteBeginning = std::chrono::steady_clock::now();
         this->pipelineEventDispatcher->endTrackedEvent(PipelineEvent::Type::LOOP, "_mainLoop", threadId);
         this->pipelineEventDispatcher->startTrackedEvent(PipelineEvent::Type::LOOP, "_mainLoop", threadId);
         bool skipInference = false;
         uint32_t taskId = 0;
+        TaskQueueGuard taskGuard{queueMtx, taskQueue, taskDoneCondVar};
         {
             std::lock_guard<std::mutex> uTaskMtx(commonTaskMtx);
             taskId = ++lastTaskId;  // Wrap-around is fine
@@ -445,10 +491,7 @@ void NeuralNetwork::threadedRun(int threadId) {
                 logger->error("Error while getting NN inputs.");
                 continue;
             }
-            {
-                std::lock_guard<std::mutex> l(queueMtx);
-                taskQueue.push(taskId);
-            }
+            taskGuard.push(taskId);
         }
         auto tGotInput = std::chrono::steady_clock::now();
         auto nnData = std::make_shared<dai::NNData>();
@@ -478,24 +521,27 @@ void NeuralNetwork::threadedRun(int threadId) {
 
         {
             std::unique_lock<std::mutex> uLock(queueMtx);
-            auto condition = [&]() { return !taskQueue.empty() && taskQueue.front() == taskId; };
+            auto condition = [&]() { return !threadsRunning || (!taskQueue.empty() && taskQueue.front() == taskId); };
 
             taskDoneCondVar.wait(uLock, condition);  // Outputs leave in input order: wait until this task is first in the queue
-
-            if(!skipInference) {
-                auto tBeforeSendOutputs = std::chrono::steady_clock::now();
-                {
-                    auto blockEvent = this->outputBlockEvent();
-                    sendOutputs(inputs, nnData);
-                }
-                auto tAfterSendOutputs = std::chrono::steady_clock::now();
-                logger->debug("Sending outputs took: {} ms",
-                              std::chrono::duration_cast<std::chrono::microseconds>(tAfterSendOutputs - tBeforeSendOutputs).count() / 1000.0);
-            }
-
-            taskQueue.pop();
-            taskDoneCondVar.notify_all();
         }
+
+        if(!threadsRunning) {
+            break;
+        }
+
+        if(!skipInference) {
+            auto tBeforeSendOutputs = std::chrono::steady_clock::now();
+            {
+                auto blockEvent = this->outputBlockEvent();
+                sendOutputs(inputs, nnData);
+            }
+            auto tAfterSendOutputs = std::chrono::steady_clock::now();
+            logger->debug("Sending outputs took: {} ms",
+                          std::chrono::duration_cast<std::chrono::microseconds>(tAfterSendOutputs - tBeforeSendOutputs).count() / 1000.0);
+        }
+
+        taskGuard.remove();
         auto tAbsoluteEnd = std::chrono::steady_clock::now();
         dai::gate::logTiming(logger, this->getName(), tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);
     }
@@ -1381,37 +1427,56 @@ std::unique_ptr<zdl::DlContainer::IDlContainer> NeuralNetwork::SNPEBackendBuild(
 
 void NeuralNetwork::SNPEBackendRun() {
     logger->debug("Running SNPE backend");
-    try {
-        std::vector<std::thread> runningThreads;
-
-        int numThreads = getNumInferenceThreads();
-        if(numThreads == 0) {
-            numThreads = 1;
-        }
-        auto runAndCatchExceptions = [this](int threadId) {
-            try {
-                this->threadedRun(threadId);
-            } catch(const dai::MessageQueue::QueueException& e) {
-                logger->info("Queue closed - {}", e.what());
-                this->threadsRunning = false;
-            } catch(const std::exception& e) {
-                logger->error("Node threw exception {}", e.what());
-                this->threadsRunning = false;
-            }
-        };
-
-        for(int i = 0; i < numThreads; i++) {
-            std::thread runningThread(runAndCatchExceptions, i);
-            runningThreads.push_back(std::move(runningThread));
-        }
-        for(auto& thread : runningThreads) {
-            thread.join();
-        }
-
-    } catch(const std::exception& ex) {
-        logger->info("Crash exception: {}", ex.what());
-        abort();
+    int numThreads = getNumInferenceThreads();
+    if(numThreads < 1) {
+        numThreads = 1;
     }
+    if(numThreads > static_cast<int>(models.size())) {
+        numThreads = static_cast<int>(models.size());
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(queueMtx);
+        threadsRunning = isRunning();
+        taskQueue.clear();
+    }
+
+    std::vector<std::thread> runningThreads;
+    runningThreads.reserve(static_cast<size_t>(numThreads));
+    auto joinAll = [&]() {
+        for(auto& thread : runningThreads) {
+            if(thread.joinable()) {
+                thread.join();
+            }
+        }
+    };
+
+    auto runAndCatchExceptions = [this](int threadId) {
+        try {
+            this->threadedRun(threadId);
+        } catch(const dai::MessageQueue::QueueException& e) {
+            logger->info("Queue closed - {}", e.what());
+            this->stop();
+        } catch(const std::exception& e) {
+            logger->error("Node threw exception {}", e.what());
+            this->stop();
+            this->stopPipeline();
+        }
+    };
+
+    try {
+        for(int i = 0; i < numThreads; i++) {
+            runningThreads.emplace_back(runAndCatchExceptions, i);
+        }
+    } catch(const std::exception& ex) {
+        logger->error("Failed to start SNPE inference threads: {}", ex.what());
+        this->stop();
+        this->stopPipeline();
+        joinAll();
+        throw;
+    }
+
+    joinAll();
 }
 
 void NeuralNetwork::getModel(std::filesystem::path& modelPath) {
