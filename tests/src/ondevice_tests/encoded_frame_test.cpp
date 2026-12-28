@@ -11,6 +11,18 @@
 #include "depthai/pipeline/node/VideoEncoder.hpp"
 #include "depthai/properties/VideoEncoderProperties.hpp"
 
+static cv::Mat nv12ToFullRangeBgr(dai::ImgFrame& nv12) {
+    const int width = static_cast<int>(nv12.getWidth()), height = static_cast<int>(nv12.getHeight());
+    const cv::Mat planes = nv12.getFrame();
+    cv::Mat chroma, bgr;
+    cv::resize(planes.rowRange(height, height * 3 / 2).reshape(2), chroma, cv::Size(width, height), 0, 0, cv::INTER_NEAREST);
+    const std::vector<cv::Mat> inputs{planes.rowRange(0, height), chroma};
+    cv::Mat yCrCb(height, width, CV_8UC3);
+    cv::mixChannels(inputs, std::vector<cv::Mat>{yCrCb}, {0, 0, 2, 1, 1, 2});
+    cv::cvtColor(yCrCb, bgr, cv::COLOR_YCrCb2BGR);
+    return bgr;
+}
+
 TEST_CASE("OLD_OUTPUT") {
     dai::Pipeline pipeline;
     auto camNode = pipeline.create<dai::node::Camera>()->build();
@@ -86,10 +98,10 @@ TEST_CASE("JPEG_ENCODING_LOSSLESS") {
         cv::VideoCapture encodedCapture(encodedPath.string(), cv::CAP_FFMPEG);
         cv::Mat encodedFrame;
         REQUIRE(encodedCapture.read(encodedFrame));
-        const cv::Mat originalFrame = origFrame->getCvFrame();
+        const cv::Mat originalFrame = nv12ToFullRangeBgr(*origFrame);
         REQUIRE(encodedFrame.size() == originalFrame.size());
         REQUIRE(encodedFrame.type() == originalFrame.type());
-        REQUIRE(cv::PSNR(originalFrame, encodedFrame) > 35.0);
+        REQUIRE(cv::norm(originalFrame, encodedFrame, cv::NORM_INF) <= 4.0);
     }
 }
 
