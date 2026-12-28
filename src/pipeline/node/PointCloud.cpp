@@ -269,13 +269,13 @@ size_t PointCloud::Impl::writeRows(
     }
     const auto [minDepth, maxDepth] = rawDepthRange();
     const size_t first = static_cast<size_t>(startRow) * width, count = static_cast<size_t>(endRow - startRow) * width;
-    const auto n = static_cast<int>(count);
-    const auto depth = imgproc::ConstImageView::wrap(depthData + first * 2, count * 2, 2 * n, 1, 2 * static_cast<int64_t>(n), imgproc::Elem::U8, 1);
+    const auto w = static_cast<int>(width), h = static_cast<int>(endRow - startRow);
+    const auto depth = imgproc::ConstImageView::wrap(depthData + first * 2, count * 2, 2 * w, h, 2 * static_cast<int64_t>(w), imgproc::Elem::U8, 1);
     const auto rays = imgproc::ConstImageView::wrap(
-        undistortedRays.data() + first, count * sizeof(Point2f), n, 1, static_cast<int64_t>(count * sizeof(Point2f)), imgproc::Elem::F32, 3);
+        undistortedRays.data() + first, count * sizeof(Point2f), w, h, w * static_cast<int64_t>(sizeof(Point2f)), imgproc::Elem::F32, 3);
     imgproc::ConstImageView color;
     if constexpr(std::is_same_v<PointT, Point3fRGBA>) {
-        color = imgproc::ConstImageView::wrap(colorData + first * 3, count * 3, n, 1, 3 * static_cast<int64_t>(n), imgproc::Elem::U8, 3);
+        color = imgproc::ConstImageView::wrap(colorData + first * 3, count * 3, w, h, 3 * static_cast<int64_t>(w), imgproc::Elem::U8, 3);
     }
     return imgproc::pointCloud(depth,
                                rays,
@@ -285,6 +285,7 @@ size_t PointCloud::Impl::writeRows(
                                minDepth,
                                maxDepth,
                                organized,
+                               !hasDistortion,
                                reinterpret_cast<float*>(out));
 }
 
