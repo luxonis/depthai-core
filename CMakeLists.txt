@@ -517,6 +517,7 @@ set(TARGET_CORE_SOURCES
     src/utility/ReplayArchive.cpp
     src/utility/ReplayPlayback.cpp
     src/utility/ReplayCacheStore.cpp
+    src/utility/SensorHealth.cpp
     src/utility/EncodedVideoRecorder.cpp
     src/utility/McapImpl.cpp
     src/utility/Compression.cpp
@@ -772,6 +773,7 @@ if(DEPTHAI_UNITY_BUILD)
         src/utility/McapImpl.cpp
         src/utility/OCVPorts.cpp
         src/utility/ObjectTrackerImpl.cpp
+        src/utility/SensorHealth.cpp
         src/utility/XLinkGlobalProfilingLogger.cpp
         # httplib.h includes <resolv.h>, which defines the macro _res. Eigen uses _res as a name.
         src/device/DeviceGate.cpp

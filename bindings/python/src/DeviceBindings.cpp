@@ -361,7 +361,9 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
         .value("CameraCalibration", HealthCheckIssueStage::CameraCalibration, DOC(dai, HealthCheckIssueStage, CameraCalibration))
         .value("ImuFunctionality", HealthCheckIssueStage::ImuFunctionality, DOC(dai, HealthCheckIssueStage, ImuFunctionality))
         .value("ImuCalibration", HealthCheckIssueStage::ImuCalibration, DOC(dai, HealthCheckIssueStage, ImuCalibration))
-        .value("PowerSupply", HealthCheckIssueStage::PowerSupply, DOC(dai, HealthCheckIssueStage, PowerSupply));
+        .value("PowerSupply", HealthCheckIssueStage::PowerSupply, DOC(dai, HealthCheckIssueStage, PowerSupply))
+        .value("CameraImage", HealthCheckIssueStage::CameraImage, DOC(dai, HealthCheckIssueStage, CameraImage))
+        .value("Temperature", HealthCheckIssueStage::Temperature, DOC(dai, HealthCheckIssueStage, Temperature));
 
     healthCheckIssue.def(py::init<HealthCheckIssueType, HealthCheckIssueStage, const std::string&>(), py::arg("type"), py::arg("stage"), py::arg("message"))
         .def_readwrite("type", &HealthCheckIssue::type, DOC(dai, HealthCheckIssue, type))
@@ -369,7 +371,7 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("message", &HealthCheckIssue::message, DOC(dai, HealthCheckIssue, message));
 
     healthCheckConfig
-        .def(py::init<bool, bool, bool, bool, bool, bool, bool, std::chrono::milliseconds>(),
+        .def(py::init<bool, bool, bool, bool, bool, bool, bool, std::chrono::milliseconds, bool>(),
              py::arg("checkUsbGeneration") = true,
              py::arg("measureBandwidth") = true,
              py::arg("verifyCameraFunctionality") = true,
@@ -377,7 +379,8 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
              py::arg("verifyImuFunctionality") = true,
              py::arg("verifyImuCalibration") = true,
              py::arg("verifyPowerSupply") = true,
-             py::arg("powerSupplyCheckDuration") = std::chrono::seconds(20))
+             py::arg("powerSupplyCheckDuration") = std::chrono::seconds(20),
+             py::arg("checkTemperature") = true)
         .def_readwrite("checkUsbGeneration", &HealthCheckConfig::checkUsbGeneration, DOC(dai, HealthCheckConfig, checkUsbGeneration))
         .def_readwrite("measureBandwidth", &HealthCheckConfig::measureBandwidth, DOC(dai, HealthCheckConfig, measureBandwidth))
         .def_readwrite("verifyCameraFunctionality", &HealthCheckConfig::verifyCameraFunctionality, DOC(dai, HealthCheckConfig, verifyCameraFunctionality))
@@ -385,7 +388,8 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("verifyImuFunctionality", &HealthCheckConfig::verifyImuFunctionality, DOC(dai, HealthCheckConfig, verifyImuFunctionality))
         .def_readwrite("verifyImuCalibration", &HealthCheckConfig::verifyImuCalibration, DOC(dai, HealthCheckConfig, verifyImuCalibration))
         .def_readwrite("verifyPowerSupply", &HealthCheckConfig::verifyPowerSupply, DOC(dai, HealthCheckConfig, verifyPowerSupply))
-        .def_readwrite("powerSupplyCheckDuration", &HealthCheckConfig::powerSupplyCheckDuration, DOC(dai, HealthCheckConfig, powerSupplyCheckDuration));
+        .def_readwrite("powerSupplyCheckDuration", &HealthCheckConfig::powerSupplyCheckDuration, DOC(dai, HealthCheckConfig, powerSupplyCheckDuration))
+        .def_readwrite("checkTemperature", &HealthCheckConfig::checkTemperature, DOC(dai, HealthCheckConfig, checkTemperature));
 
     healthCheckMetrics.def(py::init<>())
         .def_readwrite("usbGeneration", &HealthCheckMetrics::usbGeneration, DOC(dai, HealthCheckMetrics, usbGeneration))
@@ -399,6 +403,9 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("deviceInSetupMode", &HealthCheckMetrics::deviceInSetupMode, DOC(dai, HealthCheckMetrics, deviceInSetupMode))
         .def_readwrite("missingUdevRules", &HealthCheckMetrics::missingUdevRules, DOC(dai, HealthCheckMetrics, missingUdevRules))
         .def_readwrite("issues", &HealthCheckMetrics::issues, DOC(dai, HealthCheckMetrics, issues))
+        .def_readwrite("cameraImage", &HealthCheckMetrics::cameraImage, DOC(dai, HealthCheckMetrics, cameraImage))
+        .def_readwrite("temperature", &HealthCheckMetrics::temperature, DOC(dai, HealthCheckMetrics, temperature))
+        .def_readwrite("chipTemperatureCelsius", &HealthCheckMetrics::chipTemperatureCelsius, DOC(dai, HealthCheckMetrics, chipTemperatureCelsius))
         .def("toString", &HealthCheckMetrics::toString, DOC(dai, HealthCheckMetrics, toString))
         .def("__repr__", &HealthCheckMetrics::toString)
         .def("__str__", &HealthCheckMetrics::toString);

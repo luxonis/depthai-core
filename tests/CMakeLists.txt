@@ -572,6 +572,9 @@ dai_add_test(img_transformation_rebase_test src/onhost_tests/img_transformation_
 dai_set_test_labels(img_transformation_rebase_test onhost ci)
 
 # Matrix operations tests
+dai_add_test(sensor_health_test src/onhost_tests/sensor_health_test.cpp)
+dai_set_test_labels(sensor_health_test onhost ci)
+
 dai_add_test(matrix_ops_tests src/onhost_tests/matrix_ops_tests.cpp)
 dai_set_test_labels(matrix_ops_tests onhost ci)
 
@@ -1433,6 +1436,8 @@ dai_set_test_labels(manual_focus_test rvc2_all rvc4 rvc4ffc rvc4rgb ci noreplayc
 # IMU tests
 dai_add_test(imu_test src/ondevice_tests/pipeline/node/imu_test.cpp)
 dai_set_test_labels(imu_test ondevice rvc4 rvc4rgb ci noreplayci) # Many RVC2 devices do not have an IMU which supports the whole test suite; replayed IMU data skips the runtime calibration
+dai_add_test(health_check_test src/ondevice_tests/health_check_test.cpp)
+dai_set_test_labels(health_check_test ondevice rvc2_all rvc4 ci noreplayci)
 dai_add_test(connected_imu_test src/ondevice_tests/connected_imu_test.cpp)
 dai_set_test_labels(connected_imu_test ondevice rvc2_all rvc4 ci)
 if(DEPTHAI_FETCH_ARTIFACTS)
