@@ -1212,8 +1212,14 @@ int main(int argc, char** args) {
             // return Measurements::getInstance().getMemoryInfoLeonRt();
         });
         rpcHandle(*mainRpc, "getChipTemperature", []() {
-            // TODO(themarpe) - port
-            // return Measurements::getInstance().getChipTemperature();
+            const auto measured = Measurements(pipelineBuilder.getSystemLogger()).getChipTemperature();
+            dai::ChipTemperature temperature;
+            temperature.css = measured.cpuss;
+            temperature.mss = measured.video;
+            temperature.upa = measured.gpuss;
+            temperature.dss = measured.ddr;
+            temperature.average = measured.average;
+            return temperature;
         });
         rpcHandle(*mainRpc, "getLeonCssCpuUsage", []() {
             // TODO(themarpe) - port

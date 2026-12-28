@@ -840,7 +840,8 @@ class DeviceBase {
     MemoryInfo getLeonMssHeapUsage();
 
     /**
-     * Retrieves current chip temperature as measured by device
+     * Retrieves current chip temperature as measured by device.
+     * On RVC4: css is the CPU, mss the video block, upa the GPU, dss the DDR controller, and average also includes the modem and camera blocks.
      *
      * @returns Temperature of various onboard sensors
      */
