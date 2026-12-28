@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <tuple>
@@ -12,6 +13,7 @@
 
 #include "depthai/depthai.hpp"
 #include "imgproc/Filter.hpp"
+#include "imgproc/FrameViews.hpp"
 #include "imgproc/Image.hpp"
 #include "imgproc/Region.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
@@ -896,6 +898,7 @@ void depthConfidence(const imgproc::ConstImageView& depth,
                      const imgproc::ImageView& confidence,
                      float threshold) {
     const auto& halfRoot = halfRootTable();
+    constexpr float maxUint16 = static_cast<float>(std::numeric_limits<std::uint16_t>::max());
     for(int i = 0; i < depth.height(); i++) {
         const D* depthRow = depth.row<D>(i);
         const A* amplitudeRow = amplitude.row<A>(i);
@@ -907,14 +910,13 @@ void depthConfidence(const imgproc::ConstImageView& depth,
 
             float conf;
             if(a < 1e-12f || d < 1e-12f) {
-                conf = static_cast<float>(std::numeric_limits<std::uint16_t>::max()) * 100;
-                confidenceRow[j] = std::numeric_limits<std::uint16_t>::max();
+                conf = maxUint16;
             } else {
-                conf = a / halfRoot[depthRow[j]] * 100;
-                confidenceRow[j] = static_cast<std::uint16_t>(static_cast<std::int32_t>(conf));
+                conf = (a / halfRoot[depthRow[j]]) * 100.0f;
             }
-
-            filteredRow[j] = conf < threshold ? 0 : static_cast<std::uint16_t>(d);
+            const float clampedConf = std::clamp(conf, 0.0f, maxUint16);
+            confidenceRow[j] = static_cast<std::uint16_t>(clampedConf);
+            filteredRow[j] = clampedConf < threshold ? 0 : static_cast<std::uint16_t>(d);
         }
     }
 }
@@ -926,27 +928,26 @@ void ToFDepthConfidenceFilter::applyDepthConfidenceFilter(std::shared_ptr<ImgFra
                                                           std::shared_ptr<ImgFrame> filteredDepthFrame,
                                                           std::shared_ptr<ImgFrame> confidenceFrame,
                                                           float threshold) {
-    auto getElem = [](ImgFrame::Type type) -> imgproc::Elem {
-        if(type == ImgFrame::Type::RAW8) {
-            return imgproc::Elem::U8;
-        }
-        if(type == ImgFrame::Type::RAW16) {
-            return imgproc::Elem::U16;
-        }
-        DAI_CHECK_V(false, "DepthConfidenceFilter: Unsupported frame type. Supported types are RAW8 and RAW16.");
-    };
+    DAI_CHECK_V(depthFrame != nullptr && amplitudeFrame != nullptr && filteredDepthFrame != nullptr && confidenceFrame != nullptr,
+                "DepthConfidenceFilter: Frame pointer is null.");
+    auto isSupportedInput = [](ImgFrame::Type type) { return type == ImgFrame::Type::RAW8 || type == ImgFrame::Type::RAW16; };
+    DAI_CHECK_V(isSupportedInput(depthFrame->getType()) && isSupportedInput(amplitudeFrame->getType()),
+                "DepthConfidenceFilter: Unsupported frame type. Supported types are RAW8 and RAW16.");
+    DAI_CHECK_V(filteredDepthFrame->getType() == ImgFrame::Type::RAW16 && confidenceFrame->getType() == ImgFrame::Type::RAW16,
+                "DepthConfidenceFilter: Output frame types must be RAW16.");
+    DAI_CHECK_V(amplitudeFrame->getWidth() == depthFrame->getWidth() && amplitudeFrame->getHeight() == depthFrame->getHeight(),
+                "DepthConfidenceFilter: Amplitude frame dimensions ({}x{}) do not match depth frame dimensions ({}x{}).",
+                amplitudeFrame->getWidth(),
+                amplitudeFrame->getHeight(),
+                depthFrame->getWidth(),
+                depthFrame->getHeight());
 
-    const int height = depthFrame->getHeight();
-    const int width = depthFrame->getWidth();
-    auto view = [&](ImgFrame& frame, imgproc::Elem elem) {
-        auto data = frame.data->getData();
-        return imgproc::ImageView::wrap(data.data(), data.size(), width, height, static_cast<std::int64_t>(width) * imgproc::elemSize(elem), elem, 1);
-    };
-
-    const auto depth = view(*depthFrame, getElem(depthFrame->getType()));
-    const auto amplitude = view(*amplitudeFrame, getElem(amplitudeFrame->getType()));
-    const auto filteredDepth = view(*filteredDepthFrame, imgproc::Elem::U16);
-    const auto confidence = view(*confidenceFrame, imgproc::Elem::U16);
+    imgproc::Image depthScratch;
+    imgproc::Image amplitudeScratch;
+    const auto depth = imgproc::alignedPlaneView(*depthFrame, 0, depthScratch);
+    const auto amplitude = imgproc::alignedPlaneView(*amplitudeFrame, 0, amplitudeScratch);
+    const auto filteredDepth = imgproc::planeView(*filteredDepthFrame, 0);
+    const auto confidence = imgproc::planeView(*confidenceFrame, 0);
 
     if(depth.elem() == imgproc::Elem::U8) {
         if(amplitude.elem() == imgproc::Elem::U8) {
@@ -1005,13 +1006,15 @@ void ToFDepthConfidenceFilter::run() {
         filteredDepthFrame->setMetadata(depthFrame);
         confidenceFrame->setMetadata(depthFrame);
 
-        filteredDepthFrame->setType(ImgFrame::Type::RAW16);
-        confidenceFrame->setType(ImgFrame::Type::RAW16);
-
-        const std::size_t outputBytes = std::max(static_cast<std::size_t>(depthFrame->getData().size() * depthFrame->getBytesPerPixel()),
-                                                 static_cast<std::size_t>(depthFrame->getWidth()) * depthFrame->getHeight() * 2);
-        filteredDepthFrame->data->setSize(outputBytes);
-        confidenceFrame->data->setSize(outputBytes);
+        const unsigned int rawWidth = depthFrame->getWidth();
+        const unsigned int rawHeight = depthFrame->getHeight();
+        constexpr unsigned int maxDim = static_cast<unsigned int>(std::numeric_limits<int>::max());
+        DAI_CHECK_V(rawWidth > 0 && rawHeight > 0 && rawWidth <= maxDim && rawHeight <= maxDim,
+                    "DepthConfidenceFilter: Invalid frame dimensions ({}x{}).",
+                    rawWidth,
+                    rawHeight);
+        imgproc::prepareOutput(*filteredDepthFrame, ImgFrame::Type::RAW16, static_cast<int>(rawWidth), static_cast<int>(rawHeight));
+        imgproc::prepareOutput(*confidenceFrame, ImgFrame::Type::RAW16, static_cast<int>(rawWidth), static_cast<int>(rawHeight));
 
         applyDepthConfidenceFilter(depthFrame, amplitudeFrame, filteredDepthFrame, confidenceFrame, confidenceThreshold);
         auto tProcessed = std::chrono::steady_clock::now();

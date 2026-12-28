@@ -20,9 +20,9 @@ void computeSegmentationMask(dai::SegmentationMask& outputMask,  // backgroundCl
                              std::shared_ptr<spdlog::async_logger>& logger);
 
 void copySingleLayerMaskData(dai::SegmentationMask& outputMask,
-                             dai::NNData& nnData,
-                             dai::TensorInfo& tensorInfo,
-                             dai::SegmentationParserConfig& config,
+                             const dai::NNData& nnData,
+                             const dai::TensorInfo& tensorInfo,
+                             const dai::SegmentationParserConfig& config,
                              std::shared_ptr<spdlog::async_logger>& logger);
 
 }  // namespace SegmentationParserUtils
