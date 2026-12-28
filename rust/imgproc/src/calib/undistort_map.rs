@@ -210,6 +210,8 @@ const NODES: usize = 6;
 const SPANS: usize = BLOCK / (NODES + 2);
 const FIT: f64 = 2e-4;
 const BEND: f64 = 1e-2;
+const MIN_DENOMINATOR: f64 = 0.05;
+const MAX_NEAR: u8 = SPAN as u8 / 4;
 
 /// Polynomials of degree 5 through 6 Chebyshev points of each 64 pixels; the error of such a fit is largest at both ends, where it is checked.
 /// Pixels closer to a rounding limit than that error are calculated exactly.
@@ -276,23 +278,27 @@ impl Fit {
 }
 
 impl UndistortModel {
-    fn exact(&self, i: usize, x: usize) -> (i32, i32) {
+    /// None where the value is so close to a rounding limit that the sums of `row` decide.
+    fn exact(&self, i: usize, x: usize) -> Option<(i32, i32)> {
         let [a, b, c] = self.row_start(i);
-        let (d0, d1, d2) = (self.ir[0], self.ir[3], self.ir[6]);
         let n = x as f64;
-        let (u, v) = self.eval(a + n * d0, b + n * d1, c + n * d2);
+        let (u, v) = self.eval(a + n * self.ir[0], b + n * self.ir[3], c + n * self.ir[6]);
         let clear = |v: f64| ((v * TAB as f64) - (v * TAB as f64).round_ties_even()).abs() < 0.5 - 1e-6;
-        if clear(u) && clear(v) {
-            return (cv_round(u * TAB as f64), cv_round(v * TAB as f64));
-        }
-        let (mut hx, mut hy, mut hw) = (a, b, c);
-        for _ in 0..x {
-            hx += d0;
-            hy += d1;
-            hw += d2;
-        }
-        let (u, v) = self.eval(hx, hy, hw);
-        (cv_round(u * TAB as f64), cv_round(v * TAB as f64))
+        (clear(u) && clear(v)).then(|| (cv_round(u * TAB as f64), cv_round(v * TAB as f64)))
+    }
+
+    /// The fit only sees 8 points of each span, so a pole between them must be excluded here: no change of sign of the homography's w in the row, and
+    /// the distortion denominator stays away from 0 up to the largest radius, which is at an end of the row.
+    fn without_pole(&self, i: usize, width: usize) -> bool {
+        let [a, b, c] = self.row_start(i);
+        let n = (width.div_ceil(SPAN) * SPAN) as f64;
+        let end = [a + n * self.ir[0], b + n * self.ir[3], c + n * self.ir[6]];
+        let r2 = |[x, y, w]: [f64; 3]| (x * x + y * y) / (w * w);
+        let far = r2([a, b, c]).max(r2(end));
+        let [_, _, _, _, _, k4, k5, k6, ..] = self.k;
+        let denominator = |t: f64| 1.0 + ((k6 * t + k5) * t + k4) * t;
+        let q = -k5 - k5.signum() * (k5 * k5 - 3.0 * k6 * k4).sqrt();
+        c * end[2] > 0.0 && [far, q / (3.0 * k6), k4 / q].into_iter().all(|t| !(t > 0.0 && t <= far) || denominator(t) > MIN_DENOMINATOR)
     }
 
     /// Same output as `row` with `emit_fixed`; false where the row is not smooth enough, the output is then incomplete.
@@ -301,17 +307,22 @@ impl UndistortModel {
         let width = frac.len();
         let [a, b, c] = self.row_start(i);
         let (d0, d1, d2) = (self.ir[0], self.ir[3], self.ir[6]);
+        let cheap = self.no_dist && self.no_tilt; // One division per pixel, faster than the fit
+        if cheap || !self.without_pole(i, width) {
+            return false;
+        }
         let half = SPAN as f64 / 2.0;
         let (mut bx, mut by, mut bw) = ([0.0; BLOCK], [0.0; BLOCK], [0.0; BLOCK]);
         let (mut u, mut v) = ([0.0; BLOCK], [0.0; BLOCK]);
         let mut scratch = [[0.0; BLOCK]; 5];
         let (mut iu, mut iv) = ([0i32; SPAN], [0i32; SPAN]);
         for first in (0..width).step_by(SPANS * SPAN) {
-            for k in 0..BLOCK {
+            let n = (width - first).div_ceil(SPAN).min(SPANS) * (NODES + 2);
+            for k in 0..n {
                 let n = (first + k / (NODES + 2) * SPAN) as f64 + half + half * fit.at[k % (NODES + 2)];
                 (bx[k], by[k], bw[k]) = (a + n * d0, b + n * d1, c + n * d2);
             }
-            self.eval_block(&bx, &by, &bw, &mut u, &mut v, &mut scratch);
+            self.eval_block(&bx[..n], &by[..n], &bw[..n], &mut u[..n], &mut v[..n], &mut scratch);
             for (j, x) in (first..width.min(first + SPANS * SPAN)).step_by(SPAN).enumerate() {
                 let n = SPAN.min(width - x);
                 let nodes = (NODES + 2) * j..(NODES + 2) * (j + 1);
@@ -321,9 +332,14 @@ impl UndistortModel {
                 let mut near = [0u8; SPAN];
                 fit.round(cu, &mut iu, &mut near);
                 fit.round(cv, &mut iv, &mut near);
-                if near.iter().fold(0, |a, b| a | b) != 0 {
+                let close = near.iter().sum::<u8>();
+                if close > MAX_NEAR {
+                    return false;
+                }
+                if close != 0 {
                     for k in (0..n).filter(|&k| near[k] != 0) {
-                        (iu[k], iv[k]) = self.exact(i, x + k);
+                        let Some(p) = self.exact(i, x + k) else { return false };
+                        (iu[k], iv[k]) = p;
                     }
                 }
                 for (k, p) in xy[2 * x..2 * (x + n)].chunks_exact_mut(2).enumerate() {
@@ -532,7 +548,7 @@ mod tests {
             let (a, b) = (next(-0.05, 0.05), next(-0.05, 0.05));
             let r = [a.cos(), -a.sin(), b, a.sin(), a.cos(), -b, -b, b, 1.0];
             let limits = [0.3, 0.2, 0.002, 0.002, 0.05, 0.3, 0.2, 0.05, 0.002, 0.002, 0.002, 0.002, 0.01, 0.01];
-            let dist: Vec<f64> = limits[..[0, 5, 8, 14][case % 4]].iter().map(|&l| next(-l, l)).collect();
+            let dist: Vec<f64> = limits[..[4, 5, 8, 14][case % 4]].iter().map(|&l| next(-l, l)).collect();
             let m = UndistortModel::new(&camera, &dist, Some(&r), &new_camera).unwrap();
             let width = [1280, 1920, 65, 7, 641][case % 5];
             for i in (0..800).step_by(97) {
@@ -548,5 +564,32 @@ mod tests {
             }
         }
         assert!(fitted * 10 > rows * 8, "{fitted} of {rows} rows fitted");
+    }
+
+    fn is_fitted_and_equal(camera: [f64; 9], dist: &[f64], new_camera: [f64; 9], width: usize) -> (bool, bool) {
+        let m = UndistortModel::new(&camera, dist, None, &new_camera).unwrap();
+        let (mut xy, mut frac) = (vec![0i16; 2 * width], vec![0u16; width]);
+        let fitted = m.fixed_row(&Fit::new(), 0, &mut xy, &mut frac);
+        let (mut exact_xy, mut exact_frac) = (vec![0i16; 2 * width], vec![0u16; width]);
+        m.row(0, width, |at, u, v| emit_fixed(&mut exact_xy[2 * at..], &mut exact_frac[at..], u, v));
+        (fitted, xy == exact_xy && frac == exact_frac)
+    }
+
+    #[test]
+    fn rows_with_a_pole_between_the_points_of_the_fit_are_not_fitted() {
+        let camera = [32.0, 0.0, 0.0, 0.0, 32.0, 0.0, 0.0, 0.0, 1.0];
+        assert_eq!(is_fitted_and_equal(camera, &[-0.1, 0.0, 0.0, 0.0, 0.0, -0.1, 0.0, 0.0], camera, 64), (true, true));
+        assert!(!is_fitted_and_equal(camera, &[-1.0, 0.0, 0.0, 0.0, 0.0, -1.0 + 1e-8, 0.0, 0.0], camera, 64).0);
+        assert!(!is_fitted_and_equal(camera, &[-2.0, 1.0, 0.0, 0.0, 0.0, -2.0, 1.0 + 1e-8, 0.0], camera, 64).0);
+    }
+
+    #[test]
+    fn rows_without_a_lens_or_with_all_pixels_near_a_rounding_limit_are_not_fitted() {
+        let camera = |u0: f64| [512.0, 0.0, u0, 0.0, 512.0, 0.0, 0.0, 0.0, 1.0];
+        let tiny = [1e-15, 0.0, 0.0, 0.0];
+        assert!(is_fitted_and_equal(camera(0.0), &tiny, camera(0.0), 1024) == (true, true));
+        assert!(!is_fitted_and_equal(camera(1.0 / 64.0), &tiny, camera(0.0), 1024).0);
+        assert!(!is_fitted_and_equal(camera(1.0 / 64.0 + 1e-7), &tiny, camera(0.0), 1024).0);
+        assert!(!is_fitted_and_equal(camera(0.0), &[], camera(0.0), 1024).0);
     }
 }
