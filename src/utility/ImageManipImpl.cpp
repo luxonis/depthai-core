@@ -201,6 +201,11 @@ void dai::impl::WarpH::transform(const std::vector<std::shared_ptr<OffsetMemory>
         entry.perspective = perspective;
         entry.width = dstWidth;
         entry.height = dstHeight;
+        if(!perspective && std::max(roi.width, roi.height) < 32767) {  // The limit of warpAffine for a source
+            ip::warpAffine(planes.data(), count, {applied[0], applied[1], applied[2], applied[3], applied[4], applied[5]});
+            commit();
+            return;
+        }
         transient = buildMap();
         activeMap = &transient;
     } else {

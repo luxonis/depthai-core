@@ -4,7 +4,8 @@ use crate::abi::{array, channels, dst, elem, export, no_overlap, require, src, D
 use crate::border::Border;
 use crate::par;
 use crate::plane::PlaneMut;
-use crate::remap::{linear_row_f, read_value, BorderSpec, Source};
+use crate::remap::{linear_row_f, linear_row_u8, read_value, BorderSpec, Source};
+use std::ops::Range;
 
 const MAX_PLANES: usize = 4;
 const MAX_SIDE: usize = i16::MAX as usize - 1;
@@ -80,31 +81,39 @@ fn sizes(p: &Planes) -> Result<((usize, usize), (usize, usize))> {
     Ok(first)
 }
 
+type Row<T, B> = fn(&Source<T>, &[i16], &[u16], &mut [T], &B);
+
+fn gather_rows<T, B>(warp: &Warp, (dw, cn): (usize, usize), r: Range<usize>, v: &[(Source<T>, PlaneMut<T>, B)], row: Row<T, B>) {
+    let mut xy = [0i16; 2 * SEG];
+    let mut frac = [0u16; SEG];
+    for y in r.clone() {
+        for x0 in (0..dw).step_by(SEG) {
+            let n = SEG.min(dw - x0);
+            let (xy, frac) = (&mut xy[..2 * n], &mut frac[..n]);
+            warp.row(x0, y, xy, frac);
+            for (s, d, b) in v {
+                let mut band = unsafe { d.band(r.clone()) };
+                row(s, xy, frac, &mut band.row_mut(y - r.start)[cn * x0..cn * (x0 + n)], b);
+            }
+        }
+    }
+}
+
 fn run(warp: Warp, p: &Planes, (dw, dh): (usize, usize)) -> Result {
-    require(separable::is_separable(&warp))?;
     match p {
-        Planes::U8(cn, v) => {
+        Planes::U8(cn, v) if separable::is_separable(&warp) => {
             let work = (dw * dh * v.len()) as f64 * NS_PER_PX * CN_FACTOR[cn - 1] * SEPARABLE_FACTOR;
             par::rows(dh, 1, work, |r| {
                 let mut jobs: Vec<_> = v.iter().map(|(s, d, b)| separable::PlaneJob { src: s, dst: unsafe { d.band(r.clone()) }, border: b }).collect();
                 separable::run_rows(&warp, *cn, r, &mut jobs);
             })
         }
-        Planes::U16(v) => par::rows(dh, 1, (dw * dh * v.len()) as f64 * NS_PER_PX, |r| {
-            let mut xy = [0i16; 2 * SEG];
-            let mut frac = [0u16; SEG];
-            for y in r.clone() {
-                for x0 in (0..dw).step_by(SEG) {
-                    let n = SEG.min(dw - x0);
-                    let (xy, frac) = (&mut xy[..2 * n], &mut frac[..n]);
-                    warp.row(x0, y, xy, frac);
-                    for (s, d, b) in v {
-                        let mut band = unsafe { d.band(r.clone()) };
-                        linear_row_f(s, xy, frac, &mut band.row_mut(y - r.start)[x0..x0 + n], b);
-                    }
-                }
-            }
+        Planes::U8(cn, v) => par::rows(dh, 1, (dw * dh * v.len()) as f64 * NS_PER_PX * CN_FACTOR[cn - 1], |r| match cn {
+            1 => gather_rows(&warp, (dw, 1), r, v, linear_row_u8::<1>),
+            2 => gather_rows(&warp, (dw, 2), r, v, linear_row_u8::<2>),
+            _ => gather_rows(&warp, (dw, 3), r, v, linear_row_u8::<3>),
         }),
+        Planes::U16(v) => par::rows(dh, 1, (dw * dh * v.len()) as f64 * NS_PER_PX, |r| gather_rows(&warp, (dw, 1), r, v, linear_row_f::<u16>)),
     }
     Ok(())
 }

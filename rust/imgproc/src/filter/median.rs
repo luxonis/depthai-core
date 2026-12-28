@@ -56,57 +56,39 @@ impl<T: Px> Body<T> for Band<'_, '_, T> {
         if self.k == 3 {
             unsafe { rows3::<T, L>(self.s, self.d, self.y0) };
         } else {
-            unsafe { rows5::<T, L>(self.s, self.d, self.y0, &mut Rows::<T>::new(self.d.width(), L::N)) };
+            unsafe { rows5::<T, L>(self.s, self.d, self.y0) };
         }
     }
 }
 
 const K: usize = 5;
+// The image is filtered in column strips of this many vectors: the window rows of a strip stay in the L1 cache
+const STRIP: usize = 16;
 
-struct Rows<T> {
-    wr: usize,
-    pad: Vec<T>,
-    planes: Vec<T>,
-    tags: [usize; 6],
+// The rows of the 5x5 window that the next two output rows reuse, sorted along x, for one vector of columns
+#[derive(Clone, Copy)]
+struct Window<L> {
+    above2: [L; K],
+    current: [L; K],
+    below: [L; K],
+    upper: [L; 2 * K],
 }
 
-impl<T: Px> Rows<T> {
-    #[inline(always)]
-    fn new(w: usize, n: usize) -> Self {
-        let wr = w.div_ceil(n) * n;
-        Rows { wr, pad: vec![T::default(); wr + K - 1], planes: vec![T::default(); 6 * K * wr], tags: [usize::MAX; 6] }
-    }
+// pad = the columns x0-2 .. x0+pad.len()-2 of the row, the border replicated
+#[inline(always)]
+fn pad_strip<T: Px>(s: &Plane<T>, y: isize, x0: usize, pad: &mut [T]) {
+    let row = s.row(y.clamp(0, s.height() as isize - 1) as usize);
+    let (w, first) = (row.len(), x0 as isize - (K / 2) as isize);
+    let (a, b) = (first.max(0) as usize, ((first + pad.len() as isize) as usize).min(w));
+    let at = (a as isize - first) as usize;
+    pad[..at].fill(row[0]);
+    pad[at..at + b - a].copy_from_slice(&row[a..b]);
+    pad[at + b - a..].fill(row[w - 1]);
+}
 
-    #[inline(always)]
-    unsafe fn get<L: Lane<T>>(&mut self, s: &Plane<T>, y: isize) -> usize {
-        let y = y.clamp(0, s.height() as isize - 1) as usize;
-        let slot = y % 6;
-        if self.tags[slot] != y {
-            self.tags[slot] = y;
-            unsafe { self.fill::<L>(s.row(y), slot) };
-        }
-        slot
-    }
-
-    #[inline(always)]
-    unsafe fn fill<L: Lane<T>>(&mut self, row: &[T], slot: usize) {
-        let wr = self.wr;
-        pad_row(row, &mut self.pad, K / 2, 1, Border::Replicate);
-        let planes = &mut self.planes[slot * K * wr..(slot + 1) * K * wr];
-        let pad = &self.pad;
-        for x in (0..wr).step_by(L::N) {
-            let s = unsafe { sort5(L::load(&pad[x..]), L::load(&pad[x + 1..]), L::load(&pad[x + 2..]), L::load(&pad[x + 3..]), L::load(&pad[x + 4..])) };
-            for (r, v) in s.into_iter().enumerate() {
-                v.store(&mut planes[r * wr + x..]);
-            }
-        }
-    }
-
-    #[inline(always)]
-    fn slot_ptr(&self, slot: usize) -> *const T {
-        debug_assert!((slot + 1) * K * self.wr <= self.planes.len());
-        self.planes.as_ptr().wrapping_add(slot * K * self.wr)
-    }
+#[inline(always)]
+unsafe fn sorted5<T, L: Lane<T>>(pad: &[T], x: usize) -> [L; K] {
+    unsafe { sort5(L::load(&pad[x..]), L::load(&pad[x + 1..]), L::load(&pad[x + 2..]), L::load(&pad[x + 3..]), L::load(&pad[x + 4..])) }
 }
 
 #[inline(always)]
@@ -171,56 +153,44 @@ unsafe fn sorted3<T, L: Lane<T>>(p: *const T, x: usize) -> [L; 3] {
 }
 
 #[inline(always)]
-unsafe fn rows5<T: Px, L: Lane<T>>(s: &Plane<T>, d: &mut PlaneMut<T>, y0: usize, rows: &mut Rows<T>) {
-    let (w, wr) = (d.width(), rows.wr);
-    let mut pairs = vec![T::default(); 2 * 10 * wr];
+unsafe fn rows5<T: Px, L: Lane<T>>(s: &Plane<T>, d: &mut PlaneMut<T>, y0: usize) {
+    let (w, strip) = (d.width(), STRIP * L::N);
+    let mut pads = vec![T::default(); 4 * (strip + K - 1)];
     let mut tail = vec![T::default(); L::N];
-    let (mut top, mut bot) = (0usize, 1usize);
-    unsafe { merge_rows::<T, L>(s, rows, &mut pairs[top * 10 * wr..(top + 1) * 10 * wr], y0 as isize - 1) };
-    for y in (0..d.height()).step_by(2) {
-        let sy = (y0 + y) as isize;
-        unsafe { merge_rows::<T, L>(s, rows, &mut pairs[bot * 10 * wr..(bot + 1) * 10 * wr], sy + 1) };
-        let (above, below) = unsafe { (rows.get::<L>(s, sy - 2), rows.get::<L>(s, sy + 3)) };
-        let two = y + 1 < d.height();
-        let (pt, pb) = (pairs[top * 10 * wr..].as_ptr(), pairs[bot * 10 * wr..].as_ptr());
-        let (pa, pz) = (rows.slot_ptr(above), rows.slot_ptr(below));
-        for x in (0..w).step_by(L::N) {
-            let (sel, ca, cz) = unsafe {
-                (ranks7to12(ld_planes::<T, L, 10>(pt, wr, x), ld_planes(pb, wr, x)), ld_planes::<T, L, 5>(pa, wr, x), ld_planes::<T, L, 5>(pz, wr, x))
-            };
-            put(rank12(&sel, &ca), d.row_mut(y), x, &mut tail);
-            if two {
-                put(rank12(&sel, &cz), d.row_mut(y + 1), x, &mut tail);
-            }
+    let mut windows: Vec<Window<L>> = Vec::with_capacity(STRIP);
+    for x0 in (0..w).step_by(strip) {
+        let sw = strip.min(w - x0);
+        let len = sw.div_ceil(L::N) * L::N + K - 1;
+        let (p0, rest) = pads.split_at_mut(strip + K - 1);
+        let (p1, rest) = rest.split_at_mut(strip + K - 1);
+        let (p2, p3) = rest.split_at_mut(strip + K - 1);
+        let (p0, p1, p2, p3) = (&mut p0[..len], &mut p1[..len], &mut p2[..len], &mut p3[..len]);
+        for (k, p) in [&mut *p0, &mut *p1, &mut *p2, &mut *p3].into_iter().enumerate() {
+            pad_strip(s, y0 as isize - 2 + k as isize, x0, p);
         }
-        std::mem::swap(&mut top, &mut bot);
-    }
-}
-
-#[inline(always)]
-unsafe fn merge_rows<T: Px, L: Lane<T>>(s: &Plane<T>, rows: &mut Rows<T>, out: &mut [T], ya: isize) {
-    let wr = rows.wr;
-    let (a, b) = unsafe { (rows.get::<L>(s, ya), rows.get::<L>(s, ya + 1)) };
-    let (pa, pb) = (rows.slot_ptr(a), rows.slot_ptr(b));
-    assert!(out.len() >= 10 * wr);
-    let po = out.as_mut_ptr();
-    for x in (0..wr).step_by(L::N) {
-        unsafe {
-            let m = merge5(ld_planes::<T, L, 5>(pa, wr, x), ld_planes(pb, wr, x));
-            for (r, v) in m.into_iter().enumerate() {
-                v.st(po.add(r * wr + x));
+        windows.clear();
+        for x in (0..sw).step_by(L::N) {
+            let current = unsafe { sorted5::<T, L>(p2, x) };
+            windows.push(unsafe { Window { above2: sorted5(p0, x), current, below: sorted5(p3, x), upper: merge5(sorted5(p1, x), current) } });
+        }
+        for y in (0..d.height()).step_by(2) {
+            let sy = (y0 + y) as isize;
+            pad_strip(s, sy + 2, x0, p0);
+            pad_strip(s, sy + 3, x0, p1);
+            let two = y + 1 < d.height();
+            for (i, win) in windows.iter_mut().enumerate() {
+                let x = i * L::N;
+                let (below2, below3) = unsafe { (sorted5::<T, L>(p0, x), sorted5::<T, L>(p1, x)) };
+                let lower = merge5(win.below, below2);
+                let sel = ranks7to12(win.upper, lower);
+                put(rank12(&sel, &win.above2), &mut d.row_mut(y)[x0..x0 + sw], x, &mut tail);
+                if two {
+                    put(rank12(&sel, &below3), &mut d.row_mut(y + 1)[x0..x0 + sw], x, &mut tail);
+                }
+                *win = Window { above2: win.current, current: below2, below: below3, upper: lower };
             }
         }
     }
-}
-
-#[inline(always)]
-unsafe fn ld_planes<T, L: Lane<T>, const K: usize>(p: *const T, wr: usize, x: usize) -> [L; K] {
-    let mut out = [unsafe { L::ld(p.add(x)) }; K];
-    for (r, o) in out.iter_mut().enumerate().skip(1) {
-        *o = unsafe { L::ld(p.add(r * wr + x)) };
-    }
-    out
 }
 
 #[inline(always)]

@@ -23,14 +23,13 @@ export! {
         }
         let half = (num_disparities as u32).wrapping_sub(1).wrapping_mul(16);
         let lw = d.width() / 2;
+        let limit = half.min(65535) as u16;
         for y in 0..d.height() {
             let (row, lr) = (d.row_mut(y), l.row(y / 2));
             let (pairs, odd) = row.split_at_mut(2 * lw);
-            for (pair, lv) in pairs.chunks_exact_mut(2).zip(lr) {
+            for (pair, lv) in pairs.as_chunks_mut::<2>().0.iter_mut().zip(lr) {
                 let e = lv.wrapping_mul(2);
-                let take = e as u32 > half;
-                pair[0] = if take { e } else { pair[0] };
-                pair[1] = if take { e } else { pair[1] };
+                *pair = pair.map(|v| if e > limit { e } else { v });
             }
             if let Some(px) = odd.first_mut() {
                 let after = if l.width() > lw {

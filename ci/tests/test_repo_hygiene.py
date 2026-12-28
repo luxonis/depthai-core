@@ -350,6 +350,19 @@ class RepoHygieneGitTests(unittest.TestCase):
         code, out, _ = self.run_checker("--base", "base")
         self.assertEqual((code, out), (0, ["No repository hygiene problems found."]))
 
+    def test_cpp_test_registered_through_a_glob_passes(self):
+        self.write("tests/src/onhost_tests/imgproc/warp_test.cpp", "int main() { return 0; }\n")
+        self.write("tests/src/onhost_tests/orphan_test.cpp", "int main() { return 0; }\n")
+        self.write(
+            "tests/CMakeLists.txt",
+            BASE_CMAKE + '\nfile(GLOB _tests CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/src/onhost_tests/imgproc/*_test.cpp")\nfile(GLOB _top "*_test.cpp")\n',
+        )
+        self.commit("add glob registered test")
+        code, out, _ = self.run_checker("--base", "base")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out), 1)
+        self.assertIn("orphan_test.cpp", out[0])
+
     def test_onhost_factory_flashing_fails(self):
         self.write("tests/src/onhost_tests/flash_test.cpp", "int main() { return 0; }\n")
         self.write(

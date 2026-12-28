@@ -5,6 +5,7 @@ use crate::interp::INTER_BITS;
 use crate::num::{cv_round_f32, saturate_cast};
 use crate::par;
 use crate::plane::Plane;
+use crate::simd;
 
 const TAB: i32 = 1 << INTER_BITS;
 
@@ -28,7 +29,10 @@ pub fn fixed_from_int(ix: i32, iy: i32) -> ([i16; 2], u16) {
 
 #[inline(always)]
 fn nearest_coord(v: f32) -> i32 {
-    saturate_cast::<i16, _>(cv_round_f32(v)) as i32
+    let r = if v.abs() < 2_147_483_648.0 { v } else { -32768.0 };
+    let r = if r > 32767.0 { 32767.0 } else { r };
+    let r = if r < -32768.0 { -32768.0 } else { r };
+    unsafe { r.round_ties_even().to_int_unchecked() }
 }
 
 fn fixed_rows(mx: &[f32], my: Option<&[f32]>, xy: &mut [i16], frac: &mut [u16]) {
@@ -48,10 +52,12 @@ fn fixed_rows(mx: &[f32], my: Option<&[f32]>, xy: &mut [i16], frac: &mut [u16]) 
     }
 }
 
+#[inline(always)]
 fn gather_row(mx: &[f32], my: &[f32], width: i32, height: i32, pitch: i32, channels: i32, out: &mut [i32]) {
     for ((o, &x), &y) in out.iter_mut().zip(mx).zip(my) {
         let (sx, sy) = (nearest_coord(x), nearest_coord(y));
-        *o = if (sx as u32) < width as u32 && (sy as u32) < height as u32 { sy * pitch + sx * channels } else { -1 };
+        let inside = ((sx as u32) < width as u32) & ((sy as u32) < height as u32);
+        *o = if inside { sy.wrapping_mul(pitch).wrapping_add(sx.wrapping_mul(channels)) } else { -1 };
     }
 }
 
@@ -88,9 +94,9 @@ export! {
         }
         no_overlap(&[o.byte_range()], &[mx.byte_range(), my.byte_range()])?;
         par::rows_mut(&mut o, 1, (w * h) as f64 * NS_PER_PX, |mut band, r| {
-            for (j, y) in r.enumerate() {
+            simd::dispatch(#[inline(always)] || for (j, y) in r.enumerate() {
                 gather_row(mx.row(y), my.row(y), src_width, src_height, pitch, channels, band.row_mut(j));
-            }
+            });
         });
         Ok(())
     }
@@ -169,5 +175,30 @@ mod neon {
             }
         }
         n
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nearest_offsets_round_and_saturate_like_the_scalar_formula() {
+        let special = [0.5, 1.5, 2.5, -0.5, -0.500_01, 32766.5, 32767.5, 40000.0, -40000.0, 2_147_483_648.0, -2_147_483_648.0, 3e9, f32::INFINITY];
+        let mut values: Vec<f32> = (0..400).map(|i| i as f32 * 0.37 - 20.0).collect();
+        values.extend(special);
+        values.extend([f32::NEG_INFINITY, f32::NAN, 32767.0, -32768.0]);
+        let n = values.len();
+        for (shift, width, height) in [(0, 100, 90), (100, 32768, 32768), (n / 2, 1, 32767), (n - 3, 120, 1)] {
+            let other: Vec<f32> = (0..n).map(|i| values[(i + shift) % n]).collect();
+            let mut out = vec![0i32; n];
+            gather_row(&values, &other, width, height, 4096, 3, &mut out);
+            for i in 0..n {
+                let pixel = |v: f32| saturate_cast::<i16, _>(cv_round_f32(v)) as i32;
+                let (x, y) = (pixel(values[i]), pixel(other[i]));
+                let expected = if (0..width).contains(&x) && (0..height).contains(&y) { y * 4096 + 3 * x } else { -1 };
+                assert_eq!(out[i], expected, "({}, {})", values[i], other[i]);
+            }
+        }
     }
 }

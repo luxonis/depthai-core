@@ -14,7 +14,7 @@ import argparse
 from collections import Counter
 from dataclasses import dataclass, field
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
@@ -521,7 +521,8 @@ def check_ctest_hygiene(root, candidate_files, changed_map, audit_all, merge_bas
         if not (root / path).is_file():
             continue
         rel_under_tests = Path(path).relative_to("tests").as_posix()
-        if rel_under_tests not in referenced_sources and rel_under_tests not in uncommented_cmake:
+        in_glob = any("*" in source and PurePosixPath("/", rel_under_tests).match(f"/{source}") for source in referenced_sources)
+        if rel_under_tests not in referenced_sources and rel_under_tests not in uncommented_cmake and not in_glob:
             problems.append(
                 Problem(
                     path,
