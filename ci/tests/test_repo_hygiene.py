@@ -609,6 +609,135 @@ class RepoHygieneGitTests(unittest.TestCase):
         self.assertTrue(out[1].startswith("::error file=ci/unsafe.sh,line=1,col=1,title=Repo hygiene (shell-errexit)::"))
         self.assertEqual(self.run_checker("--base", "nonexistent-ref")[0], 2)
 
+    def test_unregistered_python_binding_test_fails_and_cpp_pair_passes(self):
+        self.write(
+            "bindings/python/tests/CMakeLists.txt",
+            'set(PYBIND11_TEST_FILES\n    "registered_test.py"\n    "paired_test.cpp"\n)\n',
+        )
+        self.write("bindings/python/tests/registered_test.py", "def test_ok():\n    assert 1 + 1 == 2\n")
+        self.write("bindings/python/tests/paired_test.py", "def test_paired():\n    assert 2 + 2 == 4\n")
+        self.write("bindings/python/tests/unregistered_test.py", "def test_dead():\n    assert 3 == 3\n")
+        self.write("bindings/python/tests/conftest.py", "FIXTURE = 1\n")
+        self.commit("add python tests")
+        code, out, _ = self.run_checker("--base", "base")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out), 1)
+        self.assertIn("[pytest-registration]", out[0])
+        self.assertIn("unregistered_test.py", out[0])
+
+    def test_tautology_assertions_fail_in_cpp_and_python_but_comments_and_strings_pass(self):
+        self.write(
+            "tests/src/onhost_tests/taut_test.cpp",
+            'int main() {\n'
+            '    // REQUIRE(true)\n'
+            '    const char* s = "REQUIRE(true)";\n'
+            '    REQUIRE(true);\n'
+            '    CHECK_FALSE(false);\n'
+            '    return 0;\n'
+            '}\n',
+        )
+        self.write(
+            "tests/CMakeLists.txt",
+            BASE_CMAKE
+            + "\ndai_add_test(taut_test src/onhost_tests/taut_test.cpp)\n"
+            + "dai_set_test_labels(taut_test onhost ci)\n",
+        )
+        self.write("bindings/python/tests/CMakeLists.txt", 'set(PYBIND11_TEST_FILES "py_taut_test.py")\n')
+        self.write(
+            "bindings/python/tests/py_taut_test.py",
+            "def test_bad():\n"
+            "    assert True\n"
+            "    assert not False\n"
+            "    assert 'assert True' in 'assert True'\n",
+        )
+        self.commit("add tautologies")
+        code, out, _ = self.run_checker("--base", "base")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out), 4)
+        self.assertTrue(all("[test-tautology]" in line for line in out))
+
+    def test_host_sleeps_fail_unless_explicitly_annotated_and_device_tests_are_exempt(self):
+        self.write(
+            "tests/src/onhost_tests/sleep_test.cpp",
+            "void run() {\n"
+            "    std::this_thread::sleep_for(std::chrono::milliseconds(50));\n"
+            "    std::this_thread::sleep_for(std::chrono::milliseconds(5));  // hygiene: allow-sleep\n"
+            "}\n",
+        )
+        self.write(
+            "tests/src/ondevice_tests/device_sleep_test.cpp",
+            "void run() {\n"
+            "    std::this_thread::sleep_for(std::chrono::milliseconds(500));\n"
+            "}\n",
+        )
+        self.write(
+            "tests/CMakeLists.txt",
+            BASE_CMAKE
+            + "\ndai_add_test(sleep_test src/onhost_tests/sleep_test.cpp)\n"
+            + "dai_set_test_labels(sleep_test onhost ci)\n"
+            + "dai_add_test(device_sleep_test src/ondevice_tests/device_sleep_test.cpp)\n"
+            + "dai_set_test_labels(device_sleep_test ondevice rvc4 ci)\n",
+        )
+        self.write("bindings/python/tests/CMakeLists.txt", 'set(PYBIND11_TEST_FILES "py_sleep_test.py")\n')
+        self.write(
+            "bindings/python/tests/py_sleep_test.py",
+            "import time\n"
+            "def test_wait():\n"
+            "    time.sleep(0.2)\n"
+            "    time.sleep(0.01)  # hygiene: allow-sleep\n",
+        )
+        self.commit("add sleeps")
+        code, out, _ = self.run_checker("--base", "base")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out), 2)
+        self.assertTrue(all("[test-host-sleep]" in line for line in out))
+        self.assertTrue(any("sleep_test.cpp:2:" in line for line in out))
+        self.assertTrue(any("py_sleep_test.py:3:" in line for line in out))
+
+    def test_cross_file_copy_paste_clone_fails_on_new_clone_but_allows_small_legacy_edit(self):
+        body = "".join(
+            f"    const int computed_value_{i} = runDeterministicTransformStep({i}, input_matrix_alpha, output_buffer_beta);\n"
+            for i in range(24)
+        )
+        self.write("tests/src/onhost_tests/original_math_test.cpp", f"void test_original() {{\n{body}}}\n")
+        self.write("tests/src/onhost_tests/legacy_clone_test.cpp", f"void test_legacy() {{\n{body}}}\n")
+        self.write(
+            "tests/CMakeLists.txt",
+            BASE_CMAKE
+            + "\ndai_add_test(original_math_test src/onhost_tests/original_math_test.cpp)\n"
+            + "dai_set_test_labels(original_math_test onhost ci)\n"
+            + "dai_add_test(legacy_clone_test src/onhost_tests/legacy_clone_test.cpp)\n"
+            + "dai_set_test_labels(legacy_clone_test onhost ci)\n",
+        )
+        self.commit("seed existing files")
+        self.git("tag", "before_clone_pr")
+
+        self.write(
+            "tests/src/onhost_tests/legacy_clone_test.cpp",
+            f"void test_legacy() {{\n{body}    int minor_edit = 1;\n}}\n",
+        )
+        self.commit("tiny edit to legacy clone")
+        code, out, _ = self.run_checker("--base", "before_clone_pr")
+        self.assertEqual(code, 0, out)
+
+        self.write("tests/src/onhost_tests/new_clone_test.cpp", f"void test_cloned() {{\n{body}}}\n")
+        self.write(
+            "tests/CMakeLists.txt",
+            BASE_CMAKE
+            + "\ndai_add_test(original_math_test src/onhost_tests/original_math_test.cpp)\n"
+            + "dai_set_test_labels(original_math_test onhost ci)\n"
+            + "dai_add_test(legacy_clone_test src/onhost_tests/legacy_clone_test.cpp)\n"
+            + "dai_set_test_labels(legacy_clone_test onhost ci)\n"
+            + "dai_add_test(new_clone_test src/onhost_tests/new_clone_test.cpp)\n"
+            + "dai_set_test_labels(new_clone_test onhost ci)\n",
+        )
+        self.commit("add verbatim 24-line clone")
+        code, out, _ = self.run_checker("--base", "before_clone_pr")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out), 1)
+        self.assertIn("[test-copy-paste-clone]", out[0])
+        self.assertIn("new_clone_test.cpp", out[0])
+
 
 if __name__ == "__main__":
     unittest.main()
