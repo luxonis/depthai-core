@@ -18,7 +18,6 @@
 #include <utility>
 
 #include "depthai/pipeline/MessageQueue.hpp"
-#include "depthai/utility/OffsetMemory.hpp"
 #include "utilities/AcceleratorMemory.hpp"
 #include "utilities/DmaBufSyncGuard.hpp"
 
@@ -541,12 +540,7 @@ std::tuple<bool, std::string> V4l2EncRvc4::pushFrame(std::shared_ptr<dai::ImgFra
             inputSlots[slotIdx].stagingBuf = stagingBuf;
         }
 
-        const auto rawSpan = [&frame]() -> span<const std::uint8_t> {
-            if(const auto* offsetMem = dynamic_cast<const OffsetMemory*>(frame->data.get()); offsetMem != nullptr) {
-                return offsetMem->getOffsetData();
-            }
-            return frame->data->getData();
-        }();
+        const auto rawSpan = getReadableMemorySpan(*frame->data);
         const std::uint8_t* srcPtr = rawSpan.data();
         const std::size_t srcSize = rawSpan.size();
         std::uint8_t* dstPtr = stagingBuf->getData().data();
