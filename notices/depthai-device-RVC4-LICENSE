@@ -1624,8 +1624,8 @@ pybind11
 ~~~~~~~~
 
 License: BSD-3-Clause
-Version: 3.2.0-dev-218a429500#1
-Source: https://github.com/pybind/pybind11/tree/218a429500971f5030eda1855c870637a62aabdb
+Version: 3.2.0-dev-84867069ea
+Source: https://github.com/pybind/pybind11/tree/84867069ea3dbd0fb5c3a5415a778e969ab66e69
 Recipe: https://github.com/luxonis/depthai-core, folder cmake/ports/pybind11 (in the depthai-core commit of this firmware)
 
 Copyright (c) 2016 Wenzel Jakob <wenzel.jakob@epfl.ch>, All rights reserved.
