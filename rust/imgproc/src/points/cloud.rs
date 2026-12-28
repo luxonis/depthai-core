@@ -35,7 +35,13 @@ impl Cloud {
         #[cfg(target_arch = "x86_64")]
         let (done, mut n) = if simd::level() >= simd::AVX2 { unsafe { x86::blocks::<C, T, ORG>(self, depth, rays, color, out) } } else { (0, 0) };
         #[cfg(target_arch = "aarch64")]
-        let (done, mut n) = unsafe { neon::blocks::<C, T, ORG>(self, depth, rays, color, out) };
+        let (done, mut n) = unsafe {
+            if ORG {
+                neon::blocks::<C, T>(self, depth, rays, color, out)
+            } else {
+                neon::valid_points::<C, T>(self, depth, rays, color, out)
+            }
+        };
         #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
         let (done, mut n) = (0, 0);
         for (i, d) in depth.as_chunks::<2>().0.iter().enumerate().skip(done) {
@@ -150,26 +156,15 @@ mod neon {
     use std::arch::aarch64::*;
 
     #[target_feature(enable = "neon")]
-    pub unsafe fn blocks<const C: usize, const T: bool, const ORG: bool>(
-        cloud: &Cloud,
-        depth: &[u8],
-        rays: &[f32],
-        color: &[u8],
-        out: &mut [f32],
-    ) -> (usize, usize) {
+    pub unsafe fn blocks<const C: usize, const T: bool>(cloud: &Cloud, depth: &[u8], rays: &[f32], color: &[u8], out: &mut [f32]) -> (usize, usize) {
         let blocks = depth.len() / (2 * LANES);
-        if !ORG && cloud.min <= 65535 && (1e-30..1e30).contains(&cloud.scale) {
-            return unsafe { valid_points::<C, T>(cloud, depth, rays, color, out) };
-        }
         let (e, zero) = (&cloud.e, vdupq_n_f32(0.0));
-        let mut n = 0;
         for b in 0..blocks {
             let (d, r) = (&depth[2 * LANES * b..][..2 * LANES], &rays[3 * LANES * b..][..3 * LANES]);
             let raw = unsafe { d.as_ptr().cast::<uint16x8_t>().read_unaligned() };
             let rgb =
                 if C == 4 { unsafe { vld3_u8(color[3 * LANES * b..][..3 * LANES].as_ptr()) } } else { uint8x8x3_t(vdup_n_u8(0), vdup_n_u8(0), vdup_n_u8(0)) };
-            let o = &mut out[C * if ORG { LANES * b } else { n }..][..C * LANES];
-            let mut k = 0;
+            let o = &mut out[C * LANES * b..][..C * LANES];
             for h in 0..LANES / 4 {
                 let half = |v: uint16x8_t| vmovl_u16(if h == 0 { vget_low_u16(v) } else { vget_high_u16(v) });
                 let raw = half(raw);
@@ -184,36 +179,24 @@ mod neon {
                 let (r, g, b) = (half(vmovl_u8(rgb.0)), half(vmovl_u8(rgb.1)), half(vmovl_u8(rgb.2)));
                 let w = vreinterpretq_f32_u32(vorrq_u32(vorrq_u32(r, vshlq_n_u32::<8>(g)), vorrq_u32(vshlq_n_u32::<16>(b), vdupq_n_u32(0xff00_0000))));
                 let p = float32x4x4_t(vbslq_f32(valid, x, zero), vbslq_f32(valid, y, zero), vbslq_f32(valid, tz, z), w);
-                if ORG {
-                    let dst = o[C * 4 * h..][..C * 4].as_mut_ptr();
-                    if C == 4 {
-                        unsafe { vst4q_f32(dst, p) };
-                    } else {
-                        unsafe { vst3q_f32(dst, float32x4x3_t(p.0, p.1, p.2)) };
-                    }
-                    continue;
-                }
-                let dst = o.as_mut_ptr();
-                unsafe {
-                    store::<0, C>(dst.add(C * k), p);
-                    k += (vgetq_lane_u32::<0>(valid) & 1) as usize;
-                    store::<1, C>(dst.add(C * k), p);
-                    k += (vgetq_lane_u32::<1>(valid) & 1) as usize;
-                    store::<2, C>(dst.add(C * k), p);
-                    k += (vgetq_lane_u32::<2>(valid) & 1) as usize;
-                    store::<3, C>(dst.add(C * k), p);
-                    k += (vgetq_lane_u32::<3>(valid) & 1) as usize;
+                let dst = o[C * 4 * h..][..C * 4].as_mut_ptr();
+                if C == 4 {
+                    unsafe { vst4q_f32(dst, p) };
+                } else {
+                    unsafe { vst3q_f32(dst, float32x4x3_t(p.0, p.1, p.2)) };
                 }
             }
-            n += if ORG { LANES } else { k };
         }
-        (LANES * blocks, n)
+        (LANES * blocks, LANES * blocks)
     }
 
     /// The range check on 16 bits gives the 8 steps of the output position in one register; every store writes 4 values, so with 3 per point the
     /// next point overwrites the last one and the final block of `out` is left to the caller.
     #[target_feature(enable = "neon")]
-    unsafe fn valid_points<const C: usize, const T: bool>(cloud: &Cloud, depth: &[u8], rays: &[f32], color: &[u8], out: &mut [f32]) -> (usize, usize) {
+    pub unsafe fn valid_points<const C: usize, const T: bool>(cloud: &Cloud, depth: &[u8], rays: &[f32], color: &[u8], out: &mut [f32]) -> (usize, usize) {
+        if cloud.min > 65535 || !(1e-30..1e30).contains(&cloud.scale) {
+            return (0, 0);
+        }
         let (e, blocks) = (&cloud.e, depth.len() / (2 * LANES));
         let (low, high) = (vdupq_n_u16(cloud.min.max(1) as u16), vdupq_n_u16(cloud.max.min(65535) as u16));
         let mut n = 0;
@@ -260,15 +243,6 @@ mod neon {
             }
         }
         (LANES * blocks, n)
-    }
-
-    #[inline(always)]
-    unsafe fn store<const L: i32, const C: usize>(dst: *mut f32, p: float32x4x4_t) {
-        if C == 4 {
-            unsafe { vst4q_lane_f32::<L>(dst, p) };
-        } else {
-            unsafe { vst3q_lane_f32::<L>(dst, float32x4x3_t(p.0, p.1, p.2)) };
-        }
     }
 }
 
