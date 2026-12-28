@@ -14,7 +14,6 @@ class VideoEncoder : public DeviceNodeCRTP<DeviceNode, VideoEncoder, VideoEncode
     constexpr static const char* NAME = "VideoEncoder";
     using DeviceNodeCRTP::DeviceNodeCRTP;
     ~VideoEncoder() override;
-    void buildStage1() override;
     std::shared_ptr<VideoEncoder> build(Node::Output& input);
 
     /**
@@ -129,6 +128,9 @@ class VideoEncoder : public DeviceNodeCRTP<DeviceNode, VideoEncoder, VideoEncode
     /// Get lossless mode. Applies only when using [M]JPEG profile.
     bool getLossless() const;
     int getMaxOutputFrameSize() const;
+
+   protected:
+    void buildStage1() override;
 };
 
 }  // namespace node

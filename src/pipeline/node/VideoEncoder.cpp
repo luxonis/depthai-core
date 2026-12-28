@@ -15,7 +15,12 @@ void VideoEncoder::buildStage1() {
     DeviceNodeCRTP::buildStage1();
     auto dev = getDevice();
     if(dev != nullptr && dev->getPlatform() != Platform::RVC4 && properties.profile == VideoEncoderProperties::Profile::JPEG_TURBO) {
-        logger::warn("VideoEncoder profile JPEG_TURBO is only supported on RVC4; falling back to MJPEG.");
+        if(properties.lossless) {
+            logger::warn("VideoEncoder profile JPEG_TURBO is only supported on RVC4; falling back to lossy MJPEG (ignoring lossless).");
+            properties.lossless = false;
+        } else {
+            logger::warn("VideoEncoder profile JPEG_TURBO is only supported on RVC4; falling back to MJPEG.");
+        }
         properties.profile = VideoEncoderProperties::Profile::MJPEG;
     }
 }

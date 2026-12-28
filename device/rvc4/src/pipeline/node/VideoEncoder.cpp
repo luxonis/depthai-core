@@ -11,7 +11,6 @@
 #include "camera/HalBufferMemory.hpp"
 #include "depthai/pipeline/datatype/EncodedFrame.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
-#include "depthai/utility/OffsetMemory.hpp"
 #include "depthai/utility/VectorMemory.hpp"
 #include "pipeline/NodeTiming.hpp"
 #include "utilities/AcceleratorMemory.hpp"
@@ -116,12 +115,7 @@ std::tuple<bool, std::string> VideoEncoder::copyFrame(std::shared_ptr<dai::ImgFr
         return {false, "Empty input frame data"};
     }
     auto data = frame->data;
-    const auto rawSpan = [&data]() -> span<const std::uint8_t> {
-        if(const auto* offsetMem = dynamic_cast<const OffsetMemory*>(data.get()); offsetMem != nullptr) {
-            return offsetMem->getOffsetData();
-        }
-        return data->getData();
-    }();
+    const auto rawSpan = getReadableMemorySpan(*data);
     if(rawSpan.data() == nullptr || rawSpan.empty()) {
         return {false, "Empty input frame data"};
     }

@@ -67,5 +67,12 @@ inline int getReadableDmaBufFd(const std::shared_ptr<Memory>& mem) {
     return AcceleratorMemory::dmaBufFd(*unwrapped);
 }
 
+inline span<const std::uint8_t> getReadableMemorySpan(const Memory& mem) {
+    if(const auto* offsetMem = dynamic_cast<const OffsetMemory*>(&mem); offsetMem != nullptr) {
+        return offsetMem->getOffsetData();
+    }
+    return mem.getData();
+}
+
 }  // namespace gate
 }  // namespace dai

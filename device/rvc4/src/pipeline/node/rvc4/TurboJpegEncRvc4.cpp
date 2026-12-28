@@ -19,7 +19,8 @@
 #include <jerror.h>
 #include <jpeglib.h>
 
-#include "depthai/utility/OffsetMemory.hpp"
+#include <magic_enum/magic_enum.hpp>
+
 #include "utilities/DmaBufSyncGuard.hpp"
 
 namespace dai {
@@ -158,13 +159,6 @@ bool findScanBounds(const std::uint8_t* data, std::size_t len, std::size_t& ecsS
     return false;
 }
 
-span<const std::uint8_t> getReadableMemorySpan(const Memory& mem) {
-    if(const auto* offsetMem = dynamic_cast<const OffsetMemory*>(&mem); offsetMem != nullptr) {
-        return offsetMem->getOffsetData();
-    }
-    return mem.getData();
-}
-
 bool pinCurrentThreadToCpu(int cpuId) {
     if(cpuId < 0 || cpuId >= CPU_SETSIZE) {
         return false;
@@ -289,15 +283,24 @@ TurboJpegEncRvc4::TurboJpegEncRvc4(std::shared_ptr<spdlog::async_logger> logger)
         (void)pinCurrentThreadToCpu(cores[0]);
     }
 
-    threads.reserve(threadCount - 1U);
-    for(std::size_t i = 1U; i < threadCount; ++i) {
-        const int cpu = (i < cores.size()) ? cores[i] : -1;
-        threads.emplace_back([this, i, cpu]() {
-            if(cpu >= 0) {
-                (void)pinCurrentThreadToCpu(cpu);
-            }
-            workerLoop(i);
-        });
+    try {
+        threads.reserve(threadCount - 1U);
+        for(std::size_t i = 1U; i < threadCount; ++i) {
+            const int cpu = (i < cores.size()) ? cores[i] : -1;
+            threads.emplace_back([this, i, cpu]() {
+                if(cpu >= 0) {
+                    (void)pinCurrentThreadToCpu(cpu);
+                }
+                workerLoop(i);
+            });
+        }
+    } catch(...) {
+        stop();
+        if(savedCallerAffinity && pthread_equal(pthread_self(), ownerThread) != 0) {
+            (void)pthread_setaffinity_np(ownerThread, sizeof(originalCallerAffinity), &originalCallerAffinity);
+            savedCallerAffinity = false;
+        }
+        throw;
     }
 
     if(this->logger) {
@@ -578,7 +581,11 @@ std::tuple<bool, std::string> TurboJpegEncRvc4::encode(const std::shared_ptr<dai
         return {false, "VideoEncoder received an empty frame"};
     }
     if(frame->getType() != dai::ImgFrame::Type::NV12) {
-        return {false, "Unsupported input datatype - VideoEncoder JPEG_TURBO only supports NV12 color format"};
+        const auto typeName = magic_enum::enum_name(frame->getType());
+        const std::string receivedType = typeName.empty() ? std::to_string(static_cast<int>(frame->getType())) : std::string(typeName);
+        return {false,
+                fmt::format("Unsupported input datatype {} - VideoEncoder JPEG_TURBO only supports NV12; request NV12 from Camera or convert with ImageManip",
+                            receivedType)};
     }
 
     const int width = static_cast<int>(frame->getWidth());

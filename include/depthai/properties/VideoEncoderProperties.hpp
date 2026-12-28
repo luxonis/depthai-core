@@ -17,7 +17,11 @@ struct VideoEncoderProperties : PropertiesSerializable<Properties, VideoEncoderP
 
     /**
      * Encoding profile, H264 (AVC), H265 (HEVC), MJPEG or JPEG_TURBO.
-     * JPEG_TURBO uses parallel SIMD CPU JPEG encoding on RVC4 for lower latency than hardware MJPEG.
+     *
+     * JPEG_TURBO uses parallel SIMD CPU JPEG encoding on RVC4 for lower latency than hardware MJPEG:
+     * - RVC4 only: on other platforms (e.g. RVC2), pipeline build falls back to lossy MJPEG and getProfile() then returns MJPEG.
+     * - NV12 input only (lossy JPEG only; setLossless(true) is ignored).
+     * - CPU cost: uses up to 6 CPU worker threads; on OAK 4 at 4000x3000@30, one encoder uses ~3.7 of 6 cores and two concurrent encoders drop to ~21 fps.
      */
     enum class Profile : int { H264_BASELINE, H264_HIGH, H264_MAIN, H265_MAIN, MJPEG, JPEG_TURBO };
     /**
