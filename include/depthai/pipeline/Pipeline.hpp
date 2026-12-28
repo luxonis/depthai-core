@@ -76,7 +76,8 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     std::optional<HolisticReplayOnEnd> holisticReplayOnEnd;
     bool enableHolisticRecordReplay = false;
     std::unordered_map<std::string, std::filesystem::path> recordReplayFilenames;
-    bool removeRecordReplayFiles = true;
+    /// Folder with the unpacked or repacked files of a holistic replay. The destructor removes it.
+    std::filesystem::path replayScratch;
     /// A device recording download failed. Holistic packing must not build a partial archive.
     bool recordTransferFailed = false;
     /// finishHolisticRecordAndReplay skips packing when wait() already packed the archive.
@@ -466,7 +467,7 @@ class Pipeline {
      * refuses to start when a refinement is invalid, or when the calibration has refinements and StereoDepth has a custom mesh
      * or homography rectification. Align depth to an undistorted image, as without refinements.
      * ImgTransformation and the nodes that read raw images, like VIO and ToF, use the OpenCV model alone.
-     * DynamicCalibration and AutoCalibration estimate the camera poses with it too, and keep the refinements.
+     * DynamicCalibration and AutoCalibration estimate the camera poses with the refinements, and keep them.
      */
     void enableDistortionRefinement(bool enable = true) {
         impl()->enableDistortionRefinement(enable);

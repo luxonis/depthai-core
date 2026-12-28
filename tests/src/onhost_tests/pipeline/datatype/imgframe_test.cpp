@@ -21,6 +21,8 @@
 #endif
 
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/utility/Memory.hpp"
+#include "depthai/utility/SharedMemory.hpp"
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     #include "depthai/pipeline/Pipeline.hpp"
     #include "depthai/pipeline/datatype/PointCloudData.hpp"
@@ -793,6 +795,45 @@ TEST_CASE("getFrame(false) rejects data that is shorter than the strided view", 
     REQUIRE(copy.data != view.data);
     REQUIRE(cv::norm(copy, view, cv::NORM_INF) == 0);
 }
+TEST_CASE("getFrame starts at the offset of the first plane", "[ImgFrame][OpenCV]") {
+    using Type = dai::ImgFrame::Type;
+    constexpr size_t prefix = 100;
+    const auto type = GENERATE(Type::RAW8, Type::GRAY8, Type::RAW16, Type::GRAYF16, Type::BGR888i, Type::RGB888i, Type::YUV420p, Type::NV12);
+    CAPTURE(static_cast<int>(type));
+    cv::Mat image(8, 32, type == Type::RAW16 || type == Type::GRAYF16 ? CV_16UC1 : CV_8UC3);
+    cv::RNG(3).fill(image, cv::RNG::UNIFORM, 0, 256);
+    dai::ImgFrame packed;
+    packed.setCvFrame(image, type);
+    std::vector<uint8_t> data(prefix, 0);
+    data.insert(data.end(), packed.getData().begin(), packed.getData().end());
+
+    dai::ImgFrame shifted;
+    shifted.setMetadata(packed);
+    for(auto* offset : {&shifted.fb.p1Offset, &shifted.fb.p2Offset, &shifted.fb.p3Offset}) *offset += prefix;
+    shifted.setData(std::vector<uint8_t>(data));
+    const auto bytes = [](const cv::Mat& mat) { return std::vector<uint8_t>(mat.datastart, mat.dataend); };
+    REQUIRE(bytes(shifted.getFrame(true)) == bytes(packed.getFrame(true)));
+    REQUIRE(bytes(shifted.getCvFrame()) == bytes(packed.getCvFrame()));
+
+    data.pop_back();
+    shifted.setData(std::move(data));
+    REQUIRE_THROWS_AS(shifted.getFrame(false), std::runtime_error);
+
+    dai::ImgFrame reused = shifted;
+    reused.setFrame(packed.getFrame());
+    REQUIRE(bytes(reused.getFrame(true)) == bytes(packed.getFrame(true)));
+    REQUIRE(bytes(reused.getCvFrame()) == bytes(packed.getCvFrame()));
+
+    shifted.setCvFrame(image, type);
+    REQUIRE(bytes(shifted.getFrame(true)) == bytes(packed.getFrame(true)));
+
+    if(type != Type::NV12) {
+        shifted.fb.p1Offset = 1916859264;  // Seen in a frame from a Script node on RVC2
+        shifted.fb.p2Offset = shifted.fb.p3Offset = 0;
+        REQUIRE(bytes(shifted.getFrame(true)) == bytes(packed.getFrame(true)));
+        REQUIRE(bytes(shifted.getCvFrame()) == bytes(packed.getCvFrame()));
+    }
+}
 TEST_CASE("getFrame with a stride smaller than a row", "[ImgFrame][OpenCV]") {
     const auto data = makeSequential(8 * 3 * 4);
     const auto type = GENERATE(dai::ImgFrame::Type::BITSTREAM, dai::ImgFrame::Type::RGB888i);
@@ -875,6 +916,62 @@ TEST_CASE("getCvFrame reads NV12 planes at their offsets and checks that both fi
         REQUIRE_THROWS_AS(frame.getCvFrame(), std::runtime_error);
     }
 }
+
+TEST_CASE("getCvFrame reads padded YUV420p planes at their offsets and returns frame width x height", "[ImgFrame][OpenCV]") {
+    constexpr int width = 34, height = 38, stride = 44, planeHeight = 44;
+    cv::Mat image(height, width, CV_8UC3);
+    cv::RNG(7).fill(image, cv::RNG::UNIFORM, 0, 256);
+    dai::ImgFrame packed;
+    packed.setCvFrame(image, dai::ImgFrame::Type::YUV420p);
+    const auto packedData = packed.getData();
+
+    constexpr size_t prefix = 32;
+    const size_t yPlane = static_cast<size_t>(stride) * planeHeight;
+    const size_t cStride = static_cast<size_t>(stride) / 2;
+    const size_t uPlane = cStride * (planeHeight / 2);
+    std::vector<uint8_t> data(prefix + yPlane + uPlane + cStride * (height / 2 - 1) + width / 2, 0xCC);
+    for(int y = 0; y < height; ++y) std::copy_n(packedData.data() + y * width, width, data.data() + prefix + y * stride);
+    const size_t packedU = static_cast<size_t>(width) * height;
+    const size_t packedV = packedU + static_cast<size_t>(width / 2) * (height / 2);
+    for(int y = 0; y < height / 2; ++y) {
+        std::copy_n(packedData.data() + packedU + y * (width / 2), width / 2, data.data() + prefix + yPlane + y * cStride);
+        std::copy_n(packedData.data() + packedV + y * (width / 2), width / 2, data.data() + prefix + yPlane + uPlane + y * cStride);
+    }
+
+    dai::ImgFrame padded;
+    padded.setType(dai::ImgFrame::Type::YUV420p).setSize(width, height).setStride(stride);
+    padded.fb.p1Offset = prefix;
+    padded.fb.p2Offset = prefix + yPlane;
+    padded.fb.p3Offset = prefix + yPlane + uPlane;
+    padded.setData(std::move(data));
+
+    const cv::Mat actual = padded.getCvFrame();
+    REQUIRE(actual.cols == width);
+    REQUIRE(actual.rows == height);
+    REQUIRE(cv::norm(actual, packed.getCvFrame(), cv::NORM_INF) == 0);
+}
+
+TEST_CASE("setCvFrame RGB888i swaps BGR to RGB across SIMD boundary widths and strided ROIs", "[ImgFrame][OpenCV]") {
+    cv::RNG rng(99);
+    for(const int w : {1, 15, 31, 32, 33, 65, 192}) {
+        cv::Mat parent(8, w + 11, CV_8UC3);
+        rng.fill(parent, cv::RNG::UNIFORM, 0, 256);
+        const cv::Mat roi = parent(cv::Rect(3, 2, w, 5));
+        dai::ImgFrame frame;
+        frame.setCvFrame(roi, dai::ImgFrame::Type::RGB888i);
+        const auto bytes = frame.getData();
+        REQUIRE(bytes.size() == static_cast<size_t>(w) * 5 * 3);
+        for(int y = 0; y < 5; ++y) {
+            for(int x = 0; x < w; ++x) {
+                const auto bgr = roi.at<cv::Vec3b>(y, x);
+                const size_t pos = static_cast<size_t>(y * w + x) * 3;
+                REQUIRE(bytes[pos] == bgr[2]);
+                REQUIRE(bytes[pos + 1] == bgr[1]);
+                REQUIRE(bytes[pos + 2] == bgr[0]);
+            }
+        }
+    }
+}
 TEST_CASE("ImgFrame setters copy only the selected ROI and retain independent storage", "[ImgFrame][OpenCV][Copy]") {
     using Type = dai::ImgFrame::Type;
     for(auto type : {Type::BGR888i,
@@ -929,7 +1026,38 @@ TEST_CASE("Depth colorization preserves shared input and matches Mat colorizatio
         auto colored = dai::utility::colorizeDepthFrame(frame, 1, 100, cv::COLORMAP_TURBO, false);
         REQUIRE(cv::norm(colored.getFrame(), expected, cv::NORM_INF) == 0);
         REQUIRE(std::equal(original.begin(), original.end(), frame.getData().begin()));
+
+        std::vector<uint8_t> moved(16, 0);
+        moved.insert(moved.end(), original.begin(), original.end());
+        frame.setData(std::move(moved));
+        frame.fb.p1Offset = 16;
+        colored = dai::utility::colorizeDepthFrame(frame, 1, 100, cv::COLORMAP_TURBO, false);
+        REQUIRE(cv::norm(colored.getFrame(), expected, cv::NORM_INF) == 0);
     }
+}
+
+TEST_CASE("colorizeDepthFrame gives integer depth the colors of the same depth in float", "[ImgFrame][OpenCV]") {
+    const auto type = GENERATE(CV_16UC1, CV_8UC1);
+    const auto range = GENERATE(std::pair{300.0f, 12000.0f},
+                                std::pair{0.0f, 0.0f},  // From the depth itself
+                                std::pair{20.0f, 200.5f},
+                                std::pair{-5.0f, 3000.0f},
+                                std::pair{-5.0f, -3.0f},
+                                std::pair{100.0f, 70000.0f});
+    const auto colormap = GENERATE(cv::COLORMAP_JET, cv::COLORMAP_TURBO);
+    const bool useLog = GENERATE(true, false);
+    CAPTURE(type, range.first, range.second, colormap, useLog);
+    cv::Mat depth(400, 641, type);
+    cv::RNG rng(1);
+    rng.fill(depth, cv::RNG::UNIFORM, 0, type == CV_16UC1 ? 14000 : 256);
+    depth.colRange(0, 100).setTo(0);
+    cv::Mat depthFloat;
+    depth.convertTo(depthFloat, CV_32F);
+
+    const auto expected = dai::utility::colorizeDepthFrame(depthFloat, range.first, range.second, colormap, useLog);
+    const auto colored = dai::utility::colorizeDepthFrame(depth, range.first, range.second, colormap, useLog);
+    REQUIRE(cv::norm(colored, expected, cv::NORM_INF) == 0);
+    REQUIRE(cv::countNonZero(colored.colRange(0, 100).clone().reshape(1)) == 0);
 }
 
 TEST_CASE("Borrowed frame views are used read-only and preserve padded inputs", "[ImgFrame][OpenCV][copy]") {
@@ -1196,13 +1324,13 @@ TEST_CASE("Benchmark ImgFrame getCvFrame NV12/NV21 vs OpenCV", "[.][ImgFrame][Op
     using Type = dai::ImgFrame::Type;
 
     auto procCpuMs = []() -> double {
-#if defined(CLOCK_PROCESS_CPUTIME_ID)
+    #if defined(CLOCK_PROCESS_CPUTIME_ID)
         timespec ts{};
         clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
         return static_cast<double>(ts.tv_sec) * 1e3 + static_cast<double>(ts.tv_nsec) * 1e-6;
-#else
+    #else
         return 0.0;
-#endif
+    #endif
     };
 
     struct BenchCase {
@@ -1283,3 +1411,136 @@ TEST_CASE("Benchmark ImgFrame getCvFrame NV12/NV21 vs OpenCV", "[.][ImgFrame][Op
     }
 }
 #endif
+
+TEST_CASE("Buffer::setData(const vector&) updates size on grow, shrink, empty, reuse, and null backing", "[Buffer]") {
+    dai::Buffer buffer;
+
+    const std::vector<uint8_t> initial{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    buffer.setData(initial);
+    REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == initial);
+
+    const std::vector<uint8_t> smaller{10, 20, 30, 40};
+    buffer.setData(smaller);
+    REQUIRE(buffer.getData().size() == smaller.size());
+    REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == smaller);
+
+    const std::vector<uint8_t> empty{};
+    buffer.setData(empty);
+    REQUIRE(buffer.getData().empty());
+
+    const std::vector<uint8_t> reused{41, 42, 43, 44, 45, 46, 47, 48, 49, 50};
+    buffer.setData(reused);
+    REQUIRE(buffer.getData().size() == reused.size());
+    REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == reused);
+
+    const std::vector<uint8_t> grown(256, 0x5A);
+    buffer.setData(grown);
+    REQUIRE(buffer.getData().size() == grown.size());
+    REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == grown);
+
+    buffer.data.reset();
+    const std::vector<uint8_t> afterNull{7, 8, 9};
+    buffer.setData(afterNull);
+    REQUIRE(buffer.getData().size() == afterNull.size());
+    REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == afterNull);
+
+    // Invalid SharedMemory(-1) has getMaxSize() == 0; setData({}) must not call setSize(0) and throw.
+    dai::Buffer invalidShm(-1L);
+    REQUIRE_NOTHROW(invalidShm.setData(empty));
+    REQUIRE(invalidShm.getData().empty());
+    invalidShm.setData(afterNull);
+    REQUIRE(std::vector<uint8_t>(invalidShm.getData().begin(), invalidShm.getData().end()) == afterNull);
+
+    // A Memory backing whose mapping fails after setSize() returns an empty/null span; setData() must fall back instead of calling memcpy(nullptr, ...).
+    struct NullMappingMemory : public dai::Memory {
+        std::size_t requestedSize = 0;
+        dai::span<std::uint8_t> getData() override {
+            return {};
+        }
+        dai::span<const std::uint8_t> getData() const override {
+            return {};
+        }
+        std::size_t getMaxSize() const override {
+            return 64;
+        }
+        std::size_t getOffset() const override {
+            return 0;
+        }
+        void setSize(std::size_t size) override {
+            requestedSize = size;
+        }
+    };
+    buffer.data = std::make_shared<NullMappingMemory>();
+    const std::vector<uint8_t> afterFailedMap{9, 8, 7, 6};
+    REQUIRE_NOTHROW(buffer.setData(afterFailedMap));
+    REQUIRE(buffer.getData().size() == afterFailedMap.size());
+    REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == afterFailedMap);
+
+    // A Memory backing whose setSize() throws or ignores resizes must fall back to VectorMemory with the requested bytes and size.
+    struct FixedSizeMemory : public dai::Memory {
+        std::vector<uint8_t> storage = std::vector<uint8_t>(64, 0xEE);
+        bool throwOnResize = false;
+        dai::span<std::uint8_t> getData() override {
+            return {storage.data(), storage.size()};
+        }
+        dai::span<const std::uint8_t> getData() const override {
+            return {storage.data(), storage.size()};
+        }
+        std::size_t getMaxSize() const override {
+            return storage.size();
+        }
+        std::size_t getOffset() const override {
+            return 0;
+        }
+        void setSize(std::size_t) override {
+            if(throwOnResize) {
+                throw std::runtime_error("Cannot resize backing");
+            }
+        }
+    };
+
+    auto throwingMem = std::make_shared<FixedSizeMemory>();
+    throwingMem->throwOnResize = true;
+    buffer.data = throwingMem;
+    const std::vector<uint8_t> afterThrowingResize{5, 4, 3, 2};
+    REQUIRE_NOTHROW(buffer.setData(afterThrowingResize));
+    REQUIRE(buffer.getData().size() == afterThrowingResize.size());
+    REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == afterThrowingResize);
+
+    auto ignoringMem = std::make_shared<FixedSizeMemory>();
+    buffer.data = ignoringMem;
+    const std::vector<uint8_t> afterIgnoredResize{11, 22, 33};
+    REQUIRE_NOTHROW(buffer.setData(afterIgnoredResize));
+    REQUIRE(buffer.getData().size() == afterIgnoredResize.size());
+    REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == afterIgnoredResize);
+
+#if defined(__linux__) && defined(MFD_ALLOW_SEALING) && defined(F_ADD_SEALS) && defined(F_SEAL_SHRINK)
+    // SharedMemory-backed buffers must not be truncated or mutated in place by Buffer::setData(const vector&).
+    const int shmFd = memfd_create("dai_test_shm_preserve", 0);
+    REQUIRE(shmFd >= 0);
+    REQUIRE(ftruncate(shmFd, 8192) == 0);
+    const int dupFd = dup(shmFd);
+    REQUIRE(dupFd >= 0);
+    {
+        dai::Buffer shmBuffer(static_cast<long>(shmFd));
+        const std::vector<uint8_t> smallData{1, 2, 3, 4};
+        REQUIRE_NOTHROW(shmBuffer.setData(smallData));
+        REQUIRE(shmBuffer.getData().size() == smallData.size());
+        REQUIRE(std::vector<uint8_t>(shmBuffer.getData().begin(), shmBuffer.getData().end()) == smallData);
+        struct stat st {};
+        REQUIRE(fstat(dupFd, &st) == 0);
+        REQUIRE(st.st_size == 8192);
+    }
+    close(dupFd);
+
+    const int sealedFd = memfd_create("dai_test_sealed_buffer", MFD_ALLOW_SEALING);
+    REQUIRE(sealedFd >= 0);
+    REQUIRE(ftruncate(sealedFd, 8192) == 0);
+    REQUIRE(fcntl(sealedFd, F_ADD_SEALS, F_SEAL_SHRINK) == 0);
+    dai::Buffer sealedBuffer(static_cast<long>(sealedFd));
+    const std::vector<uint8_t> sealedSmall{1, 2, 3, 4};
+    REQUIRE_NOTHROW(sealedBuffer.setData(sealedSmall));
+    REQUIRE(sealedBuffer.getData().size() == sealedSmall.size());
+    REQUIRE(std::vector<uint8_t>(sealedBuffer.getData().begin(), sealedBuffer.getData().end()) == sealedSmall);
+#endif
+}

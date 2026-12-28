@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <chrono>
 #include <cmath>
@@ -933,6 +934,31 @@ TEST_CASE("Stitching freezes the strongest of multiple estimation candidates", "
             REQUIRE(std::abs(currentSize.height - selectedSize->height) <= 2);
         } else {
             selectedSize = currentSize;
+        }
+    }
+}
+
+TEST_CASE("Stitching renders all of an input that sees a pole of the sphere", "[Stitching]") {
+    const double pitch = GENERATE(-100.0, -80.0, 80.0, 100.0);  // One pole in each half of the input
+    CAPTURE(pitch);
+    const std::vector<double> yaws = {-5.0, 5.0};
+    const cv::Vec3b color(40, 60, 80);
+    const std::vector<cv::Mat> views(yaws.size(), cv::Mat(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, color));
+    const auto panorama = composeCalibratedPanorama(views, yaws, {pitch, pitch}, dai::CameraModel::Equirectangular);
+    const auto pixels = panorama->getCvFrame();
+    CHECK(pixels.rows < pixels.cols / 4);  // Not up to the opposite pole
+    for(const double yaw : yaws) {
+        const auto rotation = calibratedTransformation(yaw, "reference-device", {}, pitch).getExtrinsics().rotationMatrix;
+        for(int y = 20; y < VIEW_HEIGHT; y += 40) {
+            for(int x = 20; x < VIEW_WIDTH; x += 40) {
+                const cv::Vec3d ray((x - VIEW_WIDTH / 2.0) / FOCAL, (y - VIEW_HEIGHT / 2.0) / FOCAL, 1.0);
+                cv::Vec3d direction;
+                for(int row = 0; row < 3; ++row) direction[row] = cv::Vec3d(rotation[row][0], rotation[row][1], rotation[row][2]).dot(ray);
+                const cv::Point pixel(projectDirection(panorama->getTransformation(), direction));
+                CAPTURE(yaw, x, y, pixel.x, pixel.y, pixels.cols, pixels.rows);
+                REQUIRE(cv::Rect(cv::Point(), pixels.size()).contains(pixel));
+                CHECK(pixels.at<cv::Vec3b>(pixel) == color);
+            }
         }
     }
 }

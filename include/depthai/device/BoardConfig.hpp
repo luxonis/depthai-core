@@ -129,6 +129,7 @@ struct BoardConfig {
         // TODO(themarpe) - add later when applicable
         // std::vector<std::string> sensorName;
         std::optional<CameraSensorType> sensorType = std::nullopt;
+        /// Sensor readout for cameras that leave their image orientation at AUTO. The calibration must be made without it.
         std::optional<CameraImageOrientation> orientation = std::nullopt;
     };
     std::unordered_map<CameraBoardSocket, Camera> camera;

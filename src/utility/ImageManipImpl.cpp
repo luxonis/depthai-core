@@ -6,10 +6,15 @@
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
 #include "depthai/utility/OCVPorts.hpp"
 #include "depthai/utility/matrixOps.hpp"
-#include "utility/DistortionRefinementUtils.hpp"
-
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-    #include <opencv2/calib3d.hpp>
+#ifndef RVC2_FW
+    #include "imgproc/Arith.hpp"
+    #include "imgproc/Calib.hpp"
+    #include "imgproc/Color.hpp"
+    #include "imgproc/Image.hpp"
+    #include "imgproc/Lut.hpp"
+    #include "imgproc/Remap.hpp"
+    #include "imgproc/Warp.hpp"
+    #include "utility/UndistortMap.hpp"
 #endif
 
 #if defined(WIN32) || defined(_WIN32)
@@ -29,9 +34,6 @@ struct overloaded : Ts... {
 template <class... Ts>
 overloaded(Ts...) -> overloaded<Ts...>;
 
-static inline int clampi(int val, int minv, int maxv) {
-    return std::clamp(val, minv, maxv);
-}
 inline bool floatEq(float a, float b) {
     return fabsf(a - b) <= 1e-6f;
 }
@@ -40,121 +42,185 @@ inline bool isSingleChannel(const dai::ImgFrame::Type type) {
            || type == dai::ImgFrame::Type::RAW32;
 }
 
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-static int getCvMatTypeFrom(uint32_t bpp, uint32_t channels) {
-    if(bpp == 1) {
-        switch(channels) {
-            case 1:
-                return CV_8UC1;
-            case 2:
-                return CV_8UC2;
-            case 3:
-                return CV_8UC3;
-            default:
-                break;
-        }
-    } else if(bpp == 2) {
-        switch(channels) {
-            case 1:
-                return CV_16UC1;
-            case 2:
-                return CV_16UC2;
-            case 3:
-                return CV_16UC3;
-            default:
-                break;
-        }
-    }
+#ifndef RVC2_FW
+namespace {
+
+using dai::imgproc::ConstImageView;
+using dai::imgproc::Elem;
+using dai::imgproc::ImageView;
+
+dai::imgproc::Elem elemFrom(uint32_t bpp, uint32_t channels) {
+    if((bpp == 1 || bpp == 2) && channels >= 1 && channels <= 3) return bpp == 1 ? Elem::U8 : Elem::U16;
     throw std::invalid_argument(fmt::format("Unsupported combination of bpp {} and channels {}", bpp, channels));
 }
-#else
-static int getCvMatTypeFrom(uint32_t bpp, uint32_t channels) {
-    throw std::runtime_error("Function getCvMatTypeFrom requires OpenCV support");
-}
-#endif
 
-void transformOpenCV(const uint8_t* src,
-                     uint8_t* dst,
-                     const size_t srcWidth,
-                     const size_t srcHeight,
-                     const size_t srcStride,
-                     const size_t dstWidth,
-                     const size_t dstHeight,
-                     const size_t dstStride,
-                     const uint16_t numChannels,
-                     const uint16_t bpp,
-                     const std::array<std::array<float, 3>, 3>& matrix,
-                     const std::vector<uint32_t>& background,
-                     const dai::impl::FrameSpecs& srcImgSpecs,
-                     const size_t sourceMinX,
-                     const size_t sourceMinY,
-                     const size_t sourceMaxX,
-                     const size_t sourceMaxY) {
-#if defined(DEPTHAI_HAVE_OPENCV_SUPPORT) && DEPTHAI_IMAGEMANIPV2_OPENCV
-    auto type = getCvMatTypeFrom(bpp, numChannels);
-    auto bg = numChannels == 1 ? cv::Scalar(background[0])
-                               : (numChannels == 2 ? cv::Scalar(background[0], background[1]) : cv::Scalar(background[0], background[1], background[2]));
-    const cv::Mat cvSrc(srcHeight, srcWidth, type, const_cast<uint8_t*>(src), srcStride);
-    cv::Mat cvDst(dstHeight, dstWidth, type, dst, dstStride);
-    int ssF = srcImgSpecs.width / srcWidth;
-    assert(ssF == (int)(srcImgSpecs.height / srcHeight) && (ssF == 1 || ssF == 2));  // Sanity check
+ImageView memoryView(
+    const std::shared_ptr<dai::OffsetMemory>& memory, size_t offset, size_t width, size_t height, size_t stride, int channels, Elem elem = Elem::U8) {
+    const auto data = memory->getOffsetData();
+    if(offset > data.size()) throw std::runtime_error(fmt::format("ImageManip: plane offset {} is outside the frame of {} bytes", offset, data.size()));
+    return ImageView::wrap(
+        data.data() + offset, data.size() - offset, static_cast<int>(width), static_cast<int>(height), static_cast<std::int64_t>(stride), elem, channels);
+}
+
+ImageView planeOf(const std::shared_ptr<dai::OffsetMemory>& memory, const dai::impl::FrameSpecs& specs, int plane, int channels, uint32_t subsampling = 1) {
+    const uint32_t offsets[] = {specs.p1Offset, specs.p2Offset, specs.p3Offset};
+    const uint32_t strides[] = {specs.p1Stride, specs.p2Stride, specs.p3Stride};
+    return memoryView(memory, offsets[plane], specs.width / subsampling, specs.height / subsampling, strides[plane], channels);
+}
+
+std::pair<size_t, size_t> chromaPlaneSize(const std::shared_ptr<dai::OffsetMemory>& memory, const dai::impl::FrameSpecs& specs, int plane, int channels) {
+    const uint32_t offsets[] = {specs.p1Offset, specs.p2Offset, specs.p3Offset};
+    const uint32_t strides[] = {specs.p1Stride, specs.p2Stride, specs.p3Stride};
+    const size_t offset = offsets[plane];
+    const size_t stride = strides[plane];
+    const size_t dataSize = memory->getOffsetData().size();
+    const size_t planeLimit = (plane == 1 && specs.p3Offset > specs.p2Offset) ? std::min<size_t>(specs.p3Offset, dataSize) : dataSize;
+    size_t cw = specs.width / 2;
+    size_t ch = specs.height / 2;
+    const auto fits = [&](size_t w, size_t h) {
+        const size_t rowBytes = w * static_cast<size_t>(channels);
+        return w > 0 && h > 0 && rowBytes <= stride && offset <= planeLimit && rowBytes <= planeLimit - offset
+               && (h - 1) <= (planeLimit - offset - rowBytes) / stride;
+    };
+    if(specs.width % 2 != 0 && fits(cw + 1, ch)) ++cw;
+    if(specs.height % 2 != 0 && fits(cw, ch + 1)) ++ch;
+    return {cw, ch};
+}
+
+ImageView chromaPlaneOf(const std::shared_ptr<dai::OffsetMemory>& memory, const dai::impl::FrameSpecs& specs, int plane, int channels, size_t cw, size_t ch) {
+    const uint32_t offsets[] = {specs.p1Offset, specs.p2Offset, specs.p3Offset};
+    const uint32_t strides[] = {specs.p1Stride, specs.p2Stride, specs.p3Stride};
+    return memoryView(memory, offsets[plane], cw, ch, strides[plane], channels);
+}
+
+}  // namespace
+
+struct dai::impl::WarpH::MapCache {
+    struct Entry {
+        std::array<float, 9> matrix{};
+        bool perspective = false;
+        size_t width = 0;
+        size_t height = 0;
+        dai::imgproc::FixedMap map;
+    };
+    std::array<Entry, 2> entries;
+};
+
+void dai::impl::WarpH::transform(const std::vector<std::shared_ptr<OffsetMemory>>& srcPlanes,
+                                 const std::vector<std::shared_ptr<OffsetMemory>>& dstPlanes,
+                                 const size_t srcWidth,
+                                 const size_t srcHeight,
+                                 const std::vector<size_t>& srcStrides,
+                                 const size_t dstWidth,
+                                 const size_t dstHeight,
+                                 const std::vector<size_t>& dstStrides,
+                                 const uint16_t numChannels,
+                                 const uint16_t bpp,
+                                 const std::array<std::array<float, 3>, 3>& matrix,
+                                 const std::vector<uint32_t>& background) {
+    namespace ip = dai::imgproc;
+    const auto elem = elemFrom(bpp, numChannels);
+    const size_t count = srcPlanes.size();
+    const auto borderOf = [&](size_t plane) {
+        ip::BorderValue value{};
+        if(count > 1)
+            value[0] = background[plane];
+        else
+            for(size_t c = 0; c < numChannels; ++c) value[c] = background[c];
+        return value;
+    };
+    int ssF = srcSpecs.width / srcWidth;
+    assert(ssF == (int)(srcSpecs.height / srcHeight) && (ssF == 1 || ssF == 2));  // Sanity check
+    const ip::RectI roi{static_cast<int>(std::min(sourceMinX / ssF, srcWidth - 1)),
+                        static_cast<int>(std::min(sourceMinY / ssF, srcHeight - 1)),
+                        static_cast<int>(std::max<size_t>((sourceMaxX - sourceMinX) / ssF, 1)),
+                        static_cast<int>(std::max<size_t>((sourceMaxY - sourceMinY) / ssF, 1))};
+    std::array<ip::GatherPlane, 3> planes;
+    std::array<ip::Image, 3> srcCopies;
+    std::vector<ip::AlignedTarget> targets;
+    targets.reserve(count);
+    for(size_t i = 0; i < count; ++i) {
+        planes[i].src = ip::alignedView(memoryView(srcPlanes[i], 0, srcWidth, srcHeight, srcStrides[i], numChannels, elem).roi(roi), srcCopies[i]);
+        targets.emplace_back(memoryView(dstPlanes[i], 0, dstWidth, dstHeight, dstStrides[i], numChannels, elem));
+        planes[i].dst = targets[i].view();
+        planes[i].border = borderOf(i);
+    }
+    const auto commit = [&]() {
+        for(const auto& target : targets) target.commit();
+    };
+    std::array<float, 9> applied{};
+    bool perspective = false;
     if(floatEq(matrix[2][0], 0) && floatEq(matrix[2][1], 0) && floatEq(matrix[2][2], 1)) {
         float affine[6] = {matrix[0][0], matrix[0][1], matrix[0][2] / ssF, matrix[1][0], matrix[1][1], matrix[1][2] / ssF};
-        cv::Rect roi(sourceMinX / ssF, sourceMinY / ssF, (sourceMaxX - sourceMinX) / ssF, (sourceMaxY - sourceMinY) / ssF);
         if(sourceMinX != 0 || sourceMinY != 0) {
             affine[2] = affine[0] * ((float)sourceMinX / ssF) + affine[1] * ((float)sourceMinY / ssF) + affine[2];
             affine[5] = affine[3] * ((float)sourceMinX / ssF) + affine[4] * ((float)sourceMinY / ssF) + affine[5];
         }
-        if(floatEq(affine[0], 1.f) && floatEq(affine[1], 0.f) && floatEq(affine[3], 0.f) && floatEq(affine[4], 1.f) && floatEq(affine[5], 0.f)) {
-            cvSrc(roi).copyTo(cvDst);
-        } else {
-            cv::Mat cvAffine(2, 3, CV_32F, affine);
-            cv::warpAffine(cvSrc(roi),
-                           cvDst,
-                           cvAffine,
-                           cv::Size(dstWidth, dstHeight),
-                           cv::INTER_LINEAR,
-                           cv::BORDER_CONSTANT,
-                           bg);  // TODO(asahtik): Add support for different border types
+        if(floatEq(affine[0], 1.f) && floatEq(affine[1], 0.f) && floatEq(affine[2], 0.f) && floatEq(affine[3], 0.f) && floatEq(affine[4], 1.f)
+           && floatEq(affine[5], 0.f) && roi.width == static_cast<int>(dstWidth) && roi.height == static_cast<int>(dstHeight)) {
+            mapCache.reset();
+            for(size_t i = 0; i < count; ++i) ip::copy(planes[i].src, planes[i].dst);
+            commit();
+            return;
         }
+        if(affine[1] == 0.f && affine[3] == 0.f && !std::isnan(affine[0] * affine[4])) {
+            mapCache.reset();
+            ip::warpAffine(planes.data(), count, {affine[0], affine[1], affine[2], affine[3], affine[4], affine[5]});
+            commit();
+            return;
+        }
+        applied = {affine[0], affine[1], affine[2], affine[3], affine[4], affine[5], 0.f, 0.f, 1.f};
     } else {
-        float projection[9] = {
-            matrix[0][0], matrix[0][1], matrix[0][2] / ssF, matrix[1][0], matrix[1][1], matrix[1][2] / ssF, matrix[2][0], matrix[2][1], matrix[2][2]};
-        cv::Rect roi(sourceMinX / ssF, sourceMinY / ssF, (sourceMaxX - sourceMinX) / ssF, (sourceMaxY - sourceMinY) / ssF);
+        perspective = true;
+        applied = {matrix[0][0], matrix[0][1], matrix[0][2] / ssF, matrix[1][0], matrix[1][1], matrix[1][2] / ssF, matrix[2][0], matrix[2][1], matrix[2][2]};
         if(sourceMinX != 0 || sourceMinY != 0) {
-            projection[2] = projection[0] * ((float)sourceMinX / ssF) + projection[1] * ((float)sourceMinY / ssF) + projection[2];
-            projection[5] = projection[3] * ((float)sourceMinX / ssF) + projection[4] * ((float)sourceMinY / ssF) + projection[5];
-            projection[8] = projection[6] * ((float)sourceMinX / ssF) + projection[7] * ((float)sourceMinY / ssF) + projection[8];
+            applied[2] = applied[0] * ((float)sourceMinX / ssF) + applied[1] * ((float)sourceMinY / ssF) + applied[2];
+            applied[5] = applied[3] * ((float)sourceMinX / ssF) + applied[4] * ((float)sourceMinY / ssF) + applied[5];
+            applied[8] = applied[6] * ((float)sourceMinX / ssF) + applied[7] * ((float)sourceMinY / ssF) + applied[8];
         }
-        cv::Mat cvProjection(3, 3, CV_32F, projection);
-        cv::warpPerspective(cvSrc(roi),
-                            cvDst,
-                            cvProjection,
-                            cv::Size(dstWidth, dstHeight),
-                            cv::INTER_LINEAR,
-                            cv::BORDER_CONSTANT,
-                            bg);  // TODO(asahtik): Add support for different border types
     }
-#else
-    (void)(src);
-    (void)(dst);
-    (void)(srcWidth);
-    (void)(srcHeight);
-    (void)(srcStride);
-    (void)(dstWidth);
-    (void)(dstHeight);
-    (void)(dstStride);
-    (void)(numChannels);
-    (void)(bpp);
-    (void)(matrix);
-    (void)(background);
-    (void)(srcImgSpecs);
-    (void)(sourceMinX);
-    (void)(sourceMinY);
-    (void)(sourceMaxX);
-    (void)(sourceMaxY);
-#endif
+    if(!mapCache) mapCache = std::make_shared<MapCache>();
+    auto& entry = mapCache->entries[ssF > 1];
+    const bool sameKey = entry.width == dstWidth && entry.height == dstHeight && entry.perspective == perspective && entry.matrix == applied;
+    const ip::Size size{static_cast<int>(dstWidth), static_cast<int>(dstHeight)};
+    const auto buildMap = [&]() {
+        const auto& a = applied;
+        return perspective ? ip::warpPerspectiveMap(size, ip::Mat3({a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8]}))
+                           : ip::warpAffineMap(size, {a[0], a[1], a[2], a[3], a[4], a[5]});
+    };
+    ip::FixedMap transient;
+    const ip::FixedMap* activeMap = nullptr;
+    if(sameKey && !entry.map.empty()) {
+        activeMap = &entry.map;
+    } else if(sameKey) {
+        entry.map = buildMap();
+        activeMap = &entry.map;
+    } else if(entry.width != 0) {
+        entry.map = {};
+        entry.matrix = applied;
+        entry.perspective = perspective;
+        entry.width = dstWidth;
+        entry.height = dstHeight;
+        if(!perspective && std::max(roi.width, roi.height) < 32767) {  // The limit of warpAffine for a source
+            ip::warpAffine(planes.data(), count, {applied[0], applied[1], applied[2], applied[3], applied[4], applied[5]});
+            commit();
+            return;
+        }
+        transient = buildMap();
+        activeMap = &transient;
+    } else {
+        entry.map = buildMap();
+        entry.matrix = applied;
+        entry.perspective = perspective;
+        entry.width = dstWidth;
+        entry.height = dstHeight;
+        activeMap = &entry.map;
+    }
+    for(size_t i = 0; i < count; ++i)  // TODO(asahtik): Add support for different border types
+        ip::remapLinear(planes[i].src, planes[i].dst, activeMap->view(), ip::Border::Constant, planes[i].border);
+    commit();
 }
+#endif
 bool transformFastCV(const uint8_t* src,
                      uint8_t* dst,
                      const size_t srcWidth,
@@ -246,8 +312,12 @@ bool transformFastCV(const uint8_t* src,
 #endif
 }
 
+static uint32_t chromaPlaneSize(uint32_t stride, uint32_t height) {
+    using dai::impl::ALIGN_UP;
+    return ALIGN_UP(stride * ALIGN_UP(height / 2, DEPTHAI_HEIGHT_ALIGNMENT / 2), DEPTHAI_PLANE_ALIGNMENT);
+}
 dai::impl::FrameSpecs dai::impl::getSrcFrameSpecs(dai::ImgFrame::Specs srcSpecs) {
-    FrameSpecs specs;
+    FrameSpecs specs{};
     specs.width = srcSpecs.width;
     specs.height = srcSpecs.height;
     specs.p1Offset = srcSpecs.p1Offset;
@@ -271,6 +341,7 @@ dai::impl::FrameSpecs dai::impl::getSrcFrameSpecs(dai::ImgFrame::Specs srcSpecs)
         case dai::ImgFrame::Type::NV12:
             specs.p2Offset = srcSpecs.p2Offset > 0 ? srcSpecs.p2Offset : specs.width * specs.height;
             specs.p3Offset = specs.p2Offset;
+            if(srcSpecs.stride < specs.width && specs.height == 0) throw std::runtime_error("ImageManip: an NV12 frame of height 0 has no stride");
             specs.p1Stride = srcSpecs.stride >= specs.width ? srcSpecs.stride : (specs.p2Offset - specs.p1Offset) / specs.height;
             specs.p2Stride = specs.p1Stride;
             specs.p3Stride = specs.p1Stride;
@@ -278,8 +349,10 @@ dai::impl::FrameSpecs dai::impl::getSrcFrameSpecs(dai::ImgFrame::Specs srcSpecs)
         case dai::ImgFrame::Type::YUV420p:
             specs.p2Offset = srcSpecs.p2Offset > 0 ? srcSpecs.p2Offset : specs.width * specs.height;
             specs.p3Offset = srcSpecs.p3Offset > srcSpecs.p2Offset ? srcSpecs.p3Offset : specs.p2Offset + (specs.width * specs.height) / 4;
+            if(specs.height < 2) throw std::runtime_error("ImageManip: a YUV420p frame needs a height of at least 2");
             specs.p1Stride = srcSpecs.stride >= specs.width ? srcSpecs.stride : (specs.p2Offset - specs.p1Offset) / specs.height;
             specs.p2Stride = (specs.p3Offset - specs.p2Offset) / (specs.height / 2);
+            if(specs.p3Offset - specs.p2Offset == chromaPlaneSize(specs.p1Stride / 2, specs.height)) specs.p2Stride = specs.p1Stride / 2;
             specs.p3Stride = specs.p2Stride;
             break;
         case dai::ImgFrame::Type::RAW8:
@@ -351,10 +424,10 @@ dai::impl::FrameSpecs dai::impl::getDstFrameSpecs(size_t width, size_t height, d
             break;
         case dai::ImgFrame::Type::YUV420p:
             specs.p1Stride = ALIGN_UP(specs.width, DEPTHAI_STRIDE_ALIGNMENT);
-            specs.p2Stride = ALIGN_UP(specs.width / 2, DEPTHAI_STRIDE_ALIGNMENT);
-            specs.p3Stride = ALIGN_UP(specs.width / 2, DEPTHAI_STRIDE_ALIGNMENT);
+            specs.p2Stride = specs.p1Stride / 2;
+            specs.p3Stride = specs.p2Stride;
             specs.p2Offset = specs.p1Offset + ALIGN_UP(specs.p1Stride * ALIGN_UP(specs.height, DEPTHAI_HEIGHT_ALIGNMENT), DEPTHAI_PLANE_ALIGNMENT);
-            specs.p3Offset = specs.p2Offset + ALIGN_UP(specs.p2Stride * ALIGN_UP(specs.height / 2, DEPTHAI_HEIGHT_ALIGNMENT / 2), DEPTHAI_PLANE_ALIGNMENT);
+            specs.p3Offset = specs.p2Offset + chromaPlaneSize(specs.p2Stride, specs.height);
             break;
         case dai::ImgFrame::Type::RAW8:
         case dai::ImgFrame::Type::GRAY8:
@@ -405,12 +478,9 @@ bool dai::impl::isTypeSupported(dai::ImgFrame::Type type) {
     using ImgType = dai::ImgFrame::Type;
 #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT) && DEPTHAI_IMAGEMANIPV2_FASTCV
     return type == ImgType::GRAY8 || type == ImgType::RAW8 || type == ImgType::RGB888i || type == ImgType::BGR888i;
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT) && DEPTHAI_IMAGEMANIPV2_OPENCV
+#else
     return type == ImgType::GRAY8 || type == ImgType::RAW8 || type == ImgType::RAW16 || type == ImgType::RGB888i || type == ImgType::BGR888i
            || type == ImgType::RGB888p || type == ImgType::BGR888p || type == ImgType::YUV420p || type == ImgType::NV12;
-#else
-    return type == ImgType::GRAY8 || type == ImgType::RAW8 || type == ImgType::RGB888i || type == ImgType::BGR888i || type == ImgType::RGB888p
-           || type == ImgType::BGR888p || type == ImgType::YUV420p || type == ImgType::NV12;
 #endif
 }
 
@@ -677,21 +747,15 @@ void dai::impl::getTransformImpl(const ManipOp& op,
                        std::array<float, 8> dstData = {o.dst[0].x, o.dst[0].y, o.dst[1].x, o.dst[1].y, o.dst[2].x, o.dst[2].y, o.dst[3].x, o.dst[3].y};
                        fcvGetPerspectiveTransformf32(srcData.data(), dstData.data(), coeff.data());
                        mat = {{{coeff[0], coeff[1], coeff[2]}, {coeff[3], coeff[4], coeff[5]}, {coeff[6], coeff[7], coeff[8]}}};
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-                       cv::Point2f srcPoints[4] = {cv::Point2f(o.src[0].x, o.src[0].y),
-                                                   cv::Point2f(o.src[1].x, o.src[1].y),
-                                                   cv::Point2f(o.src[2].x, o.src[2].y),
-                                                   cv::Point2f(o.src[3].x, o.src[3].y)};
-                       cv::Point2f dstPoints[4] = {cv::Point2f(o.dst[0].x, o.dst[0].y),
-                                                   cv::Point2f(o.dst[1].x, o.dst[1].y),
-                                                   cv::Point2f(o.dst[2].x, o.dst[2].y),
-                                                   cv::Point2f(o.dst[3].x, o.dst[3].y)};
-                       cv::Mat cvMat = cv::getPerspectiveTransform(srcPoints, dstPoints);
-                       mat = {{{(float)cvMat.at<double>(0, 0), (float)cvMat.at<double>(0, 1), (float)cvMat.at<double>(0, 2)},
-                               {(float)cvMat.at<double>(1, 0), (float)cvMat.at<double>(1, 1), (float)cvMat.at<double>(1, 2)},
-                               {(float)cvMat.at<double>(2, 0), (float)cvMat.at<double>(2, 1), (float)cvMat.at<double>(2, 2)}}};
-#else
+#elif defined(RVC2_FW)
                        mat = matrix::getHomographyMatrix(o.src, o.dst);
+#else
+                       const auto m = imgproc::getPerspectiveTransform(
+                           {{{o.src[0].x, o.src[0].y}, {o.src[1].x, o.src[1].y}, {o.src[2].x, o.src[2].y}, {o.src[3].x, o.src[3].y}}},
+                           {{{o.dst[0].x, o.dst[0].y}, {o.dst[1].x, o.dst[1].y}, {o.dst[2].x, o.dst[2].y}, {o.dst[3].x, o.dst[3].y}}});
+                       mat = {{{(float)m(0, 0), (float)m(0, 1), (float)m(0, 2)},
+                               {(float)m(1, 0), (float)m(1, 1), (float)m(1, 2)},
+                               {(float)m(2, 0), (float)m(2, 1), (float)m(2, 2)}}};
 #endif
 
                        imageCorners = {{{o.dst[0].x, o.dst[0].y}, {o.dst[1].x, o.dst[1].y}, {o.dst[2].x, o.dst[2].y}, {o.dst[3].x, o.dst[3].y}}};
@@ -887,71 +951,19 @@ size_t dai::impl::getAlignedOutputFrameSize(ImgFrame::Type type, size_t width, s
     return 0;
 }
 
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+#ifndef RVC2_FW
+struct dai::impl::UndistortOpenCvImpl::Maps {
+    struct Plane {
+        dai::imgproc::FixedMap crop, frame;
+        std::optional<FrameUndistortMap> frameTiles;
+        dai::imgproc::FixedMapView view;
+    };
+    Plane full, half;
+};
+
 bool dai::impl::UndistortOpenCvImpl::validMatrix(const std::array<float, 9>& matrix) const {
     return !floatEq(matrix[0], 0) && floatEq(matrix[1], 0) && floatEq(matrix[3], 0) && !floatEq(matrix[4], 0) && floatEq(matrix[6], 0) && floatEq(matrix[7], 0)
            && floatEq(matrix[8], 1);
-}
-void dai::impl::refineMaps(const DistortionRefinement& refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix, cv::Mat& mapX, cv::Mat& mapY) {
-    const utility::DistortionRefinementEvaluator evaluator(refinement, intrinsicMatrix);
-    for(int y = 0; y < mapX.rows; ++y) {
-        for(int x = 0; x < mapX.cols; ++x) {
-            const auto raw = evaluator.refine({{mapX.at<float>(y, x), mapY.at<float>(y, x)}});
-            mapX.at<float>(y, x) = static_cast<float>(raw[0]);
-            mapY.at<float>(y, x) = static_cast<float>(raw[1]);
-        }
-    }
-}
-void dai::impl::UndistortOpenCvImpl::initMap(const cv::Mat& cameraMatrix, const cv::Mat& newCameraMatrix, cv::Size size, cv::Mat& map1, cv::Mat& map2) const {
-    if(!refinement) {
-        cv::initUndistortRectifyMap(cameraMatrix, distCoeffs, cv::Mat(), newCameraMatrix, size, CV_16SC2, map1, map2);
-        return;
-    }
-    cv::Mat mapX, mapY;
-    cv::initUndistortRectifyMap(cameraMatrix, distCoeffs, cv::Mat(), newCameraMatrix, size, CV_32FC1, mapX, mapY);
-    refineMaps(*refinement, matrix::cvMatToMatrix3x3(cameraMatrix), mapX, mapY);
-    cv::convertMaps(mapX, mapY, map1, map2, CV_16SC2);
-}
-void dai::impl::UndistortOpenCvImpl::initCropMap(
-    const cv::Mat& cameraMatrix, const cv::Mat& newCameraMatrix, cv::Size srcSize, cv::Size dstSize, FrameMap& frame, cv::Mat& map1, cv::Mat& map2) const {
-    constexpr int TILE_SIZE = 128;
-    const double offsetX = static_cast<double>(cameraMatrix.at<float>(0, 2)) - newCameraMatrix.at<float>(0, 2);
-    const double offsetY = static_cast<double>(cameraMatrix.at<float>(1, 2)) - newCameraMatrix.at<float>(1, 2);
-    cv::Mat shiftedCameraMatrix = cameraMatrix.clone();
-    shiftedCameraMatrix.at<float>(0, 2) = newCameraMatrix.at<float>(0, 2);
-    shiftedCameraMatrix.at<float>(1, 2) = newCameraMatrix.at<float>(1, 2);
-    const bool windowOfFrame = cv::countNonZero(shiftedCameraMatrix != newCameraMatrix) == 0 && offsetX == std::floor(offsetX) && offsetY == std::floor(offsetY)
-                               && offsetX >= 0 && offsetY >= 0 && offsetX + dstSize.width <= srcSize.width && offsetY + dstSize.height <= srcSize.height;
-    if(!windowOfFrame || dstSize.empty()) {
-        initMap(cameraMatrix, newCameraMatrix, dstSize, map1, map2);
-        return;
-    }
-
-    const int tileColumns = (srcSize.width + TILE_SIZE - 1) / TILE_SIZE;
-    const int tileRows = (srcSize.height + TILE_SIZE - 1) / TILE_SIZE;
-    if(frame.filledTiles.empty()) {
-        frame.map1.create(srcSize, CV_16SC2);
-        frame.map2.create(srcSize, CV_16UC1);
-        frame.filledTiles.assign(static_cast<size_t>(tileColumns) * tileRows, false);
-    }
-    const cv::Rect window(cv::Point(static_cast<int>(offsetX), static_cast<int>(offsetY)), dstSize);
-    cv::Mat tileCameraMatrix;
-    for(int row = window.y / TILE_SIZE; row * TILE_SIZE < window.br().y; ++row) {
-        for(int column = window.x / TILE_SIZE; column * TILE_SIZE < window.br().x; ++column) {
-            const size_t index = static_cast<size_t>(row) * tileColumns + column;
-            if(frame.filledTiles[index]) continue;
-            const cv::Rect tile = cv::Rect(column * TILE_SIZE, row * TILE_SIZE, TILE_SIZE, TILE_SIZE) & cv::Rect(cv::Point(), srcSize);
-            cameraMatrix.convertTo(tileCameraMatrix, CV_64F);
-            tileCameraMatrix.at<double>(0, 2) -= tile.x;
-            tileCameraMatrix.at<double>(1, 2) -= tile.y;
-            cv::Mat tileMap1 = frame.map1(tile);
-            cv::Mat tileMap2 = frame.map2(tile);
-            initMap(cameraMatrix, tileCameraMatrix, tile.size(), tileMap1, tileMap2);
-            frame.filledTiles[index] = true;
-        }
-    }
-    map1 = frame.map1(window);
-    map2 = frame.map2(window);
 }
 void dai::impl::UndistortOpenCvImpl::initMaps(std::array<float, 9> cameraMatrix,
                                               std::array<float, 9> newCameraMatrix,
@@ -962,8 +974,7 @@ void dai::impl::UndistortOpenCvImpl::initMaps(std::array<float, 9> cameraMatrix,
                                               uint32_t dstWidth,
                                               uint32_t dstHeight) {
     if(cameraMatrix != this->cameraMatrix || distCoeffs != this->distCoeffs || srcWidth != this->srcWidth || srcHeight != this->srcHeight) {
-        frameMap = {};
-        frameMapHalf = {};
+        maps = nullptr;
     }
     this->cameraMatrix = std::move(cameraMatrix);
     this->newCameraMatrix = std::move(newCameraMatrix);
@@ -973,32 +984,30 @@ void dai::impl::UndistortOpenCvImpl::initMaps(std::array<float, 9> cameraMatrix,
     this->srcHeight = srcHeight;
     this->dstWidth = dstWidth;
     this->dstHeight = dstHeight;
-    undistortMap1 = cv::Mat();
-    undistortMap2 = cv::Mat();
-    undistortMap1Half = cv::Mat();
-    undistortMap2Half = cv::Mat();
+    if(!maps) maps = std::make_shared<Maps>();
 
-    cv::Mat cvCameraMatrix(3, 3, CV_32F, this->cameraMatrix.data());
-    cv::Mat cvNewCameraMatrix(3, 3, CV_32F, this->newCameraMatrix.data());
-    initCropMap(cvCameraMatrix, cvNewCameraMatrix, cv::Size(srcWidth, srcHeight), cv::Size(dstWidth, dstHeight), frameMap, undistortMap1, undistortMap2);
+    namespace ip = dai::imgproc;
+    const auto initPlane = [&](Maps::Plane& plane, int scale) {
+        const auto params = undistortParams(this->cameraMatrix, this->newCameraMatrix, this->distCoeffs, static_cast<float>(scale));
+        const ip::Size frame{static_cast<int>(srcWidth) / scale, static_cast<int>(srcHeight) / scale};
+        const ip::Size crop{static_cast<int>(dstWidth) / scale, static_cast<int>(dstHeight) / scale};
+        if(const auto window = windowOfFrame(params, frame, crop)) {
+            if(!plane.frameTiles) {
+                plane.frame = ip::FixedMap(frame);
+                plane.frameTiles.emplace(plane.frame.xy(), plane.frame.frac());
+            }
+            plane.view = plane.frameTiles->window(params, refinement.get(), *window);
+        } else {
+            plane.crop = ip::FixedMap(crop);
+            initUndistortMap(params, refinement.get(), plane.crop.xy(), plane.crop.frac());
+            plane.view = plane.crop.view();
+        }
+    };
+    initPlane(maps->full, 1);
     if(type == dai::ImgFrame::Type::NV12 || type == dai::ImgFrame::Type::YUV420p) {
-        cv::Mat cvCameraMatrixHalf = cvCameraMatrix.clone();
-        cv::Mat cvNewCameraMatrixHalf = cvNewCameraMatrix.clone();
-        cvCameraMatrixHalf.at<float>(0, 0) /= 2;
-        cvCameraMatrixHalf.at<float>(1, 1) /= 2;
-        cvCameraMatrixHalf.at<float>(0, 2) /= 2;
-        cvCameraMatrixHalf.at<float>(1, 2) /= 2;
-        cvNewCameraMatrixHalf.at<float>(0, 0) /= 2;
-        cvNewCameraMatrixHalf.at<float>(1, 1) /= 2;
-        cvNewCameraMatrixHalf.at<float>(0, 2) /= 2;
-        cvNewCameraMatrixHalf.at<float>(1, 2) /= 2;
-        initCropMap(cvCameraMatrixHalf,
-                    cvNewCameraMatrixHalf,
-                    cv::Size(srcWidth / 2, srcHeight / 2),
-                    cv::Size(dstWidth / 2, dstHeight / 2),
-                    frameMapHalf,
-                    undistortMap1Half,
-                    undistortMap2Half);
+        initPlane(maps->half, 2);
+    } else {
+        maps->half.view = {};
     }
 }
 dai::impl::UndistortOpenCvImpl::BuildStatus dai::impl::UndistortOpenCvImpl::build(std::array<float, 9> cameraMatrix,
@@ -1043,27 +1052,33 @@ dai::impl::UndistortOpenCvImpl::BuildStatus dai::impl::UndistortOpenCvImpl::buil
 }
 
 void dai::impl::UndistortOpenCvImpl::undistort(const UndistortInput& srcI, const UndistortInput& dstI, uint32_t) {
-    cv::Mat src(srcI.height, srcI.width, getCvMatTypeFrom(srcI.bpp, srcI.channels), srcI.data->getOffsetData().data(), srcI.stride);
-    cv::Mat dst(dstI.height, dstI.width, getCvMatTypeFrom(dstI.bpp, dstI.channels), dstI.data->getOffsetData().data(), dstI.stride);
-    if(dst.size().width == (int)dstWidth && dst.size().height == (int)dstHeight) {
-        cv::remap(src, dst, undistortMap1, undistortMap2, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
-    } else if(dst.size().width == (int)dstWidth / 2 && dst.size().height == (int)dstHeight / 2) {
-        if(undistortMap1Half.empty() || undistortMap2Half.empty()) {
+    namespace ip = dai::imgproc;
+    if(!maps) throw std::runtime_error("UndistortImpl: Undistort maps for this type are not initialized");
+    ip::Image srcCopy;
+    const auto src = ip::alignedView(
+        memoryView(srcI.data, 0, srcI.width, srcI.height, srcI.stride, static_cast<int>(srcI.channels), elemFrom(srcI.bpp, srcI.channels)), srcCopy);
+    const ip::AlignedTarget target(
+        memoryView(dstI.data, 0, dstI.width, dstI.height, dstI.stride, static_cast<int>(dstI.channels), elemFrom(dstI.bpp, dstI.channels)));
+    const auto& dst = target.view();
+    if(dst.width() == (int)dstWidth && dst.height() == (int)dstHeight) {
+        ip::remapLinear(src, dst, maps->full.view, ip::Border::Constant, {0, 0, 0, 0});
+    } else if(dst.width() == (int)dstWidth / 2 && dst.height() == (int)dstHeight / 2) {
+        if(maps->half.view.xy.empty()) {
             throw std::runtime_error(
                 "UndistortImpl: Undistort maps for this type are not initialized");  // This should not happen, the maps are initialized for NV12 and YUV420p
         }
-        cv::remap(src, dst, undistortMap1Half, undistortMap2Half, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(127, 127));
+        ip::remapLinear(src, dst, maps->half.view, ip::Border::Constant, {127, 127, 0, 0});
     } else {
         throw std::runtime_error(fmt::format("UndistortImpl: Output size does not match the expected size (got {}x{}, expected {}x{} or {}x{})",
-                                             dst.size().width,
-                                             dst.size().height,
+                                             dst.width(),
+                                             dst.height(),
                                              dstWidth,
                                              dstHeight,
                                              dstWidth / 2,
                                              dstHeight / 2));
     }
+    target.commit();
 }
-#endif
 
 namespace dai::impl {
 
@@ -1072,13 +1087,48 @@ static inline void YUVfromRGB(float& Y, float& U, float& V, const float R, const
     U = -0.148f * R - 0.291f * G + 0.439f * B + 128;
     V = 0.439f * R - 0.368f * G - 0.071f * B + 128;
 }
-static inline void RGBfromYUV(float& R, float& G, float& B, float Y, float U, float V) {
-    Y -= 16;
-    U -= 128;
-    V -= 128;
-    R = 1.164f * Y + 1.596f * V;
-    G = 1.164f * Y - 0.392f * U - 0.813f * V;
-    B = 1.164f * Y + 2.017f * U;
+[[maybe_unused]] static void fromYuv420(const ColorChangeArgs& args, ImgFrame::Type to) {
+    if(args.srcSpecs.width == 0 || args.srcSpecs.height == 0) return;
+    const auto& in = args.inputFrame;
+    const auto& out = args.outputFrame;
+    const auto& src = args.srcSpecs;
+    const auto& dst = args.dstSpecs;
+    const auto order = to == ImgFrame::Type::RGB888p || to == ImgFrame::Type::RGB888i ? imgproc::ChannelOrder::RGB : imgproc::ChannelOrder::BGR;
+    const auto convert = [&](std::initializer_list<ImageView> outputs) {
+        if(args.from == ImgFrame::Type::NV12)
+            imgproc::yuv420spToBgr(planeOf(in, src, 0, 1), planeOf(in, src, 1, 2, 2), outputs, imgproc::ChromaOrder::UV, order);
+        else
+            imgproc::yuv420pToBgr(planeOf(in, src, 0, 1), planeOf(in, src, 1, 1, 2), planeOf(in, src, 2, 1, 2), outputs, order);
+    };
+    if(to == ImgFrame::Type::RGB888p || to == ImgFrame::Type::BGR888p)
+        convert({planeOf(out, dst, 0, 1), planeOf(out, dst, 1, 1), planeOf(out, dst, 2, 1)});
+    else
+        convert({planeOf(out, dst, 0, to == ImgFrame::Type::GRAY8 ? 1 : 3)});
+}
+
+[[maybe_unused]] static void toYuv420(const ColorChangeArgs& args, ImgFrame::Type to) {
+    if(args.srcSpecs.width == 0 || args.srcSpecs.height == 0) return;
+    const auto& in = args.inputFrame;
+    const auto& out = args.outputFrame;
+    const auto& src = args.srcSpecs;
+    const auto& dst = args.dstSpecs;
+    const auto order = args.from == ImgFrame::Type::RGB888p || args.from == ImgFrame::Type::RGB888i ? imgproc::ChannelOrder::RGB : imgproc::ChannelOrder::BGR;
+    const auto convert = [&](std::initializer_list<ConstImageView> inputs) {
+        if(to == ImgFrame::Type::NV12) {
+            const auto [cw, ch] = chromaPlaneSize(out, dst, 1, 2);
+            imgproc::bgrToYuv420sp(inputs, planeOf(out, dst, 0, 1), chromaPlaneOf(out, dst, 1, 2, cw, ch), imgproc::ChromaOrder::UV, order);
+        } else {
+            const auto [uw, uh] = chromaPlaneSize(out, dst, 1, 1);
+            const auto [vw, vh] = chromaPlaneSize(out, dst, 2, 1);
+            const size_t cw = std::min(uw, vw);
+            const size_t ch = std::min(uh, vh);
+            imgproc::bgrToYuv420p(inputs, planeOf(out, dst, 0, 1), chromaPlaneOf(out, dst, 1, 1, cw, ch), chromaPlaneOf(out, dst, 2, 1, cw, ch), order);
+        }
+    };
+    if(args.from == ImgFrame::Type::RGB888p || args.from == ImgFrame::Type::BGR888p)
+        convert({planeOf(in, src, 0, 1), planeOf(in, src, 1, 1), planeOf(in, src, 2, 1)});
+    else
+        convert({planeOf(in, src, 0, 3)});
 }
 
 static bool colorConvertMono8ToColor(const ColorChangeArgs& args, bool planar) {  // Full-range mono, not limited YUV; no OpenCV/FastCV so it also runs on RVC4
@@ -1095,6 +1145,15 @@ static bool colorConvertMono8ToColor(const ColorChangeArgs& args, bool planar) {
     }
     const auto* src = srcView.data() + srcSpecs.p1Offset;
     auto* dst = args.outputFrame->getOffsetData().data();
+    const size_t lastRow = srcSpecs.height - 1;
+    const size_t outputEnd = planar ? std::max({dstSpecs.p1Offset + lastRow * dstSpecs.p1Stride,
+                                                dstSpecs.p2Offset + lastRow * dstSpecs.p2Stride,
+                                                dstSpecs.p3Offset + lastRow * dstSpecs.p3Stride})
+                                          + srcSpecs.width
+                                    : dstSpecs.p1Offset + lastRow * dstSpecs.p1Stride + 3 * srcSpecs.width;
+    if(outputEnd > args.outputFrame->getOffsetSize()) {
+        throw std::runtime_error("ImageManip mono-to-color conversion output view is too small for the image specs");
+    }
     if(planar) {
         const std::array<uint32_t, 3> offsets{dstSpecs.p1Offset, dstSpecs.p2Offset, dstSpecs.p3Offset};
         const std::array<uint32_t, 3> strides{dstSpecs.p1Stride, dstSpecs.p2Stride, dstSpecs.p3Stride};
@@ -1130,9 +1189,8 @@ bool colorConvertToRGB888p(const ColorChangeArgs& args) {
     ImgFrame::Type from = args.from;
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
-    auto src = inputFrame->getOffsetData().data();
-    auto inputSize = inputFrame->getOffsetSize();
-    uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
+    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
+    [[maybe_unused]] uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
 
     bool done = false;
     switch(from) {
@@ -1140,17 +1198,15 @@ bool colorConvertToRGB888p(const ColorChangeArgs& args) {
         case ImgFrame::Type::GRAY8:
             return colorConvertMono8ToColor(args, true);
         case dai::ImgFrame::Type::RGB888p:
-            std::copy(src, src + inputSize, outputFrame->getOffsetData().data());
+            for(int p = 0; p < 3; ++p) imgproc::copy(planeOf(inputFrame, srcSpecs, p, 1), planeOf(outputFrame, dstSpecs, p, 1));
             done = true;
             break;
         case dai::ImgFrame::Type::BGR888p:
-            std::copy(src + srcSpecs.p1Offset, src + srcSpecs.p2Offset, outputFrame->getOffsetData().data() + dstSpecs.p3Offset);
-            std::copy(src + srcSpecs.p2Offset, src + srcSpecs.p3Offset, outputFrame->getOffsetData().data() + dstSpecs.p2Offset);
-            std::copy(src + srcSpecs.p3Offset, src + inputSize, outputFrame->getOffsetData().data() + dstSpecs.p1Offset);
+            for(int p = 0; p < 3; ++p) imgproc::copy(planeOf(inputFrame, srcSpecs, p, 1), planeOf(outputFrame, dstSpecs, 2 - p, 1));
             done = true;
             break;
         case dai::ImgFrame::Type::RGB888i: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvChannelExtractu8(src + srcSpecs.p1Offset,
                                 srcSpecs.width,
                                 srcSpecs.height,
@@ -1187,33 +1243,15 @@ bool colorConvertToRGB888p(const ColorChangeArgs& args) {
                                 FASTCV_RGB,
                                 outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
                                 dstSpecs.p3Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            cv::Mat img(srcSpecs.height, srcSpecs.width, CV_8UC3, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            std::vector<cv::Mat> channels;
-            channels.reserve(3);
-            channels.emplace_back(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            channels.emplace_back(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p2Offset, dstSpecs.p2Stride);
-            channels.emplace_back(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p3Offset, dstSpecs.p3Stride);
-            cv::split(img, channels);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                uint32_t lineStart = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    uint32_t srcPos = lineStart + j * 3;
-                    uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    uint32_t p2Pos = dstSpecs.p2Offset + i * dstSpecs.p2Stride + j;
-                    uint32_t p3Pos = dstSpecs.p3Offset + i * dstSpecs.p3Stride + j;
-                    outputFrame->getOffsetData()[p1Pos] = src[srcPos + 0];
-                    outputFrame->getOffsetData()[p2Pos] = src[srcPos + 1];
-                    outputFrame->getOffsetData()[p3Pos] = src[srcPos + 2];
-                }
-            }
-#endif
+    #else
+            imgproc::split(planeOf(inputFrame, srcSpecs, 0, 3),
+                           {planeOf(outputFrame, dstSpecs, 0, 1), planeOf(outputFrame, dstSpecs, 1, 1), planeOf(outputFrame, dstSpecs, 2, 1)});
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888i: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvChannelExtractu8(src + srcSpecs.p1Offset,
                                 srcSpecs.width,
                                 srcSpecs.height,
@@ -1250,33 +1288,15 @@ bool colorConvertToRGB888p(const ColorChangeArgs& args) {
                                 FASTCV_RGB,
                                 outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
                                 dstSpecs.p3Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            cv::Mat img(srcSpecs.height, srcSpecs.width, CV_8UC3, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            std::vector<cv::Mat> channels;
-            channels.reserve(3);
-            channels.emplace_back(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p3Offset, dstSpecs.p3Stride);
-            channels.emplace_back(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p2Offset, dstSpecs.p2Stride);
-            channels.emplace_back(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            cv::split(img, channels);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                uint32_t lineStart = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    uint32_t srcPos = lineStart + j * 3;
-                    uint32_t p1Pos = dstSpecs.p3Offset + i * dstSpecs.p3Stride + j;
-                    uint32_t p2Pos = dstSpecs.p2Offset + i * dstSpecs.p2Stride + j;
-                    uint32_t p3Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    outputFrame->getOffsetData()[p1Pos] = src[srcPos + 0];
-                    outputFrame->getOffsetData()[p2Pos] = src[srcPos + 1];
-                    outputFrame->getOffsetData()[p3Pos] = src[srcPos + 2];
-                }
-            }
-#endif
+    #else
+            imgproc::split(planeOf(inputFrame, srcSpecs, 0, 3),
+                           {planeOf(outputFrame, dstSpecs, 2, 1), planeOf(outputFrame, dstSpecs, 1, 1), planeOf(outputFrame, dstSpecs, 0, 1)});
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::NV12: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvColorYCbCr420PseudoPlanarToRGB888u8(src + srcSpecs.p1Offset,
                                                    src + srcSpecs.p2Offset,
                                                    srcSpecs.width,
@@ -1321,25 +1341,14 @@ bool colorConvertToRGB888p(const ColorChangeArgs& args) {
                                 FASTCV_RGB,
                                 outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
                                 dstSpecs.p3Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            cv::Mat frameY(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            cv::Mat frameUV(srcSpecs.height / 2, srcSpecs.width / 2, CV_8UC2, const_cast<uint8_t*>(src + srcSpecs.p2Offset), srcSpecs.p2Stride);
-            cv::Mat auxBGR(srcSpecs.height, srcSpecs.width, CV_8UC3, ccAuxFrame->getOffsetData().data(), auxStride);
-            cv::cvtColorTwoPlane(frameY, frameUV, auxBGR, cv::COLOR_YUV2BGR_NV12);
-            std::vector<cv::Mat> channels;
-            channels.reserve(3);
-            channels.emplace_back(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p3Offset, dstSpecs.p3Stride);
-            channels.emplace_back(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p2Offset, dstSpecs.p2Stride);
-            channels.emplace_back(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            cv::split(auxBGR, channels);
-#else
-            throw std::runtime_error("FastCV or OpenCV support required for this conversion");
-#endif
+    #else
+            fromYuv420(args, ImgFrame::Type::RGB888p);
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::YUV420p: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvColorYCbCr420PlanarToRGB888u8(src + srcSpecs.p1Offset,
                                              src + srcSpecs.p2Offset,
                                              src + srcSpecs.p3Offset,
@@ -1386,26 +1395,9 @@ bool colorConvertToRGB888p(const ColorChangeArgs& args) {
                                 FASTCV_RGB,
                                 outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
                                 dstSpecs.p3Stride);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStartY = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartU = srcSpecs.p2Offset + (i / 2) * srcSpecs.p2Stride;
-                const uint32_t lineStartV = srcSpecs.p3Offset + (i / 2) * srcSpecs.p3Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    const uint32_t p2Pos = dstSpecs.p2Offset + i * dstSpecs.p2Stride + j;
-                    const uint32_t p3Pos = dstSpecs.p3Offset + i * dstSpecs.p3Stride + j;
-                    float Y = src[lineStartY + j];
-                    float U = src[lineStartU + (uint32_t)(j / 2)];
-                    float V = src[lineStartV + (uint32_t)(j / 2)];
-                    float R, G, B;
-                    RGBfromYUV(R, G, B, Y, U, V);
-                    outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(clampi(roundf(R), 0, 255));
-                    outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(clampi(roundf(G), 0, 255));
-                    outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(clampi(roundf(B), 0, 255));
-                }
-            }
-#endif
+    #else
+            fromYuv420(args, ImgFrame::Type::RGB888p);
+    #endif
             done = true;
             break;
         }
@@ -1449,9 +1441,8 @@ bool colorConvertToBGR888p(const ColorChangeArgs& args) {
     ImgFrame::Type from = args.from;
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
-    auto src = inputFrame->getOffsetData().data();
-    auto inputSize = inputFrame->getOffsetSize();
-    uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
+    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
+    [[maybe_unused]] uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
 
     bool done = false;
     switch(from) {
@@ -1459,17 +1450,15 @@ bool colorConvertToBGR888p(const ColorChangeArgs& args) {
         case ImgFrame::Type::GRAY8:
             return colorConvertMono8ToColor(args, true);
         case dai::ImgFrame::Type::RGB888p:
-            std::copy(src + srcSpecs.p1Offset, src + srcSpecs.p2Offset, outputFrame->getOffsetData().data() + dstSpecs.p3Offset);
-            std::copy(src + srcSpecs.p2Offset, src + srcSpecs.p3Offset, outputFrame->getOffsetData().data() + dstSpecs.p2Offset);
-            std::copy(src + srcSpecs.p3Offset, src + inputSize, outputFrame->getOffsetData().data() + dstSpecs.p1Offset);
+            for(int p = 0; p < 3; ++p) imgproc::copy(planeOf(inputFrame, srcSpecs, p, 1), planeOf(outputFrame, dstSpecs, 2 - p, 1));
             done = true;
             break;
         case dai::ImgFrame::Type::BGR888p:
-            std::copy(src, src + inputSize, outputFrame->getOffsetData().data());
+            for(int p = 0; p < 3; ++p) imgproc::copy(planeOf(inputFrame, srcSpecs, p, 1), planeOf(outputFrame, dstSpecs, p, 1));
             done = true;
             break;
         case dai::ImgFrame::Type::RGB888i: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvChannelExtractu8(src + srcSpecs.p1Offset,
                                 srcSpecs.width,
                                 srcSpecs.height,
@@ -1506,33 +1495,15 @@ bool colorConvertToBGR888p(const ColorChangeArgs& args) {
                                 FASTCV_RGB,
                                 outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
                                 dstSpecs.p3Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            cv::Mat img(srcSpecs.height, srcSpecs.width, CV_8UC3, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            std::vector<cv::Mat> channels;
-            channels.reserve(3);
-            channels.emplace_back(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p3Offset, dstSpecs.p3Stride);
-            channels.emplace_back(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p2Offset, dstSpecs.p2Stride);
-            channels.emplace_back(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            cv::split(img, channels);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                uint32_t lineStart = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    uint32_t srcPos = lineStart + j * 3;
-                    uint32_t p1Pos = dstSpecs.p3Offset + i * dstSpecs.p3Stride + j;
-                    uint32_t p2Pos = dstSpecs.p2Offset + i * dstSpecs.p2Stride + j;
-                    uint32_t p3Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    outputFrame->getOffsetData()[p1Pos] = src[srcPos + 0];
-                    outputFrame->getOffsetData()[p2Pos] = src[srcPos + 1];
-                    outputFrame->getOffsetData()[p3Pos] = src[srcPos + 2];
-                }
-            }
-#endif
+    #else
+            imgproc::split(planeOf(inputFrame, srcSpecs, 0, 3),
+                           {planeOf(outputFrame, dstSpecs, 2, 1), planeOf(outputFrame, dstSpecs, 1, 1), planeOf(outputFrame, dstSpecs, 0, 1)});
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888i: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvChannelExtractu8(src + srcSpecs.p1Offset,
                                 srcSpecs.width,
                                 srcSpecs.height,
@@ -1569,33 +1540,15 @@ bool colorConvertToBGR888p(const ColorChangeArgs& args) {
                                 FASTCV_RGB,
                                 outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
                                 dstSpecs.p3Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            cv::Mat img(srcSpecs.height, srcSpecs.width, CV_8UC3, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            std::vector<cv::Mat> channels;
-            channels.reserve(3);
-            channels.emplace_back(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            channels.emplace_back(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p2Offset, dstSpecs.p2Stride);
-            channels.emplace_back(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p3Offset, dstSpecs.p3Stride);
-            cv::split(img, channels);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                uint32_t lineStart = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    uint32_t srcPos = lineStart + j * 3;
-                    uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    uint32_t p2Pos = dstSpecs.p2Offset + i * dstSpecs.p2Stride + j;
-                    uint32_t p3Pos = dstSpecs.p3Offset + i * dstSpecs.p3Stride + j;
-                    outputFrame->getOffsetData()[p1Pos] = src[srcPos + 0];
-                    outputFrame->getOffsetData()[p2Pos] = src[srcPos + 1];
-                    outputFrame->getOffsetData()[p3Pos] = src[srcPos + 2];
-                }
-            }
-#endif
+    #else
+            imgproc::split(planeOf(inputFrame, srcSpecs, 0, 3),
+                           {planeOf(outputFrame, dstSpecs, 0, 1), planeOf(outputFrame, dstSpecs, 1, 1), planeOf(outputFrame, dstSpecs, 2, 1)});
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::NV12: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvColorYCbCr420PseudoPlanarToRGB888u8(src + srcSpecs.p1Offset,
                                                    src + srcSpecs.p2Offset,
                                                    srcSpecs.width,
@@ -1640,25 +1593,14 @@ bool colorConvertToBGR888p(const ColorChangeArgs& args) {
                                 FASTCV_RGB,
                                 outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
                                 dstSpecs.p3Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            cv::Mat frameY(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            cv::Mat frameUV(srcSpecs.height / 2, srcSpecs.width / 2, CV_8UC2, const_cast<uint8_t*>(src + srcSpecs.p2Offset), srcSpecs.p2Stride);
-            cv::Mat auxBGR(srcSpecs.height, srcSpecs.width, CV_8UC3, ccAuxFrame->getOffsetData().data(), auxStride);
-            cv::cvtColorTwoPlane(frameY, frameUV, auxBGR, cv::COLOR_YUV2BGR_NV12);
-            std::vector<cv::Mat> channels;
-            channels.reserve(3);
-            channels.emplace_back(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            channels.emplace_back(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p2Offset, dstSpecs.p2Stride);
-            channels.emplace_back(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p3Offset, dstSpecs.p3Stride);
-            cv::split(auxBGR, channels);
-#else
-            throw std::runtime_error("FastCV or OpenCV support required for this conversion");
-#endif
+    #else
+            fromYuv420(args, ImgFrame::Type::BGR888p);
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::YUV420p: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvColorYCbCr420PlanarToRGB888u8(src + srcSpecs.p1Offset,
                                              src + srcSpecs.p2Offset,
                                              src + srcSpecs.p3Offset,
@@ -1705,26 +1647,9 @@ bool colorConvertToBGR888p(const ColorChangeArgs& args) {
                                 FASTCV_RGB,
                                 outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
                                 dstSpecs.p3Stride);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStartY = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartU = srcSpecs.p2Offset + (i / 2) * srcSpecs.p2Stride;
-                const uint32_t lineStartV = srcSpecs.p3Offset + (i / 2) * srcSpecs.p3Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    const uint32_t p2Pos = dstSpecs.p2Offset + i * dstSpecs.p2Stride + j;
-                    const uint32_t p3Pos = dstSpecs.p3Offset + i * dstSpecs.p3Stride + j;
-                    float Y = src[lineStartY + j];
-                    float U = src[lineStartU + (uint32_t)(j / 2)];
-                    float V = src[lineStartV + (uint32_t)(j / 2)];
-                    float R, G, B;
-                    RGBfromYUV(R, G, B, Y, U, V);
-                    outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(clampi(roundf(B), 0, 255));
-                    outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(clampi(roundf(G), 0, 255));
-                    outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(clampi(roundf(R), 0, 255));
-                }
-            }
-#endif
+    #else
+            fromYuv420(args, ImgFrame::Type::BGR888p);
+    #endif
             done = true;
             break;
         }
@@ -1768,9 +1693,8 @@ bool colorConvertToRGB888i(const ColorChangeArgs& args) {
     ImgFrame::Type from = args.from;
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
-    auto src = inputFrame->getOffsetData().data();
-    auto inputSize = inputFrame->getOffsetSize();
-    uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
+    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
+    [[maybe_unused]] uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
 
     bool done = false;
     switch(from) {
@@ -1778,7 +1702,7 @@ bool colorConvertToRGB888i(const ColorChangeArgs& args) {
         case ImgFrame::Type::GRAY8:
             return colorConvertMono8ToColor(args, false);
         case dai::ImgFrame::Type::RGB888p: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvChannelCombine3Planesu8(src + srcSpecs.p1Offset,
                                        srcSpecs.width,
                                        srcSpecs.height,
@@ -1789,33 +1713,15 @@ bool colorConvertToRGB888i(const ColorChangeArgs& args) {
                                        srcSpecs.p3Stride,
                                        outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                        dstSpecs.p1Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            std::vector<cv::Mat> channels;
-            channels.reserve(3);
-            channels.emplace_back(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            channels.emplace_back(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p2Offset), srcSpecs.p2Stride);
-            channels.emplace_back(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p3Offset), srcSpecs.p3Stride);
-            cv::Mat img(dstSpecs.height, dstSpecs.width, CV_8UC3, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            cv::merge(channels, img);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                uint32_t lineStart = dstSpecs.p1Offset + i * dstSpecs.p1Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    uint32_t dstPos = lineStart + j * 3;
-                    uint32_t p1Pos = srcSpecs.p1Offset + i * srcSpecs.p1Stride + j;
-                    uint32_t p2Pos = srcSpecs.p2Offset + i * srcSpecs.p2Stride + j;
-                    uint32_t p3Pos = srcSpecs.p3Offset + i * srcSpecs.p3Stride + j;
-                    outputFrame->getOffsetData()[dstPos + 0] = src[p1Pos];
-                    outputFrame->getOffsetData()[dstPos + 1] = src[p2Pos];
-                    outputFrame->getOffsetData()[dstPos + 2] = src[p3Pos];
-                }
-            }
-#endif
+    #else
+            imgproc::merge({planeOf(inputFrame, srcSpecs, 0, 1), planeOf(inputFrame, srcSpecs, 1, 1), planeOf(inputFrame, srcSpecs, 2, 1)},
+                           planeOf(outputFrame, dstSpecs, 0, 3));
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888p: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvChannelCombine3Planesu8(src + srcSpecs.p3Offset,
                                        srcSpecs.width,
                                        srcSpecs.height,
@@ -1826,65 +1732,33 @@ bool colorConvertToRGB888i(const ColorChangeArgs& args) {
                                        srcSpecs.p1Stride,
                                        outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                        dstSpecs.p1Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            std::vector<cv::Mat> channels;
-            channels.reserve(3);
-            channels.emplace_back(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p3Offset), srcSpecs.p3Stride);
-            channels.emplace_back(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p2Offset), srcSpecs.p2Stride);
-            channels.emplace_back(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            cv::Mat img(dstSpecs.height, dstSpecs.width, CV_8UC3, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            cv::merge(channels, img);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                uint32_t lineStart = dstSpecs.p1Offset + i * dstSpecs.p1Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    uint32_t dstPos = lineStart + j * 3;
-                    uint32_t p1Pos = srcSpecs.p3Offset + i * srcSpecs.p3Stride + j;
-                    uint32_t p2Pos = srcSpecs.p2Offset + i * srcSpecs.p2Stride + j;
-                    uint32_t p3Pos = srcSpecs.p1Offset + i * srcSpecs.p1Stride + j;
-                    outputFrame->getOffsetData()[dstPos + 0] = src[p1Pos];
-                    outputFrame->getOffsetData()[dstPos + 1] = src[p2Pos];
-                    outputFrame->getOffsetData()[dstPos + 2] = src[p3Pos];
-                }
-            }
-#endif
+    #else
+            imgproc::merge({planeOf(inputFrame, srcSpecs, 2, 1), planeOf(inputFrame, srcSpecs, 1, 1), planeOf(inputFrame, srcSpecs, 0, 1)},
+                           planeOf(outputFrame, dstSpecs, 0, 3));
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::RGB888i:
-            std::copy(src, src + inputSize, outputFrame->getOffsetData().data());
+            imgproc::copy(planeOf(inputFrame, srcSpecs, 0, 3), planeOf(outputFrame, dstSpecs, 0, 3));
             done = true;
             break;
         case dai::ImgFrame::Type::BGR888i: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvColorRGB888ToBGR888u8(src + srcSpecs.p1Offset,
                                      srcSpecs.width,
                                      srcSpecs.height,
                                      srcSpecs.p1Stride,
                                      outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                      dstSpecs.p1Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            cv::Mat img(srcSpecs.height, srcSpecs.width, CV_8UC3, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            cv::Mat imgBGR(srcSpecs.height, srcSpecs.width, CV_8UC3, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            cv::cvtColor(img, imgBGR, cv::COLOR_RGB2BGR);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                uint32_t lineStartSrc = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                uint32_t lineStartDst = dstSpecs.p1Offset + i * dstSpecs.p1Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    uint32_t dstPos = lineStartDst + j * 3;
-                    uint32_t srcPos = lineStartSrc + j * 3;
-                    outputFrame->getOffsetData()[dstPos + 0] = src[srcPos + 2];
-                    outputFrame->getOffsetData()[dstPos + 1] = src[srcPos + 1];
-                    outputFrame->getOffsetData()[dstPos + 2] = src[srcPos + 0];
-                }
-            }
-#endif
+    #else
+            imgproc::swapRb(planeOf(inputFrame, srcSpecs, 0, 3), planeOf(outputFrame, dstSpecs, 0, 3));
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::NV12: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvColorYCbCr420PseudoPlanarToRGB888u8(src + srcSpecs.p1Offset,
                                                    src + srcSpecs.p2Offset,
                                                    srcSpecs.width,
@@ -1893,21 +1767,14 @@ bool colorConvertToRGB888i(const ColorChangeArgs& args) {
                                                    srcSpecs.p2Stride,
                                                    outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                                    dstSpecs.p1Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            cv::Mat frameY(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            cv::Mat frameUV(srcSpecs.height / 2, srcSpecs.width / 2, CV_8UC2, const_cast<uint8_t*>(src + srcSpecs.p2Offset), srcSpecs.p2Stride);
-            cv::Mat auxBGR(srcSpecs.height, srcSpecs.width, CV_8UC3, ccAuxFrame->getOffsetData().data(), auxStride);
-            cv::cvtColorTwoPlane(frameY, frameUV, auxBGR, cv::COLOR_YUV2BGR_NV12);
-            cv::Mat img(dstSpecs.height, dstSpecs.width, CV_8UC3, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            cv::cvtColor(auxBGR, img, cv::COLOR_RGB2BGR);
-#else
-            throw std::runtime_error("FastCV or OpenCV support required for this conversion");
-#endif
+    #else
+            fromYuv420(args, ImgFrame::Type::RGB888i);
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::YUV420p: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvColorYCbCr420PlanarToRGB888u8(src + srcSpecs.p1Offset,
                                              src + srcSpecs.p2Offset,
                                              src + srcSpecs.p3Offset,
@@ -1918,24 +1785,9 @@ bool colorConvertToRGB888i(const ColorChangeArgs& args) {
                                              srcSpecs.p3Stride,
                                              outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                              dstSpecs.p1Stride);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStartY = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartU = srcSpecs.p2Offset + (i / 2) * srcSpecs.p2Stride;
-                const uint32_t lineStartV = srcSpecs.p3Offset + (i / 2) * srcSpecs.p3Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + 3 * j;
-                    float Y = src[lineStartY + j];
-                    float U = src[lineStartU + (uint32_t)(j / 2)];
-                    float V = src[lineStartV + (uint32_t)(j / 2)];
-                    float R, G, B;
-                    RGBfromYUV(R, G, B, Y, U, V);
-                    outputFrame->getOffsetData()[pos + 0] = static_cast<uint8_t>(clampi(roundf(R), 0, 255.0f));
-                    outputFrame->getOffsetData()[pos + 1] = static_cast<uint8_t>(clampi(roundf(G), 0, 255.0f));
-                    outputFrame->getOffsetData()[pos + 2] = static_cast<uint8_t>(clampi(roundf(B), 0, 255.0f));
-                }
-            }
-#endif
+    #else
+            fromYuv420(args, ImgFrame::Type::RGB888i);
+    #endif
             done = true;
             break;
         }
@@ -1979,11 +1831,10 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
     ImgFrame::Type from = args.from;
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
-    auto src = inputFrame->getOffsetData().data();
-    auto inputSize = inputFrame->getOffsetSize();
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
     uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
-#endif
+    #endif
 
     bool done = false;
     switch(from) {
@@ -1991,7 +1842,7 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
         case ImgFrame::Type::GRAY8:
             return colorConvertMono8ToColor(args, false);
         case dai::ImgFrame::Type::RGB888p: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvChannelCombine3Planesu8(src + srcSpecs.p3Offset,
                                        srcSpecs.width,
                                        srcSpecs.height,
@@ -2002,33 +1853,15 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
                                        srcSpecs.p1Stride,
                                        outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                        dstSpecs.p1Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            std::vector<cv::Mat> channels;
-            channels.reserve(3);
-            channels.emplace_back(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p3Offset), srcSpecs.p3Stride);
-            channels.emplace_back(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p2Offset), srcSpecs.p2Stride);
-            channels.emplace_back(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            cv::Mat img(dstSpecs.height, dstSpecs.width, CV_8UC3, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            cv::merge(channels, img);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                uint32_t lineStart = dstSpecs.p1Offset + i * dstSpecs.p1Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    uint32_t dstPos = lineStart + j * 3;
-                    uint32_t p1Pos = srcSpecs.p3Offset + i * srcSpecs.p3Stride + j;
-                    uint32_t p2Pos = srcSpecs.p2Offset + i * srcSpecs.p2Stride + j;
-                    uint32_t p3Pos = srcSpecs.p1Offset + i * srcSpecs.p1Stride + j;
-                    outputFrame->getOffsetData()[dstPos + 0] = src[p1Pos];
-                    outputFrame->getOffsetData()[dstPos + 1] = src[p2Pos];
-                    outputFrame->getOffsetData()[dstPos + 2] = src[p3Pos];
-                }
-            }
-#endif
+    #else
+            imgproc::merge({planeOf(inputFrame, srcSpecs, 2, 1), planeOf(inputFrame, srcSpecs, 1, 1), planeOf(inputFrame, srcSpecs, 0, 1)},
+                           planeOf(outputFrame, dstSpecs, 0, 3));
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888p: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvChannelCombine3Planesu8(src + srcSpecs.p1Offset,
                                        srcSpecs.width,
                                        srcSpecs.height,
@@ -2039,65 +1872,33 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
                                        srcSpecs.p3Stride,
                                        outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                        dstSpecs.p1Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            std::vector<cv::Mat> channels;
-            channels.reserve(3);
-            channels.emplace_back(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            channels.emplace_back(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p2Offset), srcSpecs.p2Stride);
-            channels.emplace_back(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p3Offset), srcSpecs.p3Stride);
-            cv::Mat img(dstSpecs.height, dstSpecs.width, CV_8UC3, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            cv::merge(channels, img);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                uint32_t lineStart = dstSpecs.p1Offset + i * dstSpecs.p1Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    uint32_t dstPos = lineStart + j * 3;
-                    uint32_t p1Pos = srcSpecs.p1Offset + i * srcSpecs.p1Stride + j;
-                    uint32_t p2Pos = srcSpecs.p2Offset + i * srcSpecs.p2Stride + j;
-                    uint32_t p3Pos = srcSpecs.p3Offset + i * srcSpecs.p3Stride + j;
-                    outputFrame->getOffsetData()[dstPos + 0] = src[p1Pos];
-                    outputFrame->getOffsetData()[dstPos + 1] = src[p2Pos];
-                    outputFrame->getOffsetData()[dstPos + 2] = src[p3Pos];
-                }
-            }
-#endif
+    #else
+            imgproc::merge({planeOf(inputFrame, srcSpecs, 0, 1), planeOf(inputFrame, srcSpecs, 1, 1), planeOf(inputFrame, srcSpecs, 2, 1)},
+                           planeOf(outputFrame, dstSpecs, 0, 3));
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::RGB888i: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvColorRGB888ToBGR888u8(src + srcSpecs.p1Offset,
                                      srcSpecs.width,
                                      srcSpecs.height,
                                      srcSpecs.p1Stride,
                                      outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                      dstSpecs.p1Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            cv::Mat img(srcSpecs.height, srcSpecs.width, CV_8UC3, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            cv::Mat imgBGR(srcSpecs.height, srcSpecs.width, CV_8UC3, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            cv::cvtColor(img, imgBGR, cv::COLOR_RGB2BGR);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                uint32_t lineStartSrc = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                uint32_t lineStartDst = dstSpecs.p1Offset + i * dstSpecs.p1Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    uint32_t dstPos = lineStartDst + j * 3;
-                    uint32_t srcPos = lineStartSrc + j * 3;
-                    outputFrame->getOffsetData()[dstPos + 0] = src[srcPos + 2];
-                    outputFrame->getOffsetData()[dstPos + 1] = src[srcPos + 1];
-                    outputFrame->getOffsetData()[dstPos + 2] = src[srcPos + 0];
-                }
-            }
-#endif
+    #else
+            imgproc::swapRb(planeOf(inputFrame, srcSpecs, 0, 3), planeOf(outputFrame, dstSpecs, 0, 3));
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888i:
-            std::copy(src, src + inputSize, outputFrame->getOffsetData().data());
+            imgproc::copy(planeOf(inputFrame, srcSpecs, 0, 3), planeOf(outputFrame, dstSpecs, 0, 3));
             done = true;
             break;
         case dai::ImgFrame::Type::NV12: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvColorYCbCr420PseudoPlanarToRGB888u8(src + srcSpecs.p1Offset,
                                                    src + srcSpecs.p2Offset,
                                                    srcSpecs.width,
@@ -2112,19 +1913,14 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
                                      auxStride,
                                      outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                      dstSpecs.p1Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            cv::Mat frameY(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            cv::Mat frameUV(srcSpecs.height / 2, srcSpecs.width / 2, CV_8UC2, const_cast<uint8_t*>(src + srcSpecs.p2Offset), srcSpecs.p2Stride);
-            cv::Mat img(dstSpecs.height, dstSpecs.width, CV_8UC3, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            cv::cvtColorTwoPlane(frameY, frameUV, img, cv::COLOR_YUV2BGR_NV12);
-#else
-            throw std::runtime_error("FastCV or OpenCV support required for this conversion");
-#endif
+    #else
+            fromYuv420(args, ImgFrame::Type::BGR888i);
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::YUV420p: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvColorYCbCr420PlanarToRGB888u8(src + srcSpecs.p1Offset,
                                              src + srcSpecs.p2Offset,
                                              src + srcSpecs.p3Offset,
@@ -2141,24 +1937,9 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
                                      auxStride,
                                      outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                      dstSpecs.p1Stride);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStartY = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartU = srcSpecs.p2Offset + (i / 2) * srcSpecs.p2Stride;
-                const uint32_t lineStartV = srcSpecs.p3Offset + (i / 2) * srcSpecs.p3Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + 3 * j;
-                    float Y = src[lineStartY + j];
-                    float U = src[lineStartU + (uint32_t)(j / 2)];
-                    float V = src[lineStartV + (uint32_t)(j / 2)];
-                    float R, G, B;
-                    RGBfromYUV(R, G, B, Y, U, V);
-                    outputFrame->getOffsetData()[pos + 0] = static_cast<uint8_t>(clampi(roundf(B), 0, 255.0f));
-                    outputFrame->getOffsetData()[pos + 1] = static_cast<uint8_t>(clampi(roundf(G), 0, 255.0f));
-                    outputFrame->getOffsetData()[pos + 2] = static_cast<uint8_t>(clampi(roundf(R), 0, 255.0f));
-                }
-            }
-#endif
+    #else
+            fromYuv420(args, ImgFrame::Type::BGR888i);
+    #endif
             done = true;
             break;
         }
@@ -2202,16 +1983,15 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
     ImgFrame::Type from = args.from;
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
-    auto src = inputFrame->getOffsetData().data();
-    auto inputSize = inputFrame->getOffsetSize();
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
     uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
-#endif
+    #endif
 
     bool done = false;
     switch(from) {
         case dai::ImgFrame::Type::RGB888p: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvChannelCombine3Planesu8(src + srcSpecs.p3Offset,
                                        srcSpecs.width,
                                        srcSpecs.height,
@@ -2230,33 +2010,14 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
                                                    outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
                                                    dstSpecs.p1Stride,
                                                    dstSpecs.p2Stride);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStartR = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartG = srcSpecs.p2Offset + i * srcSpecs.p2Stride;
-                const uint32_t lineStartB = srcSpecs.p3Offset + i * srcSpecs.p3Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    const uint32_t p2Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2) * 2;
-                    const uint32_t p3Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2) * 2 + 1;
-                    float R = src[lineStartR + j];
-                    float G = src[lineStartG + j];
-                    float B = src[lineStartB + j];
-                    float Y, U, V;
-                    YUVfromRGB(Y, U, V, R, G, B);
-                    outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0) {
-                        outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
-                        outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
-                    }
-                }
-            }
-#endif
+    #else
+            toYuv420(args, ImgFrame::Type::NV12);
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888p: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvChannelCombine3Planesu8(src + srcSpecs.p1Offset,
                                        srcSpecs.width,
                                        srcSpecs.height,
@@ -2275,33 +2036,14 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
                                                    outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
                                                    dstSpecs.p1Stride,
                                                    dstSpecs.p2Stride);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStartB = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartG = srcSpecs.p2Offset + i * srcSpecs.p2Stride;
-                const uint32_t lineStartR = srcSpecs.p3Offset + i * srcSpecs.p3Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    const uint32_t p2Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2) * 2;
-                    const uint32_t p3Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2) * 2 + 1;
-                    float R = src[lineStartR + j];
-                    float G = src[lineStartG + j];
-                    float B = src[lineStartB + j];
-                    float Y, U, V;
-                    YUVfromRGB(Y, U, V, R, G, B);
-                    outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0) {
-                        outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
-                        outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
-                    }
-                }
-            }
-#endif
+    #else
+            toYuv420(args, ImgFrame::Type::NV12);
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::RGB888i: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvColorRGB888ToBGR888u8(
                 src + srcSpecs.p1Offset, srcSpecs.width, srcSpecs.height, srcSpecs.p1Stride, ccAuxFrame->getOffsetData().data(), auxStride);
             fcvColorRGB888ToYCbCr420PseudoPlanaru8(ccAuxFrame->getOffsetData().data(),
@@ -2312,32 +2054,14 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
                                                    outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
                                                    dstSpecs.p1Stride,
                                                    dstSpecs.p2Stride);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStart = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t pos = lineStart + j * 3;
-                    const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    const uint32_t p2Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2) * 2;
-                    const uint32_t p3Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2) * 2 + 1;
-                    float R = src[pos + 0];
-                    float G = src[pos + 1];
-                    float B = src[pos + 2];
-                    float Y, U, V;
-                    YUVfromRGB(Y, U, V, R, G, B);
-                    outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0) {
-                        outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
-                        outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
-                    }
-                }
-            }
-#endif
+    #else
+            toYuv420(args, ImgFrame::Type::NV12);
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888i:
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvColorRGB888ToYCbCr420PseudoPlanaru8(src + srcSpecs.p1Offset,
                                                    srcSpecs.width,
                                                    srcSpecs.height,
@@ -2346,35 +2070,18 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
                                                    outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
                                                    dstSpecs.p1Stride,
                                                    dstSpecs.p2Stride);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStart = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t pos = lineStart + j * 3;
-                    const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    const uint32_t p2Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2) * 2;
-                    const uint32_t p3Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2) * 2 + 1;
-                    float B = src[pos + 0];
-                    float G = src[pos + 1];
-                    float R = src[pos + 2];
-                    float Y, U, V;
-                    YUVfromRGB(Y, U, V, R, G, B);
-                    outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0) {
-                        outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
-                        outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
-                    }
-                }
-            }
-#endif
+    #else
+            toYuv420(args, ImgFrame::Type::NV12);
+    #endif
             done = true;
             break;
         case dai::ImgFrame::Type::NV12:
-            std::copy(src, src + inputSize, outputFrame->getOffsetData().data());
+            imgproc::copy(planeOf(inputFrame, srcSpecs, 0, 1), planeOf(outputFrame, dstSpecs, 0, 1));
+            imgproc::copy(planeOf(inputFrame, srcSpecs, 1, 2, 2), planeOf(outputFrame, dstSpecs, 1, 2, 2));
             done = true;
             break;
         case dai::ImgFrame::Type::YUV420p: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvChannelExtractu8(src + srcSpecs.p1Offset,
                                 srcSpecs.width,
                                 srcSpecs.height,
@@ -2395,28 +2102,21 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
                                        srcSpecs.p3Stride,
                                        outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
                                        dstSpecs.p2Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            std::vector<cv::Mat> channels;
-            channels.reserve(2);
-            channels.emplace_back(srcSpecs.height / 2, srcSpecs.width / 2, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p2Offset), srcSpecs.p2Stride);
-            channels.emplace_back(srcSpecs.height / 2, srcSpecs.width / 2, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p3Offset), srcSpecs.p3Stride);
-            cv::Mat frameUV(dstSpecs.height / 2, dstSpecs.width / 2, CV_8UC2, outputFrame->getOffsetData().data() + dstSpecs.p2Offset, dstSpecs.p2Stride);
-            cv::merge(channels, frameUV);
-            cv::Mat srcY(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            cv::Mat dstY(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            srcY.copyTo(dstY);
-#else
-            throw std::runtime_error("FastCV or OpenCV support required for this conversion");
-#endif
+    #else
+            imgproc::merge({planeOf(inputFrame, srcSpecs, 1, 1, 2), planeOf(inputFrame, srcSpecs, 2, 1, 2)}, planeOf(outputFrame, dstSpecs, 1, 2, 2));
+            imgproc::copy(planeOf(inputFrame, srcSpecs, 0, 1), planeOf(outputFrame, dstSpecs, 0, 1));
+    #endif
             done = true;
             break;
         }
         case ImgFrame::Type::RAW8:
-        case ImgFrame::Type::GRAY8:
-            std::copy(src, src + inputSize, outputFrame->getOffsetData().data());
-            memset(outputFrame->getOffsetData().data() + dstSpecs.p2Offset, 128, dstSpecs.p2Stride * dstSpecs.height / 2);
+        case ImgFrame::Type::GRAY8: {
+            imgproc::copy(planeOf(inputFrame, srcSpecs, 0, 1), planeOf(outputFrame, dstSpecs, 0, 1));
+            const auto [cw, ch] = chromaPlaneSize(outputFrame, dstSpecs, 1, 2);
+            imgproc::setTo(chromaPlaneOf(outputFrame, dstSpecs, 1, 2, cw, ch), {128, 128, 0, 0});
             done = true;
             break;
+        }
         case ImgFrame::Type::YUV422i:
         case ImgFrame::Type::YUV444p:
         case ImgFrame::Type::YUV422p:
@@ -2457,16 +2157,15 @@ bool colorConvertToYUV420p(const ColorChangeArgs& args) {
     ImgFrame::Type from = args.from;
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
-    auto src = inputFrame->getOffsetData().data();
-    auto inputSize = inputFrame->getOffsetSize();
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
     uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
-#endif
+    #endif
 
     bool done = false;
     switch(from) {
         case dai::ImgFrame::Type::RGB888p: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvChannelCombine3Planesu8(src + srcSpecs.p3Offset,
                                        srcSpecs.width,
                                        srcSpecs.height,
@@ -2487,33 +2186,14 @@ bool colorConvertToYUV420p(const ColorChangeArgs& args) {
                                              dstSpecs.p1Stride,
                                              dstSpecs.p2Stride,
                                              dstSpecs.p3Stride);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStartR = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartG = srcSpecs.p2Offset + i * srcSpecs.p2Stride;
-                const uint32_t lineStartB = srcSpecs.p3Offset + i * srcSpecs.p3Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    const uint32_t p2Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2);
-                    const uint32_t p3Pos = dstSpecs.p3Offset + (i / 2) * dstSpecs.p3Stride + (j / 2);
-                    float R = src[lineStartR + j];
-                    float G = src[lineStartG + j];
-                    float B = src[lineStartB + j];
-                    float Y, U, V;
-                    YUVfromRGB(Y, U, V, R, G, B);
-                    outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0) {
-                        outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
-                        outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
-                    }
-                }
-            }
-#endif
+    #else
+            toYuv420(args, ImgFrame::Type::YUV420p);
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888p: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvChannelCombine3Planesu8(src + srcSpecs.p1Offset,
                                        srcSpecs.width,
                                        srcSpecs.height,
@@ -2534,33 +2214,14 @@ bool colorConvertToYUV420p(const ColorChangeArgs& args) {
                                              dstSpecs.p1Stride,
                                              dstSpecs.p2Stride,
                                              dstSpecs.p3Stride);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStartR = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartG = srcSpecs.p2Offset + i * srcSpecs.p2Stride;
-                const uint32_t lineStartB = srcSpecs.p3Offset + i * srcSpecs.p3Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    const uint32_t p2Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2);
-                    const uint32_t p3Pos = dstSpecs.p3Offset + (i / 2) * dstSpecs.p3Stride + (j / 2);
-                    float B = src[lineStartR + j];
-                    float G = src[lineStartG + j];
-                    float R = src[lineStartB + j];
-                    float Y, U, V;
-                    YUVfromRGB(Y, U, V, R, G, B);
-                    outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0) {
-                        outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
-                        outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
-                    }
-                }
-            }
-#endif
+    #else
+            toYuv420(args, ImgFrame::Type::YUV420p);
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::RGB888i: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvColorRGB888ToBGR888u8(
                 src + srcSpecs.p1Offset, srcSpecs.width, srcSpecs.height, srcSpecs.p1Stride, ccAuxFrame->getOffsetData().data(), auxStride);
             fcvColorRGB888ToYCbCr420Planaru8(ccAuxFrame->getOffsetData().data(),
@@ -2573,32 +2234,14 @@ bool colorConvertToYUV420p(const ColorChangeArgs& args) {
                                              dstSpecs.p1Stride,
                                              dstSpecs.p2Stride,
                                              dstSpecs.p3Stride);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStart = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t pos = lineStart + j * 3;
-                    const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    const uint32_t p2Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2);
-                    const uint32_t p3Pos = dstSpecs.p3Offset + (i / 2) * dstSpecs.p3Stride + (j / 2);
-                    float R = src[pos + 0];
-                    float G = src[pos + 1];
-                    float B = src[pos + 2];
-                    float Y, U, V;
-                    YUVfromRGB(Y, U, V, R, G, B);
-                    outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0) {
-                        outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
-                        outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
-                    }
-                }
-            }
-#endif
+    #else
+            toYuv420(args, ImgFrame::Type::YUV420p);
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888i:
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvColorRGB888ToYCbCr420Planaru8(src + srcSpecs.p1Offset,
                                              srcSpecs.width,
                                              srcSpecs.height,
@@ -2609,31 +2252,13 @@ bool colorConvertToYUV420p(const ColorChangeArgs& args) {
                                              dstSpecs.p1Stride,
                                              dstSpecs.p2Stride,
                                              dstSpecs.p3Stride);
-#else
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStart = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t pos = lineStart + j * 3;
-                    const uint32_t p1Pos = dstSpecs.p1Offset + i * dstSpecs.p1Stride + j;
-                    const uint32_t p2Pos = dstSpecs.p2Offset + (i / 2) * dstSpecs.p2Stride + (j / 2);
-                    const uint32_t p3Pos = dstSpecs.p3Offset + (i / 2) * dstSpecs.p3Stride + (j / 2);
-                    float B = src[pos + 0];
-                    float G = src[pos + 1];
-                    float R = src[pos + 2];
-                    float Y, U, V;
-                    YUVfromRGB(Y, U, V, R, G, B);
-                    outputFrame->getOffsetData()[p1Pos] = static_cast<uint8_t>(Y);
-                    if(i % 2 == 0 && j % 2 == 0) {
-                        outputFrame->getOffsetData()[p2Pos] = static_cast<uint8_t>(U);
-                        outputFrame->getOffsetData()[p3Pos] = static_cast<uint8_t>(V);
-                    }
-                }
-            }
-#endif
+    #else
+            toYuv420(args, ImgFrame::Type::YUV420p);
+    #endif
             done = true;
             break;
         case dai::ImgFrame::Type::NV12: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvChannelExtractu8(src + srcSpecs.p1Offset,
                                 srcSpecs.width,
                                 srcSpecs.height,
@@ -2670,24 +2295,16 @@ bool colorConvertToYUV420p(const ColorChangeArgs& args) {
                                 FASTCV_NV12,
                                 outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
                                 dstSpecs.p3Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            cv::Mat frameUV(srcSpecs.height / 2, srcSpecs.width / 2, CV_8UC2, const_cast<uint8_t*>(src + srcSpecs.p2Offset), srcSpecs.p2Stride);
-            std::vector<cv::Mat> channels;
-            channels.reserve(2);
-            channels.emplace_back(dstSpecs.height / 2, dstSpecs.width / 2, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p2Offset, dstSpecs.p2Stride);
-            channels.emplace_back(dstSpecs.height / 2, dstSpecs.width / 2, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p3Offset, dstSpecs.p3Stride);
-            cv::split(frameUV, channels);
-            cv::Mat srcY(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            cv::Mat dstY(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            srcY.copyTo(dstY);
-#else
-            throw std::runtime_error("FastCV or OpenCV support required for this conversion");
-#endif
+    #else
+            imgproc::split(planeOf(inputFrame, srcSpecs, 1, 2, 2), {planeOf(outputFrame, dstSpecs, 1, 1, 2), planeOf(outputFrame, dstSpecs, 2, 1, 2)});
+            imgproc::copy(planeOf(inputFrame, srcSpecs, 0, 1), planeOf(outputFrame, dstSpecs, 0, 1));
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::YUV420p:
-            std::copy(src, src + inputSize, outputFrame->getOffsetData().data());
+            imgproc::copy(planeOf(inputFrame, srcSpecs, 0, 1), planeOf(outputFrame, dstSpecs, 0, 1));
+            for(int p = 1; p < 3; ++p) imgproc::copy(planeOf(inputFrame, srcSpecs, p, 1, 2), planeOf(outputFrame, dstSpecs, p, 1, 2));
             done = true;
             break;
         case ImgFrame::Type::YUV422i:
@@ -2732,14 +2349,13 @@ bool colorConvertToGRAY8(const ColorChangeArgs& args) {
     ImgFrame::Type from = args.from;
     std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
 
-    auto src = inputFrame->getOffsetData().data();
-    auto inputSize = inputFrame->getOffsetSize();
-    uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
+    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
+    [[maybe_unused]] uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
 
     bool done = false;
     switch(from) {
         case dai::ImgFrame::Type::RGB888p: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvChannelCombine3Planesu8(src + srcSpecs.p1Offset,
                                        srcSpecs.width,
                                        srcSpecs.height,
@@ -2756,24 +2372,18 @@ bool colorConvertToGRAY8(const ColorChangeArgs& args) {
                                    auxStride,
                                    outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                    dstSpecs.p1Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            std::vector<cv::Mat> channels;
-            channels.reserve(3);
-            channels.emplace_back(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            channels.emplace_back(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p2Offset), srcSpecs.p2Stride);
-            channels.emplace_back(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p3Offset), srcSpecs.p3Stride);
-            cv::Mat auxRGB(srcSpecs.height, srcSpecs.width, CV_8UC3, ccAuxFrame->getOffsetData().data(), auxStride);
-            cv::merge(channels, auxRGB);
-            cv::Mat gray(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            cv::cvtColor(auxRGB, gray, cv::COLOR_RGB2GRAY);
-#else
-            throw std::runtime_error("FastCV or OpenCV support required for this conversion");
-#endif
+    #else
+            imgproc::planarToGray(planeOf(inputFrame, srcSpecs, 0, 1),
+                                  planeOf(inputFrame, srcSpecs, 1, 1),
+                                  planeOf(inputFrame, srcSpecs, 2, 1),
+                                  planeOf(outputFrame, dstSpecs, 0, 1),
+                                  imgproc::ChannelOrder::RGB);
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888p: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvChannelCombine3Planesu8(src + srcSpecs.p3Offset,
                                        srcSpecs.width,
                                        srcSpecs.height,
@@ -2790,42 +2400,31 @@ bool colorConvertToGRAY8(const ColorChangeArgs& args) {
                                    auxStride,
                                    outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                    dstSpecs.p1Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            std::vector<cv::Mat> channels;
-            channels.reserve(3);
-            channels.emplace_back(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            channels.emplace_back(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p2Offset), srcSpecs.p2Stride);
-            channels.emplace_back(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p3Offset), srcSpecs.p3Stride);
-            cv::Mat auxRGB(srcSpecs.height, srcSpecs.width, CV_8UC3, ccAuxFrame->getOffsetData().data(), auxStride);
-            cv::merge(channels, auxRGB);
-            cv::Mat gray(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            cv::cvtColor(auxRGB, gray, cv::COLOR_BGR2GRAY);
-#else
-            throw std::runtime_error("FastCV or OpenCV support required for this conversion");
-#endif
+    #else
+            imgproc::planarToGray(planeOf(inputFrame, srcSpecs, 0, 1),
+                                  planeOf(inputFrame, srcSpecs, 1, 1),
+                                  planeOf(inputFrame, srcSpecs, 2, 1),
+                                  planeOf(outputFrame, dstSpecs, 0, 1));
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::RGB888i: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvColorRGB888ToGrayu8(src + srcSpecs.p1Offset,
                                    srcSpecs.width,
                                    srcSpecs.height,
                                    srcSpecs.p1Stride,
                                    outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                    dstSpecs.p1Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            cv::Mat frameRGB(srcSpecs.height, srcSpecs.width, CV_8UC3, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            cv::Mat gray(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            cv::cvtColor(frameRGB, gray, cv::COLOR_RGB2GRAY);
-#else
-            throw std::runtime_error("FastCV or OpenCV support required for this conversion");
-#endif
+    #else
+            imgproc::bgrToGray(planeOf(inputFrame, srcSpecs, 0, 3), planeOf(outputFrame, dstSpecs, 0, 1), imgproc::ChannelOrder::RGB);
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888i: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvColorRGB888ToBGR888u8(
                 src + srcSpecs.p1Offset, srcSpecs.width, srcSpecs.height, srcSpecs.p1Stride, ccAuxFrame->getOffsetData().data(), auxStride);
             fcvColorRGB888ToGrayu8(ccAuxFrame->getOffsetData().data(),
@@ -2834,18 +2433,14 @@ bool colorConvertToGRAY8(const ColorChangeArgs& args) {
                                    auxStride,
                                    outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                    dstSpecs.p1Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            cv::Mat frameBGR(srcSpecs.height, srcSpecs.width, CV_8UC3, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            cv::Mat gray(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            cv::cvtColor(frameBGR, gray, cv::COLOR_BGR2GRAY);
-#else
-            throw std::runtime_error("FastCV or OpenCV support required for this conversion");
-#endif
+    #else
+            imgproc::bgrToGray(planeOf(inputFrame, srcSpecs, 0, 3), planeOf(outputFrame, dstSpecs, 0, 1));
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::NV12: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvColorYCbCr420PseudoPlanarToRGB888u8(src + srcSpecs.p1Offset,
                                                    src + srcSpecs.p2Offset,
                                                    srcSpecs.width,
@@ -2860,21 +2455,14 @@ bool colorConvertToGRAY8(const ColorChangeArgs& args) {
                                    auxStride,
                                    outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                    dstSpecs.p1Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            cv::Mat frameY(srcSpecs.height, srcSpecs.width, CV_8UC1, const_cast<uint8_t*>(src + srcSpecs.p1Offset), srcSpecs.p1Stride);
-            cv::Mat frameUV(srcSpecs.height / 2, srcSpecs.width / 2, CV_8UC2, const_cast<uint8_t*>(src + srcSpecs.p2Offset), srcSpecs.p2Stride);
-            cv::Mat auxBGR(srcSpecs.height, srcSpecs.width, CV_8UC3, ccAuxFrame->getOffsetData().data(), auxStride);
-            cv::cvtColorTwoPlane(frameY, frameUV, auxBGR, cv::COLOR_YUV2BGR_NV12);
-            cv::Mat gray(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            cv::cvtColor(auxBGR, gray, cv::COLOR_BGR2GRAY);
-#else
-            throw std::runtime_error("FastCV or OpenCV support required for this conversion");
-#endif
+    #else
+            fromYuv420(args, ImgFrame::Type::GRAY8);
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::YUV420p: {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
             fcvColorYCbCr420PlanarToRGB888u8(src + srcSpecs.p1Offset,
                                              src + srcSpecs.p2Offset,
                                              src + srcSpecs.p3Offset,
@@ -2891,35 +2479,15 @@ bool colorConvertToGRAY8(const ColorChangeArgs& args) {
                                    auxStride,
                                    outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
                                    dstSpecs.p1Stride);
-#elif defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-            for(uint32_t i = 0; i < srcSpecs.height; ++i) {
-                const uint32_t lineStartY = srcSpecs.p1Offset + i * srcSpecs.p1Stride;
-                const uint32_t lineStartU = srcSpecs.p2Offset + (i / 2) * srcSpecs.p2Stride;
-                const uint32_t lineStartV = srcSpecs.p3Offset + (i / 2) * srcSpecs.p3Stride;
-                for(uint32_t j = 0; j < srcSpecs.width; ++j) {
-                    const uint32_t pos = srcSpecs.p1Offset + i * auxStride + 3 * j;
-                    float Y = src[lineStartY + j];
-                    float U = src[lineStartU + (uint32_t)(j / 2)];
-                    float V = src[lineStartV + (uint32_t)(j / 2)];
-                    float R, G, B;
-                    RGBfromYUV(R, G, B, Y, U, V);
-                    ccAuxFrame->getOffsetData().data()[pos + 0] = static_cast<uint8_t>(clampi(roundf(B), 0, 255.0f));
-                    ccAuxFrame->getOffsetData().data()[pos + 1] = static_cast<uint8_t>(clampi(roundf(G), 0, 255.0f));
-                    ccAuxFrame->getOffsetData().data()[pos + 2] = static_cast<uint8_t>(clampi(roundf(R), 0, 255.0f));
-                }
-            }
-            cv::Mat auxBGR(srcSpecs.height, srcSpecs.width, CV_8UC3, ccAuxFrame->getOffsetData().data(), auxStride);
-            cv::Mat gray(dstSpecs.height, dstSpecs.width, CV_8UC1, outputFrame->getOffsetData().data() + dstSpecs.p1Offset, dstSpecs.p1Stride);
-            cv::cvtColor(auxBGR, gray, cv::COLOR_BGR2GRAY);
-#else
-            throw std::runtime_error("FastCV or OpenCV support required for this conversion");
-#endif
+    #else
+            fromYuv420(args, ImgFrame::Type::GRAY8);
+    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::RAW8:
         case dai::ImgFrame::Type::GRAY8:
-            std::copy(src, src + inputSize, outputFrame->getOffsetData().data());
+            imgproc::copy(planeOf(inputFrame, srcSpecs, 0, 1), planeOf(outputFrame, dstSpecs, 0, 1));
             done = true;
             break;
         case ImgFrame::Type::YUV422i:
@@ -2959,8 +2527,10 @@ void ColorChangeH::build(const FrameSpecs srcFrameSpecs, const FrameSpecs dstFra
     to = typeTo;
     srcSpecs = srcFrameSpecs;
     dstSpecs = dstFrameSpecs;
+    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
     size_t newAuxFrameSize = ALIGN_UP(srcSpecs.height, DEPTHAI_HEIGHT_ALIGNMENT) * ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
     if(!ccAuxFrame || ccAuxFrame->getOffsetSize() < newAuxFrameSize) ccAuxFrame = std::make_shared<_ImageManipMemory>(newAuxFrameSize);
+    #endif
 }
 
 void ColorChangeH::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<OffsetMemory> dst) {
@@ -3110,9 +2680,6 @@ void WarpH::build(const FrameSpecs srcFrameSpecs,
     this->srcSpecs = srcFrameSpecs;
     this->dstSpecs = dstFrameSpecs;
 
-    if(!fastCvBorder || fastCvBorder->size() < this->dstSpecs.height * 2)
-        fastCvBorder = std::make_shared<_ImageManipBuffer<uint32_t>>(this->dstSpecs.height * 2);
-
     const uint32_t inWidth = srcFrameSpecs.width;
     const uint32_t inHeight = srcFrameSpecs.height;
     this->sourceMinX = 0;
@@ -3139,7 +2706,6 @@ void WarpH::buildUndistort(bool enable,
                            const uint32_t srcHeight,
                            const uint32_t dstWidth,
                            const uint32_t dstHeight) {
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     if(enable) {
         this->alphaScaling = alpha;  // unused
         if(!undistortImpl || undistortImpl->refinement != refinement) undistortImpl = std::make_unique<UndistortOpenCvImpl>(this->logger, refinement);
@@ -3173,68 +2739,6 @@ void WarpH::buildUndistort(bool enable,
         this->enableUndistort = false;
         this->undistortOneShot = false;
     }
-#else
-    (void)enable;
-    (void)cameraMatrix;
-    (void)newCameraMatrix;
-    (void)distCoeffs;
-    (void)type;
-    (void)srcWidth;
-    (void)srcHeight;
-    (void)dstWidth;
-    (void)dstHeight;
-    throw std::runtime_error("Undistort requires OpenCV support");
-#endif
-}
-
-void WarpH::transform(const std::shared_ptr<OffsetMemory>& src,
-                      const std::shared_ptr<OffsetMemory>& dst,
-                      const size_t srcWidth,
-                      const size_t srcHeight,
-                      const size_t srcStride,
-                      const size_t dstWidth,
-                      const size_t dstHeight,
-                      const size_t dstStride,
-                      const uint16_t numChannels,
-                      const uint16_t bpp,
-                      const std::array<std::array<float, 3>, 3>& matrix,
-                      const std::vector<uint32_t>& background) {
-#ifdef DEPTHAI_IMAGEMANIPV2_OPENCV
-    transformOpenCV(src->getOffsetData().data(),
-                    dst->getOffsetData().data(),
-                    srcWidth,
-                    srcHeight,
-                    srcStride,
-                    dstWidth,
-                    dstHeight,
-                    dstStride,
-                    numChannels,
-                    bpp,
-                    matrix,
-                    background,
-                    this->srcSpecs,
-                    this->sourceMinX,
-                    this->sourceMinY,
-                    this->sourceMaxX,
-                    this->sourceMaxY);
-#else
-    throw std::runtime_error("OpenCV backend not available");
-#endif
-
-#if !defined(DEPTHAI_HAVE_OPENCV_SUPPORT) && !defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-    (void)src;
-    (void)dst;
-    (void)srcWidth;
-    (void)srcHeight;
-    (void)srcStride;
-    (void)dstWidth;
-    (void)dstHeight;
-    (void)dstStride;
-    (void)numChannels;
-    (void)bpp;
-    (void)matrix;
-    (void)background;
-#endif
 }
 
 void WarpH::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<OffsetMemory> dst) {
@@ -3246,39 +2750,29 @@ void WarpH::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
     switch(this->type) {
         case ImgFrame::Type::RGB888i:
         case ImgFrame::Type::BGR888i:
-#if DEPTHAI_IMAGEMANIPV2_OPENCV && defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || DEPTHAI_IMAGEMANIPV2_FASTCV && defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-    #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
             if(this->enableUndistort) {
                 this->undistortImpl->undistort(
                     {this->srcSpecs.width, this->srcSpecs.height, this->srcSpecs.p1Stride, 1, 3, src->offset(this->srcSpecs.p1Offset)},
                     {undistortSpecs.width, undistortSpecs.height, undistortSpecs.p1Stride, 1, 3, undistortDst->offset(undistortSpecs.p1Offset)},
                     0);
             }
-    #endif
             if(!this->undistortOneShot && !this->isIdentityWarp()) {
-                transform(warpSrc->offset(warpSrcSpecs.p1Offset),
-                          dst->offset(this->dstSpecs.p1Offset),
+                transform({warpSrc->offset(warpSrcSpecs.p1Offset)},
+                          {dst->offset(this->dstSpecs.p1Offset)},
                           warpSrcSpecs.width,
                           warpSrcSpecs.height,
-                          warpSrcSpecs.p1Stride,
+                          {warpSrcSpecs.p1Stride},
                           this->dstSpecs.width,
                           this->dstSpecs.height,
-                          this->dstSpecs.p1Stride,
+                          {this->dstSpecs.p1Stride},
                           3,
                           1,
                           this->matrix,
                           {this->backgroundColor[0], this->backgroundColor[1], this->backgroundColor[2]});
             }
-#else
-            (void)src;
-            (void)dst;
-            throw std::runtime_error("OpenCV or FastCV backend not available");
-#endif
             break;
         case ImgFrame::Type::BGR888p:
         case ImgFrame::Type::RGB888p:
-#if DEPTHAI_IMAGEMANIPV2_OPENCV && defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || DEPTHAI_IMAGEMANIPV2_FASTCV && defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-    #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
             if(this->enableUndistort) {
                 {
                     this->undistortImpl->undistort(
@@ -3299,54 +2793,22 @@ void WarpH::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
                         2);
                 }
             }
-    #endif
             if(!this->undistortOneShot && !this->isIdentityWarp()) {
-                transform(warpSrc->offset(warpSrcSpecs.p1Offset),
-                          dst->offset(this->dstSpecs.p1Offset),
+                transform({warpSrc->offset(warpSrcSpecs.p1Offset), warpSrc->offset(warpSrcSpecs.p2Offset), warpSrc->offset(warpSrcSpecs.p3Offset)},
+                          {dst->offset(this->dstSpecs.p1Offset), dst->offset(this->dstSpecs.p2Offset), dst->offset(this->dstSpecs.p3Offset)},
                           warpSrcSpecs.width,
                           warpSrcSpecs.height,
-                          warpSrcSpecs.p1Stride,
+                          {warpSrcSpecs.p1Stride, warpSrcSpecs.p2Stride, warpSrcSpecs.p3Stride},
                           this->dstSpecs.width,
                           this->dstSpecs.height,
-                          this->dstSpecs.p1Stride,
+                          {this->dstSpecs.p1Stride, this->dstSpecs.p2Stride, this->dstSpecs.p3Stride},
                           1,
                           1,
                           this->matrix,
-                          {this->backgroundColor[0]});
-                transform(warpSrc->offset(warpSrcSpecs.p2Offset),
-                          dst->offset(this->dstSpecs.p2Offset),
-                          warpSrcSpecs.width,
-                          warpSrcSpecs.height,
-                          warpSrcSpecs.p2Stride,
-                          this->dstSpecs.width,
-                          this->dstSpecs.height,
-                          this->dstSpecs.p2Stride,
-                          1,
-                          1,
-                          this->matrix,
-                          {this->backgroundColor[1]});
-                transform(warpSrc->offset(warpSrcSpecs.p3Offset),
-                          dst->offset(this->dstSpecs.p3Offset),
-                          warpSrcSpecs.width,
-                          warpSrcSpecs.height,
-                          warpSrcSpecs.p3Stride,
-                          this->dstSpecs.width,
-                          this->dstSpecs.height,
-                          this->dstSpecs.p3Stride,
-                          1,
-                          1,
-                          this->matrix,
-                          {this->backgroundColor[2]});
+                          {this->backgroundColor[0], this->backgroundColor[1], this->backgroundColor[2]});
             }
-#else
-            (void)src;
-            (void)dst;
-            throw std::runtime_error("OpenCV or FastCV backend not available");
-#endif
             break;
         case ImgFrame::Type::YUV420p:
-#if DEPTHAI_IMAGEMANIPV2_OPENCV && defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || DEPTHAI_IMAGEMANIPV2_FASTCV && defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-    #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
             if(this->enableUndistort) {
                 {
                     this->undistortImpl->undistort(
@@ -3367,54 +2829,34 @@ void WarpH::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
                         2);
                 }
             }
-    #endif
             if(!this->undistortOneShot && !this->isIdentityWarp()) {
-                transform(warpSrc->offset(warpSrcSpecs.p1Offset),
-                          dst->offset(this->dstSpecs.p1Offset),
+                transform({warpSrc->offset(warpSrcSpecs.p1Offset)},
+                          {dst->offset(this->dstSpecs.p1Offset)},
                           warpSrcSpecs.width,
                           warpSrcSpecs.height,
-                          warpSrcSpecs.p1Stride,
+                          {warpSrcSpecs.p1Stride},
                           this->dstSpecs.width,
                           this->dstSpecs.height,
-                          this->dstSpecs.p1Stride,
+                          {this->dstSpecs.p1Stride},
                           1,
                           1,
                           this->matrix,
                           {this->backgroundColor[0]});
-                transform(warpSrc->offset(warpSrcSpecs.p2Offset),
-                          dst->offset(this->dstSpecs.p2Offset),
+                transform({warpSrc->offset(warpSrcSpecs.p2Offset), warpSrc->offset(warpSrcSpecs.p3Offset)},
+                          {dst->offset(this->dstSpecs.p2Offset), dst->offset(this->dstSpecs.p3Offset)},
                           warpSrcSpecs.width / 2,
                           warpSrcSpecs.height / 2,
-                          warpSrcSpecs.p2Stride,
+                          {warpSrcSpecs.p2Stride, warpSrcSpecs.p3Stride},
                           this->dstSpecs.width / 2,
                           this->dstSpecs.height / 2,
-                          this->dstSpecs.p2Stride,
+                          {this->dstSpecs.p2Stride, this->dstSpecs.p3Stride},
                           1,
                           1,
                           this->matrix,
-                          {this->backgroundColor[1]});
-                transform(warpSrc->offset(warpSrcSpecs.p3Offset),
-                          dst->offset(this->dstSpecs.p3Offset),
-                          warpSrcSpecs.width / 2,
-                          warpSrcSpecs.height / 2,
-                          warpSrcSpecs.p3Stride,
-                          this->dstSpecs.width / 2,
-                          this->dstSpecs.height / 2,
-                          this->dstSpecs.p3Stride,
-                          1,
-                          1,
-                          this->matrix,
-                          {this->backgroundColor[2]});
+                          {this->backgroundColor[1], this->backgroundColor[2]});
             }
-#else
-            (void)src;
-            (void)dst;
-            throw std::runtime_error("OpenCV or FastCV backend not available");
-#endif
             break;
         case ImgFrame::Type::NV12:
-#if DEPTHAI_IMAGEMANIPV2_OPENCV && defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || DEPTHAI_IMAGEMANIPV2_FASTCV && defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-    #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
             if(this->enableUndistort) {
                 {
                     this->undistortImpl->undistort(
@@ -3429,43 +2871,35 @@ void WarpH::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
                         1);
                 }
             }
-    #endif
             if(!this->undistortOneShot && !this->isIdentityWarp()) {
-                transform(warpSrc->offset(warpSrcSpecs.p1Offset),
-                          dst->offset(this->dstSpecs.p1Offset),
+                transform({warpSrc->offset(warpSrcSpecs.p1Offset)},
+                          {dst->offset(this->dstSpecs.p1Offset)},
                           warpSrcSpecs.width,
                           warpSrcSpecs.height,
-                          warpSrcSpecs.p1Stride,
+                          {warpSrcSpecs.p1Stride},
                           this->dstSpecs.width,
                           this->dstSpecs.height,
-                          this->dstSpecs.p1Stride,
+                          {this->dstSpecs.p1Stride},
                           1,
                           1,
                           this->matrix,
                           {this->backgroundColor[0]});
-                transform(warpSrc->offset(warpSrcSpecs.p2Offset),
-                          dst->offset(this->dstSpecs.p2Offset),
+                transform({warpSrc->offset(warpSrcSpecs.p2Offset)},
+                          {dst->offset(this->dstSpecs.p2Offset)},
                           warpSrcSpecs.width / 2,
                           warpSrcSpecs.height / 2,
-                          warpSrcSpecs.p2Stride,
+                          {warpSrcSpecs.p2Stride},
                           this->dstSpecs.width / 2,
                           this->dstSpecs.height / 2,
-                          this->dstSpecs.p2Stride,
+                          {this->dstSpecs.p2Stride},
                           2,
                           1,
                           this->matrix,
                           {this->backgroundColor[1], this->backgroundColor[2]});
             }
-#else
-            (void)src;
-            (void)dst;
-            throw std::runtime_error("OpenCV or FastCV backend not available");
-#endif
             break;
         case ImgFrame::Type::RAW8:
         case ImgFrame::Type::GRAY8:
-#if DEPTHAI_IMAGEMANIPV2_OPENCV && defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || DEPTHAI_IMAGEMANIPV2_FASTCV && defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-    #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
             if(this->enableUndistort) {
                 {
                     this->undistortImpl->undistort(
@@ -3474,30 +2908,22 @@ void WarpH::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
                         0);
                 }
             }
-    #endif
             if(!this->undistortOneShot && !this->isIdentityWarp()) {
-                transform(warpSrc->offset(warpSrcSpecs.p1Offset),
-                          dst->offset(this->dstSpecs.p1Offset),
+                transform({warpSrc->offset(warpSrcSpecs.p1Offset)},
+                          {dst->offset(this->dstSpecs.p1Offset)},
                           warpSrcSpecs.width,
                           warpSrcSpecs.height,
-                          warpSrcSpecs.p1Stride,
+                          {warpSrcSpecs.p1Stride},
                           this->dstSpecs.width,
                           this->dstSpecs.height,
-                          this->dstSpecs.p1Stride,
+                          {this->dstSpecs.p1Stride},
                           1,
                           1,
                           this->matrix,
                           {this->backgroundColor[0]});
             }
-#else
-            (void)src;
-            (void)dst;
-            throw std::runtime_error("OpenCV or FastCV backend not available");
-#endif
             break;
         case ImgFrame::Type::RAW16:
-#if DEPTHAI_IMAGEMANIPV2_OPENCV && defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || DEPTHAI_IMAGEMANIPV2_FASTCV && defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-    #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
             if(this->enableUndistort) {
                 {
                     this->undistortImpl->undistort(
@@ -3506,26 +2932,20 @@ void WarpH::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
                         0);
                 }
             }
-    #endif
             if(!this->undistortOneShot && !this->isIdentityWarp()) {
-                transform(warpSrc->offset(warpSrcSpecs.p1Offset),
-                          dst->offset(this->dstSpecs.p1Offset),
+                transform({warpSrc->offset(warpSrcSpecs.p1Offset)},
+                          {dst->offset(this->dstSpecs.p1Offset)},
                           warpSrcSpecs.width,
                           warpSrcSpecs.height,
-                          warpSrcSpecs.p1Stride,
+                          {warpSrcSpecs.p1Stride},
                           this->dstSpecs.width,
                           this->dstSpecs.height,
-                          this->dstSpecs.p1Stride,
+                          {this->dstSpecs.p1Stride},
                           1,
                           2,
                           this->matrix,
                           {this->backgroundColor[0]});
             }
-#else
-            (void)src;
-            (void)dst;
-            throw std::runtime_error("OpenCV or FastCV backend not available");
-#endif
             break;
         case ImgFrame::Type::YUV422i:
         case ImgFrame::Type::YUV444p:
@@ -3555,10 +2975,29 @@ void WarpH::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
             throw std::runtime_error("Unsupported image format. Only YUV420p, RGB888p, BGR888p, RGB888i, BGR888i, RAW8, NV12, GRAY8 are supported");
             break;
     }
-
-#ifndef DEPTHAI_HAVE_OPENCV_SUPPORT
-    (void)warpSrcSpecs;
-#endif
 }
 
 }  // namespace dai::impl
+
+void dai::impl::applyColormapRgb(const uint8_t* src, size_t srcStride, uint8_t* dst, size_t dstStride, size_t width, size_t height, Colormap colormap) {
+    namespace ip = dai::imgproc;
+    constexpr int cvColormapJet = 2;
+    constexpr int cvColormapTurbo = 20;
+    int cvColormap = cvColormapJet;
+    switch(colormap) {  // TODO(asahtik): set correct stereo colormaps
+        case Colormap::TURBO:
+        case Colormap::STEREO_TURBO:
+            cvColormap = cvColormapTurbo;
+            break;
+        case Colormap::STEREO_JET:
+        case Colormap::JET:
+        case Colormap::NONE:
+            break;
+    }
+    const auto w = static_cast<int>(width);
+    const auto h = static_cast<int>(height);
+    const auto gray = ConstImageView::wrap(src, srcStride * (height - 1) + width, w, h, static_cast<std::int64_t>(srcStride), Elem::U8, 1);
+    const auto color = ImageView::wrap(dst, dstStride * (height - 1) + 3 * width, w, h, static_cast<std::int64_t>(dstStride), Elem::U8, 3);
+    ip::applyColorMap(gray, color, cvColormap, ip::ChannelOrder::RGB);
+}
+#endif

@@ -358,24 +358,25 @@ void SpatialDetectionNetwork::setBoundingBoxScaleFactor(float scaleFactor) {
 }
 
 void SpatialDetectionNetwork::setDepthLowerThreshold(uint32_t lowerThreshold) {
+    const uint32_t currentUpper = spatialLocationCalculator->initialConfig->globalUpperThreshold;
+    spatialLocationCalculator->initialConfig->setDepthThresholds(lowerThreshold, currentUpper);
     properties.depthThresholds.lowerThreshold = lowerThreshold;
-    spatialLocationCalculator->initialConfig->setDepthThresholds(lowerThreshold);
 }
 
 void SpatialDetectionNetwork::setDepthUpperThreshold(uint32_t upperThreshold) {
-    properties.depthThresholds.upperThreshold = upperThreshold;
-    uint32_t currentLower = spatialLocationCalculator->initialConfig->getDepthThresholds().first;
+    const uint32_t currentLower = spatialLocationCalculator->initialConfig->globalLowerThreshold;
     spatialLocationCalculator->initialConfig->setDepthThresholds(currentLower, upperThreshold);
+    properties.depthThresholds.upperThreshold = upperThreshold;
 }
 
 void SpatialDetectionNetwork::setSpatialCalculationAlgorithm(dai::SpatialLocationCalculatorAlgorithm calculationAlgorithm) {
-    properties.calculationAlgorithm = calculationAlgorithm;
     spatialLocationCalculator->initialConfig->setCalculationAlgorithm(calculationAlgorithm);
+    properties.calculationAlgorithm = calculationAlgorithm;
 }
 
 void SpatialDetectionNetwork::setSpatialCalculationStepSize(int stepSize) {
-    properties.stepSize = stepSize;
     spatialLocationCalculator->initialConfig->setStepSize(stepSize);
+    properties.stepSize = stepSize;
 }
 
 std::optional<std::vector<std::string>> SpatialDetectionNetwork::getClasses() const {

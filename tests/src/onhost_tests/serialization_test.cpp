@@ -12,8 +12,7 @@
 static_assert(std::is_const_v<std::remove_reference_t<decltype((std::declval<const dai::Asset&>().data))>>);
 
 TEST_CASE("Roundtrip") {
-    dai::Pipeline p;
-    auto stereo = p.create<dai::node::StereoDepth>();
+    auto stereo = dai::node::StereoDepth::create(std::shared_ptr<dai::Device>{});
 
     // Create ground truth properties
     stereo->setInputResolution(0xa0a0a0a0, 0xa0a0a0a0);
@@ -26,10 +25,6 @@ TEST_CASE("Roundtrip") {
         auto ser = dai::utility::serialize(stereo->properties);
         dai::node::StereoDepth::Properties des;
         dai::utility::deserialize(ser, des);
-        for(uint8_t b : ser) {
-            printf("%02X ", b);
-        }
-        printf("\n");
 
         REQUIRE(des.width.value() == (int)0xa0a0a0a0);
         REQUIRE(des.height.value() == (int)0xa0a0a0a0);
@@ -38,21 +33,20 @@ TEST_CASE("Roundtrip") {
         REQUIRE(des.numFramesPool == 42);
     }
 
-    // Round trip through pipeline
+    // Round trip through pipeline schema
     {
-        auto ser = p.getPipelineSchema().nodes[0].properties;
-        dai::node::StereoDepth::Properties des;
-        dai::utility::deserialize(ser, des);
-        for(uint8_t b : ser) {
-            printf("%02X ", b);
-        }
-        printf("\n");
+        dai::Pipeline p(false);
+        auto manip = p.create<dai::node::ImageManip>();
+        manip->setRunOnHost(true);
+        manip->setMaxOutputFrameSize(424242);
+        manip->setNumFramesPool(17);
 
-        REQUIRE(des.width.value() == (int)0xa0a0a0a0);
-        REQUIRE(des.height.value() == (int)0xa0a0a0a0);
-        REQUIRE(des.outWidth.value() == (int)0x55555555);
-        REQUIRE(des.outHeight.value() == (int)0x55555555);
-        REQUIRE(des.numFramesPool == 42);
+        auto ser = p.getPipelineSchema().nodes[0].properties;
+        dai::node::ImageManip::Properties des;
+        dai::utility::deserialize(ser, des);
+
+        REQUIRE(des.outputFrameSize == 424242);
+        REQUIRE(des.numFramesPool == 17);
     }
 }
 

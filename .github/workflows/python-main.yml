@@ -200,6 +200,8 @@ jobs:
         with:
           family: py-pytest
 
+      - uses: ./.github/actions/rust-cache
+
       - uses: actions/download-artifact@v8
         with:
           name: 'docstrings'
@@ -341,6 +343,8 @@ jobs:
         with:
           family: wheel
           artifact: vcpkg-ports-wheel
+
+      - uses: ./.github/actions/rust-cache
 
       - uses: actions/download-artifact@v8
         with:
@@ -489,6 +493,8 @@ jobs:
         with:
           family: wheel-${{ matrix.os }}
           artifact: vcpkg-ports-wheel-${{ matrix.os }}
+
+      - uses: ./.github/actions/rust-cache
 
       - uses: actions/download-artifact@v8
         with:
@@ -663,6 +669,7 @@ jobs:
         with:
           family: wheel-manylinux-x86_64
           artifact: vcpkg-ports-wheel-manylinux-x86_64
+      - uses: ./.github/actions/rust-cache
       - name: Installing libusb1-devel dependency
         run: yum install -y libusb1-devel perl-core curl zip unzip tar ninja-build  zlib-devel curl-devel xcb-util-renderutil-devel xcb-util-devel xcb-util-image-devel xcb-util-keysyms-devel xcb-util-wm-devel mesa-libGL-devel libxkbcommon-devel libxkbcommon-x11-devel libXi-devel libXrandr-devel libXtst-devel libudev-devel lapack-devel nasm libtool autoconf automake
       - name: Create folder structure
@@ -832,6 +839,7 @@ jobs:
         with:
           family: wheel-manylinux-arm64
           artifact: vcpkg-ports-wheel-manylinux-arm64
+      - uses: ./.github/actions/rust-cache
       - name: Installing libusb1-devel dependency
         run: yum install -y libusb1-devel perl-core curl zip unzip tar zlib-devel curl-devel libxcb-devel xcb-util-renderutil-devel xcb-util-devel xcb-util-image-devel xcb-util-keysyms-devel xcb-util-wm-devel mesa-libGL-devel libxkbcommon-devel libxkbcommon-x11-devel libXi-devel libXrandr-devel libXtst-devel libudev-devel lapack-devel nasm libtool autoconf automake libX11-devel pkgconfig 
       - name: Setup ninja required for arm64 builds
@@ -1048,20 +1056,25 @@ jobs:
         env:
           SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
           SLACK_BOT_CHANNEL_ID: ${{ secrets.SLACK_BOT_CHANNEL_ID }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          REF_NAME: ${{ github.ref_name }}
+          REF: ${{ github.ref }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
           # Branch or tag name
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            BRANCH="${{ github.head_ref }}"
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            BRANCH="$HEAD_REF"
           else
-            BRANCH="${{ github.ref_name }}"
+            BRANCH="$REF_NAME"
           fi
 
           # Determine the version and the install command
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+          if [[ "$REF" == refs/tags/v* ]]; then
             VERSION=$(cd bindings/python && python -c "import find_version as v; print(v.get_package_version())")
             INSTALL_COMMAND="\`python3 -m pip install depthai==$VERSION\`"
           else
-            VERSION=$(cd bindings/python && python -c "import find_version as v; print(v.get_package_dev_version('${{github.sha}}'))")
+            VERSION=$(cd bindings/python && python -c "import os, find_version as v; print(v.get_package_dev_version(os.environ['COMMIT_SHA']))")
             INSTALL_COMMAND="\`python3 -m pip install --extra-index-url https://artifacts.luxonis.com/artifactory/luxonis-python-snapshot-local/ depthai==$VERSION\`"
           fi
 
@@ -1096,7 +1109,9 @@ jobs:
         python-version: '3.12'
 
     - name: Check if version matches
-      run: cd bindings/python && python -c 'import find_version as v; exit(0) if "${{ github.ref_name }}" == f"v{v.get_package_version()}" else exit(1)'
+      env:
+        REF_NAME: ${{ github.ref_name }}
+      run: cd bindings/python && python -c 'import os, find_version as v; exit(0) if os.environ["REF_NAME"] == f"v{v.get_package_version()}" else exit(1)'
 
   # Deploy to PyPI and Artifact Keeper. Only when a commit is tagged
   deploy:

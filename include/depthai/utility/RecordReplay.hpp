@@ -156,6 +156,9 @@ struct adl_serializer<dai::RecordConfig> {
             case dai::RecordConfig::Profile::MJPEG:
                 profile = "MJPEG";
                 break;
+            case dai::RecordConfig::Profile::JPEG_TURBO:
+                profile = "JPEG_TURBO";
+                break;
         }
         auto vidEnc = json{{"enabled", p.videoEncoding.enabled},
                            {"bitrate", p.videoEncoding.bitrate},
@@ -196,6 +199,8 @@ struct adl_serializer<dai::RecordConfig> {
                         p.videoEncoding.profile = dai::RecordConfig::Profile::H265_MAIN;
                     } else if(profile == "mjpeg") {
                         p.videoEncoding.profile = dai::RecordConfig::Profile::MJPEG;
+                    } else if(profile == "jpeg_turbo") {
+                        p.videoEncoding.profile = dai::RecordConfig::Profile::JPEG_TURBO;
                     }
                 }
             }

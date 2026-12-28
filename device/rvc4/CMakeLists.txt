@@ -468,7 +468,6 @@ set(DEPTHAI_COMMON_SOURCES
     src/DistortionRefinementStore.cpp
     src/Timesync.cpp
     src/utilities/GpuAvailability.cpp
-    src/utilities/RectangleRemapUtils.cpp
     src/utilities/FsyncController.cpp
     src/utilities/FsyncRole.cpp
     src/utilities/AuxConnector.cpp
@@ -478,7 +477,6 @@ set(DEPTHAI_COMMON_SOURCES
     src/pipeline/node/DetectionParserNode.cpp
     src/pipeline/node/ImgDetectionsFilter.cpp
     src/pipeline/node/SegmentationParser.cpp
-    src/pipeline/node/NNDataViewer.cpp
     src/pipeline/node/SpatialLocationCalculator.cpp
     src/pipeline/node/MessageDemux/MessageDemux.cpp
     src/pipeline/node/Script/Script.cpp
@@ -521,8 +519,6 @@ endif()
 # ---------------------------------------------------------------------
 
 set(DEPTHAI_PLATFORM_SOURCES
-    src/utilities/RectangleRemapUtils.cpp
-
     # Utilities
     src/utilities/ClockOffset.cpp
     src/utilities/OSUtils.cpp
@@ -547,11 +543,10 @@ set(DEPTHAI_PLATFORM_SOURCES
 
     # Pipeline / nodes
     src/pipeline/node/NeuralNetwork/rvc4/NeuralNetworkRvc4.cpp
-    src/pipeline/node/NeuralNetwork/CreateUserBuffer.cpp
     src/pipeline/node/NeuralDepth/NeuralDepth.cpp
     src/pipeline/node/DynamicCalibration/DynamicCalibration.cpp
     src/pipeline/node/ToFStereoFusion/ToFStereoFusion.cpp
-    src/pipeline/node/GstPipelineInterface.cpp
+    src/pipeline/node/rvc4/TurboJpegEncRvc4.cpp
     src/pipeline/node/rvc4/V4l2EncRvc4.cpp
     src/pipeline/node/rvc4/VideoEncoderPts.cpp
     src/pipeline/node/VideoEncoder.cpp
@@ -561,8 +556,6 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/pipeline/node/Sync/Sync.cpp
     src/pipeline/node/ImageManip/rvc4/ImageManipRvc4.cpp
     src/pipeline/node/ImageManip/rvc4/gpu/ImageManipGPU.cpp
-    src/pipeline/node/ImageManip/rvc4/gpu/ImageManipGPUMat.cpp
-    src/pipeline/node/ImageManip/rvc4/gpu/ImageManipGPUMesh.cpp
     src/pipeline/node/PointCloud/PointCloudGpu.cpp
     src/pipeline/node/SystemLogger.cpp
     src/pipeline/node/Measurements.cpp
@@ -603,9 +596,6 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/camera/CameraSingleton.cpp
     src/camera/CameraPool.cpp
     src/camera/HalUtil.cpp
-
-    # Drivers
-    src/driver/spi/spi.c
 )
 
 # ---------------------------------------------------------------------
@@ -670,38 +660,6 @@ add_library("${PROJECT_NAME}::${TARGET_DEVICE_KB_ALIAS}" ALIAS depthai-device-co
 # SNPE library directory (SNPE_ROOT is selected at the top of this file)
 target_link_directories(depthai-device-core PRIVATE ${SNPE_ROOT}/lib/aarch64-oe-linux-gcc11.2)
 target_link_libraries(depthai-device-core PRIVATE gstqtimemorybase gstqtivideobase)
-
-# add_executable("gstMinimalExample"
-# gst_examples/gst_camera.cpp)
-
-# target_link_libraries("gstMinimalExample"
-# PRIVATE
-# ${GST_LIBRARIES}
-# gstallocators-1.0
-# gstapp-1.0
-# gstvideo-1.0
-# )
-
-# target_include_directories("gstMinimalExample"
-# PRIVATE
-# ${GST_INCLUDE_DIRS}
-# )
-
-# add_executable("gstMinimalExampleST"
-# gst_examples/gst_camera_single_thread.cpp)
-
-# target_link_libraries("gstMinimalExampleST"
-# PRIVATE
-# ${GST_LIBRARIES}
-# gstallocators-1.0
-# gstapp-1.0
-# gstvideo-1.0
-# )
-
-# target_include_directories("gstMinimalExampleST"
-# PRIVATE
-# ${GST_INCLUDE_DIRS}
-# )
 
 # Specifies name of generated IMPORTED target (set to alias)
 set_target_properties(depthai-device-core PROPERTIES EXPORT_NAME ${TARGET_DEVICE_KB_ALIAS})
@@ -833,6 +791,7 @@ find_package(pybind11 CONFIG REQUIRED)
 find_package(Threads)
 
 find_package(OpenCL REQUIRED)
+find_package(JPEG REQUIRED)
 
 ## String formatting
 find_package(fmt)
@@ -877,6 +836,7 @@ target_compile_options(depthai-device-core PRIVATE ${DEPTHAI_DEVICE_CAMERA_HAL_C
 target_link_libraries(depthai-device-core
     PRIVATE
     OpenCL::OpenCL
+    JPEG::JPEG
 
     # PRIVATE
     depthai::core
@@ -900,8 +860,6 @@ target_link_libraries(depthai-device-core
     # eigen
     Eigen3::Eigen
     SNPE
-    opencv_core
-    opencv_calib3d
     fastcvopt
 
     # HAL usage dependencies
@@ -1039,7 +997,7 @@ DepthaiModelsKbDownload(
 set(TARGET_DEVICE_EXECUTABLE depthai-device-rvc4)
 
 add_executable(${TARGET_DEVICE_EXECUTABLE} src/main.cpp)
-# Finds libdynamic_calibration.so next to the executable
+# Finds libdynamic_calibration.so and libdai_imgproc.so next to the executable
 set_target_properties(${TARGET_DEVICE_EXECUTABLE} PROPERTIES BUILD_RPATH "$ORIGIN")
 target_sources(${TARGET_DEVICE_EXECUTABLE}
     PRIVATE
@@ -1125,11 +1083,12 @@ if(DEPTHAI_DEVICE_RVC4_VENDOR_SOURCE_DIR)
     list(APPEND DEPTHAI_DEVICE_LICENSE_PRIVATE_MODULE_ARGS --private-module-root "${DEPTHAI_DEVICE_RVC4_VENDOR_SOURCE_DIR}")
 endif()
 # The firmware package itself contains its license (LICENSE.fwp) and the Luxonis DepthAI Vendor Module EULA of the
-# vendor module that it links (legal/DEPTHAI-EULA.txt of the legal files of the module), and the license of the
-# dynamic calibration library that it ships (legal/dynamic_calibration-LICENSE). The full license bundle, with
-# the third-party notices, stays next to the package.
+# vendor module that it links (legal/DEPTHAI-EULA.txt of the legal files of the module), and the licenses of the
+# dynamic calibration library, the Rust standard library and the code ported from OpenCV (legal/*-LICENSE). The full
+# license bundle, with the third-party notices, stays next to the package.
 set(DEPTHAI_DEVICE_FWP_LEGAL_FILES "${DEPTHAI_DEVICE_BINARY_DIR}/LICENSE.fwp" "${DEPTHAI_DEVICE_BINARY_DIR}/legal/DEPTHAI-EULA.txt"
-    "${DEPTHAI_DEVICE_BINARY_DIR}/legal/dynamic_calibration-LICENSE")
+    "${DEPTHAI_DEVICE_BINARY_DIR}/legal/dynamic_calibration-LICENSE" "${DEPTHAI_DEVICE_BINARY_DIR}/legal/rust-std-LICENSE"
+    "${DEPTHAI_DEVICE_BINARY_DIR}/legal/opencv-derived-LICENSE")
 add_custom_command(TARGET ${TARGET_DEVICE_EXECUTABLE} POST_BUILD
     COMMAND ${CMAKE_OBJCOPY} --only-keep-debug "$<TARGET_FILE:${TARGET_DEVICE_EXECUTABLE}>" "$<TARGET_FILE_DIR:${TARGET_DEVICE_EXECUTABLE}>/$<TARGET_FILE_BASE_NAME:${TARGET_DEVICE_EXECUTABLE}>.debug"
     COMMAND ${CMAKE_STRIP} --strip-unneeded "$<TARGET_FILE:${TARGET_DEVICE_EXECUTABLE}>"
@@ -1138,15 +1097,21 @@ add_custom_command(TARGET ${TARGET_DEVICE_EXECUTABLE} POST_BUILD
     ${DEPTHAI_DEVICE_DSP_SKEL_COPY_COMMANDS}
     ${DEPTHAI_DEVICE_SEEK_EAGLE_COMMANDS}
     COMMAND ${CMAKE_STRIP} --strip-unneeded -o "${DEPTHAI_DEVICE_BINARY_DIR}/libdynamic_calibration.so" "${DYNAMIC_CALIBRATION_RELEASE}"
+    COMMAND ${CMAKE_OBJCOPY} --only-keep-debug "$<TARGET_FILE:dai_imgproc>" "$<TARGET_FILE_DIR:${TARGET_DEVICE_EXECUTABLE}>/libdai_imgproc.so.debug"
+    COMMAND ${CMAKE_STRIP} --strip-unneeded -o "${DEPTHAI_DEVICE_BINARY_DIR}/libdai_imgproc.so" "$<TARGET_FILE:dai_imgproc>"
+    COMMAND ${CMAKE_OBJCOPY} --add-gnu-debuglink="$<TARGET_FILE_DIR:${TARGET_DEVICE_EXECUTABLE}>/libdai_imgproc.so.debug" "${DEPTHAI_DEVICE_BINARY_DIR}/libdai_imgproc.so"
     COMMAND ${CMAKE_COMMAND} -E copy "${DEPTHAI_DEVICE_SOURCE_DIR}/LICENSE.fwp" "${DEPTHAI_DEVICE_BINARY_DIR}/LICENSE.fwp"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${DEPTHAI_DEVICE_BINARY_DIR}/legal"
     COMMAND ${CMAKE_COMMAND} -E copy "${DEPTHAI_DEVICE_RVC4_VENDOR_LEGAL_DIR}/legal/DEPTHAI-EULA.txt" "${DEPTHAI_DEVICE_BINARY_DIR}/legal/DEPTHAI-EULA.txt"
     COMMAND ${CMAKE_COMMAND} -E copy "${DEPTHAI_DEVICE_KB_CORE_PATH}/notices/dynamic_calibration-LICENSE" "${DEPTHAI_DEVICE_BINARY_DIR}/legal/dynamic_calibration-LICENSE"
+    COMMAND ${CMAKE_COMMAND} -E copy "${DEPTHAI_DEVICE_KB_CORE_PATH}/notices/rust-std-LICENSE" "${DEPTHAI_DEVICE_BINARY_DIR}/legal/rust-std-LICENSE"
+    COMMAND ${CMAKE_COMMAND} -E copy "${DEPTHAI_DEVICE_KB_CORE_PATH}/notices/opencv-derived-LICENSE" "${DEPTHAI_DEVICE_BINARY_DIR}/legal/opencv-derived-LICENSE"
     COMMAND ${CMAKE_COMMAND} -E tar cfJ "$<TARGET_FILE_DIR:${TARGET_DEVICE_EXECUTABLE}>/depthai-device-rvc4-fwp.tar.xz"
         "${DEPTHAI_DEVICE_BINARY_DIR}/$<TARGET_FILE_NAME:${TARGET_DEVICE_EXECUTABLE}>"
         ${DEPTHAI_DEVICE_DSP_SKELS_IN_FWP}
         "${DEPTHAI_DEVICE_SEEK_EAGLE_DIR}"
         "${DEPTHAI_DEVICE_BINARY_DIR}/libdynamic_calibration.so"
+        "${DEPTHAI_DEVICE_BINARY_DIR}/libdai_imgproc.so"
         ${DEPTHAI_MODELS_KB_RESOURCE_LIST}
         ${DEPTHAI_CUSTOM_SCRIPTS_OUTPUT_DIR}
         ${DEPTHAI_DEVICE_FWP_LEGAL_FILES}

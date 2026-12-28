@@ -38,13 +38,18 @@ TEST_CASE("Replay archive source selection distinguishes frame directories and v
 }
 
 TEST_CASE("Replay archive extraction rejects escaping paths and links", "[archive]") {
+    using Catch::Matchers::ContainsSubstring;
+#ifdef _WIN32
+    const auto name = GENERATE("../escape.jpg", "/absolute.jpg", "frames/../../escape.jpg", "./Z:escape.jpg");
+#else
     const auto name = GENERATE("../escape.jpg", "/absolute.jpg", "frames/../../escape.jpg");
+#endif
     replaytest::Directory temporary;
     const auto archive = temporary.path / "unsafe.tar";
     replaytest::writeArchive(archive, {{name, {1}}});
-    REQUIRE_THROWS(dai::replay::extractReplayArchive(archive, temporary.path / "out"));
+    REQUIRE_THROWS_WITH(dai::replay::extractReplayArchive(archive, temporary.path / "out"), ContainsSubstring("escapes"));
     replaytest::writeArchive(archive, {{"frames/link", {}, false, "../../escape"}});
-    REQUIRE_THROWS(dai::replay::extractReplayArchive(archive, temporary.path / "out"));
+    REQUIRE_THROWS_WITH(dai::replay::extractReplayArchive(archive, temporary.path / "out"), ContainsSubstring("escapes"));
 }
 
 TEST_CASE("Archive readers list, read, and extract through one session", "[archive]") {

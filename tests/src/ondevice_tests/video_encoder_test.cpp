@@ -564,18 +564,28 @@ TEST_CASE("Test VideoEncoder H264 & H265 with missing or wrong input timestamps"
 TEST_CASE("Test VideoEncoder MJPEG frames contain the input frame with the same sequence number") {
     constexpr int numFrames = 30;
     constexpr float fps = 30.0f;
-    const auto size = GENERATE(cv::Size(640, 480), cv::Size(1920, 1080));
+    const auto profile = GENERATE(dai::VideoEncoderProperties::Profile::MJPEG, dai::VideoEncoderProperties::Profile::JPEG_TURBO);
     const bool throughImageManip = GENERATE(false, true);
-    CAPTURE(size, throughImageManip);
+    dai::Pipeline pipeline;
+    const bool isRvc4 = pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC4;
+    const std::vector<cv::Size> sizes = (isRvc4 && profile == dai::VideoEncoderProperties::Profile::JPEG_TURBO)
+                                            ? std::vector<cv::Size>{cv::Size(640, 480), cv::Size(644, 466), cv::Size(1920, 1080)}
+                                            : std::vector<cv::Size>{cv::Size(640, 480), cv::Size(1920, 1080)};
+    const auto size = GENERATE_COPY(from_range(sizes));
+    CAPTURE(profile, size, throughImageManip);
+
     const cv::Rect crop = throughImageManip ? cv::Rect(cv::Point(32, 32), size) : cv::Rect(cv::Point(0, 0), size);
     const cv::Size inputSize(size.width + 2 * crop.x, size.height + 2 * crop.y);
 
     std::vector<cv::Mat> images;
     for(int i = 0; i < numFrames; ++i) images.push_back(uniqueImage(inputSize, i));
 
-    dai::Pipeline pipeline;
     auto encoder = pipeline.create<dai::node::VideoEncoder>();
-    encoder->setDefaultProfilePreset(fps, dai::VideoEncoderProperties::Profile::MJPEG);
+    encoder->setDefaultProfilePreset(fps, profile);
+    const bool testLosslessIgnored = (profile == dai::VideoEncoderProperties::Profile::JPEG_TURBO) && (size == cv::Size(640, 480)) && !throughImageManip;
+    if(testLosslessIgnored) {
+        encoder->setLossless(true);
+    }
     encoder->input.setBlocking(true);
     auto* input = &encoder->input;
     if(throughImageManip) {
@@ -589,6 +599,12 @@ TEST_CASE("Test VideoEncoder MJPEG frames contain the input frame with the same 
     auto inputQueue = input->createInputQueue(4, true);
     auto outputQueue = encoder->out.createOutputQueue(numFrames, true);
     pipeline.start();
+    if(!isRvc4 && profile == dai::VideoEncoderProperties::Profile::JPEG_TURBO) {
+        CHECK(encoder->getProfile() == dai::VideoEncoderProperties::Profile::MJPEG);
+        if(testLosslessIgnored) {
+            CHECK_FALSE(encoder->getLossless());
+        }
+    }
     REQUIRE(sendFrames(*inputQueue, images, fps, InputTimestamps::DEVICE_AND_HOST) == numFrames);
 
     for(int i = 0; i < numFrames; ++i) {
@@ -597,6 +613,9 @@ TEST_CASE("Test VideoEncoder MJPEG frames contain the input frame with the same 
         const auto encoded = outputQueue->get<dai::EncodedFrame>(FRAME_TIMEOUT, timedOut);
         REQUIRE_FALSE(timedOut);
         REQUIRE(encoded->getSequenceNum() == i);
+        if(testLosslessIgnored) {
+            CHECK_FALSE(encoded->lossless);
+        }
         const auto jpeg = encoded->getData();
         const cv::Mat decoded = cv::imdecode(cv::Mat(1, static_cast<int>(jpeg.size()), CV_8UC1, jpeg.data()), cv::IMREAD_COLOR);
         REQUIRE(decoded.size() == size);

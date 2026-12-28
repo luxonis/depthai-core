@@ -974,6 +974,48 @@ TEST_CASE("Depth: explicit NEURAL wires NeuralDepth when device supports it") {
     REQUIRE(&depth->rectifiedRight() == &rectifiedBackend->rectification->output2);
 }
 
+using ProcessingSize = std::pair<uint32_t, uint32_t>;
+
+// Depth's processing size for a pinned FPS without a requested size: the default full-FOV camera mode.
+std::optional<ProcessingSize> defaultStereoModeForTest(const std::shared_ptr<Device>& device, const StereoPair& pair) {
+    std::optional<ProcessingSize> leftMode, rightMode;
+    for(const auto& feature : device->getConnectedCameraFeatures()) {
+        if(feature.socket == pair.left) leftMode = utility::findDefaultFullResolutionSize(feature);
+        if(feature.socket == pair.right) rightMode = utility::findDefaultFullResolutionSize(feature);
+    }
+    if(!leftMode || !rightMode) return std::nullopt;
+    return ProcessingSize{std::min(leftMode->first, rightMode->first), std::min(leftMode->second, rightMode->second)};
+}
+
+TEST_CASE("Depth: NEURAL takes unscaled gray camera frames when the sensor has the shape of the network input") {
+    Pipeline pipeline;
+    auto device = requireDefaultDevice(pipeline);
+    if(!device->isNeuralDepthSupported()) {
+        SKIP("Skipping Depth test: device does not support NeuralDepth.");
+    }
+    const auto pair = requireFirstStereoPairForTest(device);
+    auto left = pipeline.create<node::Camera>()->build(pair.left);
+    const auto sensorSize = defaultStereoModeForTest(device, pair);
+    if(!sensorSize) SKIP("Requires bounded full-FOV camera modes.");
+    const auto [sensorWidth, sensorHeight] = *sensorSize;
+    const auto [modelWidth, modelHeight] = node::NeuralDepth::getInputSize(DeviceModelZoo::NEURAL_DEPTH_480X300);
+    if(sensorWidth * modelHeight != sensorHeight * modelWidth) {
+        SKIP("Skipping Depth test: the stereo cameras do not have the shape of the network input.");
+    }
+
+    auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::NEURAL, node::Depth::Config{DeviceModelZoo::NEURAL_DEPTH_480X300});
+    auto depthQueue = depth->depth().createOutputQueue();
+    auto rectifiedQueue = depth->rectifiedLeft().createOutputQueue();
+    pipeline.start();
+
+    REQUIRE(left->getMaxRequestedWidth() == sensorWidth);
+    REQUIRE(left->getMaxRequestedHeight() == sensorHeight);
+    for(const auto& frame : {requireStreamFrame(depthQueue, kDepthFrameTimeout), requireStreamFrame(rectifiedQueue, kDepthFrameTimeout)}) {
+        REQUIRE(frame->getWidth() == static_cast<uint32_t>(modelWidth));
+        REQUIRE(frame->getHeight() == static_cast<uint32_t>(modelHeight));
+    }
+}
+
 TEST_CASE("Depth: NEURAL_ASSISTED_STEREO rejected off RVC4") {
     skipIfRvc4Device();
     Pipeline pipeline;
@@ -1482,19 +1524,6 @@ TEST_CASE("Depth FPS profiles wire and stream the selected backend", "[Depth][Fp
         REQUIRE(fps > 0.0);
         REQUIRE(fps <= static_cast<double>(c.fps) * 1.1);
     }
-}
-
-using ProcessingSize = std::pair<uint32_t, uint32_t>;
-
-// Depth's processing size for a pinned FPS without a requested size: the default full-FOV camera mode.
-std::optional<ProcessingSize> defaultStereoModeForTest(const std::shared_ptr<Device>& device, const StereoPair& pair) {
-    std::optional<ProcessingSize> leftMode, rightMode;
-    for(const auto& feature : device->getConnectedCameraFeatures()) {
-        if(feature.socket == pair.left) leftMode = utility::findDefaultFullResolutionSize(feature);
-        if(feature.socket == pair.right) rightMode = utility::findDefaultFullResolutionSize(feature);
-    }
-    if(!leftMode || !rightMode) return std::nullopt;
-    return ProcessingSize{std::min(leftMode->first, rightMode->first), std::min(leftMode->second, rightMode->second)};
 }
 
 TEST_CASE("Depth: explicit FPS above every profile throws a clear error", "[Depth][ExplicitFps]") {

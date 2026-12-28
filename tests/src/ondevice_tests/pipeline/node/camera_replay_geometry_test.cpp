@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -275,4 +276,27 @@ TEST_CASE("Synthetic replay pixels agree with Camera output intrinsics", "[camer
     REQUIRE_FALSE(timedOut);
     REQUIRE(frame != nullptr);
     checkPixels(*frame, {"ImageManip crop and stretch", {256, 192}, dai::ImgResizeMode::STRETCH, false, 0, .5f, .5f, -32, -24});
+}
+
+TEST_CASE("Camera outputs of a replay have the requested FPS when it plays faster than recorded", "[camera-replay-geometry]") {
+    SyntheticRecording recording;
+    recording.write();
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("Checks the RVC4 camera.");
+    auto replay = pipeline.create<dai::node::ReplayVideo>();
+    replay->setReplayVideoFile(recording.directory / "landmarks.avi");
+    replay->setReplayMetadataFile(recording.directory / "landmarks.mcap");
+    replay->setFps(20);
+    replay->setLoop(true);
+    auto camera = pipeline.create<dai::node::Camera>()->build(pipeline.getDefaultDevice()->getConnectedCameraFeatures().front().socket, *replay);
+    const auto request = [&](float fps) {
+        return camera->requestOutput({640, 480}, dai::ImgFrame::Type::GRAY8, dai::ImgResizeMode::CROP, fps)->createOutputQueue(200, false);
+    };
+    const auto all = request(20), half = request(10);
+    pipeline.start();
+    for(int i = 0; i < 40; ++i) all->get<dai::ImgFrame>();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    const auto kept = half->tryGetAll<dai::ImgFrame>().size();
+    CHECK(kept >= 18);
+    CHECK(kept <= 28);
 }
