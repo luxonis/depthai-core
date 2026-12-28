@@ -52,7 +52,6 @@ PYBIND11_MODULE(depthai_pybind11_tests, m)
 {
     m.doc() = "depthai pybind11 test module";
     m.attr("gil_free_build") = DEPTHAI_PYTHON_GIL_FREE != 0;
-    m.attr("stable_abi_build") = DEPTHAI_PYTHON_STABLE_ABI != 0;
 
 #if DEPTHAI_PYTHON_GIL_FREE
     m.def("retain_proto_serializable", [](std::shared_ptr<dai::ProtoSerializable> message) {
