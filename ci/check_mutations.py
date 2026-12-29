@@ -21,16 +21,20 @@ Exit codes:
 import argparse
 import ast
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
+import glob
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from tree_sitter import Language, Parser
@@ -61,6 +65,11 @@ TEST_PREFIXES = ("tests/", "bindings/python/tests/", "ci/tests/")
 
 HUNK_RE = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 GIT_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+LINE_BREAK_BYTES_RE = re.compile(rb"\r\n|\n|\r")
+CMAKE_VAR_REF_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+CMAKE_BRACKET_OPEN_RE = re.compile(r"\[(=*)\[")
+GCC_CLANG_ERR_RE = re.compile(r"((?:[A-Za-z]:)?[^\s:(]+):(\d+)(?::\d+)?:\s*(?:fatal\s+)?error:")
+MSVC_ERR_RE = re.compile(r"((?:[A-Za-z]:)?[^\r\n(:]+)\((\d+)(?:,\d+)?\)\s*:\s*(?:fatal\s+)?error\s+[A-Z]+\d*:")
 
 ARID_CPP_ANCESTORS = frozenset({
     "array_declarator",
@@ -151,17 +160,36 @@ class Report:
     baseline_s: float = 0.0
     compile_s: float = 0.0
 
-    def killed_count(self):
+    def evaluated_outcomes(self) -> list[MutantOutcome]:
+        return [item for item in self.outcomes if item.status in ("killed", "timeout", "survived")]
+
+    def killed_count(self) -> int:
         return sum(1 for item in self.outcomes if item.status in ("killed", "timeout"))
 
-    def survived(self):
+    def survived(self) -> list[MutantOutcome]:
         return [item for item in self.outcomes if item.status == "survived"]
 
-    def score_pct(self):
-        evaluated = [item for item in self.outcomes if item.status in ("killed", "timeout", "survived")]
+    def score_pct(self) -> float | None:
+        evaluated = self.evaluated_outcomes()
         if not evaluated:
-            return 100.0
+            return None
         return 100.0 * sum(1 for item in evaluated if item.status != "survived") / len(evaluated)
+
+
+@contextmanager
+def _guard_sigterm():
+    if not hasattr(signal, "SIGTERM") or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def _handle_sigterm(_signum, _frame):
+        raise KeyboardInterrupt("Received SIGTERM")
+
+    previous = signal.signal(signal.SIGTERM, _handle_sigterm)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 def git(root, *args, check=True):
@@ -170,7 +198,7 @@ def git(root, *args, check=True):
 
 
 def git_show_bytes(root, rev, path):
-    result = subprocess.run(["git", "-C", str(root), "show", f"{rev}:{path}"], capture_output=True)
+    result = subprocess.run(["git", "-C", str(root), "show", f"{rev}:{path}"], capture_output=True, check=False)
     if result.returncode != 0:
         return None
     return result.stdout
@@ -194,21 +222,26 @@ def unquote_path(text):
     return out.decode("utf-8", "surrogateescape")
 
 
+def _clean_diff_header_path(raw_target: str, prefix: str) -> str | None:
+    if raw_target == "/dev/null":
+        return None
+    if raw_target.startswith('"') and raw_target.endswith('"'):
+        target = unquote_path(raw_target[1:-1])
+    else:
+        target = raw_target.removesuffix("\t")
+    if target.startswith(prefix):
+        target = target[len(prefix):]
+    return PurePosixPath(target).as_posix()
+
+
 def parse_diff_lines(diff_text):
     changed = {}
     current = None
     for raw_line in diff_text.splitlines():
         if raw_line.startswith("+++ "):
-            target = raw_line[4:]
-            if target == "/dev/null":
-                current = None
-                continue
-            if target.startswith('"') and target.endswith('"'):
-                target = unquote_path(target[1:-1])
-            if target.startswith("b/"):
-                target = target[2:]
-            current = PurePosixPath(target).as_posix()
-            changed.setdefault(current, set())
+            current = _clean_diff_header_path(raw_line[4:], "b/")
+            if current is not None:
+                changed.setdefault(current, set())
             continue
         if current is None:
             continue
@@ -222,13 +255,55 @@ def parse_diff_lines(diff_text):
     return {path: lines for path, lines in changed.items() if lines}
 
 
-def get_diff_lines(root, base, head=None):
+def _collect_touched_paths(root, merge_base, head=None) -> set[str]:
+    args = ["diff", "--name-status", "--find-renames", "-z", merge_base]
+    if head:
+        args.append(head)
+    raw = git(root, *args)
+    tokens = [tok for tok in raw.split("\0") if tok]
+    touched = set()
+    idx = 0
+    while idx < len(tokens):
+        status = tokens[idx]
+        if status.startswith(("R", "C")):
+            if idx + 2 < len(tokens):
+                touched.add(PurePosixPath(tokens[idx + 1]).as_posix())
+                touched.add(PurePosixPath(tokens[idx + 2]).as_posix())
+            idx += 3
+        else:
+            if idx + 1 < len(tokens):
+                touched.add(PurePosixPath(tokens[idx + 1]).as_posix())
+            idx += 2
+    if head is None:
+        untracked = git(root, "ls-files", "--others", "--exclude-standard", "-z")
+        for path in untracked.split("\0"):
+            if path:
+                touched.add(PurePosixPath(path).as_posix())
+    return touched
+
+
+def get_diff_info(root, base, head=None):
     merge_base = git(root, "merge-base", base, head or "HEAD").strip()
     args = ["diff", "--unified=0", "--no-color", "--no-ext-diff", "--diff-filter=AMR", merge_base]
     if head:
         args.append(head)
     diff_text = git(root, *args)
-    return merge_base, parse_diff_lines(diff_text)
+    added_lines = parse_diff_lines(diff_text)
+    touched_paths = _collect_touched_paths(root, merge_base, head)
+    if head is None:
+        for path in touched_paths:
+            if path not in added_lines and (root / path).is_file():
+                base_bytes = git_show_bytes(root, merge_base, path)
+                if base_bytes is None:
+                    line_count = len((root / path).read_bytes().splitlines())
+                    if line_count > 0:
+                        added_lines[path] = set(range(1, line_count + 1))
+    return merge_base, added_lines, touched_paths
+
+
+def get_diff_lines(root, base, head=None):
+    merge_base, added_lines, _ = get_diff_info(root, base, head)
+    return merge_base, added_lines
 
 
 def is_skipped_path(path):
@@ -259,6 +334,26 @@ def classify_path(path):
     return "other"
 
 
+def _expand_llvm_segments(segments) -> set[int]:
+    covered = set()
+    for idx, seg in enumerate(segments):
+        if len(seg) < 4:
+            continue
+        start_line = int(seg[0])
+        count = int(seg[2])
+        has_count = bool(seg[3])
+        if not has_count or count <= 0:
+            continue
+        if idx + 1 < len(segments) and len(segments[idx + 1]) >= 2:
+            next_line = int(segments[idx + 1][0])
+            next_col = int(segments[idx + 1][1])
+            end_line = next_line if next_col > 1 else max(start_line, next_line - 1)
+        else:
+            end_line = start_line
+        covered.update(range(start_line, end_line + 1))
+    return covered
+
+
 def load_coverage_map(coverage_path, root):
     if not coverage_path:
         return None
@@ -274,11 +369,7 @@ def load_coverage_map(coverage_path, root):
         for block in data["data"]:
             for entry in block.get("files", []):
                 file_path = _normalize_cov_path(entry.get("filename", ""), root)
-                lines = set()
-                for seg in entry.get("segments", []):
-                    if len(seg) >= 3 and int(seg[2]) > 0:
-                        lines.add(int(seg[0]))
-                covered.setdefault(file_path, set()).update(lines)
+                covered.setdefault(file_path, set()).update(_expand_llvm_segments(entry.get("segments", [])))
         return covered
     if isinstance(data, dict):
         for raw_path, raw_lines in data.items():
@@ -288,7 +379,7 @@ def load_coverage_map(coverage_path, root):
     raise ValueError(f"Unsupported coverage JSON schema in {coverage_path}")
 
 
-def _normalize_cov_path(raw_path, root):
+def _normalize_cov_path(raw_path: str, root: Path) -> str:
     candidate = Path(raw_path)
     if candidate.is_absolute():
         try:
@@ -316,7 +407,7 @@ def filter_covered_lines(changed_lines, coverage_map):
     return mutatable, uncovered
 
 
-def _node_text(source, node):
+def _node_text(source: bytes, node) -> str:
     return source[node.start_byte:node.end_byte].decode("utf-8", "replace")
 
 
@@ -328,31 +419,32 @@ def _walk_preorder(node):
         stack.extend(reversed(current.children))
 
 
-def _has_constexpr_specifier(source, node):
+def _has_constexpr_specifier(source: bytes, node) -> bool:
     for child in node.children:
         if child.type in ("storage_class_specifier", "type_qualifier", "constexpr"):
             if _node_text(source, child).strip() in ("constexpr", "consteval"):
                 return True
         if child.type == "declaration_specifiers":
-            if "constexpr" in _node_text(source, child) or "consteval" in _node_text(source, child):
+            text = _node_text(source, child)
+            if "constexpr" in text or "consteval" in text:
                 return True
     return False
 
 
-def _is_in_for_init_or_update(node):
+def _is_in_for_init_or_update(node) -> bool:
     current = node
     while current.parent is not None:
         parent = current.parent
         if parent.type == "for_statement":
             init_node = parent.child_by_field_name("initializer")
             update_node = parent.child_by_field_name("update")
-            if current == init_node or current == update_node:
+            if current in (init_node, update_node):
                 return True
         current = parent
     return False
 
 
-def _is_in_case_label(node):
+def _is_in_case_label(node) -> bool:
     current = node
     while current.parent is not None:
         parent = current.parent
@@ -364,31 +456,29 @@ def _is_in_case_label(node):
     return False
 
 
-def _is_arid_cpp_node(source, node):
+def _is_arid_cpp_node(source: bytes, node) -> bool:
     if _is_in_for_init_or_update(node) or _is_in_case_label(node):
         return True
     current = node
     while current is not None:
         if current.type in ARID_CPP_ANCESTORS:
             return True
-        if current.type in ("function_definition", "declaration", "field_declaration"):
-            if _has_constexpr_specifier(source, current):
-                return True
+        if current.type in ("function_definition", "declaration", "field_declaration") and _has_constexpr_specifier(source, current):
+            return True
         if current.type == "call_expression":
             fn_node = current.child_by_field_name("function")
             if fn_node is not None and ARID_CPP_CALL_RE.search(_node_text(source, fn_node)):
                 return True
         if current.type == "binary_expression":
             op_node = current.child_by_field_name("operator")
-            if op_node is not None and _node_text(source, op_node) == "<<":
-                left_node = current.child_by_field_name("left")
-                if left_node is not None and ARID_CPP_CALL_RE.search(_node_text(source, left_node)):
-                    return True
+            left_node = current.child_by_field_name("left")
+            if op_node is not None and left_node is not None and _node_text(source, op_node) == "<<" and ARID_CPP_CALL_RE.search(_node_text(source, left_node)):
+                return True
         current = current.parent
     return False
 
 
-def _is_inside_lambda_or_function_body(node):
+def _is_inside_lambda_or_function_body(node) -> bool:
     current = node.parent
     while current is not None:
         if current.type in ("compound_statement", "lambda_expression"):
@@ -397,7 +487,7 @@ def _is_inside_lambda_or_function_body(node):
     return False
 
 
-def _cpp_int_replacement(text):
+def _cpp_int_replacement(text: str) -> str | None:
     match = INT_LITERAL_RE.match(text)
     if not match:
         return None
@@ -410,13 +500,11 @@ def _cpp_int_replacement(text):
     return f"{value - 1}{suffix}"
 
 
-def _is_safe_int_literal(node):
+def _is_safe_int_literal(node) -> bool:
     parent = node.parent
     if parent is None:
         return False
-    if parent.type == "subscript_argument_list":
-        return True
-    if parent.type == "return_statement":
+    if parent.type in ("subscript_argument_list", "return_statement"):
         return True
     if parent.type == "binary_expression":
         op_node = parent.child_by_field_name("operator")
@@ -434,9 +522,7 @@ def find_cpp_mutants(path, source_bytes, changed_lines, start_id=1):
         end_line = node.end_point[0] + 1
         if not any(line in changed_lines for line in range(start_line, end_line + 1)):
             continue
-        if not _is_inside_lambda_or_function_body(node):
-            continue
-        if _is_arid_cpp_node(source_bytes, node):
+        if not _is_inside_lambda_or_function_body(node) or _is_arid_cpp_node(source_bytes, node):
             continue
 
         if node.type == "expression_statement" and start_line in changed_lines:
@@ -585,22 +671,21 @@ def find_cpp_mutants(path, source_bytes, changed_lines, start_id=1):
     return mutants
 
 
-def _helper_insertion_offset(source_bytes):
+def _helper_insertion_offset(source_bytes: bytes) -> int:
     tree = CPP_PARSER.parse(source_bytes)
     offset = 0
     for child in tree.root_node.children:
         if child.type in ("preproc_include", "preproc_pragma", "comment"):
             offset = child.end_byte
             continue
-        if child.type == "preproc_call":
-            if b"pragma" in source_bytes[child.start_byte:child.end_byte]:
-                offset = child.end_byte
-                continue
+        if child.type == "preproc_call" and b"pragma" in source_bytes[child.start_byte:child.end_byte]:
+            offset = child.end_byte
+            continue
         break
     return offset
 
 
-def _dedupe_exact_spans(mutants):
+def _dedupe_exact_spans(mutants: list[Mutant]) -> list[Mutant]:
     chosen = []
     seen_spans = set()
     for mutant in sorted(mutants, key=lambda m: (m.start_byte, -(m.end_byte - m.start_byte), m.id)):
@@ -612,7 +697,7 @@ def _dedupe_exact_spans(mutants):
     return chosen
 
 
-def _render_region(source_bytes, start_byte, end_byte, children):
+def _render_region(source_bytes: bytes, start_byte: int, end_byte: int, children) -> bytes:
     pieces = []
     cursor = start_byte
     for child, grandchildren in children:
@@ -623,7 +708,7 @@ def _render_region(source_bytes, start_byte, end_byte, children):
     return b"".join(pieces)
 
 
-def _render_cpp_node(source_bytes, mutant, grandchildren):
+def _render_cpp_node(source_bytes: bytes, mutant: Mutant, grandchildren) -> bytes:
     orig_with_children = _render_region(source_bytes, mutant.start_byte, mutant.end_byte, grandchildren).decode("utf-8", "replace")
     if mutant.kind == "stmt_skip":
         return f"{{ if (::dai_mutation_schemata::activeMutant() != {mutant.id}) {{ {orig_with_children} }} }}".encode("utf-8")
@@ -648,7 +733,7 @@ def _render_cpp_node(source_bytes, mutant, grandchildren):
     raise ValueError(f"Unknown mutant kind: {mutant.kind}")
 
 
-def _build_containment_forest(mutants):
+def _build_containment_forest(mutants: list[Mutant]) -> tuple[list, list[Mutant]]:
     roots = []
     stack = []
     accepted = []
@@ -692,7 +777,7 @@ def apply_cpp_schemata(source_bytes, mutants):
     return b"".join(pieces), selected
 
 
-def _py_compare_swap(op):
+def _py_compare_swap(op) -> tuple[str, str] | None:
     mapping = {
         ast.Lt: ("<", "<="),
         ast.LtE: ("<=", "<"),
@@ -704,7 +789,7 @@ def _py_compare_swap(op):
     return mapping.get(type(op))
 
 
-def _py_binop_swap(op):
+def _py_binop_swap(op) -> tuple[str, str] | None:
     mapping = {
         ast.Add: ("+", "-"),
         ast.Sub: ("-", "+"),
@@ -714,20 +799,20 @@ def _py_binop_swap(op):
     return mapping.get(type(op))
 
 
-def _line_offsets(source_text):
+def _line_byte_offsets(source_bytes: bytes) -> list[int]:
     offsets = [0]
-    for line in source_text.splitlines(keepends=True):
-        offsets.append(offsets[-1] + len(line))
+    for match in LINE_BREAK_BYTES_RE.finditer(source_bytes):
+        offsets.append(match.end())
     return offsets
 
 
-def _ast_span_bytes(source_text, offsets, node):
+def _ast_span_bytes(offsets: list[int], node) -> tuple[int, int]:
     start = offsets[node.lineno - 1] + node.col_offset
     end = offsets[node.end_lineno - 1] + node.end_col_offset
     return start, end
 
 
-def _is_arid_py_call(call_node):
+def _is_arid_py_call(call_node) -> bool:
     func = call_node.func
     name = ""
     if isinstance(func, ast.Name):
@@ -737,9 +822,10 @@ def _is_arid_py_call(call_node):
     return name in {"print", "debug", "info", "warning", "warn", "error", "critical", "log"}
 
 
-def find_python_mutants(path, source_text, changed_lines, start_id=1):
-    tree = ast.parse(source_text)
-    offsets = _line_offsets(source_text)
+def find_python_mutants(path, source_input, changed_lines, start_id=1):
+    source_bytes = source_input.encode("utf-8") if isinstance(source_input, str) else source_input
+    tree = ast.parse(source_bytes)
+    offsets = _line_byte_offsets(source_bytes)
     mutants = []
     next_id = start_id
     for node in ast.walk(tree):
@@ -748,8 +834,8 @@ def find_python_mutants(path, source_text, changed_lines, start_id=1):
             continue
         if not hasattr(node, "end_lineno") or node.end_lineno is None:
             continue
-        start, end = _ast_span_bytes(source_text, offsets, node)
-        segment = source_text[start:end]
+        start, end = _ast_span_bytes(offsets, node)
+        segment = source_bytes[start:end].decode("utf-8", "replace")
 
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) and not _is_arid_py_call(node.value):
             mutants.append(Mutant(
@@ -770,9 +856,11 @@ def find_python_mutants(path, source_text, changed_lines, start_id=1):
             swap = _py_compare_swap(node.ops[0])
             if swap is not None:
                 old_op, new_op = swap
-                left_start, left_end = _ast_span_bytes(source_text, offsets, node.left)
-                right_start, right_end = _ast_span_bytes(source_text, offsets, node.comparators[0])
-                mutated = f"{source_text[left_start:left_end]} {new_op} {source_text[right_start:right_end]}"
+                left_s, left_e = _ast_span_bytes(offsets, node.left)
+                right_s, right_e = _ast_span_bytes(offsets, node.comparators[0])
+                left_txt = source_bytes[left_s:left_e].decode("utf-8", "replace")
+                right_txt = source_bytes[right_s:right_e].decode("utf-8", "replace")
+                mutated = f"(({left_txt}) {new_op} ({right_txt}))"
                 mutants.append(Mutant(
                     id=next_id,
                     path=path,
@@ -789,9 +877,11 @@ def find_python_mutants(path, source_text, changed_lines, start_id=1):
 
         if isinstance(node, ast.BoolOp) and len(node.values) == 2:
             old_op, new_op = ("and", "or") if isinstance(node.op, ast.And) else ("or", "and")
-            v0_s, v0_e = _ast_span_bytes(source_text, offsets, node.values[0])
-            v1_s, v1_e = _ast_span_bytes(source_text, offsets, node.values[1])
-            mutated = f"({source_text[v0_s:v0_e]} {new_op} {source_text[v1_s:v1_e]})"
+            v0_s, v0_e = _ast_span_bytes(offsets, node.values[0])
+            v1_s, v1_e = _ast_span_bytes(offsets, node.values[1])
+            v0_txt = source_bytes[v0_s:v0_e].decode("utf-8", "replace")
+            v1_txt = source_bytes[v1_s:v1_e].decode("utf-8", "replace")
+            mutated = f"(({v0_txt}) {new_op} ({v1_txt}))"
             mutants.append(Mutant(
                 id=next_id,
                 path=path,
@@ -807,8 +897,9 @@ def find_python_mutants(path, source_text, changed_lines, start_id=1):
             continue
 
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-            arg_s, arg_e = _ast_span_bytes(source_text, offsets, node.operand)
-            mutated = f"bool({source_text[arg_s:arg_e]})"
+            arg_s, arg_e = _ast_span_bytes(offsets, node.operand)
+            arg_txt = source_bytes[arg_s:arg_e].decode("utf-8", "replace")
+            mutated = f"bool({arg_txt})"
             mutants.append(Mutant(
                 id=next_id,
                 path=path,
@@ -827,11 +918,16 @@ def find_python_mutants(path, source_text, changed_lines, start_id=1):
             swap = _py_binop_swap(node.op)
             if swap is not None:
                 old_op, new_op = swap
-                if old_op == "+" and (isinstance(node.left, ast.Constant) and isinstance(node.left.value, str) or isinstance(node.right, ast.Constant) and isinstance(node.right.value, str)):
+                if old_op == "+" and (
+                    (isinstance(node.left, ast.Constant) and isinstance(node.left.value, str))
+                    or (isinstance(node.right, ast.Constant) and isinstance(node.right.value, str))
+                ):
                     continue
-                l_s, l_e = _ast_span_bytes(source_text, offsets, node.left)
-                r_s, r_e = _ast_span_bytes(source_text, offsets, node.right)
-                mutated = f"({source_text[l_s:l_e]} {new_op} {source_text[r_s:r_e]})"
+                l_s, l_e = _ast_span_bytes(offsets, node.left)
+                r_s, r_e = _ast_span_bytes(offsets, node.right)
+                l_txt = source_bytes[l_s:l_e].decode("utf-8", "replace")
+                r_txt = source_bytes[r_s:r_e].decode("utf-8", "replace")
+                mutated = f"(({l_txt}) {new_op} ({r_txt}))"
                 mutants.append(Mutant(
                     id=next_id,
                     path=path,
@@ -863,36 +959,304 @@ def find_python_mutants(path, source_text, changed_lines, start_id=1):
     return sorted(mutants, key=lambda m: (m.line, m.start_byte))
 
 
-def apply_single_python_mutant(source_text, mutant):
+def apply_single_python_mutant(source_input, mutant):
     replacement = mutant.kind.split(":", 1)[1]
-    return source_text[:mutant.start_byte] + replacement + source_text[mutant.end_byte:]
+    if isinstance(source_input, bytes):
+        return source_input[:mutant.start_byte] + replacement.encode("utf-8") + source_input[mutant.end_byte:]
+    source_bytes = source_input.encode("utf-8")
+    mutated = source_bytes[:mutant.start_byte] + replacement.encode("utf-8") + source_bytes[mutant.end_byte:]
+    return mutated.decode("utf-8", "replace")
 
 
-def discover_cmake_targets(root, changed_test_paths):
-    cmake_path = root / "tests" / "CMakeLists.txt"
-    if not cmake_path.is_file() or not changed_test_paths:
-        return []
-    text = cmake_path.read_text(encoding="utf-8", errors="replace")
-    wanted = {PurePosixPath(p).relative_to("tests").as_posix() for p in changed_test_paths if p.startswith("tests/")}
-    if not wanted:
-        return []
-    targets = []
-    call_re = re.compile(r"\b(?:dai_add_test|add_executable)\s*\(([^)]+)\)", re.DOTALL)
-    for match in call_re.finditer(text):
-        tokens = re.findall(r'"[^"]*"|[^\s]+', match.group(1))
-        if not tokens:
+def _skip_cmake_comment(text: str, idx: int) -> int:
+    length = len(text)
+    bracket = CMAKE_BRACKET_OPEN_RE.match(text, idx + 1)
+    if bracket is not None:
+        closing = "]" + bracket.group(1) + "]"
+        end = text.find(closing, bracket.end())
+        return length if end == -1 else end + len(closing)
+    nl = text.find("\n", idx)
+    return length if nl == -1 else nl
+
+
+def _tokenize_cmake(text: str) -> list[tuple[str, list[str]]]:
+    cmds = []
+    idx = 0
+    length = len(text)
+    while idx < length:
+        ch = text[idx]
+        if ch in " \t\r\n":
+            idx += 1
             continue
-        target_name = tokens[0].strip('"')
-        cleaned = [tok.strip('"').replace("${CMAKE_CURRENT_SOURCE_DIR}/", "") for tok in tokens[1:]]
-        if any(src in wanted for src in cleaned):
+        if ch == "#":
+            idx = _skip_cmake_comment(text, idx)
+            continue
+        if ch.isalpha() or ch == "_":
+            start = idx
+            while idx < length and (text[idx].isalnum() or text[idx] == "_"):
+                idx += 1
+            name = text[start:idx].lower()
+            while idx < length and text[idx] in " \t\r":
+                idx += 1
+            if idx >= length or text[idx] != "(":
+                continue
+            idx += 1
+            args = []
+            depth = 1
+            while idx < length and depth > 0:
+                c = text[idx]
+                if c in " \t\r\n":
+                    idx += 1
+                elif c == "#":
+                    idx = _skip_cmake_comment(text, idx)
+                elif c == ")":
+                    depth -= 1
+                    idx += 1
+                elif c == "(":
+                    depth += 1
+                    idx += 1
+                elif c == '"':
+                    idx += 1
+                    buf = []
+                    while idx < length and text[idx] != '"':
+                        if text[idx] == "\\" and idx + 1 < length:
+                            buf.append(text[idx + 1])
+                            idx += 2
+                        else:
+                            buf.append(text[idx])
+                            idx += 1
+                    if idx < length and text[idx] == '"':
+                        idx += 1
+                    args.append("".join(buf))
+                else:
+                    tok_start = idx
+                    while idx < length and text[idx] not in " \t\r\n()#\"":
+                        idx += 1
+                    args.append(text[tok_start:idx])
+            cmds.append((name, args))
+        else:
+            idx += 1
+    return cmds
+
+
+def _sub_cmake_vars(value: str, variables: dict[str, list[str]]) -> str:
+    return CMAKE_VAR_REF_RE.sub(
+        lambda m: ";".join(variables[m.group(1)]) if m.group(1) in variables else m.group(0),
+        value,
+    )
+
+
+def _normalize_repo_source(root: Path, raw_path: str, base_dir: Path | None = None) -> str:
+    cleaned = raw_path.replace("\\", "/")
+    candidate = Path(cleaned)
+    if not candidate.is_absolute() and base_dir is not None:
+        candidate = base_dir / candidate
+    try:
+        return candidate.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return PurePosixPath(cleaned).as_posix()
+
+
+def _source_map_from_cmake_file_api(root: Path, build_dir: Path) -> dict[str, list[str]]:
+    reply_dir = build_dir / ".cmake" / "api" / "v1" / "reply"
+    if not reply_dir.is_dir():
+        return {}
+    mapping = {}
+    for target_file in sorted(reply_dir.glob("target-*.json")):
+        try:
+            payload = json.loads(target_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if payload.get("type") != "EXECUTABLE":
+            continue
+        target_name = payload.get("name")
+        if not target_name:
+            continue
+        for src in payload.get("sources", []):
+            raw = src.get("path")
+            if not raw:
+                continue
+            rel = _normalize_repo_source(root, raw, root)
+            mapping.setdefault(rel, [])
+            if target_name not in mapping[rel]:
+                mapping[rel].append(target_name)
+    return mapping
+
+
+def _source_map_from_build_ninja(root: Path, build_dir: Path) -> dict[str, list[str]]:
+    ninja_file = build_dir / "build.ninja"
+    if not ninja_file.is_file():
+        return {}
+    mapping = {}
+    rule_re = re.compile(r"^build\s+tests/CMakeFiles/([^\s/]+)\.dir/[^:]+:\s*CXX_COMPILER__[^\s]+\s+([^\s|$]+)", re.MULTILINE)
+    text = ninja_file.read_text(encoding="utf-8", errors="replace")
+    for match in rule_re.finditer(text):
+        target_name = match.group(1)
+        raw_src = match.group(2).replace("$ ", " ").replace("$:", ":")
+        rel = _normalize_repo_source(root, raw_src, build_dir)
+        mapping.setdefault(rel, [])
+        if target_name not in mapping[rel]:
+            mapping[rel].append(target_name)
+    return mapping
+
+
+def _expand_cmake_block(commands: list[tuple[str, list[str]]], variables: dict[str, list[str]], tests_dir: Path) -> list[tuple[str, list[str]]]:
+    expanded = []
+    idx = 0
+    while idx < len(commands):
+        name, args = commands[idx]
+        if name in ("function", "macro"):
+            end_name = "endfunction" if name == "function" else "endmacro"
+            depth = 1
+            idx += 1
+            while idx < len(commands) and depth > 0:
+                if commands[idx][0] == name:
+                    depth += 1
+                elif commands[idx][0] == end_name:
+                    depth -= 1
+                idx += 1
+            continue
+        if name == "set" and args:
+            var_name = args[0]
+            vals = []
+            for raw in args[1:]:
+                sub = _sub_cmake_vars(raw, variables)
+                vals.extend(piece for piece in sub.split(";") if piece)
+            variables[var_name] = vals
+            idx += 1
+            continue
+        if name == "file" and len(args) >= 3 and args[0].upper() in ("GLOB", "GLOB_RECURSE"):
+            recursive = args[0].upper() == "GLOB_RECURSE"
+            var_name = args[1]
+            patterns = [a for a in args[2:] if a not in ("CONFIGURE_DEPENDS", "LIST_DIRECTORIES", "true", "false")]
+            matched = []
+            for pattern in patterns:
+                sub = _sub_cmake_vars(pattern, variables)
+                pat_path = Path(sub) if Path(sub).is_absolute() else (tests_dir / sub)
+                matched.extend(sorted(Path(p).as_posix() for p in glob.glob(str(pat_path), recursive=recursive)))
+            variables[var_name] = matched
+            idx += 1
+            continue
+        if name == "get_filename_component" and len(args) >= 3:
+            var_name = args[0]
+            raw_path = _sub_cmake_vars(args[1], variables)
+            mode = args[2].upper()
+            if mode == "NAME_WE":
+                variables[var_name] = [Path(raw_path).stem]
+            elif mode == "NAME":
+                variables[var_name] = [Path(raw_path).name]
+            idx += 1
+            continue
+        if name == "foreach" and args:
+            depth = 1
+            body = []
+            cursor = idx + 1
+            while cursor < len(commands) and depth > 0:
+                if commands[cursor][0] == "foreach":
+                    depth += 1
+                    body.append(commands[cursor])
+                elif commands[cursor][0] == "endforeach":
+                    depth -= 1
+                    if depth > 0:
+                        body.append(commands[cursor])
+                else:
+                    body.append(commands[cursor])
+                cursor += 1
+            loop_var = args[0]
+            items = []
+            if len(args) >= 3 and args[1] == "IN" and args[2] == "LISTS":
+                for list_var in args[3:]:
+                    items.extend(variables.get(list_var, []))
+            elif len(args) >= 3 and args[1] == "IN" and args[2] == "ITEMS":
+                items = [_sub_cmake_vars(a, variables) for a in args[3:]]
+            else:
+                for raw in args[1:]:
+                    sub = _sub_cmake_vars(raw, variables)
+                    items.extend(piece for piece in sub.split(";") if piece)
+            prev = variables.get(loop_var)
+            for item in items:
+                variables[loop_var] = [item]
+                expanded.extend(_expand_cmake_block(body, variables, tests_dir))
+            if prev is None:
+                variables.pop(loop_var, None)
+            else:
+                variables[loop_var] = prev
+            idx = cursor
+            continue
+        expanded.append((name, [_sub_cmake_vars(a, variables) for a in args]))
+        idx += 1
+    return expanded
+
+
+def _source_map_from_tests_cmake(root: Path) -> dict[str, list[str]]:
+    root = Path(root).resolve()
+    tests_dir = root / "tests"
+    cmake_path = tests_dir / "CMakeLists.txt"
+    if not cmake_path.is_file():
+        return {}
+    variables = {
+        "CMAKE_CURRENT_SOURCE_DIR": [tests_dir.as_posix()],
+        "CMAKE_CURRENT_LIST_DIR": [tests_dir.as_posix()],
+        "CMAKE_SOURCE_DIR": [root.as_posix()],
+    }
+    raw_commands = _tokenize_cmake(cmake_path.read_text(encoding="utf-8", errors="replace"))
+    mapping = {}
+    for name, args in _expand_cmake_block(raw_commands, variables, tests_dir):
+        if name not in ("dai_add_test", "add_executable", "target_sources") or len(args) < 2:
+            continue
+        target_name = args[0]
+        for token in args[1:]:
+            if not any(token.endswith(sfx) for sfx in CPP_SUFFIXES):
+                continue
+            rel = _normalize_repo_source(root, token, tests_dir)
+            mapping.setdefault(rel, [])
+            if target_name not in mapping[rel]:
+                mapping[rel].append(target_name)
+    return mapping
+
+
+def discover_cmake_targets_detailed(root, changed_test_paths, build_dir=None):
+    root = Path(root).resolve()
+    cpp_tests = sorted(
+        PurePosixPath(p).as_posix()
+        for p in changed_test_paths
+        if PurePosixPath(p).as_posix().startswith("tests/") and PurePosixPath(p).suffix.lower() in CPP_SUFFIXES
+    )
+    if not cpp_tests:
+        return [], []
+    source_map = {}
+    if build_dir is not None:
+        source_map = _source_map_from_cmake_file_api(root, Path(build_dir))
+        if not source_map:
+            source_map = _source_map_from_build_ninja(root, Path(build_dir))
+    if not source_map:
+        source_map = _source_map_from_tests_cmake(root)
+    else:
+        fallback_map = _source_map_from_tests_cmake(root)
+        for src, tgts in fallback_map.items():
+            source_map.setdefault(src, tgts)
+
+    targets = []
+    unmapped = []
+    for test_path in cpp_tests:
+        found = source_map.get(test_path, [])
+        if not found:
+            unmapped.append(test_path)
+            continue
+        for target_name in found:
             if target_name not in targets:
                 targets.append(target_name)
+    return targets, unmapped
+
+
+def discover_cmake_targets(root, changed_test_paths, build_dir=None):
+    targets, _ = discover_cmake_targets_detailed(root, changed_test_paths, build_dir=build_dir)
     return targets
 
 
 def discover_python_test_commands(root, changed_paths, python_bin):
     commands = []
-    ci_tests = sorted(p for p in changed_paths if p.startswith("ci/tests/test_") and p.endswith(".py"))
+    ci_tests = sorted(p for p in changed_paths if p.startswith("ci/tests/test_") and p.endswith(".py") and (root / p).is_file())
     if not ci_tests:
         for path in changed_paths:
             if path.startswith("ci/") and path.endswith(".py") and not path.startswith("ci/tests/"):
@@ -905,53 +1269,155 @@ def discover_python_test_commands(root, changed_paths, python_bin):
         name = PurePosixPath(test_file).name
         commands.append([python_bin, "-m", "unittest", "discover", "-s", "ci/tests", "-p", name, "-f"])
 
-    py_tests = sorted(p for p in changed_paths if p.startswith("bindings/python/tests/") and p.endswith(".py"))
+    py_tests = sorted(p for p in changed_paths if p.startswith("bindings/python/tests/") and p.endswith(".py") and (root / p).is_file())
     if py_tests:
         commands.append([python_bin, "-m", "pytest", "-x", *py_tests])
     return commands
+
+
+def _ctest_registered_names(build_dir: Path) -> set[str]:
+    names = set()
+    add_test_re = re.compile(r"""add_test\s*\(\s*(?:\[=\[([^\]]+)\]=\]|"([^"]+)"|([^\s)]+))""")
+    subdirs_re = re.compile(r"""subdirs\s*\(\s*"?([^"\s)]+)"?\s*\)""")
+    queue = [build_dir / "CTestTestfile.cmake", build_dir / "tests" / "CTestTestfile.cmake"]
+    seen = set()
+    while queue:
+        candidate = queue.pop(0)
+        if candidate in seen or not candidate.is_file():
+            continue
+        seen.add(candidate)
+        text = candidate.read_text(encoding="utf-8", errors="replace")
+        for match in add_test_re.finditer(text):
+            name = match.group(1) or match.group(2) or match.group(3)
+            if name and name != "NAME":
+                names.add(name)
+        for match in subdirs_re.finditer(text):
+            queue.append(candidate.parent / match.group(1) / "CTestTestfile.cmake")
+    return names
 
 
 def build_cpp_commands(build_dir, targets, explicit_test_cmds):
     commands = [shlex.split(cmd) for cmd in explicit_test_cmds]
     if build_dir is None:
         return commands
+    build_path = Path(build_dir)
+    ctest_names = _ctest_registered_names(build_path)
     for target in targets:
-        direct_bin = build_dir / "tests" / target
+        if target in ctest_names:
+            commands.append(["ctest", "--test-dir", str(build_path), "-R", f"^{re.escape(target)}$", "--output-on-failure", "--no-tests=error"])
+            continue
+        direct_bin = build_path / "tests" / target
         if direct_bin.is_file() and os.access(direct_bin, os.X_OK):
             commands.append([str(direct_bin)])
         else:
-            commands.append(["ctest", "--test-dir", str(build_dir), "-R", f"^{re.escape(target)}$", "--output-on-failure"])
+            commands.append(["ctest", "--test-dir", str(build_path), "-R", f"^{re.escape(target)}$", "--output-on-failure", "--no-tests=error"])
     return commands
 
 
-def run_command_list(commands, cwd, env_extra=None, timeout_s=None):
-    env = os.environ.copy()
-    if env_extra:
-        env.update(env_extra)
-    start = time.monotonic()
-    for cmd in commands:
+def _terminate_process_tree(proc) -> None:
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, check=False)
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    try:
+        proc.wait(timeout=0.5)
+    except subprocess.TimeoutExpired:
         try:
-            proc = subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout_s)
-        except subprocess.TimeoutExpired:
-            return "timeout", time.monotonic() - start, " ".join(cmd), ""
-        if proc.returncode != 0:
-            output = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
-            return "failed", time.monotonic() - start, " ".join(cmd), output
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            return
+
+
+def _is_ctest_skipped_output(cmd: list[str], output: str) -> bool:
+    if not cmd or Path(cmd[0]).name not in ("ctest", "ctest.exe"):
+        return False
+    return "***Skipped" in output or "The following tests did not run:" in output
+
+
+def run_command_list(commands, cwd, env_extra=None, timeout_s=None):
+    start = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="dai-mut-env-") as isolated_dir:
+        tmp_dir = Path(isolated_dir) / "tmp"
+        pycache_dir = Path(isolated_dir) / "pycache"
+        tmp_dir.mkdir()
+        pycache_dir.mkdir()
+        env = os.environ.copy()
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONPYCACHEPREFIX"] = str(pycache_dir)
+        env["TMPDIR"] = str(tmp_dir)
+        env["TMP"] = str(tmp_dir)
+        env["TEMP"] = str(tmp_dir)
+        if env_extra:
+            env.update(env_extra)
+
+        popen_kwargs = {}
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        else:
+            popen_kwargs["start_new_session"] = True
+
+        for cmd in commands:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(cwd),
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                encoding="utf-8",
+                errors="replace",
+                **popen_kwargs,
+            )
+            try:
+                stdout, stderr = proc.communicate(timeout=timeout_s)
+            except subprocess.TimeoutExpired:
+                _terminate_process_tree(proc)
+                try:
+                    proc.communicate(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.communicate()
+                return "timeout", time.monotonic() - start, " ".join(cmd), ""
+            output = ((stdout or "") + "\n" + (stderr or "")).strip()
+            if proc.returncode != 0:
+                return "failed", time.monotonic() - start, " ".join(cmd), output
+            if _is_ctest_skipped_output(cmd, output):
+                return "skipped", time.monotonic() - start, " ".join(cmd), output
     return "passed", time.monotonic() - start, "", ""
 
 
-def rebuild_targets(build_dir, targets, jobs, build_cmd=None):
+def rebuild_targets(root, build_dir, targets, jobs, build_cmd=None, require_build=False):
     if build_cmd:
         cmd = shlex.split(build_cmd)
     elif build_dir and targets:
         cmd = ["cmake", "--build", str(build_dir), "--target", *targets, "--parallel", str(jobs)]
+    elif build_dir and require_build:
+        cmd = ["cmake", "--build", str(build_dir), "--parallel", str(jobs)]
+    elif require_build:
+        return False, 0.0, "no C++ build directory or --build-cmd provided"
     else:
         return True, 0.0, ""
     start = time.monotonic()
-    proc = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace")
+    proc = subprocess.run(cmd, cwd=str(root), capture_output=True, encoding="utf-8", errors="replace", check=False)
     elapsed = time.monotonic() - start
     output = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
     return proc.returncode == 0, elapsed, output
+
+
+def _python_module_names_for_path(rel_path: str) -> set[str]:
+    posix = PurePosixPath(rel_path)
+    if posix.suffix.lower() != ".py":
+        return set()
+    names = {posix.stem}
+    no_suffix = posix.with_suffix("")
+    dotted = ".".join(no_suffix.parts)
+    if dotted:
+        names.add(dotted)
+    if len(no_suffix.parts) > 1:
+        names.add(".".join(no_suffix.parts[1:]))
+    return names
 
 
 def run_layer1_counterfactual(root, base_rev, prod_paths, test_commands, build_dir, targets, jobs, build_cmd=None, timeout_s=120.0):
@@ -960,73 +1426,111 @@ def run_layer1_counterfactual(root, base_rev, prod_paths, test_commands, build_d
     if not test_commands:
         return Layer1Result("skipped", "No test commands discovered or provided")
 
+    needs_cpp_build = any(classify_path(p) == "cpp" for p in prod_paths)
+    if needs_cpp_build and not build_cmd and not build_dir:
+        return Layer1Result("skipped", "C++ production files changed without --build-dir or --build-cmd")
+
     backups = {}
-    removed_new = []
+    absent_at_head = []
+    added_module_names = set()
     start = time.monotonic()
-    try:
-        for rel in prod_paths:
-            abs_path = root / rel
-            if abs_path.is_file():
-                backups[rel] = abs_path.read_bytes()
-            base_bytes = git_show_bytes(root, base_rev, rel)
-            if base_bytes is None:
+    with _guard_sigterm():
+        try:
+            for rel in prod_paths:
+                abs_path = root / rel
+                if abs_path.is_file():
+                    backups[rel] = (abs_path.read_bytes(), abs_path.stat().st_mode)
+                else:
+                    absent_at_head.append(rel)
+                base_bytes = git_show_bytes(root, base_rev, rel)
+                if base_bytes is None:
+                    added_module_names.update(_python_module_names_for_path(rel))
+                    if abs_path.is_file():
+                        abs_path.unlink()
+                else:
+                    abs_path.parent.mkdir(parents=True, exist_ok=True)
+                    abs_path.write_bytes(base_bytes)
+
+            ok, _, build_output = rebuild_targets(root, build_dir, targets, jobs, build_cmd, require_build=needs_cpp_build)
+            if not ok:
+                return Layer1Result(
+                    status="not_applicable",
+                    reason="PR tests do not compile against base production code (new API or signature change)",
+                    duration_s=time.monotonic() - start,
+                    failed_command=build_output.splitlines()[-1] if build_output else "",
+                )
+
+            status, _, failed_cmd, failed_output = run_command_list(test_commands, root, timeout_s=timeout_s)
+            elapsed = time.monotonic() - start
+            if status == "skipped":
+                return Layer1Result(
+                    status="skipped",
+                    reason="Selected tests were skipped against base production code (not measured)",
+                    duration_s=elapsed,
+                    failed_command=failed_cmd,
+                )
+            if status == "failed" and any(f"No module named '{mod}'" in failed_output for mod in added_module_names):
+                return Layer1Result(
+                    status="not_applicable",
+                    reason="PR adds a Python module not present in base production code",
+                    duration_s=elapsed,
+                    failed_command=failed_cmd,
+                )
+            if status in ("failed", "timeout"):
+                return Layer1Result(
+                    status="passed",
+                    reason="PR tests failed against base production code (change verified)",
+                    duration_s=elapsed,
+                    failed_command=failed_cmd,
+                )
+            return Layer1Result(
+                status="failed",
+                reason="All PR tests still passed against base production code (behavior change unverified)",
+                duration_s=elapsed,
+            )
+        finally:
+            for rel in absent_at_head:
+                abs_path = root / rel
                 if abs_path.is_file():
                     abs_path.unlink()
-                    removed_new.append(rel)
-            else:
+            for rel, (content, mode) in backups.items():
+                abs_path = root / rel
                 abs_path.parent.mkdir(parents=True, exist_ok=True)
-                abs_path.write_bytes(base_bytes)
-
-        ok, _, build_output = rebuild_targets(build_dir, targets, jobs, build_cmd)
-        if not ok:
-            return Layer1Result(
-                status="not_applicable",
-                reason="PR tests do not compile against base production code (new API or signature change)",
-                duration_s=time.monotonic() - start,
-                failed_command=build_output.splitlines()[-1] if build_output else "",
-            )
-
-        status, _, failed_cmd, _ = run_command_list(test_commands, root, timeout_s=timeout_s)
-        elapsed = time.monotonic() - start
-        if status in ("failed", "timeout"):
-            return Layer1Result(
-                status="passed",
-                reason="PR tests failed against base production code (change verified)",
-                duration_s=elapsed,
-                failed_command=failed_cmd,
-            )
-        return Layer1Result(
-            status="failed",
-            reason="All PR tests still passed against base production code (behavior change unverified)",
-            duration_s=elapsed,
-        )
-    finally:
-        for rel, content in backups.items():
-            abs_path = root / rel
-            abs_path.parent.mkdir(parents=True, exist_ok=True)
-            abs_path.write_bytes(content)
-        rebuild_targets(build_dir, targets, jobs, build_cmd)
+                abs_path.write_bytes(content)
+                os.chmod(abs_path, mode)
+            rebuild_targets(root, build_dir, targets, jobs, build_cmd, require_build=needs_cpp_build)
 
 
-def _parse_compiler_error_lines(build_output, candidate_paths, helper_line_shift):
+def _parse_compiler_error_lines(build_output: str, candidate_paths: list[str], helper_line_shifts: dict[str, tuple[int, int]] | int) -> set[tuple[str, int]]:
     bad_locations = set()
-    err_re = re.compile(r"([^\s:]+):(\d+)(?::\d+)?:\s*(?:fatal\s+)?error:")
-    for match in err_re.finditer(build_output):
-        raw_path, err_line = match.group(1), int(match.group(2))
-        posix = PurePosixPath(raw_path.replace("\\", "/")).as_posix()
+    matches = []
+    for regex in (GCC_CLANG_ERR_RE, MSVC_ERR_RE):
+        for match in regex.finditer(build_output):
+            matches.append((match.group(1), int(match.group(2))))
+
+    for raw_path, err_line in matches:
+        posix = PurePosixPath(raw_path.strip().replace("\\", "/")).as_posix()
         for rel in candidate_paths:
             if posix == rel or posix.endswith("/" + rel):
-                orig_line = max(1, err_line - helper_line_shift)
+                if isinstance(helper_line_shifts, int):
+                    orig_line = max(1, err_line - helper_line_shifts)
+                else:
+                    insert_line, shift = helper_line_shifts.get(rel, (0, 0))
+                    orig_line = max(1, err_line - shift) if err_line > insert_line else err_line
                 bad_locations.add((rel, orig_line))
-                bad_locations.add((rel, err_line))
     return bad_locations
 
 
 def run_layer2_cpp(root, cpp_diff, test_commands, build_dir, targets, jobs, build_cmd, baseline_s, min_timeout, next_id=1):
     if not cpp_diff or not test_commands:
         return [], 0.0, next_id
+    if not build_cmd and not build_dir:
+        return [], 0.0, next_id
+
     per_file_found = {}
     file_originals = {}
+    helper_shifts = {}
+    helper_lines = SCHEMATA_HELPER.count("\n")
     cursor_id = next_id
     for rel, lines in sorted(cpp_diff.items()):
         abs_path = root / rel
@@ -1036,58 +1540,75 @@ def run_layer2_cpp(root, cpp_diff, test_commands, build_dir, targets, jobs, buil
         found = find_cpp_mutants(rel, raw, lines, start_id=cursor_id)
         if not found:
             continue
-        file_originals[rel] = raw
+        insert_at = _helper_insertion_offset(raw)
+        insert_line = raw[:insert_at].count(b"\n") + 1
+        file_originals[rel] = (raw, abs_path.stat().st_mode)
         per_file_found[rel] = found
+        helper_shifts[rel] = (insert_line, helper_lines)
         cursor_id = max(m.id for m in found) + 1
 
     if not per_file_found:
         return [], 0.0, cursor_id
 
-    def compile_set(excluded_ids):
+    def compile_set(excluded_ids: set[int]) -> tuple[bool, list[Mutant], float, str]:
         active = []
         schemata = {}
         for rel, found in per_file_found.items():
             kept = [m for m in found if m.id not in excluded_ids]
             if not kept:
                 continue
-            rewritten, selected = apply_cpp_schemata(file_originals[rel], kept)
+            rewritten, selected = apply_cpp_schemata(file_originals[rel][0], kept)
             if selected:
                 schemata[rel] = rewritten
                 active.extend(selected)
         if not active:
             return False, [], 0.0, ""
-        try:
-            for rel, content in schemata.items():
-                (root / rel).write_bytes(content)
-            ok, dur, out = rebuild_targets(build_dir, targets, jobs, build_cmd)
-            return ok, active, dur, out
-        finally:
-            for rel, content in file_originals.items():
-                (root / rel).write_bytes(content)
+        with _guard_sigterm():
+            try:
+                for rel, content in schemata.items():
+                    (root / rel).write_bytes(content)
+                ok, dur, out = rebuild_targets(root, build_dir, targets, jobs, build_cmd, require_build=True)
+                return ok, active, dur, out
+            finally:
+                for rel, (content, mode) in file_originals.items():
+                    (root / rel).write_bytes(content)
+                    os.chmod(root / rel, mode)
 
     compile_s = 0.0
+    excluded_ids = set()
     excluded_outcomes = []
-    ok, active_mutants, dur, build_output = compile_set(set())
+    ok, active_mutants, dur, build_output = compile_set(excluded_ids)
     compile_s += dur
 
-    if not ok:
-        helper_shift = SCHEMATA_HELPER.count("\n")
-        bad_locs = _parse_compiler_error_lines(build_output, list(per_file_found.keys()), helper_shift)
-        bad_ids = {m.id for m in active_mutants if (m.path, m.line) in bad_locs}
-        if bad_ids and len(bad_ids) < len(active_mutants):
-            excluded_outcomes = [MutantOutcome(m, "compile_error", 0.0, "excluded after schemata compile error") for m in active_mutants if m.id in bad_ids]
-            ok, active_mutants, dur2, build_output = compile_set(bad_ids)
-            compile_s += dur2
+    while not ok:
+        bad_locs = _parse_compiler_error_lines(build_output, list(per_file_found.keys()), helper_shifts)
+        new_bad = [m for m in active_mutants if (m.path, m.line) in bad_locs and m.id not in excluded_ids]
+        if not new_bad:
+            break
+        for bad_m in new_bad:
+            excluded_ids.add(bad_m.id)
+            excluded_outcomes.append(MutantOutcome(bad_m, "compile_error", 0.0, "excluded after schemata compile error"))
+        remaining = [m for found in per_file_found.values() for m in found if m.id not in excluded_ids]
+        if not remaining:
+            active_mutants = []
+            break
+        ok, active_mutants, dur_retry, build_output = compile_set(excluded_ids)
+        compile_s += dur_retry
 
     if not ok:
-        rebuild_targets(build_dir, targets, jobs, build_cmd)
-        all_mutants = [m for found in per_file_found.values() for m in found]
-        return [MutantOutcome(m, "compile_error", 0.0, build_output[-240:]) for m in all_mutants], compile_s, cursor_id
+        rebuild_targets(root, build_dir, targets, jobs, build_cmd, require_build=True)
+        outcomes = list(excluded_outcomes)
+        for found in per_file_found.values():
+            for mutant in found:
+                if mutant.id not in excluded_ids:
+                    outcomes.append(MutantOutcome(mutant, "compile_error", 0.0, build_output[-240:]))
+        outcomes.sort(key=lambda item: item.mutant.id)
+        return outcomes, compile_s, cursor_id
 
     timeout_s = max(min_timeout, 3.0 * baseline_s)
     outcomes = list(excluded_outcomes)
 
-    def evaluate(mutant):
+    def evaluate(mutant: Mutant) -> MutantOutcome:
         status, eval_dur, failed_cmd, _ = run_command_list(
             test_commands,
             root,
@@ -1098,14 +1619,15 @@ def run_layer2_cpp(root, cpp_diff, test_commands, build_dir, targets, jobs, buil
             return MutantOutcome(mutant, "timeout", eval_dur, failed_cmd)
         if status == "failed":
             return MutantOutcome(mutant, "killed", eval_dur, failed_cmd)
+        if status == "skipped":
+            return MutantOutcome(mutant, "skipped", eval_dur, failed_cmd)
         return MutantOutcome(mutant, "survived", eval_dur)
 
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
         futures = [pool.submit(evaluate, mutant) for mutant in active_mutants]
-        for fut in as_completed(futures):
-            outcomes.append(fut.result())
+        outcomes.extend(fut.result() for fut in as_completed(futures))
 
-    rebuild_targets(build_dir, targets, jobs, build_cmd)
+    rebuild_targets(root, build_dir, targets, jobs, build_cmd, require_build=True)
     outcomes.sort(key=lambda item: item.mutant.id)
     return outcomes, compile_s, cursor_id
 
@@ -1120,23 +1642,34 @@ def run_layer2_python(root, py_diff, test_commands, baseline_s, min_timeout, nex
         abs_path = root / rel
         if not abs_path.is_file():
             continue
-        original = abs_path.read_text(encoding="utf-8")
-        mutants = find_python_mutants(rel, original, lines, start_id=cursor_id)
+        original_bytes = abs_path.read_bytes()
+        original_mode = abs_path.stat().st_mode
+        mutants = find_python_mutants(rel, original_bytes, lines, start_id=cursor_id)
         if not mutants:
             continue
         cursor_id = max(m.id for m in mutants) + 1
-        try:
-            for mutant in mutants:
-                abs_path.write_text(apply_single_python_mutant(original, mutant), encoding="utf-8")
-                status, dur, failed_cmd, _ = run_command_list(test_commands, root, timeout_s=timeout_s)
-                if status == "timeout":
-                    outcomes.append(MutantOutcome(mutant, "timeout", dur, failed_cmd))
-                elif status == "failed":
-                    outcomes.append(MutantOutcome(mutant, "killed", dur, failed_cmd))
-                else:
-                    outcomes.append(MutantOutcome(mutant, "survived", dur))
-        finally:
-            abs_path.write_text(original, encoding="utf-8")
+        with _guard_sigterm():
+            try:
+                for mutant in mutants:
+                    mutated_bytes = apply_single_python_mutant(original_bytes, mutant)
+                    try:
+                        compile(mutated_bytes, rel, "exec")
+                    except SyntaxError as exc:
+                        outcomes.append(MutantOutcome(mutant, "compile_error", 0.0, str(exc)))
+                        continue
+                    abs_path.write_bytes(mutated_bytes)
+                    status, dur, failed_cmd, _ = run_command_list(test_commands, root, timeout_s=timeout_s)
+                    if status == "timeout":
+                        outcomes.append(MutantOutcome(mutant, "timeout", dur, failed_cmd))
+                    elif status == "failed":
+                        outcomes.append(MutantOutcome(mutant, "killed", dur, failed_cmd))
+                    elif status == "skipped":
+                        outcomes.append(MutantOutcome(mutant, "skipped", dur, failed_cmd))
+                    else:
+                        outcomes.append(MutantOutcome(mutant, "survived", dur))
+            finally:
+                abs_path.write_bytes(original_bytes)
+                os.chmod(abs_path, original_mode)
     return outcomes, cursor_id
 
 
@@ -1177,6 +1710,7 @@ def run_layer2_rust(root, base_rev, head_rev, rust_diff, jobs, next_id=1):
             capture_output=True,
             encoding="utf-8",
             errors="replace",
+            check=False,
         )
         outcomes_file = out_dir / "mutants.out" / "outcomes.json"
         if not outcomes_file.is_file():
@@ -1200,13 +1734,13 @@ def run_layer2_rust(root, base_rev, head_rev, rust_diff, jobs, next_id=1):
             if mapped is None:
                 continue
             rel_file = f"rust/imgproc/{mutant_info.get('file', '')}"
-            line = int(mutant_info.get("span", {}).get("start", {}).get("line", 1))
+            line = int((mutant_info.get("span") or {}).get("start", {}).get("line", 1))
             mutant = Mutant(
                 id=cursor_id,
                 path=rel_file,
                 line=line,
                 operator="rust_mutant",
-                original=mutant_info.get("function", {}).get("function_name", ""),
+                original=(mutant_info.get("function") or {}).get("function_name", ""),
                 mutated=str(mutant_info.get("replacement", "")),
                 kind="rust",
             )
@@ -1233,12 +1767,14 @@ def format_text_report(report, max_per_line, max_total):
     lines = [f"Mutation report ({report.base}..{report.head}):"]
     if report.layer1 is not None:
         lines.append(f"  Layer 1 (counterfactual): {report.layer1.status.upper()} ({report.layer1.duration_s:.2f}s) - {report.layer1.reason}")
-    evaluated = [o for o in report.outcomes if o.status in ("killed", "timeout", "survived")]
+    evaluated = report.evaluated_outcomes()
     killed = report.killed_count()
     survived = report.survived()
     compile_errors = [o for o in report.outcomes if o.status == "compile_error"]
+    score = report.score_pct()
+    score_text = f"{score:.1f}%" if score is not None else "n/a"
     lines.append(
-        f"  Layer 2 (diff mutants): {killed}/{len(evaluated)} killed ({report.score_pct():.1f}%), "
+        f"  Layer 2 (diff mutants): {killed}/{len(evaluated)} killed ({score_text}), "
         f"{len(survived)} survived, {len(compile_errors)} unviable "
         f"[baseline {report.baseline_s:.2f}s, schemata compile {report.compile_s:.2f}s]"
     )
@@ -1253,8 +1789,7 @@ def format_text_report(report, max_per_line, max_total):
         for item in capped:
             m = item.mutant
             lines.append(f"    {m.path}:{m.line} [{m.operator}] {m.original!r} -> {m.mutated!r}")
-    for note in report.skipped_notes:
-        lines.append(f"  Note: {note}")
+    lines.extend(f"  Note: {note}" for note in report.skipped_notes)
     return "\n".join(lines)
 
 
@@ -1273,6 +1808,7 @@ def format_github_annotations(report, max_per_line, max_total):
 
 def format_json_report(report, max_per_line, max_total):
     capped = cap_survivors(report.survived(), max_per_line=max_per_line, max_total=max_total)
+    score = report.score_pct()
     payload = {
         "base": report.base,
         "head": report.head,
@@ -1281,9 +1817,10 @@ def format_json_report(report, max_per_line, max_total):
         "layer1": asdict(report.layer1) if report.layer1 is not None else None,
         "summary": {
             "total": len(report.outcomes),
+            "evaluated": len(report.evaluated_outcomes()),
             "killed": report.killed_count(),
             "survived": len(report.survived()),
-            "score_pct": round(report.score_pct(), 2),
+            "score_pct": round(score, 2) if score is not None else None,
         },
         "uncovered_lines": report.uncovered_lines,
         "reported_survivors": [asdict(item.mutant) for item in capped],
@@ -1313,18 +1850,9 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
-def main(argv=None):
-    args = parse_args(argv)
-    root = args.root.resolve()
-    try:
-        merge_base, diff_lines = get_diff_lines(root, args.base)
-    except subprocess.CalledProcessError as exc:
-        print(f"error: could not compute git diff against {args.base}: {exc}", file=sys.stderr)
-        return 2
-
-    coverage_map = load_coverage_map(args.coverage_json, root) if args.coverage_json else None
-    cpp_diff, py_diff, rust_diff, test_paths = {}, {}, {}, []
-    for path, lines in diff_lines.items():
+def _partition_diff(added_lines, touched_paths):
+    cpp_diff, py_diff, rust_diff = {}, {}, {}
+    for path, lines in added_lines.items():
         kind = classify_path(path)
         if kind == "cpp":
             cpp_diff[path] = lines
@@ -1332,31 +1860,82 @@ def main(argv=None):
             py_diff[path] = lines
         elif kind == "rust":
             rust_diff[path] = lines
+
+    prod_paths = []
+    test_paths = []
+    for path in sorted(touched_paths):
+        kind = classify_path(path)
+        if kind in ("cpp", "python", "rust"):
+            prod_paths.append(path)
         elif kind == "test":
             test_paths.append(path)
+    return cpp_diff, py_diff, rust_diff, prod_paths, test_paths
 
-    cpp_diff, cpp_uncovered = filter_covered_lines(cpp_diff, coverage_map)
-    py_diff, py_uncovered = filter_covered_lines(py_diff, coverage_map)
+
+def _emit(report: Report, args) -> None:
+    if args.format == "json":
+        print(format_json_report(report, args.max_per_line, args.max_total))
+    elif args.format == "github":
+        output = format_github_annotations(report, args.max_per_line, args.max_total)
+        if output:
+            print(output)
+    else:
+        print(format_text_report(report, args.max_per_line, args.max_total))
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    root = args.root.resolve()
+    build_dir = args.build_dir.resolve() if args.build_dir else None
+    try:
+        merge_base, added_lines, touched_paths = get_diff_info(root, args.base)
+    except subprocess.CalledProcessError as exc:
+        print(f"error: could not compute git diff against {args.base}: {exc}", file=sys.stderr)
+        return 2
+
+    coverage_map = load_coverage_map(args.coverage_json, root) if args.coverage_json else None
+    raw_cpp_diff, raw_py_diff, rust_diff, prod_paths, test_paths = _partition_diff(added_lines, touched_paths)
+    cpp_diff, cpp_uncovered = filter_covered_lines(raw_cpp_diff, coverage_map)
+    py_diff, py_uncovered = filter_covered_lines(raw_py_diff, coverage_map)
     uncovered = {**cpp_uncovered, **py_uncovered}
 
-    targets = list(args.target) or discover_cmake_targets(root, test_paths)
-    explicit_commands = [shlex.split(cmd) for cmd in args.test_cmd]
-    cpp_commands = build_cpp_commands(args.build_dir.resolve() if args.build_dir else None, targets, [])
-    py_commands = discover_python_test_commands(root, list(diff_lines.keys()), args.python)
-    all_commands = explicit_commands + cpp_commands + py_commands
-    effective_cpp_commands = cpp_commands or explicit_commands
-    effective_py_commands = py_commands or explicit_commands
-
     report = Report(base=merge_base[:12], head="WORKTREE", uncovered_lines=uncovered)
-
-    if not (cpp_diff or py_diff or rust_diff):
-        report.skipped_notes.append("No production code lines changed in diff.")
+    if not prod_paths:
+        report.skipped_notes.append("No production code changed in diff.")
         _emit(report, args)
         return 0
+
+    if args.target:
+        targets, unmapped_tests = list(args.target), []
+    else:
+        targets, unmapped_tests = discover_cmake_targets_detailed(root, test_paths, build_dir=build_dir)
+    if unmapped_tests:
+        report.skipped_notes.append(f"Unmapped changed C++ test source(s): {', '.join(unmapped_tests)}")
+
+    has_cpp_prod = any(classify_path(p) == "cpp" for p in prod_paths)
+    can_build_cpp = bool(args.build_cmd or build_dir)
+    if has_cpp_prod and can_build_cpp:
+        ok, _, build_output = rebuild_targets(root, build_dir, targets, args.jobs, args.build_cmd, require_build=True)
+        if not ok:
+            print(f"error: head C++ build failed:\n{build_output}", file=sys.stderr)
+            return 1
+    elif has_cpp_prod:
+        report.skipped_notes.append("C++ production diff detected without --build-dir or --build-cmd; C++ checks not measured.")
+
+    explicit_commands = [shlex.split(cmd) for cmd in args.test_cmd]
+    cpp_commands = build_cpp_commands(build_dir, targets, [])
+    py_commands = discover_python_test_commands(root, list(touched_paths), args.python)
+    all_commands = explicit_commands + cpp_commands + py_commands
+    effective_cpp_commands = explicit_commands + cpp_commands
+    effective_py_commands = explicit_commands + py_commands
 
     if all_commands:
         base_status, base_dur, failed_cmd, output = run_command_list(all_commands, root)
         report.baseline_s = base_dur
+        if base_status == "skipped":
+            report.skipped_notes.append(f"Baseline test was skipped (not measured): {failed_cmd}")
+            _emit(report, args)
+            return 0
         if base_status != "passed":
             print(f"error: baseline test failed ({failed_cmd}):\n{output}", file=sys.stderr)
             return 1
@@ -1364,13 +1943,12 @@ def main(argv=None):
         report.skipped_notes.append("No host test commands discovered; pass --build-dir/--target or --test-cmd.")
 
     if args.layer in ("both", "1"):
-        prod_paths = sorted(set(cpp_diff) | set(py_diff) | set(rust_diff))
         report.layer1 = run_layer1_counterfactual(
             root=root,
             base_rev=merge_base,
             prod_paths=prod_paths,
             test_commands=all_commands,
-            build_dir=args.build_dir.resolve() if args.build_dir else None,
+            build_dir=build_dir,
             targets=targets,
             jobs=args.jobs,
             build_cmd=args.build_cmd,
@@ -1379,12 +1957,12 @@ def main(argv=None):
 
     if args.layer in ("both", "2"):
         next_id = 1
-        if cpp_diff and effective_cpp_commands:
+        if cpp_diff and effective_cpp_commands and can_build_cpp:
             cpp_outcomes, compile_s, next_id = run_layer2_cpp(
                 root=root,
                 cpp_diff=cpp_diff,
                 test_commands=effective_cpp_commands,
-                build_dir=args.build_dir.resolve() if args.build_dir else None,
+                build_dir=build_dir,
                 targets=targets,
                 jobs=args.jobs,
                 build_cmd=args.build_cmd,
@@ -1394,7 +1972,7 @@ def main(argv=None):
             )
             report.compile_s = compile_s
             report.outcomes.extend(cpp_outcomes)
-        elif cpp_diff:
+        elif cpp_diff and not effective_cpp_commands:
             report.skipped_notes.append("C++ diff detected without C++ test commands; pass --build-dir and --target/--test-cmd.")
 
         if py_diff and effective_py_commands:
@@ -1425,21 +2003,13 @@ def main(argv=None):
     if args.enforce:
         if report.layer1 is not None and report.layer1.status == "failed":
             return 1
-        evaluated = [o for o in report.outcomes if o.status in ("killed", "timeout", "survived")]
-        if evaluated and report.score_pct() < args.min_score:
+        evaluated = report.evaluated_outcomes()
+        if report.outcomes and not evaluated:
+            return 1
+        score = report.score_pct()
+        if score is not None and score < args.min_score:
             return 1
     return 0
-
-
-def _emit(report, args):
-    if args.format == "json":
-        print(format_json_report(report, args.max_per_line, args.max_total))
-    elif args.format == "github":
-        output = format_github_annotations(report, args.max_per_line, args.max_total)
-        if output:
-            print(output)
-    else:
-        print(format_text_report(report, args.max_per_line, args.max_total))
 
 
 if __name__ == "__main__":

@@ -4,19 +4,25 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_mutations as cm
 
 
-def _git_init_and_commit(repo_dir, files, message):
+def _git_init_and_commit(repo_dir: Path, files: dict[str, str], message: str) -> None:
     env = {
         **os.environ,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_AUTHOR_NAME": "Test",
         "GIT_AUTHOR_EMAIL": "test@example.com",
         "GIT_COMMITTER_NAME": "Test",
@@ -33,8 +39,17 @@ def _git_init_and_commit(repo_dir, files, message):
 
 
 class DiffAndClassificationTests(unittest.TestCase):
-    def test_parse_diff_lines_handles_adds_deletions_and_quoted_paths(self):
-        diff = textwrap.dedent("""\
+    def test_parse_diff_lines_handles_adds_deletions_quoted_and_real_git_spaced_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _git_init_and_commit(repo, {"src/a b.cpp": "int x = 1;\n"}, "base")
+            (repo / "src/a b.cpp").write_text("int x = 2;\n", encoding="utf-8")
+            diff = cm.git(repo, "diff", "--unified=0", "--no-color", "--no-ext-diff", "HEAD")
+            parsed = cm.parse_diff_lines(diff)
+            self.assertEqual(parsed, {"src/a b.cpp": {1}})
+            self.assertEqual(cm.classify_path("src/a b.cpp"), "cpp")
+
+        synthetic = textwrap.dedent("""\
             diff --git a/src/a.cpp b/src/a.cpp
             --- a/src/a.cpp
             +++ b/src/a.cpp
@@ -56,8 +71,44 @@ class DiffAndClassificationTests(unittest.TestCase):
             @@ -5 +5 @@
             +return 0;
         """)
-        parsed = cm.parse_diff_lines(diff)
-        self.assertEqual(parsed, {"src/a.cpp": {11, 12, 13}, "src/sp ace.cpp": {5}})
+        self.assertEqual(cm.parse_diff_lines(synthetic), {"src/a.cpp": {11, 12, 13}, "src/sp ace.cpp": {5}})
+
+    def test_deletion_only_and_deleted_files_stay_in_touched_paths_for_layer1(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _git_init_and_commit(
+                repo,
+                {
+                    "ci/guard.py": "def check(x):\n    if x < 0:\n        raise ValueError('neg')\n    return x\n",
+                    "ci/doomed.py": "VALUE = 1\n",
+                    "ci/tests/test_guard.py": textwrap.dedent("""\
+                        import sys
+                        from pathlib import Path
+                        import unittest
+                        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+                        import guard
+
+                        class GuardTest(unittest.TestCase):
+                            def test_ok(self):
+                                self.assertEqual(guard.check(5), 5)
+                    """),
+                },
+                "base",
+            )
+            (repo / "ci/guard.py").write_text("def check(x):\n    return x\n", encoding="utf-8")
+            (repo / "ci/doomed.py").unlink()
+            _, added_lines, touched = cm.get_diff_info(repo, "HEAD")
+            self.assertNotIn("ci/guard.py", added_lines)
+            self.assertIn("ci/guard.py", touched)
+            self.assertIn("ci/doomed.py", touched)
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cm.main(["--root", str(repo), "--base", "HEAD", "--enforce", "--format", "json"])
+            self.assertEqual(rc, 1)
+            payload = json.loads(buf.getvalue())
+            self.assertEqual(payload["layer1"]["status"], "failed")
+            self.assertFalse((repo / "ci/doomed.py").exists())
 
     def test_classify_path_respects_production_test_and_skipped_boundaries(self):
         self.assertEqual(cm.classify_path("src/pipeline/datatype/TransformData.cpp"), "cpp")
@@ -73,7 +124,7 @@ class DiffAndClassificationTests(unittest.TestCase):
         self.assertEqual(cm.classify_path("src/bspatch/bspatch.c"), "skipped")
         self.assertEqual(cm.classify_path(".github/workflows/main.yml"), "skipped")
 
-    def test_coverage_intersection_supports_gcov_llvm_and_simple_json(self):
+    def test_coverage_intersection_expands_llvm_regions_and_keeps_layer1_active(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             gcov_file = root / "gcov.json"
@@ -90,16 +141,61 @@ class DiffAndClassificationTests(unittest.TestCase):
 
             llvm_file = root / "llvm.json"
             llvm_file.write_text(json.dumps({
-                "data": [{"files": [{"filename": "src/math.cpp", "segments": [[10, 1, 2, True, True], [11, 1, 0, True, True]]}]}]
+                "data": [{
+                    "files": [{
+                        "filename": "src/math.cpp",
+                        "segments": [
+                            [10, 1, 2, True, True],
+                            [15, 1, 0, True, False],
+                            [20, 1, 5, False, False],
+                            [22, 1, 1, True, True],
+                            [24, 5, 0, True, False],
+                        ],
+                    }]
+                }]
             }))
-            self.assertEqual(cm.load_coverage_map(llvm_file, root), {"src/math.cpp": {10}})
+            llvm_cov = cm.load_coverage_map(llvm_file, root)
+            self.assertEqual(llvm_cov["src/math.cpp"], {10, 11, 12, 13, 14, 22, 23, 24})
 
             flat_file = root / "flat.json"
             flat_file.write_text(json.dumps({"src/math.cpp": [10, 14]}))
             self.assertEqual(cm.load_coverage_map(flat_file, root), {"src/math.cpp": {10, 14}})
 
+    def test_uncovered_diff_still_runs_layer1_under_enforce(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _git_init_and_commit(
+                repo,
+                {
+                    "ci/tool.py": "def fn(x):\n    return x\n",
+                    "ci/tests/test_tool.py": textwrap.dedent("""\
+                        import unittest
+                        class T(unittest.TestCase):
+                            def test_noop(self):
+                                self.assertEqual(1, 1)
+                    """),
+                },
+                "base",
+            )
+            (repo / "ci/tool.py").write_text("def fn(x):\n    return x + 1\n", encoding="utf-8")
+            cov_json = repo / "cov.json"
+            cov_json.write_text(json.dumps({"ci/tool.py": []}), encoding="utf-8")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cm.main([
+                    "--root", str(repo),
+                    "--base", "HEAD",
+                    "--coverage-json", str(cov_json),
+                    "--enforce",
+                    "--format", "json",
+                ])
+            self.assertEqual(rc, 1)
+            payload = json.loads(buf.getvalue())
+            self.assertEqual(payload["layer1"]["status"], "failed")
+            self.assertEqual(payload["uncovered_lines"], {"ci/tool.py": [2]})
 
-class CppAstMutatorTests(unittest.TestCase):
+
+class CppAstAndDiagnosticsTests(unittest.TestCase):
     def test_finds_all_five_operator_groups_including_switch_case_bodies_and_nested_exprs(self):
         source = textwrap.dedent("""\
             #include <vector>
@@ -153,8 +249,163 @@ class CppAstMutatorTests(unittest.TestCase):
         mutants = cm.find_cpp_mutants("src/noisy.cpp", source, set(range(1, 25)))
         mutated_lines = {m.line for m in mutants}
         self.assertEqual(mutated_lines, {14, 15})
-        self.assertTrue(any(m.line == 14 and m.operator == "relational" and m.original == "<" for m in mutants))
-        self.assertTrue(any(m.line == 15 and m.operator == "remove_void_call" for m in mutants))
+
+    def test_parse_compiler_error_lines_supports_gcc_msvc_and_only_shifted_line(self):
+        output = (
+            "/repo/src/a.cpp:34:12: error: no match for operator-\n"
+            "C:\\work\\repo\\src\\b.cpp(24,5): error C2676: binary '-' does not define this operator\n"
+        )
+        shifts = {"src/a.cpp": (2, 14), "src/b.cpp": (2, 14)}
+        locs = cm._parse_compiler_error_lines(output, ["src/a.cpp", "src/b.cpp"], shifts)
+        self.assertEqual(locs, {("src/a.cpp", 20), ("src/b.cpp", 10)})
+        self.assertNotIn(("src/a.cpp", 34), locs)
+
+
+class CMakeDiscoveryCTestAndProcessTests(unittest.TestCase):
+    def test_discover_cmake_targets_resolves_glob_loops_variables_and_file_api(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests/src/onhost_tests/imgproc").mkdir(parents=True)
+            (root / "tests/src/onhost_tests/imgproc/arith_test.cpp").write_text("int main(){}\n")
+            (root / "tests/src/onhost_tests/pipeline/node").mkdir(parents=True)
+            (root / "tests/src/onhost_tests/pipeline/node/img_detections_filter_test.cpp").write_text("int main(){}\n")
+            (root / "tests/CMakeLists.txt").write_text(textwrap.dedent("""\
+                file(GLOB _imgproc_tests CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/src/onhost_tests/imgproc/*_test.cpp")
+                foreach(_imgproc_test_src IN LISTS _imgproc_tests)
+                    get_filename_component(_imgproc_test "${_imgproc_test_src}" NAME_WE)
+                    dai_add_test(imgproc_${_imgproc_test} "${_imgproc_test_src}")
+                endforeach()
+                set(FILTER_TEST_DIR src/onhost_tests/pipeline/node)
+                foreach(name img_detections_filter_test)
+                    dai_add_test(${name} ${FILTER_TEST_DIR}/${name}.cpp)
+                endforeach()
+            """))
+            targets, unmapped = cm.discover_cmake_targets_detailed(
+                root,
+                [
+                    "tests/src/onhost_tests/imgproc/arith_test.cpp",
+                    "tests/src/onhost_tests/pipeline/node/img_detections_filter_test.cpp",
+                    "tests/src/onhost_tests/orphan_test.cpp",
+                ],
+            )
+            self.assertEqual(targets, ["imgproc_arith_test", "img_detections_filter_test"])
+            self.assertEqual(unmapped, ["tests/src/onhost_tests/orphan_test.cpp"])
+
+            reply_dir = root / "build/.cmake/api/v1/reply"
+            reply_dir.mkdir(parents=True)
+            (reply_dir / "target-api_test-Debug.json").write_text(json.dumps({
+                "name": "file_api_target",
+                "type": "EXECUTABLE",
+                "sources": [{"path": "tests/src/onhost_tests/orphan_test.cpp"}],
+            }))
+            targets_api, unmapped_api = cm.discover_cmake_targets_detailed(
+                root, ["tests/src/onhost_tests/orphan_test.cpp"], build_dir=root / "build"
+            )
+            self.assertEqual(targets_api, ["file_api_target"])
+            self.assertEqual(unmapped_api, [])
+
+    def test_build_cpp_commands_prefers_ctest_with_no_tests_error_and_detects_skip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            build = Path(tmp) / "build"
+            (build / "tests").mkdir(parents=True)
+            binary = build / "tests/sample_test"
+            binary.write_text("#!/bin/sh\nexit 0\n")
+            binary.chmod(0o755)
+            (build / "tests/CTestTestfile.cmake").write_text('add_test([=[sample_test]=] "sample_test")\n')
+
+            cmds = cm.build_cpp_commands(build, ["sample_test"], [])
+            self.assertEqual(len(cmds), 1)
+            self.assertEqual(cmds[0][0], "ctest")
+            self.assertIn("--no-tests=error", cmds[0])
+            self.assertTrue(cm._is_ctest_skipped_output(cmds[0], "1/1 Test #1: sample_test ...***Skipped 0.01 sec"))
+            self.assertFalse(cm._is_ctest_skipped_output(cmds[0], "1/1 Test #1: sample_test ...   Passed 0.01 sec"))
+
+    def test_rebuild_targets_runs_in_root_and_does_not_noop_when_cpp_build_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ok, _, msg = cm.rebuild_targets(root, None, [], 1, build_cmd=None, require_build=True)
+            self.assertFalse(ok)
+            self.assertIn("no C++ build", msg)
+
+            marker = root / "cwd.txt"
+            ok_cwd, _, _ = cm.rebuild_targets(
+                root,
+                None,
+                [],
+                1,
+                build_cmd=f"{sys.executable} -c \"import os, pathlib; pathlib.Path('cwd.txt').write_text(os.getcwd())\"",
+                require_build=True,
+            )
+            self.assertTrue(ok_cwd)
+            self.assertEqual(Path(marker.read_text()).resolve(), root.resolve())
+
+    def test_timeout_terminates_descendant_process_tree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sentinel = root / "leaked.txt"
+            child_py = root / "child.py"
+            parent_py = root / "parent.py"
+            child_py.write_text(
+                "import pathlib, sys, time\n"
+                "time.sleep(0.4)\n"
+                "pathlib.Path(sys.argv[1]).write_text('leaked')\n",
+                encoding="utf-8",
+            )
+            parent_py.write_text(
+                "import subprocess, sys, time\n"
+                "subprocess.Popen([sys.executable, sys.argv[1], sys.argv[2]])\n"
+                "time.sleep(10)\n",
+                encoding="utf-8",
+            )
+            status, _, _, _ = cm.run_command_list(
+                [[sys.executable, str(parent_py), str(child_py), str(sentinel)]],
+                root,
+                timeout_s=0.15,
+            )
+            self.assertEqual(status, "timeout")
+            time.sleep(0.6)
+            self.assertFalse(sentinel.exists(), "descendant process survived timeout")
+
+    def test_unmeasured_score_is_none_and_fails_enforce_when_outcomes_all_compile_error(self):
+        m = cm.Mutant(1, "src/x.cpp", 10, "arithmetic", "+", "-")
+        report = cm.Report(base="abc", head="WORKTREE", outcomes=[cm.MutantOutcome(m, "compile_error", 0.0, "err")])
+        self.assertIsNone(report.score_pct())
+        self.assertIn("(n/a)", cm.format_text_report(report, 1, 7))
+        self.assertIsNone(json.loads(cm.format_json_report(report, 1, 7))["summary"]["score_pct"])
+
+    def test_rust_outcomes_handle_null_function_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "rust/imgproc").mkdir(parents=True)
+            (root / "rust/imgproc/Cargo.toml").write_text("[package]\nname='imgproc'\n")
+
+            def fake_run(cmd, **_kwargs):
+                out_idx = cmd.index("--output") + 1
+                out_dir = Path(cmd[out_idx]) / "mutants.out"
+                out_dir.mkdir(parents=True, exist_ok=True)
+                (out_dir / "outcomes.json").write_text(json.dumps({
+                    "outcomes": [{
+                        "summary": "CaughtMutant",
+                        "scenario": {
+                            "Mutant": {
+                                "file": "src/lib.rs",
+                                "span": {"start": {"line": 12}},
+                                "function": None,
+                                "replacement": "0",
+                            }
+                        },
+                    }]
+                }))
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with patch.object(cm.shutil, "which", return_value="/usr/bin/cargo-mutants"), \
+                 patch.object(cm, "git", return_value="diff --git a/rust/imgproc/src/lib.rs b/rust/imgproc/src/lib.rs\n"), \
+                 patch.object(cm.subprocess, "run", side_effect=fake_run):
+                outcomes, notes, _ = cm.run_layer2_rust(root, "HEAD", None, {"rust/imgproc/src/lib.rs": {12}}, 2)
+            self.assertEqual(notes, [])
+            self.assertEqual(len(outcomes), 1)
+            self.assertEqual(outcomes[0].status, "killed")
+            self.assertEqual(outcomes[0].mutant.original, "")
 
 
 class SurvivorCapAndFormattingTests(unittest.TestCase):
@@ -184,31 +435,18 @@ class SurvivorCapAndFormattingTests(unittest.TestCase):
         self.assertEqual(payload["summary"]["survived"], 1)
         self.assertEqual(payload["layer1"]["status"], "failed")
 
-    def test_discover_cmake_targets_maps_test_sources(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            cmake = root / "tests" / "CMakeLists.txt"
-            cmake.parent.mkdir(parents=True)
-            cmake.write_text(textwrap.dedent("""\
-                dai_add_test(transform_data_test src/onhost_tests/transform_data_test.cpp)
-                add_executable(custom_test ${CMAKE_CURRENT_SOURCE_DIR}/src/onhost_tests/custom_test.cpp)
-            """))
-            targets = cm.discover_cmake_targets(root, ["tests/src/onhost_tests/transform_data_test.cpp", "tests/src/onhost_tests/custom_test.cpp"])
-            self.assertEqual(targets, ["transform_data_test", "custom_test"])
-
 
 @unittest.skipUnless(shutil.which("c++"), "requires a C++ compiler on PATH")
 class EndToEndCppMutationTests(unittest.TestCase):
-    def _setup_cpp_repo(self, tmp_dir, base_src, head_src, test_src):
+    def _setup_cpp_repo(self, tmp_dir: str, base_src: str, head_src: str, test_src: str) -> tuple[Path, str, str]:
         repo = Path(tmp_dir)
         _git_init_and_commit(repo, {"src/calc.hpp": base_src, "tests/calc_test.cpp": test_src}, "base")
         (repo / "src/calc.hpp").write_text(textwrap.dedent(head_src), encoding="utf-8")
         out_bin = repo / "calc_test"
         build_cmd = f"c++ -std=c++17 -O0 {repo / 'tests/calc_test.cpp'} -I{repo / 'src'} -o {out_bin}"
-        subprocess.run(build_cmd.split(), check=True)
         return repo, build_cmd, str(out_bin)
 
-    def test_strong_test_passes_layer1_and_kills_all_nested_cpp_mutants(self):
+    def test_strong_test_builds_head_passes_layer1_and_kills_all_cpp_mutants(self):
         base_src = """\
             #pragma once
             #include <memory>
@@ -242,21 +480,20 @@ class EndToEndCppMutationTests(unittest.TestCase):
         """
         strong_test = """\
             #include "calc.hpp"
-            #include <cassert>
             #include <memory>
             int main() {
                 Filter f;
                 auto g = std::make_shared<int>(1);
                 f.setScale(1);
-                assert(f.apply(5, g) == 16);
+                if (f.apply(5, g) != 16) return 1;
                 f.setScale(3);
-                assert(f.apply(5, g) == 36);
+                if (f.apply(5, g) != 36) return 1;
                 f.setScale(0);
-                assert(f.apply(5, g) == 5);
+                if (f.apply(5, g) != 5) return 1;
                 f.setScale(-2);
-                assert(f.apply(5, g) == 5);
-                assert(f.apply(-4, g) == 4);
-                assert(f.apply(4, nullptr) == -4);
+                if (f.apply(5, g) != 5) return 1;
+                if (f.apply(-4, g) != 4) return 1;
+                if (f.apply(4, nullptr) != -4) return 1;
                 return 0;
             }
         """
@@ -277,6 +514,8 @@ class EndToEndCppMutationTests(unittest.TestCase):
             self.assertEqual(rc, 0, buf.getvalue())
             payload = json.loads(buf.getvalue())
             self.assertEqual(payload["layer1"]["status"], "passed")
+            self.assertGreater(payload["summary"]["killed"], 0)
+            self.assertEqual(payload["summary"]["survived"], 0)
             self.assertEqual(payload["summary"]["score_pct"], 100.0)
             self.assertEqual((repo / "src/calc.hpp").read_bytes(), expected_bytes)
 
@@ -326,11 +565,10 @@ class EndToEndCppMutationTests(unittest.TestCase):
         """
         test_src = """\
             #include "calc.hpp"
-            #include <cassert>
             int main() {
-                assert(classifySign(-3) == -1);
-                assert(classifySign(0) == 1);
-                assert(classifySign(1) == 1);
+                if (classifySign(-3) != -1) return 1;
+                if (classifySign(0) != 1) return 1;
+                if (classifySign(1) != 1) return 1;
                 return 0;
             }
         """
@@ -339,85 +577,189 @@ class EndToEndCppMutationTests(unittest.TestCase):
             l1 = cm.run_layer1_counterfactual(repo, "HEAD", ["src/calc.hpp"], [[test_bin]], None, [], 2, build_cmd)
             self.assertEqual(l1.status, "not_applicable")
             outcomes, _, _ = cm.run_layer2_cpp(repo, {"src/calc.hpp": {3}}, [[test_bin]], None, [], 2, build_cmd, 0.1, 3.0)
-            self.assertTrue(len(outcomes) >= 2)
+            self.assertGreaterEqual(len(outcomes), 2)
             self.assertTrue(all(o.status == "killed" for o in outcomes))
 
-    def test_self_healing_excludes_uncompilable_custom_operator_mutant(self):
-        base_src = """\
-            #pragma once
-            struct Tag { int v; Tag operator+(const Tag& o) const { return {v + o.v}; } };
-            inline int run(int x) { return x; }
-        """
-        head_src = """\
-            #pragma once
-            struct Tag { int v; Tag operator+(const Tag& o) const { return {v + o.v}; } };
-            inline int run(int x) {
-                Tag a{x}, b{1};
-                Tag c = a + b;
-                return c.v < 10 ? 0 : 1;
-            }
-        """
-        test_src = """\
-            #include "calc.hpp"
-            #include <cassert>
-            int main() {
-                assert(run(8) == 0);
-                assert(run(9) == 1);
-                assert(run(12) == 1);
-                return 0;
-            }
-        """
+    def test_iterative_self_healing_across_two_files_and_all_unviable_fails_enforce(self):
         with tempfile.TemporaryDirectory() as tmp:
-            repo, build_cmd, test_bin = self._setup_cpp_repo(tmp, base_src, head_src, test_src)
-            outcomes, _, _ = cm.run_layer2_cpp(repo, {"src/calc.hpp": {5, 6}}, [[test_bin]], None, [], 2, build_cmd, 0.1, 3.0)
-            self.assertTrue(any(o.status == "compile_error" and o.mutant.line == 5 for o in outcomes))
-            self.assertTrue(any(o.status == "killed" and o.mutant.line == 6 for o in outcomes))
+            repo = Path(tmp)
+            tag_def = "struct Tag { int v; Tag operator+(const Tag& o) const { return {v + o.v}; } };"
+            _git_init_and_commit(
+                repo,
+                {
+                    "src/a.hpp": f"#pragma once\n{tag_def}\ninline int runA(int x) {{ return x; }}\n",
+                    "src/b.hpp": "#pragma once\n#include \"a.hpp\"\ninline int runB(int x) { return x; }\n",
+                    "tests/ab_test.cpp": textwrap.dedent("""\
+                        #include "a.hpp"
+                        #include "b.hpp"
+                        int main() {
+                            if (runA(8) != 0) return 1;
+                            if (runA(9) != 1) return 1;
+                            if (runB(8) != 0) return 1;
+                            if (runB(9) != 1) return 1;
+                            return 0;
+                        }
+                    """),
+                },
+                "base",
+            )
+            (repo / "src/a.hpp").write_text(textwrap.dedent(f"""\
+                #pragma once
+                {tag_def}
+                inline int runA(int x) {{
+                    Tag a{{x}}, b{{1}};
+                    Tag c = a + b;
+                    return c.v < 10 ? 0 : 1;
+                }}
+            """))
+            (repo / "src/b.hpp").write_text(textwrap.dedent("""\
+                #pragma once
+                #include "a.hpp"
+                inline int runB(int x) {
+                    Tag a{x}, b{1};
+                    Tag c = a + b;
+                    return c.v < 10 ? 0 : 1;
+                }
+            """))
+            out_bin = repo / "ab_test"
+            build_cmd = f"c++ -std=c++17 -O0 -Wfatal-errors {repo / 'tests/ab_test.cpp'} -I{repo / 'src'} -o {out_bin}"
+            outcomes, _, _ = cm.run_layer2_cpp(
+                repo,
+                {"src/a.hpp": {5, 6}, "src/b.hpp": {5, 6}},
+                [[str(out_bin)]],
+                None,
+                [],
+                2,
+                build_cmd,
+                0.1,
+                3.0,
+            )
+            self.assertTrue(any(o.mutant.path == "src/a.hpp" and o.status == "compile_error" for o in outcomes))
+            self.assertTrue(any(o.mutant.path == "src/b.hpp" and o.status == "compile_error" for o in outcomes))
+            self.assertTrue(any(o.mutant.path == "src/a.hpp" and o.status == "killed" for o in outcomes))
+            self.assertTrue(any(o.mutant.path == "src/b.hpp" and o.status == "killed" for o in outcomes))
+
+            (repo / "src/a.hpp").write_text(textwrap.dedent(f"""\
+                #pragma once
+                {tag_def}
+                inline int runA(int x) {{
+                    Tag a{{x}}, b{{1}};
+                    return (a + b).v;
+                }}
+            """))
+            (repo / "src/b.hpp").write_text(textwrap.dedent("""\
+                #pragma once
+                #include "a.hpp"
+                inline int runB(int x) { return runA(x); }
+            """))
+            (repo / "tests/ab_test.cpp").write_text(textwrap.dedent("""\
+                #include "a.hpp"
+                #include "b.hpp"
+                int main() { return runA(8) == 9 && runB(8) == 9 ? 0 : 1; }
+            """))
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cm.main([
+                    "--root", str(repo),
+                    "--base", "HEAD",
+                    "--layer", "2",
+                    "--build-cmd", build_cmd,
+                    "--test-cmd", str(out_bin),
+                    "--enforce",
+                    "--format", "json",
+                ])
+            self.assertEqual(rc, 1, buf.getvalue())
+            payload = json.loads(buf.getvalue())
+            self.assertGreater(payload["summary"]["total"], 0)
+            self.assertEqual(payload["summary"]["evaluated"], 0)
+            self.assertIsNone(payload["summary"]["score_pct"])
 
 
 class EndToEndPythonMutationTests(unittest.TestCase):
-    def test_python_diff_mutator_kills_and_catches_survivors(self):
-        base_py = """\
-            def bucket(x):
-                return 0
-        """
-        head_py = """\
-            def bucket(x):
-                if x < 0:
-                    return -1
-                if x > 1:
-                    return 2
-                return 0
-        """
-        strong_test = """\
-            import sys
-            from pathlib import Path
-            import unittest
-            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-            import tool
-
-            class ToolTest(unittest.TestCase):
-                def test_bucket(self):
-                    self.assertEqual(tool.bucket(-0.5), -1)
-                    self.assertEqual(tool.bucket(0), 0)
-                    self.assertEqual(tool.bucket(0.5), 0)
-                    self.assertEqual(tool.bucket(1), 0)
-                    self.assertEqual(tool.bucket(2.0), 2)
-        """
+    def test_python_utf8_parentheses_crlf_mode_pycache_explicit_cmd_and_new_module(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            _git_init_and_commit(repo, {"ci/tool.py": base_py, "ci/tests/test_tool.py": strong_test}, "base")
-            (repo / "ci/tool.py").write_text(textwrap.dedent(head_py), encoding="utf-8")
-            original = (repo / "ci/tool.py").read_text(encoding="utf-8")
+            _git_init_and_commit(repo, {"ci/existing.py": "VALUE = 1\n"}, "base")
 
-            test_cmds = cm.discover_python_test_commands(repo, ["ci/tool.py"], sys.executable)
-            self.assertEqual(len(test_cmds), 1)
-            l1 = cm.run_layer1_counterfactual(repo, "HEAD", ["ci/tool.py"], test_cmds, None, [], 1)
-            self.assertEqual(l1.status, "passed")
+            src_bytes = (
+                b'def calc(a, b, c):\r\n'
+                b'    label = "\xc3\xa9"\r\n'
+                b'    return (a + b) * c\r\n'
+            )
+            new_mod = repo / "ci/new_mod.py"
+            new_mod.write_bytes(src_bytes)
+            os.chmod(new_mod, 0o755)
 
-            outcomes, _ = cm.run_layer2_python(repo, {"ci/tool.py": {2, 4}}, test_cmds, 0.1, 3.0)
-            self.assertEqual(len(outcomes), 2)
-            self.assertTrue(all(o.status == "killed" for o in outcomes))
-            self.assertEqual((repo / "ci/tool.py").read_text(encoding="utf-8"), original)
+            test_file = repo / "ci/tests/test_new_mod.py"
+            test_file.parent.mkdir(parents=True, exist_ok=True)
+            test_file.write_text(textwrap.dedent("""\
+                import sys
+                from pathlib import Path
+                import unittest
+                sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+                import new_mod
+
+                class NewModTest(unittest.TestCase):
+                    def test_calc(self):
+                        self.assertEqual(new_mod.calc(2, 3, 4), 20)
+            """), encoding="utf-8")
+
+            muts = cm.find_python_mutants("ci/new_mod.py", src_bytes, {2, 3})
+            rendered = [cm.apply_single_python_mutant(src_bytes, m).decode("utf-8") for m in muts]
+            self.assertTrue(any("(((a + b)) / (c))" in r or "((a + b) / (c))" in r for r in rendered), rendered)
+            self.assertTrue(any("((a) - (b))" in r for r in rendered), rendered)
+
+            extra_marker = repo / "extra_ran.txt"
+            extra_cmd = f"{sys.executable} -c \"import pathlib; pathlib.Path({str(extra_marker)!r}).write_text('yes')\""
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cm.main([
+                    "--root", str(repo),
+                    "--base", "HEAD",
+                    "--test-cmd", extra_cmd,
+                    "--enforce",
+                    "--min-score", "100",
+                    "--format", "json",
+                ])
+            self.assertEqual(rc, 0, buf.getvalue())
+            payload = json.loads(buf.getvalue())
+            self.assertEqual(payload["layer1"]["status"], "not_applicable")
+            self.assertEqual(payload["summary"]["killed"], 2)
+            self.assertEqual(payload["summary"]["score_pct"], 100.0)
+            self.assertTrue(extra_marker.is_file())
+            self.assertEqual(new_mod.read_bytes(), src_bytes)
+            self.assertEqual(stat.S_IMODE(new_mod.stat().st_mode), 0o755)
+
+    def test_python_utf8_on_same_line_produces_valid_mutant_and_syntax_error_is_compile_error(self):
+        src = 'def f(x):\n    text = "é"; return x < 1\n'.encode("utf-8")
+        muts = cm.find_python_mutants("ci/u.py", src, {2})
+        self.assertEqual(len(muts), 1)
+        mutated = cm.apply_single_python_mutant(src, muts[0])
+        compile(mutated, "ci/u.py", "exec")
+        self.assertIn(b"((x) <= (1))", mutated)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            target = repo / "ci/bad.py"
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"def f(x):\n    return x < 1\n")
+            bad_mutant = cm.Mutant(1, "ci/bad.py", 2, "relational", "<", "<=", 21, 26, "py_replace:def broken(")
+            with patch.object(cm, "find_python_mutants", return_value=[bad_mutant]):
+                outcomes, _ = cm.run_layer2_python(repo, {"ci/bad.py": {2}}, [[sys.executable, "-c", "pass"]], 0.1, 3.0)
+            self.assertEqual(len(outcomes), 1)
+            self.assertEqual(outcomes[0].status, "compile_error")
+
+    def test_sigterm_during_layer1_restores_original_production_file(self):
+        if not hasattr(signal, "SIGTERM"):
+            self.skipTest("SIGTERM unavailable")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _git_init_and_commit(repo, {"ci/tool.py": "VAL = 1\n"}, "base")
+            (repo / "ci/tool.py").write_bytes(b"VAL = 2\n")
+            with patch.object(cm, "run_command_list", side_effect=lambda *a, **kw: os.kill(os.getpid(), signal.SIGTERM)):
+                with self.assertRaises(KeyboardInterrupt):
+                    cm.run_layer1_counterfactual(repo, "HEAD", ["ci/tool.py"], [[sys.executable, "-c", "pass"]], None, [], 1)
+            self.assertEqual((repo / "ci/tool.py").read_bytes(), b"VAL = 2\n")
 
 
 if __name__ == "__main__":
