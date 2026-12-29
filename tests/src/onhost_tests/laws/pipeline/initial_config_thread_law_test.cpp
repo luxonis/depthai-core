@@ -5,12 +5,12 @@ struct Calls {
     std::mutex mutex;
     std::set<std::thread::id> threads;
 };
-template <class Node>
-struct Probe : Node, Calls {
-    typename Node::Properties& getProperties() override {
+template <class T>  // Not "Node": MSVC takes the base class dai::Node for it
+struct Probe : T, Calls {
+    typename T::Properties& getProperties() override {
         std::lock_guard<std::mutex> lock(mutex);
         threads.insert(std::this_thread::get_id());
-        return Node::getProperties();
+        return T::getProperties();
     }
 };
 struct Nodes {
