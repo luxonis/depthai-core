@@ -3,9 +3,9 @@
 
 #include "depthai/depthai.hpp"
 
-TEST_CASE("basic rgbd") {
-    // Create pipeline
-    dai::Pipeline pipeline;
+namespace {
+
+std::shared_ptr<dai::node::RGBD> buildManually(dai::Pipeline& pipeline) {
     auto platform = pipeline.getDefaultDevice()->getPlatform();
     // Define sources and outputs
     auto left = pipeline.create<dai::node::Camera>();
@@ -37,33 +37,29 @@ TEST_CASE("basic rgbd") {
         stereo->depth.link(rgbd->inDepth);
     }
     out->link(rgbd->inColor);
-
-    auto outQ = rgbd->pcl.createOutputQueue();
-    auto rgbdQ = rgbd->rgbd.createOutputQueue();
-    pipeline.start();
-    for(int i = 0; i < 10; ++i) {
-        auto pcl = outQ->get<dai::PointCloudData>();
-        REQUIRE(pcl != nullptr);
-        REQUIRE(pcl->getWidth() == 1280);
-        REQUIRE(pcl->getHeight() == 800);
-        REQUIRE(pcl->getPoints().size() == 1280UL * 800UL);
-        REQUIRE(pcl->isColor() == true);
-        REQUIRE(pcl->getMinX() <= pcl->getMaxX());
-        REQUIRE(pcl->getMinY() <= pcl->getMaxY());
-        REQUIRE(pcl->getMinZ() <= pcl->getMaxZ());
-        auto rgbdData = rgbdQ->get<dai::RGBDData>();
-        auto rgbFrame = rgbdData->getRGBFrame();
-        REQUIRE(rgbFrame.has_value());
-        REQUIRE(std::get<std::shared_ptr<dai::ImgFrame>>(rgbFrame.value())->getData().size() == 1280UL * 800UL * 3UL);
-        auto depthFrame = rgbdData->getDepthFrame();
-        REQUIRE(depthFrame.has_value());
-        REQUIRE(std::get<std::shared_ptr<dai::ImgFrame>>(depthFrame.value())->getData().size() == 1280UL * 800UL * 2UL);
-    }
+    return rgbd;
 }
-TEST_CASE("rgbd autocreate") {
+
+}  // namespace
+
+TEST_CASE("basic rgbd") {
+    enum class Build { MANUAL, AUTOCREATE, DEPTH_NODE };
+    const auto build = GENERATE(Build::MANUAL, Build::AUTOCREATE, Build::DEPTH_NODE);
+    CAPTURE(static_cast<int>(build));
+    const std::size_t width = build == Build::MANUAL ? 1280 : 640;
+    const std::size_t height = build == Build::MANUAL ? 800 : 400;
     // Create pipeline
     dai::Pipeline pipeline;
-    auto rgbd = pipeline.create<dai::node::RGBD>()->build(true);
+    std::shared_ptr<dai::node::RGBD> rgbd;
+    if(build == Build::MANUAL) {
+        rgbd = buildManually(pipeline);
+    } else if(build == Build::AUTOCREATE) {
+        rgbd = pipeline.create<dai::node::RGBD>()->build(true);
+    } else {
+        auto color = pipeline.create<dai::node::Camera>()->build();
+        auto depth = pipeline.create<dai::node::Depth>()->build(dai::node::Depth::Algorithm::AUTO, 30.0f, std::pair<uint32_t, uint32_t>{640, 400});
+        rgbd = pipeline.create<dai::node::RGBD>()->build(color, depth, {640, 400}, 30.0f);
+    }
 
     auto outQ = rgbd->pcl.createOutputQueue();
     auto rgbdQ = rgbd->rgbd.createOutputQueue();
@@ -71,48 +67,20 @@ TEST_CASE("rgbd autocreate") {
     for(int i = 0; i < 10; ++i) {
         auto pcl = outQ->get<dai::PointCloudData>();
         REQUIRE(pcl != nullptr);
-        REQUIRE(pcl->getWidth() == 640);
-        REQUIRE(pcl->getHeight() == 400);
-        REQUIRE(pcl->getPoints().size() == 640UL * 400UL);
+        REQUIRE(pcl->getWidth() == width);
+        REQUIRE(pcl->getHeight() == height);
+        REQUIRE(pcl->getPoints().size() == width * height);
         REQUIRE(pcl->isColor() == true);
         REQUIRE(pcl->getMinX() <= pcl->getMaxX());
         REQUIRE(pcl->getMinY() <= pcl->getMaxY());
         REQUIRE(pcl->getMinZ() <= pcl->getMaxZ());
-        auto rgbdData = rgbdQ->get<dai::RGBDData>();
-        auto rgbFrame = rgbdData->getRGBFrame();
-        REQUIRE(rgbFrame.has_value());
-        REQUIRE(std::get<std::shared_ptr<dai::ImgFrame>>(rgbFrame.value())->getData().size() == 640UL * 400UL * 3UL);
-        auto depthFrame = rgbdData->getDepthFrame();
-        REQUIRE(depthFrame.has_value());
-        REQUIRE(std::get<std::shared_ptr<dai::ImgFrame>>(depthFrame.value())->getData().size() == 640UL * 400UL * 2UL);
-    }
-}
-
-TEST_CASE("rgbd build with Depth source") {
-    dai::Pipeline pipeline;
-
-    auto color = pipeline.create<dai::node::Camera>()->build();
-    auto depth = pipeline.create<dai::node::Depth>()->build(dai::node::Depth::Algorithm::AUTO, 30.0f, std::pair<uint32_t, uint32_t>{640, 400});
-    auto rgbd = pipeline.create<dai::node::RGBD>()->build(color, depth, {640, 400}, 30.0f);
-
-    auto outQ = rgbd->pcl.createOutputQueue();
-    auto rgbdQ = rgbd->rgbd.createOutputQueue();
-    pipeline.start();
-
-    for(int i = 0; i < 10; ++i) {
-        auto pcl = outQ->get<dai::PointCloudData>();
-        REQUIRE(pcl != nullptr);
-        REQUIRE(pcl->getWidth() == 640);
-        REQUIRE(pcl->getHeight() == 400);
-        REQUIRE(pcl->getPoints().size() == 640UL * 400UL);
-
         auto rgbdData = rgbdQ->get<dai::RGBDData>();
         REQUIRE(rgbdData != nullptr);
         auto rgbFrame = rgbdData->getRGBFrame();
         REQUIRE(rgbFrame.has_value());
-        REQUIRE(std::get<std::shared_ptr<dai::ImgFrame>>(rgbFrame.value())->getData().size() == 640UL * 400UL * 3UL);
+        REQUIRE(std::get<std::shared_ptr<dai::ImgFrame>>(rgbFrame.value())->getData().size() == width * height * 3);
         auto depthFrame = rgbdData->getDepthFrame();
         REQUIRE(depthFrame.has_value());
-        REQUIRE(std::get<std::shared_ptr<dai::ImgFrame>>(depthFrame.value())->getData().size() == 640UL * 400UL * 2UL);
+        REQUIRE(std::get<std::shared_ptr<dai::ImgFrame>>(depthFrame.value())->getData().size() == width * height * 2);
     }
 }

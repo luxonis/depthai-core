@@ -190,92 +190,44 @@ TEST_CASE("pipeline stop returns when a blocking RecordVideo status queue is ful
     REQUIRE(status->getSize() == 16u);
     REQUIRE(status->getMaxSize() == 16u);
 
-    control->send(dai::RecordControl::start(1, -1));
-    const auto blockDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while(std::chrono::steady_clock::now() < blockDeadline) {
-        const auto blocked = record->getStatus();
-        if(blocked && blocked->state == dai::RecordStatus::State::STARTED && blocked->segment == 8 && status->getSize() == 16u) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    const auto blocked = record->getStatus();
-    REQUIRE(blocked.has_value());
-    REQUIRE(blocked->state == dai::RecordStatus::State::STARTED);
-    REQUIRE(blocked->segment == 8);
-    REQUIRE(status->getSize() == 16u);
-    input->send(makeFrame(8));
-
-    stopWithin(pipeline);
-    REQUIRE(status->getMaxSize() == 16u);
-    requireStopped(*record, 8);
-    CHECK(std::filesystem::is_regular_file(framePath(dir.path, 8)));
-    requireClosed<dai::RecordStatus>(*status);
-    pipeline.wait();
-}
-
-TEST_CASE("pipeline stop returns when a full status queue has a queued stop then start") {
-    TempDir dir;
-    dai::Pipeline pipeline(false);
-    auto record = pipeline.create<dai::node::RecordVideo>();
-    record->setRunOnHost(true);
-    record->setFormat(dai::RecordFormat::RAW_FRAMES);
-    record->setOutputDirectory(dir.path);
-    record->setRecordingName("rec");
-    record->setStreamName("cam");
-    record->setWaitForTrigger(true);
-    record->setPreTriggerFrames(0);
-    auto input = record->input.createInputQueue(64, true);
-    auto control = record->inputControl.createInputQueue(64, true);
-    auto status = record->status.createOutputQueue(16, true);
-    pipeline.start();
-    REQUIRE(status->getMaxSize() == 16u);
-
-    for(int segment = 0; segment < 8; ++segment) {
-        control->send(dai::RecordControl::start(1, -1));
-        REQUIRE(waitForStarted(*record, segment));
-        input->send(makeFrame(segment));
-        REQUIRE(waitForFile(framePath(dir.path, segment)));
-    }
-    const auto fullDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-    while(std::chrono::steady_clock::now() < fullDeadline && status->getSize() < 16u) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    REQUIRE(status->getSize() == 16u);
-    REQUIRE(status->tryGet<dai::RecordStatus>() != nullptr);
-    REQUIRE(status->getSize() == 15u);
-
-    control->send(dai::RecordControl::start());
-    REQUIRE(waitForStarted(*record, 8));
-    input->send(makeFrame(8));
-    const auto openDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while(std::chrono::steady_clock::now() < openDeadline) {
+    const bool queuedRestart = GENERATE(false, true);
+    CAPTURE(queuedRestart);
+    if(queuedRestart) {
+        REQUIRE(status->tryGet<dai::RecordStatus>() != nullptr);
+        REQUIRE(status->getSize() == 15u);
+        control->send(dai::RecordControl::start());
+        REQUIRE(waitForStarted(*record, 8));
+        input->send(makeFrame(8));
+        const auto openDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while(std::chrono::steady_clock::now() < openDeadline && status->getSize() < 16u) std::this_thread::yield();
         const auto opened = record->getStatus();
-        if(opened && opened->state == dai::RecordStatus::State::STARTED && opened->segment == 8 && status->getSize() == 16u) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        REQUIRE(opened.has_value());
+        REQUIRE(opened->state == dai::RecordStatus::State::STARTED);
+        REQUIRE(opened->segment == 8);
+        REQUIRE(status->getSize() == 16u);
+        control->send(dai::RecordControl::stop());
+        control->send(dai::RecordControl::start());
+    } else {
+        control->send(dai::RecordControl::start(1, -1));
     }
-    const auto opened = record->getStatus();
-    REQUIRE(opened.has_value());
-    REQUIRE(opened->state == dai::RecordStatus::State::STARTED);
-    REQUIRE(opened->segment == 8);
-    REQUIRE(status->getSize() == 16u);
-
-    control->send(dai::RecordControl::stop());
-    control->send(dai::RecordControl::start());
+    const auto blockedState = queuedRestart ? dai::RecordStatus::State::STOPPED : dai::RecordStatus::State::STARTED;
     const auto blockDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while(std::chrono::steady_clock::now() < blockDeadline) {
         const auto blocked = record->getStatus();
-        if(blocked && blocked->state == dai::RecordStatus::State::STOPPED && blocked->segment == 8 && status->getSize() == 16u) break;
+        if(blocked && blocked->state == blockedState && blocked->segment == 8 && status->getSize() == 16u) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     const auto blocked = record->getStatus();
     REQUIRE(blocked.has_value());
-    REQUIRE(blocked->state == dai::RecordStatus::State::STOPPED);
+    REQUIRE(blocked->state == blockedState);
     REQUIRE(blocked->segment == 8);
     REQUIRE(status->getSize() == 16u);
-    REQUIRE(status->getMaxSize() == 16u);
+    if(!queuedRestart) input->send(makeFrame(8));
 
     stopWithin(pipeline);
     REQUIRE(status->getMaxSize() == 16u);
     requireStopped(*record, 8);
+    if(!queuedRestart) CHECK(std::filesystem::is_regular_file(framePath(dir.path, 8)));
     requireClosed<dai::RecordStatus>(*status);
     pipeline.wait();
 }

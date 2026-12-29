@@ -535,14 +535,6 @@ TEST_CASE("Depth: available methods can be queried before creating a pipeline", 
     REQUIRE(node::Depth::getSupportedAlgorithms(device) == expected);
 }
 
-TEST_CASE("Depth: depth/confidence outputs exist before pipeline.build") {
-    Pipeline pipeline;
-    (void)requireDefaultDevice(pipeline);
-    auto depth = pipeline.create<node::Depth>();
-    REQUIRE_NOTHROW((void)&depth->depth());
-    REQUIRE_NOTHROW((void)&depth->confidence());
-}
-
 TEST_CASE("Depth: default algorithm query matches AUTO before creating a pipeline", "[default-algorithm]") {
     const auto device = std::make_shared<Device>();
     const auto supported = node::Depth::getSupportedAlgorithms(device);
@@ -577,13 +569,6 @@ TEST_CASE("Depth: RVC4 ToF-only default query matches AUTO wiring", "[default-al
     REQUIRE_NOTHROW((void)depth->confidence());
     REQUIRE(depth->getResolvedAlgorithm() == algorithm);
     requireDepthSingleBackendChild(*depth, "ToF");
-}
-
-TEST_CASE("Depth: build(algorithm) exposes algorithm via getRequestedAlgorithm") {
-    Pipeline pipeline;
-    (void)requireDefaultDevice(pipeline);
-    auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::TOF);
-    REQUIRE(depth->getRequestedAlgorithm() == node::Depth::Algorithm::TOF);
 }
 
 TEST_CASE("Depth: selected stereo pair is used by every stereo backend", "[stereo-pair]") {

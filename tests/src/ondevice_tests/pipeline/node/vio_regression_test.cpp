@@ -12,7 +12,7 @@
 
 // Regression tests for the BasaltVIO and RTABMapVIO fixes.
 // The device cases need an RVC2 or RVC4 with an IMU and two mono cameras (CAM_B, CAM_C).
-// They carry the `vio` label and no `ci` label, so CI does not run them. Run them by hand: ctest -L vio
+// CI runs them on RVC4. Run them by hand on RVC2: ctest -L vio
 
 namespace {
 

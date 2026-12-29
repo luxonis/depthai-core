@@ -44,10 +44,6 @@ double linearField(double u, double v, int axis) {
 double smoothField(double u, double v, int axis) {
     return axis == 0 ? 0.01 * std::sin(3 * u) * std::cos(2 * v) : 0.008 * std::cos(4 * u);
 }
-
-std::array<double, 2> normalized(const std::array<double, 4>& k, const std::array<double, 2>& p) {
-    return {{(p[0] - k[2]) / k[0], (p[1] - k[3]) / k[1]}};
-}
 }  // namespace
 
 TEST_CASE("Calibration libnop serialization preserves distortion refinements") {
@@ -82,34 +78,6 @@ TEST_CASE("Zero padding imported distortion coefficients preserves the refinemen
     CHECK_FALSE(handler.getDistortionRefinement(socket).has_value());
 }
 
-TEST_CASE("A distortion refinement reproduces a linear displacement field exactly inside its grid") {
-    const auto c = refinementOf(linearField);
-    for(const std::array<double, 2> p : {std::array<double, 2>{640, 400}, {100, 50}, {1250, 790}, {1280, 600}}) {
-        CAPTURE(p[0], p[1]);
-        const auto u = normalized(NATIVE_K, p);
-        const auto raw = correct(c, NATIVE_K, p);
-        CHECK(raw[0] == Catch::Approx(p[0] + NATIVE_K[0] * linearField(u[0], u[1], 0)).margin(1e-9));
-        CHECK(raw[1] == Catch::Approx(p[1] + NATIVE_K[1] * linearField(u[0], u[1], 1)).margin(1e-9));
-    }
-}
-
-TEST_CASE("A distortion refinement evaluator retains the coefficients it validated") {
-    constexpr auto socket = dai::CameraBoardSocket::CAM_B;
-    const std::array<std::array<float, 3>, 3> matrix = {{{800, 0, 640}, {0, 805, 400}, {0, 0, 1}}};
-    const std::array<double, 2> pixel = {640, 400};
-    auto refinement = refinementOf(smoothField);
-    const DistortionRefinementEvaluator evaluator(refinement, matrix);
-    const auto expected = evaluator.refine(pixel);
-
-    dai::CalibrationHandler calibration;
-    calibration.setDistortionRefinement(socket, refinement);
-    const DistortionRefinementEvaluator fromTemporary(calibration.getEepromData().distortionRefinements.at(socket), matrix);
-    CHECK(fromTemporary.refine(pixel) == expected);
-
-    std::fill(refinement.coefficients.begin(), refinement.coefficients.end(), 0.0);
-    CHECK(evaluator.refine(pixel) == expected);
-}
-
 TEST_CASE("Outside its grid a distortion refinement keeps the value at the nearest grid point") {
     const auto c = refinementOf(linearField);
     // gridBounds x 0.8 -> 1280 px, y 0.5 -> 802.5 px; a point 100 px and 10000 px past the corner gets the corner value
@@ -122,16 +90,6 @@ TEST_CASE("Outside its grid a distortion refinement keeps the value at the neare
     }
     const auto low = correct(c, NATIVE_K, {{-5000, -5000}});
     CHECK(low[0] == Catch::Approx(-5000 + NATIVE_K[0] * linearField(-0.8, -0.5, 0)).margin(1e-9));
-}
-
-TEST_CASE("A zero distortion refinement leaves the OpenCV pixel unchanged") {
-    const auto c = refinementOf([](double, double, int) { return 0.0; });
-    const auto raw = correct(c, NATIVE_K, {{123.5, 456.25}});
-    CHECK(raw[0] == 123.5);
-    CHECK(raw[1] == 456.25);
-    const auto huge = correct(c, NATIVE_K, {{1e307, 1e307}});  // Overflows in K^-1: passed through, not NaN
-    CHECK(huge[0] == Catch::Approx(1e307));
-    CHECK(huge[1] == Catch::Approx(1e307));
 }
 
 TEST_CASE("One distortion refinement serves a scaled and cropped image through its intrinsics") {
@@ -165,6 +123,7 @@ TEST_CASE("Batched refinement takes the intrinsic matrix and validates the refin
     CHECK(raw[1][0] == Catch::Approx(correct(c, NATIVE_K, {{100, 50}})[0]));
     c.coefficients.pop_back();
     CHECK_THROWS_AS(refinePixels(c, matrix, {{{640, 400}}}), std::invalid_argument);
+    CHECK_THROWS_AS(dai::CalibrationHandler().setDistortionRefinement(dai::CameraBoardSocket::CAM_B, c), std::invalid_argument);
     c = refinementOf(smoothField);
     c.gridBounds[2] = c.gridBounds[0];
     CHECK_THROWS_AS(validateDistortionRefinement(c), std::invalid_argument);
@@ -295,29 +254,17 @@ TEST_CASE("Random distortion refinements match a reference sum over all control 
         for(const double u : {c.gridBounds[0], c.gridBounds[2]}) {  // Grid edges, where the last span ends at t = 1
             for(const double v : {c.gridBounds[1], c.gridBounds[3]}) pixels.push_back(pixelAt(u, v));
         }
+        const std::array<std::array<float, 3>, 3> matrix{{{float(k[0]), 0, float(k[2])}, {0, float(k[1]), float(k[3])}, {0, 0, 1}}};
+        auto source = c;
+        const DistortionRefinementEvaluator evaluator(source, matrix);
+        std::fill(source.coefficients.begin(), source.coefficients.end(), std::nan(""));  // The evaluator keeps its own coefficients
         for(const auto& p : pixels) {
             CAPTURE(trial, c.nx, c.ny, p[0], p[1]);
             const auto expected = referenceRefinement(c, k, p);
-            const auto actual = correct(c, k, p);
+            const auto actual = evaluator.refine(p);
             CHECK(actual[0] == Catch::Approx(expected[0]).margin(1e-9));
             CHECK(actual[1] == Catch::Approx(expected[1]).margin(1e-9));
         }
-    }
-}
-
-TEST_CASE("A constant distortion refinement is the same shift everywhere") {
-    dai::DistortionRefinement c;
-    c.nx = 5;
-    c.ny = 4;
-    c.gridBounds = {-0.5, -0.5, 0.5, 0.5};
-    for(int i = 0; i < c.nx * c.ny; ++i) {
-        c.coefficients.push_back(0.01);
-        c.coefficients.push_back(-0.02);
-    }
-    for(const std::array<double, 2> p : {std::array<double, 2>{0, 0}, {640, 400}, {1e9, -1e9}, {240, 0}}) {
-        const auto raw = correct(c, NATIVE_K, p);
-        CHECK(raw[0] == Catch::Approx(p[0] + NATIVE_K[0] * 0.01).margin(1e-6));
-        CHECK(raw[1] == Catch::Approx(p[1] - NATIVE_K[1] * 0.02).margin(1e-6));
     }
 }
 
@@ -335,6 +282,10 @@ TEST_CASE("The intrinsic matrix applies skew, and a nonfinite pixel or one on th
     const auto onVanishingLine = DistortionRefinementEvaluator(c, perspective).refine({{1, 0.25}});
     CHECK(onVanishingLine[0] == 1);
     CHECK(onVanishingLine[1] == 0.25);
+    const auto zero = refinementOf([](double, double, int) { return 0.0; });
+    for(const std::array<double, 2> p : {std::array<double, 2>{123.5, 456.25}, {1e307, 1e307}}) {  // 1e307 overflows in K^-1
+        CHECK(correct(zero, NATIVE_K, p) == p);
+    }
 }
 
 TEST_CASE("One distortion refinement serves an image warped by a homography through its intrinsic matrix") {

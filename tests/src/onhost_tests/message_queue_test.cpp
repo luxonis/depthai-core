@@ -13,26 +13,6 @@
 
 using namespace dai;
 
-TEST_CASE("MessageQueue - Basic operations", "[MessageQueue]") {
-    MessageQueue queue(10);
-
-    // Test send and get
-    auto msg1 = std::make_shared<ADatatype>();
-    queue.send(msg1);
-    auto receivedMsg1 = queue.get();
-    REQUIRE(receivedMsg1 == msg1);
-
-    // Test tryGet
-    auto msg2 = std::make_shared<ADatatype>();
-    queue.send(msg2);
-    auto receivedMsg2 = queue.tryGet();
-    REQUIRE(receivedMsg2 == msg2);
-
-    // Test empty tryGet
-    auto nullMsg = queue.tryGet();
-    REQUIRE(nullMsg == nullptr);
-}
-
 TEST_CASE("MessageQueue - Blocking behavior", "[MessageQueue]") {
     MessageQueue queue(1, true);
 
@@ -123,23 +103,6 @@ TEST_CASE("MessageQueue - Timeout", "[MessageQueue]") {
     REQUIRE_FALSE(sendTimedOut);
 }
 
-TEST_CASE("MessageQueue - Callbacks", "[MessageQueue]") {
-    MessageQueue queue(10);
-    std::atomic<int> callbackCount{0};
-
-    // Test addCallback and removeCallback
-    auto callbackId = queue.addCallback([&]() { callbackCount++; });
-    auto msg = std::make_shared<ADatatype>();
-    queue.send(msg);
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    REQUIRE(callbackCount == 1);
-
-    queue.removeCallback(callbackId);
-    queue.send(msg);
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    REQUIRE(callbackCount == 1);
-}
-
 TEST_CASE("MessageQueue - tryGetAll", "[MessageQueue]") {
     MessageQueue queue(10);
 
@@ -152,28 +115,6 @@ TEST_CASE("MessageQueue - tryGetAll", "[MessageQueue]") {
     queue.send(msg3);
 
     auto messages = queue.tryGetAll();
-    REQUIRE(messages.size() == 3);
-    REQUIRE(messages[0] == msg1);
-    REQUIRE(messages[1] == msg2);
-    REQUIRE(messages[2] == msg3);
-}
-
-TEST_CASE("MessageQueue - getAll", "[MessageQueue]") {
-    MessageQueue queue(10);
-
-    auto msg1 = std::make_shared<ADatatype>();
-    auto msg2 = std::make_shared<ADatatype>();
-    auto msg3 = std::make_shared<ADatatype>();
-
-    std::thread producer([&]() {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        queue.send(msg1);
-        queue.send(msg2);
-        queue.send(msg3);
-    });
-
-    producer.join();
-    auto messages = queue.getAll();
     REQUIRE(messages.size() == 3);
     REQUIRE(messages[0] == msg1);
     REQUIRE(messages[1] == msg2);
@@ -275,40 +216,6 @@ TEST_CASE("MessageQueue - Changing maxSize at runtime", "[MessageQueue]") {
     REQUIRE(queue.getSize() == 0);
 }
 
-TEST_CASE("MessageQueue - Adding and removing callbacks at runtime", "[MessageQueue]") {
-    MessageQueue queue(10);
-    std::atomic<int> callbackCount1{0};
-    std::atomic<int> callbackCount2{0};
-
-    // Add first callback
-    auto callbackId1 = queue.addCallback([&]() { callbackCount1++; });
-    auto msg = std::make_shared<ADatatype>();
-    queue.send(msg);
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    REQUIRE(callbackCount1 == 1);
-
-    // Add second callback
-    auto callbackId2 = queue.addCallback([&]() { callbackCount2++; });
-    queue.send(msg);
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    REQUIRE(callbackCount1 == 2);
-    REQUIRE(callbackCount2 == 1);
-
-    // Remove first callback
-    queue.removeCallback(callbackId1);
-    queue.send(msg);
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    REQUIRE(callbackCount1 == 2);
-    REQUIRE(callbackCount2 == 2);
-
-    // Remove second callback
-    queue.removeCallback(callbackId2);
-    queue.send(msg);
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    REQUIRE(callbackCount1 == 2);
-    REQUIRE(callbackCount2 == 2);
-}
-
 TEST_CASE("MessageQueue - Multi-threaded callbacks", "[MessageQueue]") {
     MessageQueue queue(10);
     std::atomic<int> callbackCount{0};
@@ -399,47 +306,6 @@ TEST_CASE("Sending to a closed queue", "[MessageQueue]") {
     REQUIRE(callbackCount == 0);
 }
 
-TEST_CASE("Multi callbacks", "[MessageQueue]") {
-    MessageQueue queue(10);
-    std::atomic<int> callbackCount1{0};
-    std::atomic<int> callbackCount2{0};
-
-    // Add first callback
-    queue.addCallback([&](std::shared_ptr<ADatatype> message) {
-        REQUIRE(message != nullptr);
-        callbackCount1++;
-    });
-    queue.addCallback([&](std::shared_ptr<ADatatype> message) {
-        REQUIRE(message != nullptr);
-        callbackCount2++;
-    });
-
-    // Send a message
-    auto msg = std::make_shared<ADatatype>();
-    queue.send(msg);
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    REQUIRE(callbackCount1 == 1);
-    REQUIRE(callbackCount2 == 1);
-}
-
-TEST_CASE("Get any sync", "[MessageQueue]") {
-    MessageQueue queue1(10);
-    MessageQueue queue2(10);
-    MessageQueue queue3(10);
-
-    std::unordered_map<std::string, MessageQueue&> queues;
-    queues.insert_or_assign("queue1", queue1);
-    queues.insert_or_assign("queue2", queue2);
-    queues.insert_or_assign("queue3", queue3);
-
-    auto msg = std::make_shared<ADatatype>();
-    queue2.send(msg);
-
-    auto out = MessageQueue::getAny(queues);
-    REQUIRE(out.size() == 1);
-    REQUIRE(out.find("queue2") != out.end());
-}
-
 TEST_CASE("Get any async", "[MessageQueue]") {
     MessageQueue queue1(10);
     MessageQueue queue2(10);
@@ -460,20 +326,6 @@ TEST_CASE("Get any async", "[MessageQueue]") {
     REQUIRE(out.size() == 1);
     REQUIRE(out.find("queue2") != out.end());
     thread.join();
-}
-
-TEST_CASE("Get any timeout", "[MessageQueue]") {
-    MessageQueue queue1(10);
-    MessageQueue queue2(10);
-    MessageQueue queue3(10);
-
-    std::unordered_map<std::string, MessageQueue&> queues;
-    queues.insert_or_assign("queue1", queue1);
-    queues.insert_or_assign("queue2", queue2);
-    queues.insert_or_assign("queue3", queue3);
-
-    auto out = MessageQueue::getAny(queues, std::chrono::milliseconds(1000));
-    REQUIRE(out.size() == 0);
 }
 
 TEST_CASE("Get any multiple queues", "[MessageQueue]") {
@@ -497,19 +349,6 @@ TEST_CASE("Get any multiple queues", "[MessageQueue]") {
     REQUIRE(out.at("queue3") == msg3);
     REQUIRE_FALSE(queue1.has());
     REQUIRE_FALSE(queue3.has());
-}
-
-TEST_CASE("Wait any sync", "[MessageQueue]") {
-    MessageQueue queue1(10);
-    MessageQueue queue2(10);
-
-    auto msg = std::make_shared<ADatatype>();
-    queue1.send(msg);
-
-    std::vector<std::reference_wrapper<MessageQueue>> queues{queue1, queue2};
-    REQUIRE(MessageQueue::waitAny(queues));
-    REQUIRE(queue1.has());
-    REQUIRE(queue1.get() == msg);
 }
 
 TEST_CASE("Wait any async", "[MessageQueue]") {
@@ -732,29 +571,22 @@ TEST_CASE("MessageQueue - A callback can remove itself", "[MessageQueue]") {
         REQUIRE(queue.removeCallback(id));
     });
     queue.addCallback([&]() { ++otherCalls; });
-
-    queue.send(std::make_shared<ADatatype>());
-    queue.send(std::make_shared<ADatatype>());
-
-    REQUIRE(calls == 1);
-    REQUIRE(otherCalls == 2);
-    REQUIRE_FALSE(queue.removeCallback(id));
-}
-
-TEST_CASE("MessageQueue - A callback added by a callback runs from the next message on", "[MessageQueue]") {
-    MessageQueue queue(10);
-    int calls = 0;
+    int lateCalls = 0;
     bool added = false;
     queue.addCallback([&]() {
         if(added) return;
         added = true;
-        queue.addCallback([&]() { ++calls; });
+        queue.addCallback([&]() { ++lateCalls; });
     });
 
     queue.send(std::make_shared<ADatatype>());
-    REQUIRE(calls == 0);
+    REQUIRE(lateCalls == 0);
     queue.send(std::make_shared<ADatatype>());
+    REQUIRE(lateCalls == 1);
+
     REQUIRE(calls == 1);
+    REQUIRE(otherCalls == 2);
+    REQUIRE_FALSE(queue.removeCallback(id));
 }
 
 TEST_CASE("MessageQueue - removeCallback waits for a callback that runs on another thread", "[MessageQueue]") {

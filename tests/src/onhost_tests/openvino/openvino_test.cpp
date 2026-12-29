@@ -16,6 +16,13 @@ TEST_CASE("Superblob can generate blobs with different number of shaves") {
     }
 }
 
+TEST_CASE("Blob throws if half of the file is missing") {
+    auto data = dai::OpenVINO::SuperBlob(SUPERBLOB_PATH).getBlobWithNumShaves(1).data;
+    REQUIRE_NOTHROW(dai::OpenVINO::Blob(data));
+    data.resize(data.size() / 2);
+    REQUIRE_THROWS_AS(dai::OpenVINO::Blob(data), std::length_error);
+}
+
 TEST_CASE("Superblob throws when invalid number of shaves are requested") {
     dai::OpenVINO::SuperBlob superblob(SUPERBLOB_PATH);
     REQUIRE_THROWS(superblob.getBlobWithNumShaves(-1));

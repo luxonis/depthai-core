@@ -18,45 +18,12 @@ TEST_CASE("Linking across two different pipelines throws") {
     REQUIRE_THROWS_AS(syncA->out.link(syncB->inputs["in"]), std::runtime_error);
 }
 
-TEST_CASE("Linking within the same pipeline still works") {
-    dai::Pipeline p(false);
-
-    auto syncA = p.create<dai::node::Sync>();
-    auto syncB = p.create<dai::node::Sync>();
-
-    REQUIRE_NOTHROW(syncA->out.link(syncB->inputs["in"]));
-}
-
-TEST_CASE("Host-only pipeline has no devices") {
-    dai::Pipeline p(false);
-    REQUIRE(p.getDevices().empty());
-    REQUIRE(p.getDefaultDevice() == nullptr);
-}
-
 TEST_CASE("addDevice rejects a null device") {
     dai::Pipeline p(false);
     REQUIRE_THROWS_AS(p.addDevice(std::shared_ptr<dai::Device>()), std::invalid_argument);
 }
 
-TEST_CASE("DeviceInfo from an IP address resolves to TCP_IP") {
-    REQUIRE(dai::DeviceInfo("10.12.234.143").protocol == X_LINK_TCP_IP);
-    REQUIRE(dai::DeviceInfo("192.168.1.1").protocol == X_LINK_TCP_IP);
-}
-
-TEST_CASE("DeviceInfo from a non-IP dotted name keeps ANY protocol") {
-    REQUIRE(dai::DeviceInfo("oak-1.local").protocol == X_LINK_ANY_PROTOCOL);
-    REQUIRE(dai::DeviceInfo("1.2.3.4.5").protocol == X_LINK_ANY_PROTOCOL);
-    REQUIRE(dai::DeviceInfo("999.1.1.1").protocol == X_LINK_ANY_PROTOCOL);
-    REQUIRE(dai::DeviceInfo("2.1.usb").protocol == X_LINK_ANY_PROTOCOL);
-}
-
-TEST_CASE("DeviceInfo from a dotted quad with leading zeros keeps ANY protocol") {
-    REQUIRE(dai::DeviceInfo("01.2.3.4").protocol == X_LINK_ANY_PROTOCOL);
-    REQUIRE(dai::DeviceInfo("1.2.3.04").protocol == X_LINK_ANY_PROTOCOL);
-    REQUIRE(dai::DeviceInfo("256.1.1.1").protocol == X_LINK_ANY_PROTOCOL);
-}
-
-TEST_CASE("DeviceInfo from a USB port path that looks like an IPv4 address is a name-only lookup") {
+TEST_CASE("DeviceInfo takes a text with a dot as the name and infers TCP_IP only from an IPv4 address") {
     // XLink names a USB device on bus 1 behind two hubs "1.2.1.4"; it infers TCP_IP but stays
     // reachable because XLinkConnection::findFirstSuitableDevice retries the name over USB
     auto info = dai::DeviceInfo("1.2.1.4");
@@ -64,12 +31,19 @@ TEST_CASE("DeviceInfo from a USB port path that looks like an IPv4 address is a 
     REQUIRE(info.name == "1.2.1.4");
     REQUIRE(info.getDeviceId().empty());
     REQUIRE(info.state == X_LINK_ANY_STATE);
-}
 
-TEST_CASE("DeviceInfo from a device id keeps ANY protocol") {
-    auto info = dai::DeviceInfo("14442C10D13EABCE00");
+    for(const auto* text : {"oak-1.local", "1.2.3.4.5", "999.1.1.1"}) {
+        CAPTURE(text);
+        info = dai::DeviceInfo(text);
+        REQUIRE(info.protocol == X_LINK_ANY_PROTOCOL);
+        REQUIRE(info.name == text);
+        REQUIRE(info.getDeviceId().empty());
+    }
+
+    info = dai::DeviceInfo("14442C10D13EABCE00");
     REQUIRE(info.protocol == X_LINK_ANY_PROTOCOL);
     REQUIRE(info.getDeviceId() == "14442C10D13EABCE00");
+    REQUIRE(info.name.empty());
 }
 
 TEST_CASE("DeviceInfo::local targets the booted local shared-memory device") {

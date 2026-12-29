@@ -11,24 +11,28 @@
 
 constexpr auto WIDTH = 640;
 constexpr auto HEIGHT = 400;
-std::shared_ptr<dai::MessageQueue> configurePipeline(bool organized, bool runOnHost, dai::Pipeline& pipeline) {
+struct PointCloudQueues {
+    std::shared_ptr<dai::MessageQueue> organized, sparse;
+};
+
+PointCloudQueues configurePipeline(bool runOnHost, dai::Pipeline& pipeline) {
     auto monoLeft = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
     auto monoRight = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
     auto stereo = pipeline.create<dai::node::StereoDepth>();
-    auto pointcloud = pipeline.create<dai::node::PointCloud>();
-    pointcloud->setRunOnHost(runOnHost);
-
-    if(organized) {
-        pointcloud->initialConfig->setOrganized(true);
-    }
+    auto organized = pipeline.create<dai::node::PointCloud>();
+    organized->setRunOnHost(runOnHost);
+    organized->initialConfig->setOrganized(true);
+    auto sparse = pipeline.create<dai::node::PointCloud>();
+    sparse->setRunOnHost(runOnHost);
 
     monoLeft->requestOutput(std::make_pair(WIDTH, HEIGHT))->link(stereo->left);
     monoRight->requestOutput(std::make_pair(WIDTH, HEIGHT))->link(stereo->right);
-    stereo->depth.link(pointcloud->inputDepth);
-    return pointcloud->outputPointCloud.createOutputQueue();
+    stereo->depth.link(organized->inputDepth);
+    stereo->depth.link(sparse->inputDepth);
+    return {organized->outputPointCloud.createOutputQueue(), sparse->outputPointCloud.createOutputQueue()};
 }
 
-TEST_CASE("organized pointcloud") {
+TEST_CASE("organized and sparse pointcloud") {
     const bool runOnHost = GENERATE(true, false);
     CAPTURE(runOnHost);
     dai::Pipeline pipeline;
@@ -36,10 +40,10 @@ TEST_CASE("organized pointcloud") {
         WARN("Skipping device-side PointCloud on RVC2.");
         return;
     }
-    auto outQ = configurePipeline(true, runOnHost, pipeline);
+    auto queues = configurePipeline(runOnHost, pipeline);
     pipeline.start();
     for(int i = 0; i < 10; ++i) {
-        auto pcl = outQ->get<dai::PointCloudData>();
+        auto pcl = queues.organized->get<dai::PointCloudData>();
         REQUIRE(pcl != nullptr);
         REQUIRE(pcl->getWidth() == WIDTH);
         REQUIRE(pcl->getHeight() == HEIGHT);
@@ -47,28 +51,15 @@ TEST_CASE("organized pointcloud") {
         REQUIRE(pcl->getMinX() <= pcl->getMaxX());
         REQUIRE(pcl->getMinY() <= pcl->getMaxY());
         REQUIRE(pcl->getMinZ() <= pcl->getMaxZ());
-    }
-}
 
-TEST_CASE("sparse pointcloud") {
-    const bool runOnHost = GENERATE(true, false);
-    CAPTURE(runOnHost);
-    dai::Pipeline pipeline;
-    if(!runOnHost && pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2) {
-        WARN("Skipping device-side PointCloud on RVC2.");
-        return;
-    }
-    auto outQ = configurePipeline(false, runOnHost, pipeline);
-    pipeline.start();
-    for(int i = 0; i < 10; ++i) {
-        auto pcl = outQ->get<dai::PointCloudData>();
-        REQUIRE(pcl != nullptr);
-        REQUIRE(pcl->getHeight() == 1);
-        REQUIRE(pcl->getWidth() == pcl->getPoints().size());
-        REQUIRE(pcl->getPoints().size() <= WIDTH * HEIGHT);
-        REQUIRE(pcl->getMinX() <= pcl->getMaxX());
-        REQUIRE(pcl->getMinY() <= pcl->getMaxY());
-        REQUIRE(pcl->getMinZ() <= pcl->getMaxZ());
+        auto sparse = queues.sparse->get<dai::PointCloudData>();
+        REQUIRE(sparse != nullptr);
+        REQUIRE(sparse->getHeight() == 1);
+        REQUIRE(sparse->getWidth() == sparse->getPoints().size());
+        REQUIRE(sparse->getPoints().size() <= WIDTH * HEIGHT);
+        REQUIRE(sparse->getMinX() <= sparse->getMaxX());
+        REQUIRE(sparse->getMinY() <= sparse->getMaxY());
+        REQUIRE(sparse->getMinZ() <= sparse->getMaxZ());
     }
 }
 

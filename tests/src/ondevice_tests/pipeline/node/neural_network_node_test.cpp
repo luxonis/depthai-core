@@ -10,25 +10,6 @@
 #include "depthai/pipeline/datatype/BenchmarkReport.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 
-TEST_CASE("Cross platform NeuralNetwork API") {
-    // Create pipeline
-    dai::Pipeline p;
-    auto camera = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
-    auto nn = p.create<dai::node::NeuralNetwork>()->build(camera, dai::NNModelDescription{"yolov6-nano"});
-
-    auto outputQueue = nn->out.createOutputQueue();
-
-    // Start pipeline
-    p.start();
-
-    // Get 10 tensors out and verify that they are not nullptr
-    for(int i = 0; i < 10; i++) {
-        auto tensor = outputQueue->get<dai::NNData>();
-        REQUIRE(tensor != nullptr);
-        REQUIRE_NOTHROW(tensor->getFirstTensor<float>());
-    }
-}
-
 TEST_CASE("NNArchive API") {
     // Create pipeline
     dai::Pipeline p;

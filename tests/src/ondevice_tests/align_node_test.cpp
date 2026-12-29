@@ -464,6 +464,17 @@ void runCameraInputMetadataCase() {
     auto alignedQueue = align->outputAligned.createOutputQueue();
     auto passthroughQueue = align->passthroughInput.createOutputQueue();
 
+    shared_ptr<dai::MessageQueue> cameraAlignToQueue, cameraAlignedQueue;
+    if(is_same_v<AlignToT, dai::ImgDetections>) {  // One of the cases also links the camera to both inputs of a second node
+        auto cameraAlign = pipeline.create<dai::node::Align>();
+        REQUIRE_FALSE(cameraAlign->runOnHost());
+        camera->requestOutput({640, 400}, nullopt, dai::ImgResizeMode::LETTERBOX, nullopt, false)->link(cameraAlign->input);
+        auto* cameraAlignTo = camera->requestOutput({1280, 720}, nullopt, dai::ImgResizeMode::STRETCH, nullopt, true);
+        cameraAlignTo->link(cameraAlign->inputAlignTo);
+        cameraAlignToQueue = cameraAlignTo->createOutputQueue();
+        cameraAlignedQueue = cameraAlign->outputAligned.createOutputQueue();
+    }
+
     pipeline.start();
 
     // Build the alignTo transformation from a real camera frame, so its extrinsics resolve against the input.
@@ -499,6 +510,18 @@ void runCameraInputMetadataCase() {
     REQUIRE(aligned->getSequenceNum() == passthrough->getSequenceNum());
     REQUIRE(aligned->getTimestamp() == passthrough->getTimestamp());
     REQUIRE(aligned->getInstanceNum() == passthrough->getInstanceNum());
+
+    if(cameraAlignedQueue != nullptr) {
+        auto alignToFrame = cameraAlignToQueue->get<dai::ImgFrame>();
+        REQUIRE(alignToFrame != nullptr);
+        for(int i = 0; i < 10; ++i) {
+            auto alignedToCamera = cameraAlignedQueue->get<dai::ImgFrame>();
+            REQUIRE(alignedToCamera != nullptr);
+            REQUIRE(alignedToCamera->getWidth() == alignToFrame->getWidth());
+            REQUIRE(alignedToCamera->getHeight() == alignToFrame->getHeight());
+            REQUIRE(alignedToCamera->transformation.getSize() == alignToFrame->transformation.getSize());
+        }
+    }
 
     pipeline.stop();
     pipeline.wait();
