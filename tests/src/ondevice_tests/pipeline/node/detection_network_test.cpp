@@ -10,6 +10,8 @@ TEST_CASE("DetectionNetwork can load BLOB properly") {
     // Create pipeline
     dai::Pipeline p;
     auto nn = p.create<dai::node::DetectionNetwork>();
+    REQUIRE(nn->neuralNetwork->getDevice() == p.getDefaultDevice());
+    REQUIRE(nn->detectionParser->getDevice() == p.getDefaultDevice());
 
     // No classes at the beginning
     REQUIRE(!nn->getClasses().has_value());
@@ -71,15 +73,4 @@ TEST_CASE("DetectionNetwork throws when passed the OTHER NNArchive type") {
     SECTION("setModelPath") {
         REQUIRE_NOTHROW(nn->setModelPath(archivePath));
     }
-}
-
-TEST_CASE("DetectionNetwork sets device for all subnodes") {
-    // Create pipeline
-    dai::Pipeline p;
-    auto nn = p.create<dai::node::DetectionNetwork>();
-    auto pipelineDevice = p.getDefaultDevice();
-
-    // Check that device is set for all subnodes
-    REQUIRE(nn->neuralNetwork->getDevice() == pipelineDevice);
-    REQUIRE(nn->detectionParser->getDevice() == pipelineDevice);
 }

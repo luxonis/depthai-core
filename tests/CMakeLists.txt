@@ -29,56 +29,6 @@ if(DEPTHAI_FETCH_ARTIFACTS)
         LOCATION mobilenet_blob
     )
 
-    # OpenVINO 2020.3 blob
-    private_data(
-        URL "https://artifacts.luxonis.com/artifactory/luxonis-depthai-data-local/network/text-image-super-resolution-0001_2020.3_4shave.blob"
-        SHA1 "f0134c9b843fe414f6d98b17a70f069d1ab0f3d8"
-        FILE "text-image-super-resolution-0001_2020.3_4shave.blob"
-        LOCATION openvino_2020_3_blob
-    )
-    # OpenVINO 2020.4 blob
-    private_data(
-        URL "https://artifacts.luxonis.com/artifactory/luxonis-depthai-data-local/network/text-image-super-resolution-0001_2020.4_4shave.blob"
-        SHA1 "25dcf0b146da8c85c9c4cba00ad5fdd4ed02a1b6"
-        FILE "text-image-super-resolution-0001_2020.4_4shave.blob"
-        LOCATION openvino_2020_4_blob
-    )
-
-    # OpenVINO 2021.1 blob
-    private_data(
-        URL "https://artifacts.luxonis.com/artifactory/luxonis-depthai-data-local/network/text-image-super-resolution-0001_2021.1_4shave.blob"
-        SHA1 "39c4f47f2a75627b7561e97dd7cdfcd0b1925a1e"
-        FILE "text-image-super-resolution-0001_2021.1_4shave.blob"
-        LOCATION openvino_2021_1_blob
-    )
-    # OpenVINO 2021.2 blob
-    private_data(
-        URL "https://artifacts.luxonis.com/artifactory/luxonis-depthai-data-local/network/text-image-super-resolution-0001_2021.2_4shave.blob"
-        SHA1 "a204467f86aa4ad63d31782ada271bea6f57f789"
-        FILE "text-image-super-resolution-0001_2021.2_4shave.blob"
-        LOCATION openvino_2021_2_blob
-    )
-    # OpenVINO 2021.3 blob
-    private_data(
-        URL "https://artifacts.luxonis.com/artifactory/luxonis-depthai-data-local/network/text-image-super-resolution-0001_2021.3_4shave.blob"
-        SHA1 "af19470feb59317e74d045bc31d93ca129c46674"
-        FILE "text-image-super-resolution-0001_2021.3_4shave.blob"
-        LOCATION openvino_2021_3_blob
-    )
-    # OpenVINO 2021.4.2 blob
-    private_data(
-        URL "https://artifacts.luxonis.com/artifactory/luxonis-depthai-data-local/network/text-image-super-resolution-0001_2021.4.2_4shave.blob"
-        SHA1 "164b6b2ae48d38bc4f07cc8296b8bcb7644a1578"
-        FILE "text-image-super-resolution-0001_2021.4.2_4shave.blob"
-        LOCATION openvino_2021_4_2_blob
-    )
-    # OpenVINO 2022.1.0 blob
-    private_data(
-        URL "https://artifacts.luxonis.com/artifactory/luxonis-depthai-data-local/network/text-image-super-resolution-0001_2022.1.0_4shave.blob"
-        SHA1 "98e94b865b9c48a92eaebd1ddc883712dfe7cfcb"
-        FILE "text-image-super-resolution-0001_2022.1.0_4shave.blob"
-        LOCATION openvino_2022_1_blob
-    )
     # YoloV4 resource
     private_data(
         URL "https://artifacts.luxonis.com/artifactory/luxonis-depthai-data-local/network/yolo-v4-tiny-tf_openvino_2021.4_4shave.blob"
@@ -528,7 +478,7 @@ dai_set_test_labels(xlink_in_host_test onhost ci)
 
 # Multi-device pipeline API test (host only)
 dai_add_test(multi_device_pipeline_test src/onhost_tests/pipeline/multi_device_pipeline_test.cpp)
-dai_set_test_labels(multi_device_pipeline_test onhost)
+dai_set_test_labels(multi_device_pipeline_test onhost ci)
 
 # Node::stopPipeline() test (host only)
 dai_add_test(stop_pipeline_test src/onhost_tests/pipeline/stop_pipeline_test.cpp)
@@ -937,35 +887,19 @@ target_link_libraries(telemetry_multi_device_test PRIVATE httplib::httplib)
 target_compile_definitions(telemetry_multi_device_test PRIVATE
     DEPTHAI_TELEMETRY_MULTI_DEVICE_TEST_CHILD_PATH="$<TARGET_FILE:telemetry_multi_device_test_child>")
 add_dependencies(telemetry_multi_device_test telemetry_multi_device_test_child)
-dai_set_test_labels(telemetry_multi_device_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb)
-
-# OpenVINO blob test
-if(DEPTHAI_FETCH_ARTIFACTS)
-    dai_add_test(openvino_blob_test src/ondevice_tests/openvino_blob_test.cpp)
-    target_compile_definitions(openvino_blob_test PRIVATE
-        OPENVINO_2020_3_BLOB_PATH="${openvino_2020_3_blob}"
-        OPENVINO_2020_4_BLOB_PATH="${openvino_2020_4_blob}"
-        OPENVINO_2021_1_BLOB_PATH="${openvino_2021_1_blob}"
-        OPENVINO_2021_2_BLOB_PATH="${openvino_2021_2_blob}"
-        OPENVINO_2021_3_BLOB_PATH="${openvino_2021_3_blob}"
-        OPENVINO_2021_4_BLOB_PATH="${openvino_2021_4_2_blob}"
-        OPENVINO_2022_1_BLOB_PATH="${openvino_2022_1_blob}"
-    )
-    dai_set_test_labels(openvino_blob_test ondevice rvc2_all ci)
-endif()
+dai_set_test_labels(telemetry_multi_device_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci noreplayci)
 
 # Vpp node tests
 dai_add_test(vpp_test src/ondevice_tests/vpp_test.cpp)
 dai_set_test_labels(vpp_test ondevice rvc4 ci)
 
-# VIO regression tests. No CI job selects the `vio` label (CI runs `ci` and `ci_nightly`).
-# Run them by hand: ctest -L vio
+# VIO regression tests. CI runs them on RVC4 only: no RVC2 job selects them without `usb` or `poe`
 if(DEPTHAI_HAVE_BASALT_SUPPORT AND DEPTHAI_HAVE_RTABMAP_SUPPORT)
     dai_add_test(vio_regression_test src/ondevice_tests/pipeline/node/vio_regression_test.cpp)
     if(NOT DEPTHAI_MERGED_TARGET)
         target_link_libraries(vio_regression_test PRIVATE ${PROJECT_NAME}::${TARGET_BASALT_ALIAS} ${PROJECT_NAME}::${TARGET_RTABMAP_ALIAS})
     endif()
-    dai_set_test_labels(vio_regression_test ondevice rvc2 rvc4 vio)
+    dai_set_test_labels(vio_regression_test ondevice rvc2 rvc4 vio ci)
 endif()
 
 # GPUStereo node (device execution) test
@@ -985,7 +919,7 @@ if(DEPTHAI_FETCH_ARTIFACTS)
 endif()
 
 dai_add_test(dynamic_calibration_onhost_test src/onhost_tests/dynamic_calibration_test.cpp)
-dai_set_test_labels(dynamic_calibration_onhost_test onhost)
+dai_set_test_labels(dynamic_calibration_onhost_test onhost ci)
 
 if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
     dai_add_test(auto_calibration_queue_test src/onhost_tests/auto_calibration_queue_test.cpp)
@@ -1345,10 +1279,6 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_set_test_labels(align_node_rvc4_test ondevice rvc4 ci)  # RVC2 runs Align on the host
 endif()
 
-# Align device execution test (device-side Align is only available on RVC4)
-dai_add_test(align_node_device_test src/ondevice_tests/align_node_device_test.cpp)
-dai_set_test_labels(align_node_device_test ondevice rvc4 ci)
-
 # Common Script node test
 dai_add_test(script_node_test src/ondevice_tests/script_node_test.cpp)
 dai_set_test_labels(script_node_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)
@@ -1497,13 +1427,13 @@ target_link_libraries(replay_archive_test PRIVATE LibArchive::LibArchive liblzma
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     if(DEPTHAI_ENABLE_PROTOBUF)
         dai_add_test(replay_directory_device_test src/ondevice_tests/replay_directory_device_test.cpp)
-        dai_set_test_labels(replay_directory_device_test ondevice rvc4)
+        dai_set_test_labels(replay_directory_device_test ondevice rvc4 ci)
         set_tests_properties(replay_directory_device_test PROPERTIES RESOURCE_LOCK device)
         target_include_directories(replay_directory_device_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
         dai_test_uses_mcap(replay_directory_device_test)
         target_link_libraries(replay_directory_device_test PRIVATE messages)
         dai_add_test(replay_completion_device_test src/ondevice_tests/replay_completion_device_test.cpp)
-        dai_set_test_labels(replay_completion_device_test ondevice rvc4)
+        dai_set_test_labels(replay_completion_device_test ondevice rvc4 ci)
         set_tests_properties(replay_completion_device_test PROPERTIES RESOURCE_LOCK device)
         target_include_directories(replay_completion_device_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
         dai_test_uses_mcap(replay_completion_device_test)

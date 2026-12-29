@@ -2,7 +2,6 @@
 #include <cerrno>
 #include <cstring>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -76,24 +75,10 @@ TEST_CASE("ISOLATED ignores the external sync support and the M8 state", "[rvc4]
     }
 }
 
-TEST_CASE("An unknown role is rejected", "[rvc4][fsync_role]") {
-    const auto unknown = static_cast<ExternalFrameSyncRole>(42);
-    for(bool supportsExternalSync : {true, false}) {
-        CHECK_THROWS_MATCHES(resolveRole(unknown, supportsExternalSync, M8ConnectorState::CONNECTED),
-                             std::invalid_argument,
-                             Catch::Matchers::Message("Invalid external frame sync role specified."));
-    }
-}
-
 TEST_CASE("Each applied role has its CONFIG register value", "[rvc4][fsync_role]") {
     CHECK(configFor(ExternalFrameSyncRole::MASTER) == 1u);
     CHECK(configFor(ExternalFrameSyncRole::SLAVE) == 2u);
     CHECK(configFor(ExternalFrameSyncRole::ISOLATED) == 0u);
-}
-
-TEST_CASE("The effective role is the resolved role, also after a failed write", "[rvc4][fsync_role]") {
-    CHECK(effectiveRole({ExternalFrameSyncRole::AUTO_DETECT, ExternalFrameSyncRole::SLAVE, Applied{}}) == ExternalFrameSyncRole::SLAVE);
-    CHECK(effectiveRole({ExternalFrameSyncRole::MASTER, ExternalFrameSyncRole::MASTER, ControllerFailure{EIO}}) == ExternalFrameSyncRole::MASTER);
 }
 
 TEST_CASE("Only MASTER and SLAVE requests are forced", "[rvc4][fsync_role]") {

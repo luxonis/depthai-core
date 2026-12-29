@@ -90,7 +90,7 @@ def test_transformable_message_callback_survives_native_ownership():
 
         def transformTo(self, target):
             calls.append(self.marker)
-            result = dai.TransformableBuffer()
+            result = CustomMessage()
             result.setTransformation(target)
             result.setSequenceNum(self.marker)
             return result
@@ -105,6 +105,8 @@ def test_transformable_message_callback_survives_native_ownership():
     assert transformed.getSequenceNum() == 73
     assert transformed.getTransformation().isEqualTransformation(target)
     assert calls == [73]
+    assert type(transformed) is CustomMessage
+    assert type(dai.TransformableBuffer.transformTo(owner.get(), target)) is CustomMessage
     assert ref() is not None
     del owner
     gc.collect()

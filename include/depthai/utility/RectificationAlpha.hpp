@@ -100,6 +100,7 @@ inline RectificationBounds rectificationImageBounds(const std::array<std::array<
     const double infinity = std::numeric_limits<double>::infinity();
     double ix0 = -infinity, iy0 = -infinity, ix1 = infinity, iy1 = infinity;
     double ox0 = infinity, oy0 = infinity, ox1 = -infinity, oy1 = -infinity;
+    const auto rot = [&rotation](int row, int col) { return static_cast<double>(rotation[row][col]); };
     constexpr int samples = 65;
     for(int row = 0; row < samples; ++row) {
         for(int col = 0; col < samples; ++col) {
@@ -114,9 +115,9 @@ inline RectificationBounds rectificationImageBounds(const std::array<std::array<
             const std::array<double, 2> distortedPoint{u, v};
             const auto undistorted = undistortNormalizedPoint(d, x0, y0, fx, fy).value_or(distortedPoint);
             double x = undistorted[0], y = undistorted[1];
-            const double rx = rotation[0][0] * x + rotation[0][1] * y + rotation[0][2];
-            const double ry = rotation[1][0] * x + rotation[1][1] * y + rotation[1][2];
-            const double rz = rotation[2][0] * x + rotation[2][1] * y + rotation[2][2];
+            const double rx = rot(0, 0) * x + rot(0, 1) * y + rot(0, 2);
+            const double ry = rot(1, 0) * x + rot(1, 1) * y + rot(1, 2);
+            const double rz = rot(2, 0) * x + rot(2, 1) * y + rot(2, 2);
             if(!std::isfinite(rx) || !std::isfinite(ry) || !std::isfinite(rz) || rz <= 0) {
                 throw std::invalid_argument("Rectification alpha field of view crosses the projection plane");
             }

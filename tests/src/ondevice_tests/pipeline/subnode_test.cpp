@@ -138,16 +138,10 @@ TEST_CASE("Subnode inherits device from parent and buildInternal is called") {
     REQUIRE(customNode->buildInternalCalled);
     REQUIRE(customNode->deviceSubnode->buildInternalCalled);
     REQUIRE(customNode->hostSubnode->buildInternalCalled);
-}
 
-TEST_CASE("Host-runnable subnode has its device set if parent is not a device node") {
-    // Create pipeline
-    dai::Pipeline p;
-    auto customNode = p.create<CustomThreadedHostNode>();
-    auto device = p.getDefaultDevice();
-
-    // Device is properly set
-    REQUIRE(customNode->syncSubnode->getDevice() == device);
+    // A host-runnable subnode has its device set also when its parent is not a device node
+    auto hostNode = p.create<CustomThreadedHostNode>();
+    REQUIRE(hostNode->syncSubnode->getDevice() == device);
 }
 
 TEST_CASE("Lazy subnode added after parent creation is adopted into the pipeline") {
@@ -162,17 +156,14 @@ TEST_CASE("Lazy subnode added after parent creation is adopted into the pipeline
     REQUIRE(p.getAllNodes().size() == 2);
     REQUIRE(customNode->getAllNodes().size() == 1);
     REQUIRE_NOTHROW(hostSubnode->out.createOutputQueue());
-}
 
-TEST_CASE("Invalid non-host-runnable device subnode does not mutate parent graph") {
-    dai::Pipeline p(false);
-    auto customNode = p.create<RejectingThreadedHostNode>();
+    {  // A refused subnode changes neither the pipeline nor its parent
+        dai::Pipeline pipeline(false);
+        auto rejectingNode = pipeline.create<RejectingThreadedHostNode>();
 
-    REQUIRE(p.getAllNodes().size() == 1);
-    REQUIRE(customNode->getAllNodes().empty());
-
-    REQUIRE_THROWS(customNode->createInvalidDeviceSubnode());
-    REQUIRE_FALSE(customNode->hasInvalidSubnode());
-    REQUIRE(p.getAllNodes().size() == 1);
-    REQUIRE(customNode->getAllNodes().empty());
+        REQUIRE_THROWS_AS(rejectingNode->createInvalidDeviceSubnode(), std::runtime_error);
+        REQUIRE_FALSE(rejectingNode->hasInvalidSubnode());
+        REQUIRE(pipeline.getAllNodes().size() == 1);
+        REQUIRE(rejectingNode->getAllNodes().empty());
+    }
 }

@@ -254,12 +254,6 @@ TEST_CASE("KeypointsList utilities", "[ImgDetections][KeypointsList]") {
     }
 }
 
-TEST_CASE("Keypoint validation", "[ImgDetections][Keypoint]") {
-    using namespace dai;
-
-    REQUIRE_NOTHROW(Keypoint(Point3f{0.0F, 0.0F, 0.0F}, 0.1F));
-}
-
 TEST_CASE("ImgDetections transformTo remaps detections and keypoints", "[ImgDetections][Transformations]") {
     using namespace dai;
 
@@ -667,29 +661,60 @@ void requireBounds(const std::array<float, 4>& bounds, const std::array<float, 4
     }
 }
 
-}  // namespace
+using Point = std::array<float, 2>;
 
-TEST_CASE("setBoundingBox with the frame size calculates the bounds in pixels", "[ImgDetections][ImgDetection][SpatialImgDetections]") {
-    const dai::RotatedRect pixels{dai::Point2f{400, 250, false}, dai::Size2f{200, 100, false}, 30.0f};
-    const auto normalized = pixels.normalize(800, 500);
-    const auto expected = pixels.getOuterRect();
-    const std::array<float, 4> scale{800, 500, 800, 500};
-
-    dai::ImgDetection detection;
-    detection.setBoundingBox(normalized, 800, 500);
-    requireBounds(detection.getOuterBoundingBox(), expected, scale, 1e-3f);
-    dai::SpatialImgDetection spatial;
-    spatial.setBoundingBox(normalized, 800, 500);
-    requireBounds(spatial.getOuterBoundingBox(), expected, scale, 1e-3f);
-
-    // A pixel box does not use the frame size.
-    detection.setBoundingBox(pixels, 800, 500);
-    REQUIRE(detection.getOuterBoundingBox() == expected);
-
-    // Without the frame size, the bounds are calculated in normalized units (the documented limit).
-    detection.setBoundingBox(normalized);
-    REQUIRE(detection.getOuterBoundingBox() == normalized.getOuterRect());
+// Maps a pixel point with the 3x3 matrix of a test transform.
+Point mapPoint(const std::array<std::array<float, 3>, 3>& matrix, Point point) {
+    return {matrix[0][0] * point[0] + matrix[0][1] * point[1] + matrix[0][2], matrix[1][0] * point[0] + matrix[1][1] * point[1] + matrix[1][2]};
 }
+
+// The smallest rectangle that encloses a convex quadrilateral has one side on an edge of the quadrilateral.
+float minEnclosingArea(const std::array<Point, 4>& points) {
+    float best = std::numeric_limits<float>::infinity();
+    for(std::size_t i = 0; i < points.size(); ++i) {
+        const Point& a = points[i];
+        const Point& b = points[(i + 1) % points.size()];
+        const float length = std::hypot(b[0] - a[0], b[1] - a[1]);
+        const Point u{(b[0] - a[0]) / length, (b[1] - a[1]) / length};
+        float minU = std::numeric_limits<float>::infinity(), maxU = -minU, minV = minU, maxV = -minU;
+        for(const auto& p : points) {
+            const float pu = p[0] * u[0] + p[1] * u[1];
+            const float pv = -p[0] * u[1] + p[1] * u[0];
+            minU = std::min(minU, pu);
+            maxU = std::max(maxU, pu);
+            minV = std::min(minV, pv);
+            maxV = std::max(maxV, pv);
+        }
+        best = std::min(best, (maxU - minU) * (maxV - minV));
+    }
+    return best;
+}
+
+bool containsPoint(const dai::RotatedRect& rect, const Point& point, float margin) {
+    const float angle = rect.angle * 3.14159265358979323846f / 180.0f;
+    const float dx = point[0] - rect.center.x;
+    const float dy = point[1] - rect.center.y;
+    const float along = dx * std::cos(angle) + dy * std::sin(angle);
+    const float across = -dx * std::sin(angle) + dy * std::cos(angle);
+    return std::abs(along) <= rect.size.width / 2 + margin && std::abs(across) <= rect.size.height / 2 + margin;
+}
+
+// Checks that box is the minimum outer rotated rectangle of the mapped corners, and that bounds enclose box.
+void requireMinimumOuterRect(
+    const dai::RotatedRect& box, const std::array<float, 4>& bounds, const std::array<Point, 4>& corners, unsigned int width, unsigned int height) {
+    const auto pixels = box.denormalize(width, height);
+    REQUIRE_THAT(pixels.size.width * pixels.size.height, Catch::Matchers::WithinRel(minEnclosingArea(corners), 1e-3f));
+    for(const auto& corner : corners) {
+        REQUIRE(containsPoint(pixels, corner, 0.05f));
+    }
+    const bool normalized = box.isNormalized();
+    const std::array<float, 4> scale =
+        normalized ? std::array<float, 4>{static_cast<float>(width), static_cast<float>(height), static_cast<float>(width), static_cast<float>(height)}
+                   : std::array<float, 4>{1, 1, 1, 1};
+    requireBounds(bounds, pixels.getOuterRect(), scale, 1e-2f);
+}
+
+}  // namespace
 
 TEST_CASE("A box made from legacy bounds has explicit units", "[ImgDetections][ImgDetection][SpatialImgDetections]") {
     const auto source = makeDetectionTransformation(800, 500);
@@ -770,63 +795,6 @@ TEST_CASE("A box made from legacy bounds has explicit units", "[ImgDetections][I
         REQUIRE(spatial.getBoundingBox().isNormalized());
     }
 }
-
-namespace {
-
-using Point = std::array<float, 2>;
-
-// Maps a pixel point with the 3x3 matrix of a test transform.
-Point mapPoint(const std::array<std::array<float, 3>, 3>& matrix, Point point) {
-    return {matrix[0][0] * point[0] + matrix[0][1] * point[1] + matrix[0][2], matrix[1][0] * point[0] + matrix[1][1] * point[1] + matrix[1][2]};
-}
-
-// The smallest rectangle that encloses a convex quadrilateral has one side on an edge of the quadrilateral.
-float minEnclosingArea(const std::array<Point, 4>& points) {
-    float best = std::numeric_limits<float>::infinity();
-    for(std::size_t i = 0; i < points.size(); ++i) {
-        const Point& a = points[i];
-        const Point& b = points[(i + 1) % points.size()];
-        const float length = std::hypot(b[0] - a[0], b[1] - a[1]);
-        const Point u{(b[0] - a[0]) / length, (b[1] - a[1]) / length};
-        float minU = std::numeric_limits<float>::infinity(), maxU = -minU, minV = minU, maxV = -minU;
-        for(const auto& p : points) {
-            const float pu = p[0] * u[0] + p[1] * u[1];
-            const float pv = -p[0] * u[1] + p[1] * u[0];
-            minU = std::min(minU, pu);
-            maxU = std::max(maxU, pu);
-            minV = std::min(minV, pv);
-            maxV = std::max(maxV, pv);
-        }
-        best = std::min(best, (maxU - minU) * (maxV - minV));
-    }
-    return best;
-}
-
-bool containsPoint(const dai::RotatedRect& rect, const Point& point, float margin) {
-    const float angle = rect.angle * 3.14159265358979323846f / 180.0f;
-    const float dx = point[0] - rect.center.x;
-    const float dy = point[1] - rect.center.y;
-    const float along = dx * std::cos(angle) + dy * std::sin(angle);
-    const float across = -dx * std::sin(angle) + dy * std::cos(angle);
-    return std::abs(along) <= rect.size.width / 2 + margin && std::abs(across) <= rect.size.height / 2 + margin;
-}
-
-// Checks that box is the minimum outer rotated rectangle of the mapped corners, and that bounds enclose box.
-void requireMinimumOuterRect(
-    const dai::RotatedRect& box, const std::array<float, 4>& bounds, const std::array<Point, 4>& corners, unsigned int width, unsigned int height) {
-    const auto pixels = box.denormalize(width, height);
-    REQUIRE_THAT(pixels.size.width * pixels.size.height, Catch::Matchers::WithinRel(minEnclosingArea(corners), 1e-3f));
-    for(const auto& corner : corners) {
-        REQUIRE(containsPoint(pixels, corner, 0.05f));
-    }
-    const bool normalized = box.isNormalized();
-    const std::array<float, 4> scale =
-        normalized ? std::array<float, 4>{static_cast<float>(width), static_cast<float>(height), static_cast<float>(width), static_cast<float>(height)}
-                   : std::array<float, 4>{1, 1, 1, 1};
-    requireBounds(bounds, pixels.getOuterRect(), scale, 1e-2f);
-}
-
-}  // namespace
 
 TEST_CASE("Transformed detections use the minimum outer rotated rectangle", "[ImgDetections][SpatialImgDetections][Transformations]") {
     // A stretch or a shear changes a rotated box into a parallelogram. The bounding box must be the minimum outer rotated

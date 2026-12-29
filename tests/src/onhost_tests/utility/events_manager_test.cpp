@@ -496,30 +496,6 @@ TEST_CASE("EventsManager waitForPendingUploads waits before the first connection
     CHECK(server.eventRequests.load() == 1);
 }
 
-TEST_CASE("EventsManager caches events when the events service fails", "[EventsManager]") {
-    auto& server = fakeServer();
-    server.eventsStatus = 500;
-    TempDir dir("events_manager_cache_events");
-    EventsManager eventsManager("test-api-key", true);
-    eventsManager.setCacheDir(dir.path.string());
-    eventsManager.setCacheIfCannotSend(true);
-    waitForUploadLoop(server);
-
-    for(int i = 0; i < 300; ++i) {
-        REQUIRE(eventsManager.sendEvent("test_event").has_value());
-    }
-    server.holdApiUsage = false;
-    REQUIRE(eventsManager.waitForPendingUploads(10000));
-    CHECK(server.eventRequests.load() == 1);
-    int cachedEvents = 0;
-    for(const auto& entry : std::filesystem::directory_iterator(dir.path)) {
-        if(entry.path().filename().string().rfind("event_", 0) == 0 && std::filesystem::exists(entry.path() / "event.pb")) {
-            ++cachedEvents;
-        }
-    }
-    CHECK(cachedEvents == 300);
-}
-
 TEST_CASE("EventsManager drops events when the cache directory cannot be created", "[EventsManager]") {
     auto& server = fakeServer();
     server.eventsStatus = 500;

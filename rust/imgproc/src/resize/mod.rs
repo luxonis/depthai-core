@@ -6,7 +6,7 @@ mod fused;
 pub(crate) mod hgather;
 mod linear;
 mod nearest;
-mod plan;
+pub(crate) mod plan;
 
 use plan::{PlanRef, Resizable};
 

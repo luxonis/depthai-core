@@ -386,18 +386,6 @@ class GateTests(unittest.TestCase):
             '&Example::existing)', '&Example::existing).def("added", &Example::added)'))
         self.assertFalse(self.check()[0])
 
-    def test_unsupported_conditional_declaration_fails_closed(self):
-        self.write(self.header, '''namespace dai { void added(
-        #ifdef FEATURE
-            float value
-        #else
-            int value
-        #endif
-        ); }''')
-        failed, output = self.check()
-        self.assertTrue(failed)
-        self.assertIn("cannot inspect new C++ syntax", output)
-
     def test_new_constructor_overloads_need_distinct_bindings(self):
         self.write(self.header, "namespace dai { struct Example { Example(int); Example(float); }; }")
         self.write(self.binding, '''void bind() {
@@ -467,10 +455,18 @@ class GateTests(unittest.TestCase):
         self.assertFalse(self.check()[0])
 
     def test_malformed_header_fails(self):
-        self.write("include/depthai/New.hpp", "namespace dai { struct New { @@@ void method(); }; }")
-        failed, output = self.check()
-        self.assertTrue(failed)
-        self.assertIn("cannot inspect new C++ syntax", output)
+        for header in ("namespace dai { struct New { @@@ void method(); }; }", '''namespace dai { void added(
+        #ifdef FEATURE
+            float value
+        #else
+            int value
+        #endif
+        ); }'''):
+            with self.subTest(header=header):
+                self.write("include/depthai/New.hpp", header)
+                failed, output = self.check()
+                self.assertTrue(failed)
+                self.assertIn("cannot inspect new C++ syntax", output)
 
 
 if __name__ == "__main__":

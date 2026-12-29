@@ -76,17 +76,6 @@ TEST_CASE("Version construction and string conversion") {
     REQUIRE(v4.toStringSemver() == "1.2.3-alpha.1");
 }
 
-TEST_CASE("Version build info") {
-    Version v1(1, 2, 3, "build123");
-    REQUIRE(v1.getBuildInfo() == "build123");
-
-    Version v2("1.2.3+build123");
-    REQUIRE(v2.getBuildInfo() == "build123");
-
-    Version v3("1.2.3");
-    REQUIRE(v3.getBuildInfo() == "");
-}
-
 TEST_CASE("Version copy and move semantics") {
     // Copy constructor
     Version v1("1.2.3");

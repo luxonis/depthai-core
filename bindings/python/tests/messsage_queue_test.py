@@ -270,28 +270,9 @@ def test_close():
         queue.get()
 
 
-def test_name_and_properties():
-    queue_name = "TestQueue"
-    queue = MessageQueue(queue_name, maxSize=10, blocking=False)
-
-    # Test getName
-    assert queue.getName() == queue_name
-
-    # Test getMaxSize
-    assert queue.getMaxSize() == 10
-
-    # Test getBlocking and setBlocking
-    assert not queue.getBlocking()
-    queue.setBlocking(True)
-    assert queue.getBlocking()
-
-    # Test setMaxSize
-    queue.setMaxSize(20)
-    assert queue.getMaxSize() == 20
-
-
 def test_changing_max_size_at_runtime():
     queue = MessageQueue("test", maxSize=10, blocking=True)
+    assert queue.getName() == "test" and queue.getBlocking()
 
     # Fill up the queue
     for _ in range(10):
@@ -329,6 +310,9 @@ def test_changing_max_size_at_runtime():
     for _ in range(3):
         msg = queue.get()
     assert queue.getSize() == 0
+
+    queue.setBlocking(False)
+    assert not queue.getBlocking()
 
 
 def test_adding_and_removing_callbacks_at_runtime():

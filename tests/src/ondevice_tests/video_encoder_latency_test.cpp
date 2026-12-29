@@ -98,14 +98,10 @@ void testVideoEncoderLatency(dai::VideoEncoderProperties::Profile profile, doubl
 
 }  // namespace
 
-TEST_CASE("RVC4 VideoEncoder H264 4000x3000 latency regression") {
-    testVideoEncoderLatency(dai::VideoEncoderProperties::Profile::H264_MAIN, 0.085, 0.100);
-}
-
-TEST_CASE("RVC4 VideoEncoder H265 4000x3000 latency regression") {
-    testVideoEncoderLatency(dai::VideoEncoderProperties::Profile::H265_MAIN, 0.085, 0.100);
-}
-
-TEST_CASE("RVC4 VideoEncoder MJPEG 4000x3000 latency regression") {
-    testVideoEncoderLatency(dai::VideoEncoderProperties::Profile::MJPEG, 0.090, 0.110);
+TEST_CASE("RVC4 VideoEncoder 4000x3000 latency regression") {
+    using Profile = dai::VideoEncoderProperties::Profile;
+    const auto [profile, maxAverageLatency, maxP95Latency] =
+        GENERATE(table<Profile, double, double>({{Profile::H264_MAIN, 0.085, 0.100}, {Profile::H265_MAIN, 0.085, 0.100}, {Profile::MJPEG, 0.090, 0.110}}));
+    CAPTURE(profile);
+    testVideoEncoderLatency(profile, maxAverageLatency, maxP95Latency);
 }

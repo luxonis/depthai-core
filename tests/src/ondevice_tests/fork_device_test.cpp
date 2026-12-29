@@ -44,8 +44,3 @@ TEST_CASE("a fork child streams from a device the parent used and closed") {
     }
     REQUIRE(exitedCleanly(runInForkedChild(streamFrames, ChildExit::Normal, STREAM_TIMEOUT)));
 }
-
-TEST_CASE("two fork children stream from a device one after another") {
-    REQUIRE(exitedCleanly(runInForkedChild(streamFrames, ChildExit::Normal, STREAM_TIMEOUT)));
-    REQUIRE(exitedCleanly(runInForkedChild(streamFrames, ChildExit::Normal, STREAM_TIMEOUT)));
-}

@@ -69,16 +69,6 @@ TEST_CASE("Segmentation mask covers a box smaller than one proto cell", "[detect
     CHECK(cv::countNonZero(mask == 1) == 9);
 }
 
-TEST_CASE("Segmentation mask covers the full input when its size is not a multiple of the proto size", "[detection-parser-segmentation]") {
-    const cv::Mat mask = decode(positiveProto(16, 16), 70, 70, {box(0, 0, 70, 70)});
-    CHECK(cv::countNonZero(mask == 0) == 70 * 70);
-}
-
-TEST_CASE("Segmentation mask works with a proto larger than the input", "[detection-parser-segmentation]") {
-    const cv::Mat mask = decode(positiveProto(16, 16), 8, 8, {box(0, 0, 8, 8)});
-    CHECK(cv::countNonZero(mask == 0) == 8 * 8);
-}
-
 TEST_CASE("Segmentation mask reads the proto cells under each box", "[detection-parser-segmentation]") {
     const int inputSize = GENERATE(64, 70, 8);
     INFO("input " << inputSize << "x" << inputSize << ", proto 16x16");

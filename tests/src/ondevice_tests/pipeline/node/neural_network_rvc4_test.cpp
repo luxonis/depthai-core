@@ -11,6 +11,7 @@
 #include <random>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "depthai/depthai.hpp"
@@ -165,6 +166,8 @@ TEST_CASE("RVC4 NeuralNetwork model loading paths", "[rvc4]") {
 }
 
 TEST_CASE("RVC4 NeuralNetwork reports a model that the selected runtime cannot build", "[rvc4]") {
+    const bool validContainer = GENERATE(true, false);
+    CAPTURE(validContainer);
     auto device = std::make_shared<dai::Device>();
     if(device->getPlatform() != dai::Platform::RVC4) {
         SKIP("RVC4-only test: the SNPE runtime is selected with the backend property 'runtime'");
@@ -172,8 +175,12 @@ TEST_CASE("RVC4 NeuralNetwork reports a model that the selected runtime cannot b
     {
         dai::Pipeline p(device);
         auto nn = p.create<dai::node::NeuralNetwork>();
-        nn->setModelPath(dai::getModelFromZoo(dai::NNModelDescription{"depthai-test-models/simple-concatenate-model", device->getPlatformAsString()}));
-        nn->setBackendProperties({{"runtime", "cpu"}});
+        if(validContainer) {
+            nn->setModelPath(dai::getModelFromZoo(dai::NNModelDescription{"depthai-test-models/simple-concatenate-model", device->getPlatformAsString()}));
+            nn->setBackendProperties({{"runtime", "cpu"}});
+        } else {
+            nn->setOtherModelFormat(std::vector<uint8_t>{1});
+        }
         auto inputQueue = nn->input.createInputQueue();
         auto outputQueue = nn->out.createOutputQueue();
 
@@ -183,12 +190,14 @@ TEST_CASE("RVC4 NeuralNetwork reports a model that the selected runtime cannot b
         } catch(const std::runtime_error& e) {
             message = e.what();
         }
-        const std::string prefix = "Couldn't build the model for the cpu";
+        const std::string prefix = validContainer ? "Couldn't build the model for the cpu" : "Could not load the container";
         REQUIRE_THAT(message, Catch::Matchers::ContainsSubstring(prefix));
-        const auto reasonStart = message.find("runtime: ", message.find(prefix));
-        REQUIRE(reasonStart != std::string::npos);
-        INFO(message);
-        REQUIRE(message.size() > reasonStart + std::string("runtime: ").size());
+        if(validContainer) {
+            const auto reasonStart = message.find("runtime: ", message.find(prefix));
+            REQUIRE(reasonStart != std::string::npos);
+            INFO(message);
+            REQUIRE(message.size() > reasonStart + std::string("runtime: ").size());
+        }
     }
     REQUIRE_FALSE(device->isClosed());
     REQUIRE_NOTHROW(device->getConnectedCameras());
@@ -217,6 +226,34 @@ TEST_CASE("RVC4 NeuralNetwork main input gives the same output for an ImgFrame, 
     CHECK(outputDigest(network.output) == reference);
     network.input->send(rawBuffer(bytes));
     CHECK(outputDigest(network.output) == reference);
+
+    const auto sendImage = [&](std::vector<uint8_t> data, size_t stride, size_t offset) {
+        auto frame = bgrFrame(bytes);
+        frame->setData(std::move(data));
+        frame->setStride(static_cast<unsigned int>(stride));
+        frame->fb.p1Offset = static_cast<unsigned int>(offset);
+        network.input->send(frame);
+    };
+    const size_t rowBytes = network.shape[2] * 3;
+    for(const auto& [stride, offset] : std::vector<std::pair<size_t, size_t>>{{rowBytes + 64, 0}, {rowBytes + 64, 128}, {rowBytes, 128}}) {
+        CAPTURE(stride, offset);
+        std::vector<uint8_t> padded(offset + stride * network.shape[1], 0xFF);
+        for(size_t row = 0; row < network.shape[1]; ++row) {
+            std::copy_n(bytes.begin() + row * rowBytes, rowBytes, padded.begin() + offset + row * stride);
+        }
+        sendImage(std::move(padded), stride, offset);
+        CHECK(outputDigest(network.output) == reference);
+    }
+
+    // Packed data with a stride field that cannot describe it is read as packed (programs that worked before the stride was read)
+    REQUIRE(network.shape[2] == 512);
+    for(const auto& [stride, extraBytes] : std::vector<std::pair<size_t, size_t>>{{512, 0}, {1920 * 3, 0}, {512 * 3 + 1, 0}, {512, 4096}}) {
+        CAPTURE(stride, extraBytes);
+        std::vector<uint8_t> packed(bytes.begin(), bytes.end());
+        packed.resize(packed.size() + extraBytes, 0xFF);
+        sendImage(std::move(packed), stride, 0);
+        CHECK(outputDigest(network.output) == reference);
+    }
 }
 
 TEST_CASE("RVC4 NeuralNetwork rounds a float input half away from zero, clamps it to the input range and maps NaN to 0", "[rvc4]") {

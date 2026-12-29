@@ -6,6 +6,7 @@
 #include <XLink/XLink.h>
 
 #include <algorithm>
+#include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <optional>
 #include <stdexcept>

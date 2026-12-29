@@ -1,5 +1,4 @@
 """Exercise Python access to the public C++ APIs covered by the binding audit."""
-import inspect
 from datetime import timedelta
 
 import depthai as dai
@@ -385,6 +384,8 @@ def test_image_coordinate_remapping():
     assert (restored.x, restored.y) == pytest.approx((160, 120))
     between = dai.ImgFrame.remapPointBetweenFrames(point, source, target)
     assert (between.x, between.y) == pytest.approx((80, 60))
+    rect = transform.transformRect(dai.RotatedRect(dai.Point2f(160, 120, False), dai.Size2f(80, 60, False), 0))
+    assert (rect.size.width, rect.size.height) == pytest.approx((40, 30))
 
 
 @pytest.mark.skipif(not hasattr(dai.node, "HostCamera"), reason="OpenCV support is disabled")
@@ -482,12 +483,6 @@ def test_external_frame_sync_role_isolated():
     assert dai.ExternalFrameSyncRole(2).name == "ISOLATED"
 
 
-def test_host_node_link_args_is_documented_on_host_node():
-    link_args = dai.node.HostNode.__dict__["link_args"]
-    assert "process" in link_args.__doc__
-    assert list(inspect.signature(link_args).parameters) == ["self", "args"]
-
-
 def test_host_node_link_args_links_and_checks_types():
     class FrameSink(dai.node.HostNode):
         def build(self, frames):
@@ -513,6 +508,7 @@ def test_host_node_link_args_links_and_checks_types():
             sink.link_args(manip.out, manip.out)
         with pytest.raises(TypeError, match="Input 'data' cannot be linked"):
             pipeline.create(NNDataSink).build(manip.out)
+    assert "process" in dai.node.HostNode.link_args.__doc__
 
 
 def test_host_node_link_args_supports_all_bound_datatype_enum_classes():
