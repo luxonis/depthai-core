@@ -641,8 +641,10 @@ bool setupHolisticReplayDevice(Pipeline& pipeline,
         auto source = std::dynamic_pointer_cast<SourceNode>(node);
         if(source == nullptr) throw std::runtime_error("Node is listed as a source node but does not implement the SourceNode interface.");
         const auto name = source->getNodeRecordParams().name;
+        DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
         const bool camera = std::dynamic_pointer_cast<node::Camera>(node) || std::dynamic_pointer_cast<node::ColorCamera>(node)
                             || std::dynamic_pointer_cast<node::MonoCamera>(node);
+        DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
         const auto selected = replay::selectNamedArchiveEntry(index.names, name, !camera);
         const auto layout = layoutOf(selected);
         if(!camera) {
@@ -686,7 +688,7 @@ bool setupHolisticReplayDevice(Pipeline& pipeline,
             probe.width = static_cast<int>(std::get<0>(metadataSize.value()));
             probe.height = static_cast<int>(std::get<1>(metadataSize.value()));
             const auto configured = configuredStreamFps(recordConfig, name);
-            probe.fps = configured.has_value() ? configured.value() : 30.0;
+            probe.fps = configured.has_value() ? static_cast<double>(configured.value()) : 30.0;
         }
         probes[name] = probe;
     }

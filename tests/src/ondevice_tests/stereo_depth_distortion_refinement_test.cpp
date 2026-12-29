@@ -33,6 +33,7 @@
 #include "depthai/pipeline/node/MonoCamera.hpp"
 #include "depthai/pipeline/node/Rectification.hpp"
 #include "depthai/pipeline/node/StereoDepth.hpp"
+#include "depthai/utility/CompilerWarnings.hpp"
 #include "utility/DistortionRefinementUtils.hpp"
 
 namespace {
@@ -345,7 +346,9 @@ TEST_CASE("MonoCamera and StereoDepth run with refinement enabled on a calibrati
     pipeline.enableDistortionRefinement();
     auto stereo = pipeline.create<dai::node::StereoDepth>();
     for(const auto socket : BOTH) {
+        DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
         auto mono = pipeline.create<dai::node::MonoCamera>();
+        DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
         mono->setBoardSocket(socket);
         mono->setResolution(dai::MonoCameraProperties::SensorResolution::THE_400_P);
         mono->out.link(socket == Socket::CAM_B ? stereo->left : stereo->right);
