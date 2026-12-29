@@ -291,7 +291,6 @@ static std::shared_ptr<ImgFrame> cloneFrame(const std::shared_ptr<ImgFrame>& inF
     return outFrame;
 }
 
-// Full-range BT.601 with the 8-bit coefficients and rounding of the former FastCV conversion: the same bytes
 template <bool Bgr>
 static void nv12ToRgb888i(const uint8_t* y, const uint8_t* uv, std::size_t srcStride, uint8_t* dst, int width, int height) {
     constexpr int ri = Bgr ? 2 : 0;
