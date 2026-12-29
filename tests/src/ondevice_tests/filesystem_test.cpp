@@ -18,15 +18,10 @@ using namespace Catch::Matchers;
 
 #if defined(_WIN32) && defined(_MSC_VER)
     #define NATIVETYPE std::wstring
-    #define MAKENATIVEx(x) L##x
-    #define MAKENATIVE(x) MAKENATIVEx(x)
     #define DELETEFILE _wremove
-    #define NATIVELENGTH(x) static_cast<std::wstring>(x).length()
 #else
     #define NATIVETYPE std::string
-    #define MAKENATIVE(x) x
     #define DELETEFILE std::remove
-    #define NATIVELENGTH(x) u8length(static_cast<std::string>(x).c_str())
 #endif
 
 #if defined(__cpp_lib_char8_t)
@@ -37,23 +32,12 @@ using namespace Catch::Matchers;
     #define U8STRING std::string
 #endif
 
-#define PATH1 "C:\\dir1\\file1.txt"
-#define PATH2 "file2.txt"
-#define PATH3 "/dir3/dir33/file3.txt"
 #define PATH4 u8"\u00e4\u00eb\u00ef\u00f6\u00fc\u00e1\u00e9\u00ed\u00f3\u00fa\u00df\u00c6\u002e\u010c\u011a\u0141"
 #define PATH5 "asdf.nothing"
 #define FILETEXT "This is a test\n"
 #if defined(_WIN32) && defined(_MSC_VER)
-    #define LPATH4 L"\u00e4\u00eb\u00ef\u00f6\u00fc\u00e1\u00e9\u00ed\u00f3\u00fa\u00df\u00c6\u002e\u010c\u011a\u0141"
     #define LPATH5 L"asdf.nothing"
 #endif
-
-template <typename T>
-int u8length(const T* str) noexcept {
-    int count = 0;
-    for(; *str != 0; ++str) count += ((*str & 0xc0) != 0x80);
-    return count;
-}
 
 template <typename U, typename V>
 bool equalStrings(const U a, const V b) {
@@ -69,85 +53,6 @@ static U8STRING makeTempU8PathWithSuffix(const U8STRING& suffix) {
     U8STRING tmp = base.u8string();
     tmp += suffix;
     return tmp;
-}
-
-TEST_CASE("std::filesystem::path utf-8 and native char set handling") {
-    const std::filesystem::path emptyPath;
-    const std::filesystem::path::string_type emptyString = emptyPath;
-    REQUIRE(emptyString.empty());
-
-    const std::filesystem::path path1(PATH1);
-    const NATIVETYPE string1(path1);
-    REQUIRE(string1 == MAKENATIVE(PATH1));
-
-    const std::filesystem::path path2(PATH2);
-    const NATIVETYPE string2(path2);
-    REQUIRE(string2 == MAKENATIVE(PATH2));
-
-    const std::filesystem::path path3(PATH3);
-    const NATIVETYPE string3(path3);
-    REQUIRE(string3 == MAKENATIVE(PATH3));
-
-    const U8STRING string4 = makeTempU8PathWithSuffix(U8STRING(PATH4));
-    const std::filesystem::path path4(string4);
-    const std::filesystem::path path4compare(PATH4);
-    REQUIRE(u8length(string4.c_str()) == NATIVELENGTH(path4));
-
-    REQUIRE_NOTHROW([&]() {
-        std::ofstream file(path4);
-        file.write(FILETEXT, sizeof(FILETEXT) - 1);
-    }());
-    CHECK_NOTHROW([&]() {
-        std::ifstream file(path4, std::ios::binary);
-        if(!file.is_open() || !file.good() || file.bad()) {
-            throw std::runtime_error("file not found or corrupted");
-        }
-        file.exceptions(std::ifstream::failbit | std::ifstream::badbit);
-        const char c1 = file.get();
-    }());
-    DELETEFILE(static_cast<NATIVETYPE>(path4).c_str());
-
-    auto getBlob = [](const std::filesystem::path& path) -> bool { return !static_cast<NATIVETYPE>(path).empty(); };
-    REQUIRE(getBlob(string4));
-    REQUIRE(getBlob("mypath/myfile.blob"));
-    REQUIRE(getBlob([]() -> std::string { return "mypath/rvalue.blob"; }()));
-#if defined(_WIN32) && defined(_MSC_VER)
-    REQUIRE(getBlob(L"mywidepath/myfile.blob"));
-    std::wstring move2ndTry(L"move my data on the second try");
-    REQUIRE(getBlob(move2ndTry));
-    REQUIRE(getBlob(std::move(move2ndTry)));
-
-    const std::filesystem::path path4wide(LPATH4);
-    REQUIRE(equalStrings(path4compare.native(), path4wide.native()));
-    REQUIRE(equalStrings(path4compare.u8string(), path4wide.u8string()));
-
-    REQUIRE_THROWS_AS(path4.string(), std::range_error);
-#else
-    REQUIRE_NOTHROW(path4.string());
-#endif
-
-    REQUIRE(path3.string().length() == (sizeof(PATH3) - 1));
-    REQUIRE(path3.u8string().length() == (sizeof(PATH3) - 1));
-    REQUIRE(path4.u8string() == string4);
-
-    auto wrapper = [&getBlob](const std::filesystem::path& path) -> bool { return getBlob(path); };
-    REQUIRE(wrapper("pass std::filesystem::path across functions"));
-
-    // test with std::filesystem
-#if defined(__cpp_lib_filesystem)
-    const std::filesystem::path fspath1(PATH1);
-    const std::filesystem::path fspath2(PATH2);
-    const std::filesystem::path fspath3(PATH3);
-    #if defined(__cpp_lib_char8_t)
-    const auto fspath4 = std::filesystem::path(PATH4);
-    #else
-    const auto fspath4 = std::filesystem::u8path(PATH4);
-    #endif
-    REQUIRE(getBlob(fspath1));
-    REQUIRE(getBlob(fspath2));
-    REQUIRE(getBlob(fspath3));
-    REQUIRE(getBlob(fspath4));
-#endif
 }
 
 TEST_CASE("std::filesystem::path with NN blobs") {

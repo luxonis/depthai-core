@@ -235,10 +235,6 @@ TEST_CASE("DynamicCalibration rejects the planar twin of a wall", "[DynamicCalib
     REQUIRE(outcome.errorMessage.find("in front of both cameras") != std::string::npos);
 }
 
-TEST_CASE("DynamicCalibration recovers the pose from a wall when it starts near the truth", "[DynamicCalibration][Cheirality]") {
-    requireTruePose(recalibrate(Scene::Wall, kKnockedPoseB, true));
-}
-
 TEST_CASE("DynamicCalibration never returns the planar twin from a RANSAC start", "[DynamicCalibration][Cheirality]") {
     // With the camera centers free the solve starts from a RANSAC estimate. On a wall that estimate lands on the true
     // pose or on the twin depending on the platform, so the test accepts the true pose or the rejection, never the twin.

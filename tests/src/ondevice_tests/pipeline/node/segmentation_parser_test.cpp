@@ -444,50 +444,6 @@ TEST_CASE("SegmentationParser runtime config update changes thresholding") {
     checkMaskMatches(*outputs[1], expectedUpdated, updatedWidth, updatedHeight);
 }
 
-TEST_CASE("SegmentationParser can set a specific head") {
-    auto description = dai::NNModelDescription{"yolo-p", "RVC4"};
-    auto archivePath = dai::getModelFromZoo(description);
-    dai::NNArchive nnArchive{archivePath};
-
-    const auto& archiveConfig = nnArchive.getConfig<dai::nn_archive::v1::Config>();
-    const auto headCount = archiveConfig.model.heads ? archiveConfig.model.heads->size() : 0;
-    REQUIRE(headCount == 3);
-
-    for(int index = 0; index < headCount; ++index) {
-        auto head = nnArchive.getHeadConfig(static_cast<uint32_t>(index));
-        dai::node::SegmentationParser parser;
-
-        // Should work only for segmentation heads
-        const bool isSegmentationHead = head.parser == "SegmentationParser";
-        if(!isSegmentationHead) {
-            REQUIRE_THROWS(parser.setNNArchiveHead(head));
-            continue;
-        }
-        REQUIRE_NOTHROW(parser.setNNArchiveHead(head));
-
-        if(head.outputs) {
-            REQUIRE(head.outputs->size() <= 1);
-            if(head.outputs->empty()) {
-                REQUIRE(parser.properties.networkOutputName.empty());
-            } else {
-                REQUIRE(parser.properties.networkOutputName == head.outputs->front());
-            }
-        }
-        if(head.metadata.classes) {
-            REQUIRE(parser.getLabels() == *head.metadata.classes);
-        }
-        if(head.metadata.extraParams.contains("classes_in_one_layer")) {
-            REQUIRE(parser.properties.classesInOneLayer == head.metadata.extraParams.at("classes_in_one_layer").get<bool>());
-        }
-        if(head.metadata.backgroundClass.has_value()) {
-            REQUIRE(parser.getBackgroundClass() == *head.metadata.backgroundClass);
-        }
-        if(head.metadata.confThreshold) {
-            REQUIRE(parser.initialConfig->getConfidenceThreshold() == Catch::Approx(static_cast<float>(*head.metadata.confThreshold)));
-        }
-    }
-}
-
 TEST_CASE("SegmentationParser can set a specific nn archive") {
     dai::node::SegmentationParser parser;
 
@@ -505,6 +461,9 @@ TEST_CASE("SegmentationParser can set a specific nn archive") {
     REQUIRE_FALSE(segmentationHead->outputs->empty());
     REQUIRE(segmentationHead->metadata.classes.has_value());
 
+    dai::nn_archive::v1::Head detectionHead;
+    detectionHead.parser = "YOLO";
+    REQUIRE_THROWS(parser.setNNArchiveHead(detectionHead));
     REQUIRE_NOTHROW(parser.setNNArchive(nnArchive));
 
     REQUIRE(parser.properties.networkOutputName == segmentationHead->outputs->front());

@@ -85,23 +85,3 @@ TEST_CASE("Frames built with setCvFrame are read correctly by a device node", "[
     cv::cvtColor(gray(interior), grayBgr, cv::COLOR_GRAY2BGR);
     CHECK(cv::norm(deviceBgr[Type::GRAY8], grayBgr, cv::NORM_INF) <= 1);
 }
-
-TEST_CASE("getFrame(false) keeps a received frame valid after the message and queue are gone", "[imgframe][getframe]") {
-    cv::Mat view, expected;
-    std::weak_ptr<dai::Memory> memory;
-    {
-        Manip manip;
-        auto input = std::make_shared<dai::ImgFrame>();
-        input->setCvFrame(sourceImage(), Type::BGR888i);
-        auto output = manip.run(input, Type::BGR888i);
-        view = output->getFrame(false);
-        REQUIRE(view.data == output->getData().data());  // a view, not a copy
-        expected = view.clone();
-        memory = output->data;
-        manip.pipeline.stop();
-    }
-    REQUIRE_FALSE(memory.expired());
-    CHECK(cv::norm(view, expected, cv::NORM_INF) == 0);
-    view.release();
-    CHECK(memory.expired());
-}

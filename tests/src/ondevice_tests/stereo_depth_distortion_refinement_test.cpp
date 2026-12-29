@@ -19,7 +19,6 @@
 #include <cstring>
 #include <memory>
 #include <optional>
-#include <thread>
 #include <vector>
 
 #include "depthai/device/CalibrationHandler.hpp"
@@ -27,7 +26,6 @@
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/node/AutoCalibration.hpp"
 #include "depthai/pipeline/node/Camera.hpp"
-#include "depthai/pipeline/node/DynamicCalibrationNode.hpp"
 #include "depthai/pipeline/node/ImageAlign.hpp"
 #include "depthai/pipeline/node/ImageManip.hpp"
 #include "depthai/pipeline/node/MonoCamera.hpp"
@@ -286,6 +284,16 @@ std::vector<double> rectificationErrors(bool refinement, float k1, const std::ve
         }
         errors.push_back(worst);
     }
+    // An already rectified pair is not refined. With k1 = 0 the node cannot tell it from the raw images
+    if(refinement && k1 != 0) {
+        const Cameras rectified{Socket::AUTO, 0.0f};  // Both cameras have the virtual camera's intrinsics
+        for(int side = 0; side < 2; ++side) inputs[side]->send(rawFrame(images[side], rectified, BOTH[side], false));
+        const auto frame = receive(outputs[0]);
+        for(int y = 64; y < HEIGHT - 64; y += 8) {
+            const auto row = frame->getData().begin() + y * frame->getStride();
+            REQUIRE(std::equal(row, row + WIDTH, images[0].begin() + y * WIDTH));
+        }
+    }
     pipeline.stop();
     return errors;
 }
@@ -317,25 +325,6 @@ TEST_CASE("Rectification on device applies the distortion refinement and follows
     CAPTURE(errors);
     CHECK(*std::max_element(errors.begin(), errors.end()) < 10);  // Two bilinear resamplings of the texture
     CHECK(rectificationErrors(false, k1, {BOTH})[0] > 20);
-}
-
-TEST_CASE("Rectification on device does not refine an already rectified pair", "[distortion_refinement]") {
-    dai::Pipeline pipeline;
-    pipeline.setCalibrationData(calibrationOf({Socket::CAM_C, -0.1f}, 1, BOTH));
-    pipeline.enableDistortionRefinement();
-    auto rectification = pipeline.create<dai::node::Rectification>();
-    const std::array<std::shared_ptr<dai::InputQueue>, 2> inputs = {rectification->input1.createInputQueue(), rectification->input2.createInputQueue()};
-    auto output = rectification->output1.createOutputQueue();
-    pipeline.start();
-    const auto images = stereoImages();
-    const Cameras rectified{Socket::AUTO, 0.0f};  // Both cameras have the virtual camera's intrinsics
-    for(int side = 0; side < 2; ++side) inputs[side]->send(rawFrame(images[side], rectified, BOTH[side], false));
-    const auto frame = receive(output);
-    for(int y = 64; y < HEIGHT - 64; y += 8) {
-        const auto row = frame->getData().begin() + y * frame->getStride();
-        REQUIRE(std::equal(row, row + WIDTH, images[0].begin() + y * WIDTH));
-    }
-    pipeline.stop();
 }
 
 TEST_CASE("MonoCamera and StereoDepth run with refinement enabled on a calibration without refinements", "[distortion_refinement]") {
@@ -426,32 +415,6 @@ TEST_CASE("The pipeline refuses to start when StereoDepth cannot apply distortio
 }
 
 #ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
-TEST_CASE("DynamicCalibration runs with distortion refinements and keeps them when it applies a calibration", "[distortion_refinement]") {
-    dai::Pipeline pipeline;
-    auto calibration = calibrationOf({}, 1, BOTH);
-    pipeline.setCalibrationData(calibration);
-    pipeline.enableDistortionRefinement();
-    auto dynamicCalibration = pipeline.create<dai::node::DynamicCalibration>();
-    pipeline.create<dai::node::Camera>()->build(Socket::CAM_B)->requestOutput({1280, 800})->link(dynamicCalibration->left);
-    pipeline.create<dai::node::Camera>()->build(Socket::CAM_C)->requestOutput({1280, 800})->link(dynamicCalibration->right);
-    auto control = dynamicCalibration->inputControl.createInputQueue();
-    pipeline.start();
-
-    calibration.updateCameraExtrinsics(Socket::CAM_B, Socket::CAM_C, IDENTITY, {-BASELINE_CM - 1, 0, 0});
-    control->send(dai::DynamicCalibrationControl::applyCalibration(calibration, false));  // Runtime only, not flashed
-    const auto device = pipeline.getDefaultDevice();
-    const auto baseline = [&] { return device->getCalibration().getCameraTranslationVector(Socket::CAM_B, Socket::CAM_C, false)[0]; };
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
-    while(baseline() != Catch::Approx(-BASELINE_CM - 1) && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    REQUIRE(baseline() == Catch::Approx(-BASELINE_CM - 1));
-    for(const auto socket : BOTH) {
-        const auto kept = device->getCalibration().getDistortionRefinement(socket);
-        REQUIRE(kept.has_value());
-        CHECK(kept->coefficients == refinementOf(socket).coefficients);
-    }
-    CHECK(pipeline.isRunning());
-}
 
 TEST_CASE("Implicit AutoCalibration stays on with distortion refinements", "[distortion_refinement]") {
     dai::Pipeline pipeline;

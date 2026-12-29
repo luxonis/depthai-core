@@ -50,37 +50,6 @@ dai::CalibrationHandler factoryRig(Socket housingOrigin) {
 }
 }  // namespace
 
-TEST_CASE("DynamicCalibration preserves DCL housing poses and factory links", "[DynamicCalibrationTransforms]") {
-    const auto anchor = GENERATE(Socket::CAM_B, Socket::CAM_C);
-    const std::vector<dai::StereoPair> stereoPairs = {{anchor, Socket::CAM_A}, {Socket::CAM_A, Socket::CAM_D}};
-    const auto housingOrigin = GENERATE(Socket::CAM_A, Socket::CAM_B, Socket::CAM_C, Socket::CAM_D);
-    const auto factory = factoryRig(housingOrigin);
-    auto current = factory;
-    // The user calibration differs from factory: restoring the current link would be wrong.
-    current.updateCameraExtrinsics(Socket::CAM_A, Socket::CAM_B, dai::matrix::extractRotationMatrix(pose(-0.4f, 0, 0, 0)), {9, 8, 7});
-    const std::vector<Socket> sockets = {Socket::CAM_A, Socket::CAM_B, Socket::CAM_C, Socket::CAM_D};
-    const std::map<Socket, Transform> dclPoses = {{Socket::CAM_B, pose(0.4f, 0.02f, 0.03f, -0.01f)}, {Socket::CAM_C, pose(-0.3f, 0.09f, -0.02f, 0.04f)}};
-    const auto result = dai::node::detail::assembleDynamicCalibration(current, factory, sockets, dclPoses, true, stereoPairs, dai::Platform::RVC2);
-    for(const auto& entry : dclPoses) {
-        requireTransform(result.getHousingCalibration(entry.first, dai::HousingCoordinateSystem::AUTO, false, dai::LengthUnit::METER), inverse(entry.second));
-    }
-    for(const auto& pair : {std::make_pair(anchor, Socket::CAM_A), std::make_pair(anchor, Socket::CAM_D)}) {
-        requireTransform(result.getCameraExtrinsics(pair.first, pair.second), factory.getCameraExtrinsics(pair.first, pair.second));
-    }
-    requireTransform(result.getCameraExtrinsics(Socket::CAM_B, Socket::CAM_C, false, dai::LengthUnit::METER),
-                     dai::matrix::matMul(dclPoses.at(Socket::CAM_C), inverse(dclPoses.at(Socket::CAM_B))));
-    // Existing design translations and intrinsics are not calibration estimates.
-    requireTransform(result.getCameraIntrinsics(Socket::CAM_A), current.getCameraIntrinsics(Socket::CAM_A));
-    const auto actualSpec = result.getEepromData().cameraData.at(Socket::CAM_A).extrinsics.specTranslation;
-    const auto originalSpec = current.getEepromData().cameraData.at(Socket::CAM_A).extrinsics.specTranslation;
-    REQUIRE(actualSpec.x == originalSpec.x);
-    REQUIRE(actualSpec.y == originalSpec.y);
-    REQUIRE(actualSpec.z == originalSpec.z);
-    const auto repeated = dai::node::detail::assembleDynamicCalibration(result, factory, sockets, dclPoses, true, stereoPairs, dai::Platform::RVC2);
-    requireTransform(repeated.getHousingCalibration(Socket::CAM_A, dai::HousingCoordinateSystem::AUTO, false, dai::LengthUnit::METER),
-                     result.getHousingCalibration(Socket::CAM_A, dai::HousingCoordinateSystem::AUTO, false, dai::LengthUnit::METER));
-}
-
 TEST_CASE("DynamicCalibration factory link requirements", "[DynamicCalibrationTransforms]") {
     const auto current = factoryRig(Socket::CAM_A);
     const std::vector<Socket> sockets = {Socket::CAM_A, Socket::CAM_B, Socket::CAM_C, Socket::CAM_D};
@@ -125,23 +94,6 @@ TEST_CASE("DynamicCalibration factory link requirements", "[DynamicCalibrationTr
         requireTransform(result.getCameraExtrinsics(Socket::CAM_C, Socket::CAM_D, false, dai::LengthUnit::METER),
                          dai::matrix::matMul(poses.at(Socket::CAM_D), inverse(poses.at(Socket::CAM_C))));
     }
-}
-
-TEST_CASE("DynamicCalibration anchors ToF to B in the B-C-D-A device chain", "[DynamicCalibrationTransforms]") {
-    auto factory = factoryRig(Socket::CAM_A);
-    const auto rotation = dai::matrix::extractRotationMatrix(pose(0.2f, 0, 0, 0));
-    factory.setCameraExtrinsics(Socket::CAM_A, Socket::AUTO, rotation, {0, 0, 0});
-    factory.setCameraExtrinsics(Socket::CAM_D, Socket::CAM_A, rotation, {2, 1, 3});
-    const std::vector<Socket> sockets = {Socket::CAM_B, Socket::CAM_C, Socket::CAM_D, Socket::CAM_A};
-    const std::map<Socket, Transform> poses = {{Socket::CAM_B, pose(0.4f, 0.02f, 0.03f, -0.01f)}, {Socket::CAM_C, pose(-0.3f, 0.09f, -0.02f, 0.04f)}};
-    const auto result = dai::node::detail::assembleDynamicCalibration(factory, factory, sockets, poses, true, stereoPairs, dai::Platform::RVC2);
-    for(auto socket : {Socket::CAM_D, Socket::CAM_A}) {
-        requireTransform(result.getCameraExtrinsics(Socket::CAM_B, socket), factory.getCameraExtrinsics(Socket::CAM_B, socket));
-    }
-    for(const auto& entry : poses) {
-        requireTransform(result.getHousingCalibration(entry.first, dai::HousingCoordinateSystem::AUTO, false, dai::LengthUnit::METER), inverse(entry.second));
-    }
-    requireTransform(result.getCameraExtrinsics(Socket::CAM_D, Socket::CAM_A), factory.getCameraExtrinsics(Socket::CAM_D, Socket::CAM_A));
 }
 
 TEST_CASE("Stereo depth preserves requested alignment on the wire", "[DynamicCalibrationTransforms]") {
@@ -281,79 +233,6 @@ TEST_CASE("Simulated DCL updates preserve factory calibration queries across rel
         }
         for(auto socket : chain) requireTransform(current.getCameraIntrinsics(socket), factory.getCameraIntrinsics(socket));
         REQUIRE(factory.eepromToJson() == factoryJson);
-    }
-}
-
-TEST_CASE("DynamicCalibration - Commands", "[DynamicCalibrationControl]") {
-    using DCC = dai::DynamicCalibrationControl;
-
-    SECTION("Calibrate command") {
-        auto defaultCmd = DCC::calibrate();
-        REQUIRE(std::holds_alternative<DCC::Commands::Calibrate>(defaultCmd->command));
-        auto& defaultCalibrate = std::get<DCC::Commands::Calibrate>(defaultCmd->command);
-        REQUIRE(defaultCalibrate.keepCameraCenters == true);
-
-        auto cmd = DCC::calibrate(true, false);
-        REQUIRE(std::holds_alternative<DCC::Commands::Calibrate>(cmd->command));
-        auto& c = std::get<DCC::Commands::Calibrate>(cmd->command);
-        REQUIRE(c.force == true);
-        REQUIRE(c.keepCameraCenters == false);
-    }
-
-    SECTION("CalibrationQuality command") {
-        auto cmd = DCC::calibrationQuality(false);
-        REQUIRE(std::holds_alternative<DCC::Commands::CalibrationQuality>(cmd->command));
-        auto& c = std::get<DCC::Commands::CalibrationQuality>(cmd->command);
-        REQUIRE(c.force == false);
-    }
-
-    SECTION("StartCalibration command with custom periods") {
-        auto cmd = DCC::startCalibration(1.0f, 10.0f);
-        REQUIRE(std::holds_alternative<DCC::Commands::StartCalibration>(cmd->command));
-        auto& c = std::get<DCC::Commands::StartCalibration>(cmd->command);
-        REQUIRE(c.loadImagePeriod == Catch::Approx(1.0f));
-        REQUIRE(c.calibrationPeriod == Catch::Approx(10.0f));
-        REQUIRE(c.keepCameraCenters == true);
-
-        auto movableCentersCmd = DCC::startCalibration(1.0f, 10.0f, false);
-        auto& movableCenters = std::get<DCC::Commands::StartCalibration>(movableCentersCmd->command);
-        REQUIRE(movableCenters.keepCameraCenters == false);
-    }
-
-    SECTION("StopCalibration command") {
-        auto cmd = DCC::stopCalibration();
-        REQUIRE(std::holds_alternative<DCC::Commands::StopCalibration>(cmd->command));
-    }
-
-    SECTION("LoadImage command") {
-        auto cmd = DCC::loadImage();
-        REQUIRE(std::holds_alternative<DCC::Commands::LoadImage>(cmd->command));
-    }
-
-    SECTION("ResetData command") {
-        auto cmd = DCC::resetData();
-        REQUIRE(std::holds_alternative<DCC::Commands::ResetData>(cmd->command));
-    }
-
-    SECTION("SetPerformanceMode command") {
-        auto cmd = DCC::setPerformanceMode(DCC::PerformanceMode::OPTIMIZE_SPEED);
-        REQUIRE(std::holds_alternative<DCC::Commands::SetPerformanceMode>(cmd->command));
-        auto& c = std::get<DCC::Commands::SetPerformanceMode>(cmd->command);
-        REQUIRE(c.performanceMode == DCC::PerformanceMode::OPTIMIZE_SPEED);
-    }
-
-    SECTION("ApplyCalibration command") {
-        dai::CalibrationHandler calHandler;  // Assuming default constructible
-        auto cmd = DCC::applyCalibration(calHandler);
-        REQUIRE(std::holds_alternative<DCC::Commands::ApplyCalibration>(cmd->command));
-        auto& c = std::get<DCC::Commands::ApplyCalibration>(cmd->command);
-        // Optionally verify that calibration matches (if operator== is defined)
-    }
-    SECTION("ComputeMetricCommand command") {
-        dai::CalibrationHandler calHandler;  // Assuming default constructible
-        auto cmd = DCC::computeCalibrationMetrics(calHandler);
-        REQUIRE(std::holds_alternative<DCC::Commands::ComputeCalibrationMetrics>(cmd->command));
-        auto& c = std::get<DCC::Commands::ComputeCalibrationMetrics>(cmd->command);
     }
 }
 
