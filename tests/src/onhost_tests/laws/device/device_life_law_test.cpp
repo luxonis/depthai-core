@@ -138,6 +138,7 @@ TEST_CASE("the loss of one device does not disturb the other device, unless the 
     std::array<FakeCamera, 2> cameras;
     std::array<std::shared_ptr<dai::Device>, 2> devices;
     std::array<std::atomic<int64_t>, 2> last{{{-1}, {-1}}};
+    std::atomic<bool> inOrder{true};
     std::array<Joined, 2> readers;
     dai::Pipeline p(false);
     p.setStopOnDeviceLoss(stop);
@@ -156,18 +157,22 @@ TEST_CASE("the loss of one device does not disturb the other device, unless the 
         readers[d].t = std::thread([&, d, stream = FakeCamera::streamOf(scripts[d]->inputs["in"])] {
             while(const auto m = cameras[d].receiveMessage(stream)) {
                 const auto n = std::dynamic_pointer_cast<dai::Buffer>(m)->getSequenceNum();
-                if(n <= last[d]) last[d] = INT64_MIN;  // Not in order
+                if(n <= last[d]) inOrder = false;
                 last[d] = n;
             }
         });
     }
+    const auto checkOrder = [&] {  // Of all messages: first the readers end
+        for(int d = 0; d < 2; ++d) cameras[d].end(), readers[d].t.join();
+        CHECK(inOrder);
+    };
     REQUIRE(soon([&] { return last[0] > 50 && last[1] > 50; }));
     cameras[1].drop();
     REQUIRE(soon([&] { return p.getDeviceState(devices[1]) == State::FAILED; }));
     if(stop) {
         CHECK(soon([&] { return !p.isRunning(); }));
         CHECK(devices[0]->isClosed());
-        return;
+        return checkOrder();
     }
     const auto before = last[0].load();
     CHECK(soon([&] { return last[0] > before + 300; }));  // More than all queues hold: the lost device does not block the source
@@ -175,6 +180,7 @@ TEST_CASE("the loss of one device does not disturb the other device, unless the 
     CHECK(p.getDeviceState(devices[0]) == State::RUNNING);
     p.stop();
     CHECK(devices[0]->isClosed());
+    checkOrder();
 }
 
 TEST_CASE("a camera that is silent is a lost camera", "[.]") {
@@ -203,7 +209,7 @@ TEST_CASE("close and the loss of the link at any time end the device without a h
         Joined trouble;
         const auto device = std::make_shared<dai::Device>(camera.info());
         const auto calls = camera.calls().size();
-        trouble.t = std::thread([&] {
+        trouble.t = std::thread([&, calls] {
             soon([&] { return camera.calls().size() >= calls + size_t(dropAt); }, 1s);
             camera.drop();
             camera.restore();

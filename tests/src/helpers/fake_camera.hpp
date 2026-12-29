@@ -143,8 +143,7 @@ class FakeCamera {
         ++s.inFlight;
         Header h = {};
         h.type = WRITE_REQ, h.stream = *s.id, h.size = uint32_t(data.size());
-        write(h, data.data());
-        return true;
+        return write(h, data.data());
     }
     bool send(const std::string& stream, const std::shared_ptr<dai::ADatatype>& message) {
         const auto data = message->data->getData();
@@ -188,6 +187,10 @@ class FakeCamera {
         return !stopping;
     }
 
+    void waitForEnd(std::chrono::milliseconds limit) {  // Until the host closes the link
+        std::unique_lock<std::mutex> lock(mtx);
+        changed.wait_for(lock, limit, [&, session = sessions.load()] { return isLost(session); });
+    }
     void drop() {  // The cable is out: the host gets no message. The camera stays away until restore()
         online = false;
         std::lock_guard<std::mutex> lock(mtx);
@@ -369,17 +372,18 @@ class FakeCamera {
         return socket < 0 || sessions != session;
     }
 
-    // The caller has the lock. An error is not important here: the read of the session finds it
-    void write(Header h, const uint8_t* data = nullptr) {
+    // The caller has the lock. False: the socket is closed. The read of the session finds this too
+    bool write(Header h, const uint8_t* data = nullptr) {
         const auto now = std::chrono::steady_clock::now().time_since_epoch().count() + clockOffsetNs;
         const uint64_t seconds = now / 1000000000;
         h.tnsec = now % 1000000000, h.tsecLow = uint32_t(seconds), h.tsecHigh = seconds >> 32;
         if(h.id == 0) h.id = nextId++;
         const auto all = [this](const uint8_t* p, size_t n) {
-            for(ssize_t k = 1; n > 0 && k > 0; p += k, n -= k) k = std::max<ssize_t>(0, ::send(socket, p, n, MSG_NOSIGNAL));
+            ssize_t k = 1;
+            for(; n > 0 && k > 0; p += k, n -= k) k = std::max<ssize_t>(0, ::send(socket, p, n, MSG_NOSIGNAL));
+            return k > 0;
         };
-        all(reinterpret_cast<const uint8_t*>(&h), sizeof(h));
-        if(data != nullptr) all(data, h.size);
+        return all(reinterpret_cast<const uint8_t*>(&h), sizeof(h)) && (data == nullptr || all(data, h.size));
     }
 
     void session(int s) {

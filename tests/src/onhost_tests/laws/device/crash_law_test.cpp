@@ -35,7 +35,10 @@ struct Crash {  // The dump in the memory of an RVC2 camera: it stays there unti
             return Json(reports);
         });
         camera.on("getState", [this](const Json&) { return Json(reports); });
-        camera.on("clearCrashDump", Json());
+        camera.on("clearCrashDump", [this](const Json&) {
+            stored = false;
+            return Json();
+        });
     }
 };
 static std::set<std::filesystem::path> archives() {
@@ -106,8 +109,8 @@ TEST_CASE("the user can read the crash dump and the state of the camera, and onl
     CHECK(reports(device.getCrashDump(false)) == Json(crash.reports));
     CHECK(crash.stored);
     CHECK(reports(device.getState()) == Json(crash.reports));
-    CHECK(camera.calls("clearCrashDump").size() == 1);
-    CHECK(crash.stored);
+    CHECK_FALSE(crash.stored);  // The host clears what this request stored
+    crash.stored = true;
     const auto dump = device.getCrashDump(true);
     CHECK(dump->deviceId == camera.id);
     CHECK_FALSE(crash.stored);

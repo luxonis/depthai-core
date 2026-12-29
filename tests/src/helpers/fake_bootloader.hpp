@@ -56,6 +56,9 @@ struct FakeBootloader {
         if(all.size() != size) error = "size of the data";
         return all;
     }
+    Bytes part(size_t offset, size_t size) const {
+        return Bytes(flash.begin() + offset, flash.begin() + offset + size);
+    }
     void write(size_t offset, const Bytes& data, bool progress) {
         namespace response = dai::bootloader::response;
         if(offset + data.size() > flash.size()) error = "past the end";
@@ -103,22 +106,21 @@ struct FakeBootloader {
             a.success = size_t(r.offset) + r.totalSize <= flash.size(), a.totalSize = r.totalSize, a.numPackets = (r.totalSize + 99999) / 100000;
             strcpy(a.errorMsg, a.success ? "" : "past the end");
             send(a);
-            const auto from = flash.begin() + r.offset;
-            for(uint32_t n = 0; a.success && n < r.totalSize; n += 100000) camera.send(CHANNEL, Bytes(from + n, from + std::min(r.totalSize, n + 100000)));
+            for(uint32_t n = 0; a.success && n < r.totalSize; n += 100000) camera.send(CHANNEL, part(r.offset + n, std::min(r.totalSize - n, 100000u)));
         } else if(command == request::SET_BOOTLOADER_CONFIG) {
             const auto r = as<request::SetBootloaderConfig>(data);
             const auto offset = r.offset < 0 ? config : size_t(r.offset);
             write(offset, r.clearConfig ? Bytes(16 << 10, 0xFF) : packets(r.numPackets, r.totalSize), false);
         } else if(command == request::GET_BOOTLOADER_CONFIG) {
             const auto r = as<request::GetBootloaderConfig>(data);
-            const auto from = flash.begin() + (r.offset < 0 ? config : size_t(r.offset));
-            uint32_t size;
-            std::memcpy(&size, &*from, 4);  // BSON begins with its size
+            const auto at = r.offset < 0 ? config : size_t(r.offset);
+            uint32_t size = 0xFFFFFFFF;
+            if(at + 4 <= flash.size()) std::memcpy(&size, &flash[at], 4);  // BSON begins with its size
             response::GetBootloaderConfig a;
-            a.success = size != 0xFFFFFFFF && (r.offset < 0 || r.maxSize == 16 << 10), a.totalSize = size, a.numPackets = 1;
+            a.success = size <= 16 << 10 && at + size <= flash.size() && (r.offset < 0 || r.maxSize == 16 << 10), a.totalSize = size, a.numPackets = 1;
             strcpy(a.errorMsg, a.success ? "" : "no configuration");
             send(a);
-            if(a.success) camera.send(CHANNEL, Bytes(from, from + size));
+            if(a.success) camera.send(CHANNEL, part(at, size));
         } else if(command == request::UPDATE_FLASH_BOOT_HEADER) {
             headers.push_back(as<request::UpdateFlashBootHeader>(data));
             write(0, {}, false);
@@ -141,6 +143,8 @@ struct FakeBootloader {
             const auto r = as<request::BootMemory>(data);
             booted = packets(r.numPackets, r.totalSize);
             camera.state = afterBoot;
+            // The start of the firmware takes time. XLink on the host gives an error for the last packet if the link ends before its thread gets a CPU
+            camera.waitForEnd(std::chrono::milliseconds(watchdogLimit()));
             camera.drop(), camera.restore();
         }
     }

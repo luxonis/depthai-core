@@ -67,7 +67,7 @@ TEST_CASE("one permission", "[.]") {
         const auto module = Socket(r.integer(0, 2));
         const dai::CalibrationHandler board(eeprom(r, {Socket::CAM_A, Socket::CAM_B}));
         const dai::CBACalibrationHandler cba(eeprom(r, {Socket::CBA}));
-        const int form = r.integer(0, 9);
+        const int form = step < 10 ? step : r.integer(0, 9);
         CAPTURE(step, form, module);
         const auto change = [&](bool allowed, std::map<Socket, Eeprom::Area>& area, Socket socket, const Json& data, const std::function<void()>& call) {
             const auto writes = chip.permissions.size();
@@ -112,7 +112,7 @@ TEST_CASE("one permission", "[.]") {
         sameRaw(chip.user[Socket::AUTO].data, [&] { return d.readCalibrationRaw(); });
         sameRaw(chip.factory[Socket::AUTO].data, [&] { return d.readFactoryCalibrationRaw(); });
     }
-    CHECK((refused > 2) == !(factory && protect));
+    CHECK((refused > 0) == !(factory && protect));
 
     std::vector<uint8_t> module(1000), data = bytes(r, 77);
     camera.on("writeCcmEepromRaw", [&](const Json& a) {

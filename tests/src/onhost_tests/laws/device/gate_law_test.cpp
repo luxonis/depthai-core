@@ -114,7 +114,7 @@ TEST_CASE("a camera without the firmware of this library gets it") {
     Rand r(1);
     const auto data = bytes(r, 400000);
     std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
-    inNewProcesses({{"one upload", {"DEPTHAI_DEVICE_RVC4_FWP=" + path.string()}}});
+    inNewProcesses({{"one upload", {"DEPTHAI_DEVICE_RVC4_FWP='" + path.string() + "'"}}});
     std::filesystem::remove(path);
 }
 

@@ -89,7 +89,7 @@ TEST_CASE("a host takes a camera with a bootloader first, then a camera that sta
     }
     const auto [found, info] = DeviceBase::getAnyAvailableDevice(20s);
     CHECK(found);
-    CHECK(lab.available.count(info.getDeviceId()) == 1);
+    CHECK((info.getDeviceId() == lab.cameras[2].id || info.getDeviceId() == lab.cameras[3].id));  // The others are in use
 }
 
 TEST_CASE("a camera is found by its id in the state that the host wants", "[.]") {

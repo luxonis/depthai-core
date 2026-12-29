@@ -38,7 +38,6 @@ struct Sent {  // What one camera got
 };
 
 TEST_CASE("each camera gets exactly its nodes, links, scripts and streams of the pipeline", "[.]") {
-    int between = 0, inside = 0;
     for(unsigned seed = 0; seed < 4; ++seed) {
         CAPTURE(seed);
         Rand r(seed);
@@ -63,15 +62,15 @@ TEST_CASE("each camera gets exactly its nodes, links, scripts and streams of the
         std::array<std::set<Edge>, 2> bridges;  // One bridge for each output and each input, also with more links
         std::set<Edge> links;
         for(int n = 0; n < 9; ++n) {
-            const int a = r.integer(0, 4), b = r.integer(0, 4);
+            const int a = n < 2 ? 0 : r.integer(0, 4), b = n < 2 ? n : r.integer(0, 4);  // The first link stays on its camera, the second one goes to the other
             const std::string o = r.integer(0, 1) ? "x" : "y", i = r.integer(0, 1) ? "u" : "v";
             const auto from = port(scripts[a]->id, "io", o), to = port(scripts[b]->id, "io", i);
             if(!links.insert({from, to}).second) continue;
             scripts[a]->outputs[o].link(scripts[b]->inputs[i]);
             if(home[a] == home[b]) {
-                edges[home[a]].insert({from, to}), ++inside;
+                edges[home[a]].insert({from, to});
             } else {
-                bridges[home[a]].insert({from, "__x_" + from}), bridges[home[b]].insert({"__x_" + to, to}), ++between;
+                bridges[home[a]].insert({from, "__x_" + from}), bridges[home[b]].insert({"__x_" + to, to});
             }
         }
         const auto queue = scripts[0]->outputs["queue"].createOutputQueue();
@@ -111,8 +110,6 @@ TEST_CASE("each camera gets exactly its nodes, links, scripts and streams of the
         p.stop();
         for(const auto& d : devices) CHECK(d->isClosed());
     }
-    CHECK(between > 5);
-    CHECK(inside > 5);
 }
 
 static std::shared_ptr<dai::Buffer> randomMessage(Rand& r, int n) {
@@ -150,7 +147,7 @@ static void requireEqual(const std::shared_ptr<dai::ADatatype>& a, const std::sh
     REQUIRE((x == nullptr) == (y == nullptr));
     if(x) {
         CHECK(x->getSequenceNum() == y->getSequenceNum());
-        CHECK(x->getTimestamp() == y->getTimestamp());
+        CHECK((x->getTimestamp() == y->getTimestamp() && x->getTimestampDevice() == y->getTimestampDevice()));
         REQUIRE(x->getMessageNames().size() == y->getMessageNames().size());
         for(const auto& name : x->getMessageNames()) requireEqual(x->get(name), y->get(name));
         return;
@@ -169,9 +166,9 @@ TEST_CASE("each message that goes through the device comes back one time, in ord
     const auto in = script->inputs["in"].createInputQueue(4, true);
     const auto out = script->outputs["out"].createOutputQueue(4, true);
     p.start();
-    echo.t = std::thread([&] {
-        while(const auto packet = camera.receive(FakeCamera::streamOf(script->inputs["in"])))
-            if(!camera.send(FakeCamera::streamOf(script->outputs["out"]), *packet)) break;
+    echo.t = std::thread([&camera, from = FakeCamera::streamOf(script->inputs["in"]), to = FakeCamera::streamOf(script->outputs["out"])] {
+        while(const auto packet = camera.receive(from))
+            if(!camera.send(to, *packet)) break;
     });
     Rand r(3);
     std::vector<std::shared_ptr<dai::Buffer>> sent;
@@ -179,8 +176,11 @@ TEST_CASE("each message that goes through the device comes back one time, in ord
     sent.push_back(std::make_shared<dai::Buffer>());
     sent.back()->setData(bytes(r, 12 << 20));  // More than the first size of the stream: 5 MB
     sent.push_back(numbered(7));
-    sender.t = std::thread([&] {
-        for(const auto& m : sent) in->send(m);
+    sender.t = std::thread([in, sent] {
+        try {
+            for(const auto& m : sent) in->send(m);
+        } catch(const dai::MessageQueue::QueueException&) {  // The end of a red test closes the queue
+        }
     });
     for(const auto& m : sent) {
         bool timedOut = false;
@@ -259,7 +259,7 @@ TEST_CASE("the end of the pipeline on the device ends the pipeline on the host")
     REQUIRE(soon([&] { return !camera.calls("isPipelineRunning").empty(); }));
     CHECK(p.isRunning());
     camera.pipelineRunning = false;
-    CHECK(soon([&] { return !p.isRunning(); }));  // The host asks each second
+    REQUIRE(soon([&] { return !p.isRunning(); }));  // The host asks each second. wait() has no limit
     p.wait();
 }
 
