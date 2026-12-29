@@ -7,11 +7,7 @@
 #include "depthai/common/Extrinsics.hpp"
 #include "depthai/common/Timestamp.hpp"
 
-extern "C" {
-#include <fastcv/fastcv.h>
-#include <fastcv/fastcvExt.h>
-}
-
+#include <arm_neon.h>
 #include <camera/CameraMetadata.h>
 
 #include <Eigen/Core>
@@ -52,7 +48,6 @@ extern "C" {
 #include "utilities/DeviceModel.hpp"
 #include "utilities/DeviceTreeDiscovery.hpp"
 #include "utilities/ErrorMacros.hpp"
-#include "utilities/FastCvUtils.hpp"
 #include "utilities/FsyncController.hpp"
 #include "utilities/OSUtils.hpp"
 #include "utilities/StereoPairs.hpp"
@@ -296,6 +291,52 @@ static std::shared_ptr<ImgFrame> cloneFrame(const std::shared_ptr<ImgFrame>& inF
     return outFrame;
 }
 
+// Full-range BT.601 with the 8-bit coefficients and rounding of the former FastCV conversion: the same bytes
+template <bool Bgr>
+static void nv12ToRgb888i(const uint8_t* y, const uint8_t* uv, std::size_t srcStride, uint8_t* dst, int width, int height) {
+    constexpr int ri = Bgr ? 2 : 0;
+    const auto sat = [](int x) { return static_cast<uint8_t>(std::clamp(x, 0, 255)); };
+    for(int row = 0; row < height; row += 2) {
+        const uint8_t* c = uv + static_cast<std::size_t>(row / 2) * srcStride;
+        const int rows = std::min(2, height - row);
+        int x = 0;
+        for(; x + 16 <= width; x += 16) {
+            const uint8x8x2_t cuv = vld2_u8(c + x);
+            const int16x8_t u = vreinterpretq_s16_u16(vsubl_u8(cuv.val[0], vdup_n_u8(128)));
+            const int16x8_t v = vreinterpretq_s16_u16(vsubl_u8(cuv.val[1], vdup_n_u8(128)));
+            const int16x8_t dr = vaddq_s16(v, vrshrq_n_s16(vmulq_n_s16(v, 103), 8));
+            const int16x8_t dg = vsubq_s16(vrshrq_n_s16(vmlsq_n_s16(vmulq_n_s16(v, 73), u, 88), 8), v);
+            const int16x8_t db = vaddq_s16(u, vrshrq_n_s16(vmulq_n_s16(u, 198), 8));
+            const auto apply = [](int16x8_t lo, int16x8_t hi, int16x8_t d) {
+                return vqmovun_high_s16(vqmovun_s16(vaddq_s16(lo, vzip1q_s16(d, d))), vaddq_s16(hi, vzip2q_s16(d, d)));
+            };
+            for(int k = 0; k < rows; ++k) {
+                const std::size_t r = static_cast<std::size_t>(row + k);
+                const uint8x16_t yv = vld1q_u8(y + r * srcStride + x);
+                const int16x8_t lo = vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(yv)));
+                const int16x8_t hi = vreinterpretq_s16_u16(vmovl_high_u8(yv));
+                uint8x16x3_t out;
+                out.val[ri] = apply(lo, hi, dr);
+                out.val[1] = apply(lo, hi, dg);
+                out.val[2 - ri] = apply(lo, hi, db);
+                vst3q_u8(dst + r * 3 * width + 3 * x, out);
+            }
+        }
+        for(; x < width; ++x) {
+            const int u = c[x & ~1] - 128;
+            const int v = c[(x & ~1) + 1] - 128;
+            for(int k = 0; k < rows; ++k) {
+                const std::size_t r = static_cast<std::size_t>(row + k);
+                const int yy = y[r * srcStride + x];
+                uint8_t* px = dst + r * 3 * width + 3 * x;
+                px[ri] = sat(yy + v + ((103 * v + 128) >> 8));
+                px[1] = sat(yy + ((73 * v - 88 * u + 128) >> 8) - v);
+                px[2 - ri] = sat(yy + u + ((198 * u + 128) >> 8));
+            }
+        }
+    }
+}
+
 static std::shared_ptr<ImgFrame> convertToFormat(ImgFrame::Type type, std::shared_ptr<ImgFrame> inFrame) {
     DAI_CHECK_IN(inFrame);
     DAI_CHECK_IN(inFrame->getType() == ImgFrame::Type::NV12);
@@ -325,22 +366,8 @@ static std::shared_ptr<ImgFrame> convertToFormat(ImgFrame::Type type, std::share
     DAI_CHECK_IN(outFrame->data);
     const uint8_t* srcPtr = inFrame->getData().data();
     uint8_t* dstPtr = outFrame->getData().data();
-    fcvRun([&]() {
-        fcvColorYCbCr420PseudoPlanarToRGB888u8(srcPtr,
-                                               srcPtr + inFrame->fb.p2Offset,
-                                               inFrame->getWidth(),
-                                               inFrame->getHeight(),
-                                               inFrame->getStride(),
-                                               inFrame->getStride(),
-                                               dstPtr,
-                                               outFrame->getStride());
-    });
-    if(type == ImgFrame::Type::BGR888i) {
-        auto tmpData = dai::AcceleratorMemory::create(outputSize);
-        DAI_CHECK_IN(dstPtr && tmpData && tmpData->data());
-        fcvRun([&]() { fcvColorRGB888ToBGR888u8(dstPtr, inFrame->getWidth(), inFrame->getHeight(), 0, tmpData->data(), 0); });
-        outFrame->data = tmpData;
-    }
+    const auto convert = type == ImgFrame::Type::BGR888i ? nv12ToRgb888i<true> : nv12ToRgb888i<false>;
+    convert(srcPtr, srcPtr + inFrame->fb.p2Offset, inFrame->getStride(), dstPtr, static_cast<int>(inFrame->getWidth()), static_cast<int>(inFrame->getHeight()));
     return outFrame;
 }
 
