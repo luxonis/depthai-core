@@ -29,7 +29,8 @@ class async_logger;
 }
 namespace dcl {
 class CameraSensorHandle;
-}
+class CameraCalibrationHandle;
+}  // namespace dcl
 namespace dai {
 namespace node {
 
@@ -159,6 +160,20 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
      */
     bool runOnHost() const override;
 
+    /**
+     * Threads the dynamic calibration library computes on: counts, nice value and CPU affinity. The library's
+     * threads are process-wide, so the policy reaches every DynamicCalibration and AutoCalibration node in the
+     * same process (the device firmware or the host application). It is applied when the node starts; fields
+     * left empty keep the values in effect in the process (the library defaults, the firmware defaults, or the
+     * values an earlier node set). Set before the pipeline is built.
+     */
+    void setThreadPolicy(const DynamicCalibrationThreadPolicy& policy);
+
+    /**
+     * Thread policy set with setThreadPolicy(); all fields are empty unless set.
+     */
+    DynamicCalibrationThreadPolicy getThreadPolicy() const;
+
     void postBuildStage() override;
 
     /**
@@ -228,6 +243,7 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
         MARKERS_NOT_VISIBLE = 10,  // World constraints set and a required marker was not seen by two cameras
     };
 
+    void onStart() override;
     void run() override;
 
     ErrorCode runCalibration(const dai::CalibrationHandler& calibHandler, const bool force = false, const bool keepCameraCenters = true);
@@ -248,8 +264,9 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
 
     void computeMetrics(const CalibrationHandler& handler);
     const ConnectedSensor* findConnectedSensor(CameraBoardSocket socket) const;
+    std::shared_ptr<dcl::CameraCalibrationHandle> toDclCalibration(const CalibrationHandler& handler, const ConnectedSensor& sensor) const;
     ErrorCode initializeAuxiliarySensors(const EepromData& eepromData);
-    void setCalibration(CalibrationHandler& handler, bool flash);
+    ErrorCode setCalibration(const CalibrationHandler& handler, bool flash);
 
     Platform getPlatform() const;  // RVC4 inside the RVC4 firmware, which has no device handle
 

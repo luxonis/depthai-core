@@ -22,13 +22,13 @@ namespace node {
  * @brief Stitching node. Combines N time-synced image streams into a single stitched image.
  *
  * The node runs on the host by default and can run on an RVC4 device when selected with `setRunOnHost(false)`; RVC2
- * cannot run it on-device, so there it falls back to the host. Host execution requires depthai-core OpenCV support.
+ * cannot run it on-device, so there it falls back to the host. Host execution needs no OpenCV.
  * Inputs are fixed at build() time and synced by an internal Sync subnode that follows the node's execution side, so
  * host-mode sources may come from different devices. Two independent stitching modes are available:
  *
  *  - `Mode::PANORAMA` composes a panorama of the calibrated, undistorted inputs from their intrinsics and rotations
- *    by default. With `setUseInputCalibration(false)` it wraps OpenCV's cv::Stitcher instead and registers the images
- *    from their content, so no calibration is needed, but the cameras have to overlap.
+ *    by default. With `setUseInputCalibration(false)` it registers the images from their content instead, with the steps
+ *    and the results of OpenCV's cv::Stitcher, so no calibration is needed, but the cameras have to overlap.
  *  - `Mode::PLANAR_PROJECTION` projects the images onto a plane given in the common origin frame of the inputs
  *    (bird's-eye view), driven purely by the calibration carried in the messages, so it also works without overlap.
  *    All input transformations must have the same origin camera socket.
@@ -40,7 +40,7 @@ namespace node {
  * projection formulas), the focal length is the radius of the projection surface in pixels and the principal point is the
  * pixel the panorama Z axis projects to. A dai::CameraModel names a projection surface together with a distortion model;
  * the panorama is rendered straight onto its surface, so the output never carries distortion coefficients and
- * getDistortionModel() on it reports the surface, not a lens. See src/pipeline/utilities/Stitching/README.md for the details.
+ * getDistortionModel() on it reports the surface, not a lens.
  * A panorama composed from the input calibration is expressed in the destination
  * coordinate system of the inputs, centered at the mean of their camera centers. A visually registered panorama is only
  * known relative to its inputs, so it is expressed through the first contributing input: in the destination coordinate
@@ -107,7 +107,7 @@ class Stitching : public DeviceNodeCRTP<DeviceNode, Stitching, StitchingProperti
      * Nonzero pixels identify each source's seam region, or the pixels retained after direct copying in input order.
      * Linked outputs emit once when the composition is prepared, and again after it is reset. Available on the host
      * in PANORAMA mode with input calibration. Link to ImgDetectionsFilter.inputSourceMasks using the detection key
-     * for the corresponding camera. Multiband blending can mix sources near seams beyond these regions.
+     * for the corresponding camera. Blending can mix sources near seams beyond these regions.
      */
     OutputMap outSourceMasks{*this, "outSourceMasks", {DEFAULT_NAME, DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, false}}}}};
 
@@ -156,6 +156,12 @@ class Stitching : public DeviceNodeCRTP<DeviceNode, Stitching, StitchingProperti
      * The plane is expressed in the common origin frame of the incoming transformations, which is the camera socket
      * their extrinsics are relative to. A plane that all cameras look at from the same side gives the usual bird's-eye
      * view; the plane does not have to be horizontal.
+     *
+     * In `Mode::PANORAMA` with `setUseInputCalibration(true)`, the plane is the ground: the panorama is levelled with it
+     * and projected onto it out to `setMaxRange()` from the mean camera center, and onto a vertical wall beyond. The
+     * camera positions are then used, so that what lies on the ground lines up across cameras mounted apart. Every camera
+     * must be on the same side of the plane. Without a plane, the panorama treats the cameras as sharing one center and
+     * everything as far away.
      */
     void setPlane(const Plane& plane);
     void setPlane(const Point3f& point, const Point3f& normal, LengthUnit unit = LengthUnit::CENTIMETER);
@@ -181,6 +187,12 @@ class Stitching : public DeviceNodeCRTP<DeviceNode, Stitching, StitchingProperti
      * Distance from a camera center beyond which the plane is not painted anymore. Bounds the automatic view and cuts
      * off the region around the horizon, where a few pixels are stretched over a large part of the plane. Defaults to
      * 10 meters.
+     *
+     * In a panorama projected onto the ground (see `setPlane()`), it is the distance to the wall instead. Everything that
+     * does not lie on the ground is treated as standing at that distance, so set it to the typical distance of the
+     * background, not to the extent of the ground: what is farther than the wall is doubled at the seams by about the
+     * camera spacing divided by the wall distance, in radians. With cameras 70 cm apart, the 10 meter default misplaces
+     * a distant background by 4 degrees, which is worse than not setting a plane; a wall at 60 meters keeps it within 0.7.
      */
     void setMaxRange(float range, LengthUnit unit = LengthUnit::CENTIMETER);
     float getMaxRange(LengthUnit unit = LengthUnit::CENTIMETER) const;
@@ -208,15 +220,16 @@ class Stitching : public DeviceNodeCRTP<DeviceNode, Stitching, StitchingProperti
 
     /**
      * Use the intrinsics and rotations carried by the input ImgTransformations to compose a panorama. Enabled by
-     * default; `false` registers the images visually with OpenCV's cv::Stitcher instead, see `setContinuous()` and
-     * `setEstimationFrames()`.
+     * default; `false` registers the images visually instead (the steps and results of OpenCV's cv::Stitcher), see
+     * `setContinuous()` and `setEstimationFrames()`.
      *
      * All inputs must be expressed relative to exactly the same destination device ID and camera socket. Translation
      * is ignored, so all camera centers are treated as coincident. Cylindrical panoramas use the normalized mean input
      * camera Y axis as the cylinder axis. When enabled, panorama composition starts from the first synchronized group
      * without feature matching or bundle adjustment. With `SeamFinder::NONE`, warped inputs are copied in order and
      * later inputs replace earlier ones in overlapping regions. Other seam finders enable seam estimation, exposure
-     * compensation, and multiband blending. The prepared composition is reused for subsequent groups. Only undistorted
+     * compensation, and blending. The prepared composition is reused for subsequent groups, while the exposure gains keep
+     * following the overlaps of the incoming groups. Only undistorted
      * inputs are accepted. Only used in `Mode::PANORAMA`.
      */
     void setUseInputCalibration(bool useInputCalibration);
@@ -266,7 +279,7 @@ class Stitching : public DeviceNodeCRTP<DeviceNode, Stitching, StitchingProperti
 
     /**
      * Set the panorama seam finder. In calibrated panorama mode, `NONE` selects direct composition; other values also
-     * enable exposure compensation and multiband blending.
+     * enable exposure compensation and blending.
      */
     void setSeamFinder(SeamFinder finder);
     SeamFinder getSeamFinder() const;

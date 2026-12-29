@@ -10,6 +10,7 @@
 
 #include "archive.h"
 #include "archive_entry.h"
+#include "utility/ArchiveSession.hpp"
 
 namespace dai {
 namespace utility {
@@ -74,88 +75,29 @@ void archiveFilesCompressed(const std::filesystem::path& archivePath,
 }
 
 std::vector<std::string> filenamesInArchive(const std::filesystem::path& archivePath) {
+    ArchiveSession session(archivePath, "Archive");
     std::vector<std::string> result;
-
-    struct archive* a = nullptr;
-    struct archive_entry* entry = nullptr;
-
-    a = archive_read_new();
-    if(a == nullptr) {
-        throw std::runtime_error("Could not initialize archive.");
-    }
-    archive_read_support_filter_all(a);
-    archive_read_support_format_all(a);
-#if defined(_WIN32)
-    int r = archive_read_open_filename_w(a, archivePath.c_str(), 10240);
-#else
-    int r = archive_read_open_filename(a, archivePath.c_str(), 10240);
-#endif
-    if(r != ARCHIVE_OK) {
-        throw std::runtime_error("Could not open archive.");
-    }
-    while(archive_read_next_header(a, &entry) == ARCHIVE_OK) {
-        result.emplace_back(archive_entry_pathname(entry));
-        archive_read_data_skip(a);
-    }
-    r = archive_read_free(a);
-    if(r != ARCHIVE_OK) {
-        throw std::runtime_error("Could not free archive.");
-    }
-
+    session.forEachEntry([&](struct archive_entry* entry) {
+        const char* name = archive_entry_pathname(entry);
+        if(name == nullptr) session.fail("cannot be read");
+        result.emplace_back(name);
+    });
     return result;
 }
 
 std::vector<uint8_t> readFileInArchive(const std::filesystem::path& archivePath, const std::string& fileInArchive) {
-    struct archive* a = nullptr;
-    struct archive_entry* entry = nullptr;
-
-    a = archive_read_new();
-    if(a == nullptr) {
-        throw std::runtime_error("Could not initialize archive.");
-    }
-    archive_read_support_filter_all(a);
-    archive_read_support_format_all(a);
-#if defined(_WIN32)
-    int r = archive_read_open_filename_w(a, archivePath.c_str(), 10240);
-#else
-    int r = archive_read_open_filename(a, archivePath.c_str(), 10240);
-#endif
-
-    bool archiveOpened = false;
-    if(r == ARCHIVE_OK) {
-        archiveOpened = true;
-        while(archive_read_next_header(a, &entry) == ARCHIVE_OK) {
-            if(fileInArchive == archive_entry_pathname(entry)) {
-                std::vector<uint8_t> result;
-                char buff[8192];
-                la_ssize_t bytesRead = 0;
-                while((bytesRead = archive_read_data(a, buff, sizeof(buff))) > 0) {
-                    result.insert(result.end(), buff, buff + bytesRead);
-                }
-                if(bytesRead < 0) {
-                    archive_read_free(a);
-                    throw std::runtime_error(fmt::format("Could not read file {} from archive {}.", fileInArchive, archivePath));
-                }
-
-                r = archive_read_free(a);
-                if(r != ARCHIVE_OK) {
-                    throw std::runtime_error("Could not free archive.");
-                }
-                return result;
-            }
-            archive_read_data_skip(a);
-        }
-    }
-
-    r = archive_read_free(a);
-
-    if(!archiveOpened) {
-        throw std::runtime_error("Could not open archive.");
-    }
-    if(r != ARCHIVE_OK) {
-        throw std::runtime_error("Could not free archive.");
-    }
-    throw std::runtime_error(fmt::format("File {} not found in archive {}.", fileInArchive, archivePath));
+    ArchiveSession session(archivePath, "Archive");
+    std::vector<uint8_t> result;
+    bool found = false;
+    session.forEachEntry([&](struct archive_entry* entry) {
+        if(found) return;
+        const char* name = archive_entry_pathname(entry);
+        if(name == nullptr || fileInArchive != name) return;
+        found = true;
+        session.readCurrentEntry([&](const char* data, std::size_t size) { result.insert(result.end(), data, data + size); });
+    });
+    if(!found) throw std::runtime_error(fmt::format("File {} not found in archive {}.", fileInArchive, archivePath));
+    return result;
 }
 
 void extractFiles(const std::filesystem::path& archivePath,
@@ -165,48 +107,22 @@ void extractFiles(const std::filesystem::path& archivePath,
         throw std::invalid_argument("filesInArchive and filesOnDisk must have the same size");
     }
 
-    struct archive* a = nullptr;
-    struct archive_entry* entry = nullptr;
-    std::ofstream outFileStream;
-
-    a = archive_read_new();
-    if(a == nullptr) {
-        throw std::runtime_error("Could not initialize archive.");
-    }
-    archive_read_support_filter_all(a);
-    archive_read_support_format_all(a);
-#if defined(_WIN32)
-    int r = archive_read_open_filename_w(a, archivePath.c_str(), 10240);
-#else
-    int r = archive_read_open_filename(a, archivePath.c_str(), 10240);
-#endif
-    if(r != ARCHIVE_OK) {
-        throw std::runtime_error("Could not open archive.");
-    }
-    while(archive_read_next_header(a, &entry) == ARCHIVE_OK) {
+    ArchiveSession session(archivePath, "Archive");
+    session.forEachEntry([&](struct archive_entry* entry) {
+        const char* name = archive_entry_pathname(entry);
+        if(name == nullptr) return;
         for(size_t i = 0; i < filesInArchive.size(); i++) {
-            const auto& file = filesInArchive[i];
-            if(file == archive_entry_pathname(entry)) {
-                const auto& outFile = filesOnDisk[i];
-                outFileStream.open(outFile, std::ios::binary);
-                if(!outFileStream) {
-                    throw std::runtime_error(fmt::format("Could not open file {} for writing.", outFile));
-                }
-                size_t size = archive_entry_size(entry);
-                std::vector<uint8_t> buff(size);
-                archive_read_data(a, buff.data(), size);
-                outFileStream.write(reinterpret_cast<char*>(buff.data()), size);
-                outFileStream.close();
-                break;
-            }
+            if(filesInArchive[i] != name) continue;
+            const auto& outFile = filesOnDisk[i];
+            std::ofstream outFileStream(outFile, std::ios::binary);
+            if(!outFileStream) throw std::runtime_error(fmt::format("Could not open file {} for writing.", outFile));
+            session.readCurrentEntry([&](const char* data, std::size_t size) {
+                outFileStream.write(data, static_cast<std::streamsize>(size));
+                if(!outFileStream) throw std::runtime_error(fmt::format("Could not write file {}.", outFile));
+            });
+            break;
         }
-        archive_read_data_skip(a);
-    }
-
-    r = archive_read_free(a);
-    if(r != ARCHIVE_OK) {
-        throw std::runtime_error("Could not free archive.");
-    }
+    });
 }
 
 }  // namespace utility

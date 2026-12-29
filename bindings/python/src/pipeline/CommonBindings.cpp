@@ -8,9 +8,8 @@
 #include <array>
 #include <vector>
 
-#include "hedley/hedley.h"
-
 #include "depthai/common/CameraBoardSocket.hpp"
+#include "depthai/common/CameraExposureOffset.hpp"
 #include "depthai/common/CameraFeatures.hpp"
 #include "depthai/common/CameraImageOrientation.hpp"
 #include "depthai/common/CameraSensorType.hpp"
@@ -47,11 +46,8 @@
 #include "depthai/common/UsbSpeed.hpp"
 #include "depthai/common/WorldConstraints.hpp"
 #include "depthai/common/YoloDecodingFamily.hpp"
-
-#include "depthai/common/CameraExposureOffset.hpp"
-#include "depthai/common/CameraFeatures.hpp"
-#include "depthai/common/StereoPair.hpp"
 #include "depthai/utility/ProfilingData.hpp"
+#include "hedley/hedley.h"
 
 void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -81,6 +77,7 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
     py::class_<ChipTemperatureRVC4> chipTemperatureRVC4(m, "ChipTemperatureRVC4", DOC(dai, ChipTemperatureRVC4));
     py::class_<CpuUsage> cpuUsage(m, "CpuUsage", DOC(dai, CpuUsage));
     py::enum_<CameraModel> cameraModel(m, "CameraModel", DOC(dai, CameraModel));
+    py::class_<DistortionRefinement> distortionRefinement(m, "DistortionRefinement", DOC(dai, DistortionRefinement));
     py::class_<StereoRectification> stereoRectification(m, "StereoRectification", DOC(dai, StereoRectification));
     py::class_<Extrinsics> extrinsics(m, "Extrinsics", DOC(dai, Extrinsics));
     py::class_<MultiDeviceExtrinsics> multiDeviceExtrinsics(m, "MultiDeviceExtrinsics", DOC(dai, MultiDeviceExtrinsics));
@@ -478,21 +475,21 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
 
         .def_property_readonly_static("RGB",
                                       [](py::object) {
-                                          PyErr_WarnEx(PyExc_DeprecationWarning, "RGB is deprecated, use CAM_A or address camera by name instead.", 1);
+                                          PyErr_WarnEx(PyExc_FutureWarning, "RGB is deprecated, use CAM_A or address camera by name instead.", 1);
                                           return CameraBoardSocket::CAM_A;
                                       })
         .def_property_readonly_static("CENTER",
                                       [](py::object) {
-                                          PyErr_WarnEx(PyExc_DeprecationWarning, "CENTER is deprecated, use CAM_A or address camera by name  instead.", 1);
+                                          PyErr_WarnEx(PyExc_FutureWarning, "CENTER is deprecated, use CAM_A or address camera by name  instead.", 1);
                                           return CameraBoardSocket::CAM_A;
                                       })
         .def_property_readonly_static("LEFT",
                                       [](py::object) {
-                                          PyErr_WarnEx(PyExc_DeprecationWarning, "LEFT is deprecated, use CAM_B or address camera by name  instead.", 1);
+                                          PyErr_WarnEx(PyExc_FutureWarning, "LEFT is deprecated, use CAM_B or address camera by name  instead.", 1);
                                           return CameraBoardSocket::CAM_B;
                                       })
         .def_property_readonly_static("RIGHT", [](py::object) {
-            PyErr_WarnEx(PyExc_DeprecationWarning, "RIGHT is deprecated, use CAM_C or address camera by name  instead.", 1);
+            PyErr_WarnEx(PyExc_FutureWarning, "RIGHT is deprecated, use CAM_C or address camera by name  instead.", 1);
             return CameraBoardSocket::CAM_C;
         });
     HEDLEY_DIAGNOSTIC_POP
@@ -716,6 +713,11 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("accelerometer", &ImuCalibrationParams::accelerometer)
         .def_readwrite("gyroscope", &ImuCalibrationParams::gyroscope);
 
+    distortionRefinement.def(py::init<>())
+        .def_readwrite("nx", &DistortionRefinement::nx, DOC(dai, DistortionRefinement, nx))
+        .def_readwrite("ny", &DistortionRefinement::ny, DOC(dai, DistortionRefinement, ny))
+        .def_readwrite("gridBounds", &DistortionRefinement::gridBounds, DOC(dai, DistortionRefinement, gridBounds))
+        .def_readwrite("coefficients", &DistortionRefinement::coefficients, DOC(dai, DistortionRefinement, coefficients));
     eepromData.def(py::init<>())
         .def_readwrite("version", &EepromData::version)
         .def_readwrite("boardCustom", &EepromData::boardCustom)
@@ -736,7 +738,8 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("stereoUseSpecTranslation", &EepromData::stereoUseSpecTranslation)
         .def_readwrite("stereoEnableDistortionCorrection", &EepromData::stereoEnableDistortionCorrection)
         .def_readwrite("verticalCameraSocket", &EepromData::verticalCameraSocket)
-        .def_readwrite("imuCalibrationParams", &EepromData::imuCalibrationParams);
+        .def_readwrite("imuCalibrationParams", &EepromData::imuCalibrationParams)
+        .def_readwrite("distortionRefinements", &EepromData::distortionRefinements);
 
     m.attr("ImuParameters") = m.attr("ImuCalibrationParams");
     m.attr("ImuModelParams") = m.attr("ImuNoiseParameters");

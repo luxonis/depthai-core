@@ -1,5 +1,6 @@
 #include "depthai/pipeline/node/DynamicCalibrationNode.hpp"
 
+#include "utility/DistortionRefinementUtils.hpp"
 #include "utility/ErrorMacros.hpp"
 #include "utility/ImgFrameView.hpp"
 #include "utility/Logging.hpp"
@@ -7,6 +8,12 @@
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     #include <opencv2/opencv.hpp>
 #endif
+#include <fmt/ranges.h>
+#ifdef __GLIBC__
+    #include <malloc.h>
+#endif
+
+#include <ThreadControl.hpp>
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -18,6 +25,7 @@
 #include <pipeline/ThreadedNodeImpl.hpp>
 #include <set>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <utility/ErrorMacros.hpp>
 #include <vector>
@@ -181,6 +189,41 @@ std::string joinIds(const std::vector<int32_t>& ids) {
     return joined;
 }
 
+void applyThreadPolicy(const DynamicCalibrationThreadPolicy& policy, spdlog::logger& logger) {
+    if(!policy.schedulerThreads && !policy.openCvThreads && !policy.niceness && !policy.cpuAffinity) {
+        return;
+    }
+    const auto maxThreads = static_cast<int32_t>(std::max(1U, std::thread::hardware_concurrency()));
+    auto takeCount = [&](const std::optional<int32_t>& value, const char* name) -> std::optional<size_t> {
+        if(!value) return std::nullopt;
+        if(*value < 1 || *value > maxThreads) {
+            logger.error("DynamicCalibration thread policy: {} must be 1 to {}, got {}; ignoring it", name, maxThreads, *value);
+            return std::nullopt;
+        }
+        return static_cast<size_t>(*value);
+    };
+    dcl::ThreadPolicy dclPolicy;
+    dclPolicy.schedulerThreads = takeCount(policy.schedulerThreads, "schedulerThreads");
+    dclPolicy.openCvThreads = takeCount(policy.openCvThreads, "openCvThreads");
+    dclPolicy.niceness = policy.niceness;
+    if(policy.cpuAffinity) {
+        dclPolicy.cpuAffinity = std::vector<unsigned int>(policy.cpuAffinity->begin(), policy.cpuAffinity->end());
+    }
+    const dcl::Result<void> result = dcl::setThreadPolicy(dclPolicy);
+    if(result.errorCode != 0) {
+        logger.log(result.passed() ? spdlog::level::warn : spdlog::level::err, "DynamicCalibration thread policy: {}", result.errorMessage());
+    }
+    const dcl::ThreadPolicy applied = dcl::getThreadPolicy();
+    const std::string cpus = !applied.cpuAffinity           ? "inherited"
+                             : applied.cpuAffinity->empty() ? "all"
+                                                            : fmt::format("{}", fmt::join(*applied.cpuAffinity, ","));
+    logger.info("DynamicCalibration thread policy in effect: {} scheduler threads, {} OpenCV threads, nice {}, cpus {}",
+                applied.schedulerThreads.value_or(0),
+                applied.openCvThreads.value_or(0),
+                applied.niceness ? std::to_string(*applied.niceness) : std::string("inherited"),
+                cpus);
+}
+
 }  // namespace
 
 std::vector<std::vector<float>> DclUtils::calibrationHandleToTransform(const std::shared_ptr<const dcl::CameraCalibrationHandle>& calibration) {
@@ -262,7 +305,7 @@ class DynamicCalibration::Impl {
     std::shared_ptr<dcl::Device> device;
     dcl::DynamicCalibration dynCalibImpl;
     std::optional<CalibrationHandler> factoryCalibration;
-    std::optional<bool> perpendicularOpticalAxis;
+    bool perpendicularOpticalAxis = true;
     std::shared_ptr<DynamicCalibrationTelemetryAggregateState> telemetryAggregateState = std::make_shared<DynamicCalibrationTelemetryAggregateState>();
     utility::Telemetry::AggregateMetricsHandle telemetryAggregateMetricsHandle = 0;
 };
@@ -320,6 +363,15 @@ void DynamicCalibration::warnConstraintMismatch(const std::string& reason) {
     } else {
         logger->debug("Calibration rejected: {}", reason);
     }
+}
+
+void DynamicCalibration::setThreadPolicy(const DynamicCalibrationThreadPolicy& policy) {
+    DAI_CHECK_V(!getParentPipeline().isBuilt(), "DynamicCalibration::setThreadPolicy: cannot change the thread policy once the pipeline is built");
+    properties.threadPolicy = policy;
+}
+
+DynamicCalibrationThreadPolicy DynamicCalibration::getThreadPolicy() const {
+    return properties.threadPolicy;
 }
 
 void DynamicCalibration::trackMissingMarkers(bool accepted) {
@@ -449,14 +501,21 @@ std::shared_ptr<dcl::CameraCalibrationHandle> DclUtils::convertDaiCalibrationToD
                                                                                    CameraBoardSocket boardSocket,
                                                                                    const std::vector<std::vector<float>>& intrinsicsOverride,
                                                                                    const std::vector<float>& distortionOverride,
-                                                                                   const CameraModel distortionModelOverride) {
+                                                                                   const CameraModel distortionModelOverride,
+                                                                                   bool distortionRefinement) {
     const auto baseToSocketTransform = DclUtils::computeBaseToSocketTransform(currentCalibration, boardSocketBase, boardSocket);
+    std::optional<DistortionRefinement> refinement;
+    if(distortionRefinement) {
+        const auto eeprom = currentCalibration.getEepromData();
+        if(utility::hasCalibratedDistortion(eeprom, boardSocket, distortionOverride)) refinement = utility::findDistortionRefinement(eeprom, boardSocket);
+    }
 
     return DclUtils::createDclCalibration(matrix::vectorMatrixToMatrix3x3(intrinsicsOverride),
                                           distortionOverride,
                                           matrix::extractRotationMatrix(baseToSocketTransform),
                                           matrix::extractTranslationVector(baseToSocketTransform),
-                                          distortionModelOverride);
+                                          distortionModelOverride,
+                                          refinement);
 }
 
 void DclUtils::setHousingToDai(CalibrationHandler& calibHandler, const std::vector<std::vector<float>>& transformHousingToHousingOrigin) {
@@ -740,7 +799,8 @@ std::shared_ptr<dcl::CameraCalibrationHandle> DclUtils::createDclCalibration(con
                                                                              const std::vector<float>& distortionCoefficients,
                                                                              const std::vector<std::vector<float>>& rotationMatrix,
                                                                              const std::vector<float>& translationVector,
-                                                                             const CameraModel distortionModel) {
+                                                                             const CameraModel distortionModel,
+                                                                             const std::optional<DistortionRefinement>& refinement) {
     dcl::scalar_t cameraMatrixArr[9];
     dcl::scalar_t rvec[3];
     dcl::scalar_t tvec[3];
@@ -760,16 +820,29 @@ std::shared_ptr<dcl::CameraCalibrationHandle> DclUtils::createDclCalibration(con
         tvec[i] = static_cast<dcl::scalar_t>(translationVector[i]);
     }
 
+    if(refinement && distortionModel != dai::CameraModel::Perspective) {
+        throw std::runtime_error("DynamicCalibration applies a distortion refinement only to perspective cameras");
+    }
     dcl::distortion_t dclDistortion;
-    if(distortionModel == dai::CameraModel::Perspective) {
+    if(refinement) {
+        dcl::RefinedPerspectiveDistortion refined;
+        for(size_t i = 0; i < std::min(distortionCoefficients.size(), refined.distortionCoefficients.size()); ++i) {
+            refined.distortionCoefficients[i] = static_cast<dcl::scalar_t>(distortionCoefficients[i]);
+        }
+        refined.nx = refinement->nx;
+        refined.ny = refinement->ny;
+        std::copy(refinement->gridBounds.begin(), refinement->gridBounds.end(), refined.gridBounds.begin());
+        refined.coefficients.assign(refinement->coefficients.begin(), refinement->coefficients.end());
+        dclDistortion = refined;
+    } else if(distortionModel == dai::CameraModel::Perspective) {
         dcl::scalar_t distortion[DCL_PERSPECTIVE_DISTORTION_SIZE] = {0};
-        for(size_t i = 0; i < DCL_PERSPECTIVE_DISTORTION_SIZE; ++i) {
+        for(size_t i = 0; i < std::min<size_t>(DCL_PERSPECTIVE_DISTORTION_SIZE, distortionCoefficients.size()); ++i) {  // missing coefficients are zero
             distortion[i] = static_cast<dcl::scalar_t>(distortionCoefficients[i]);
         }
         dclDistortion = dcl::PerspectiveDistortion::fromArray(distortion);
     } else if(distortionModel == dai::CameraModel::Fisheye) {
         dcl::scalar_t distortion[DCL_FISHEYE_DISTORTION_SIZE] = {0};
-        for(size_t i = 0; i < DCL_FISHEYE_DISTORTION_SIZE; ++i) {
+        for(size_t i = 0; i < std::min<size_t>(DCL_FISHEYE_DISTORTION_SIZE, distortionCoefficients.size()); ++i) {  // missing coefficients are zero
             distortion[i] = static_cast<dcl::scalar_t>(distortionCoefficients[i]);
         }
         dclDistortion = dcl::FisheyeDistortion::fromArray(distortion);
@@ -777,19 +850,6 @@ std::shared_ptr<dcl::CameraCalibrationHandle> DclUtils::createDclCalibration(con
         throw std::runtime_error("Unsupported distortion model");
     }
     return std::make_shared<dcl::CameraCalibrationHandle>(rvec, tvec, cameraMatrixArr, dclDistortion);
-}
-
-std::vector<float> distortionToVector(const dcl::distortion_t& dist) {
-    return std::visit(
-        [](auto&& d) -> std::vector<float> {
-            using T = std::decay_t<decltype(d)>;
-            if constexpr(std::is_same_v<T, dcl::FisheyeDistortion>) {
-                return std::vector<float>(std::begin(d.data), std::end(d.data));
-            } else if constexpr(std::is_same_v<T, dcl::PerspectiveDistortion>) {
-                return std::vector<float>(std::begin(d.data), std::end(d.data));
-            }
-        },
-        dist);
 }
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
@@ -832,22 +892,46 @@ float sampsonErrorToPixels(float sampsonErrorNormalized, float sampsonErrorScale
     return sampsonErrorNormalized * sampsonErrorScalePixels;
 }
 
-void DynamicCalibration::setCalibration(CalibrationHandler& handler, bool flash) {
-    logger->trace("Applying calibration to device");
-    applyCalibration(handler, flash);
-    calibrationHandler = handler;
+std::shared_ptr<dcl::CameraCalibrationHandle> DynamicCalibration::toDclCalibration(const CalibrationHandler& handler, const ConnectedSensor& sensor) const {
+    return DclUtils::convertDaiCalibrationToDcl(handler,
+                                                daiSocketBase,
+                                                sensor.socket,
+                                                sensor.intrinsics,
+                                                sensor.distortion,
+                                                sensor.distortionModel,
+                                                getParentPipeline().isDistortionRefinementEnabled());
+}
 
-    for(const auto* sensors : {&connectedSensors, &auxiliarySensors}) {
-        for(const auto& sensor : *sensors) {
-            auto calibration =
-                DclUtils::convertDaiCalibrationToDcl(handler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel);
-            pimplDCL->dynCalibImpl.setCalibration(sensor.sensorDcl, calibration);
+DynamicCalibration::ErrorCode DynamicCalibration::setCalibration(const CalibrationHandler& handler, bool flash) {
+    std::vector<std::pair<std::shared_ptr<dcl::CameraSensorHandle>, std::shared_ptr<dcl::CameraCalibrationHandle>>> calibrations;
+    try {
+        for(const auto* sensors : {&connectedSensors, &auxiliarySensors}) {
+            for(const auto& sensor : *sensors) {
+                calibrations.emplace_back(sensor.sensorDcl, toDclCalibration(handler, sensor));
+            }
         }
+    } catch(const std::exception& ex) {
+        const auto message = fmt::format("The calibration was not applied: {}", ex.what());
+        logger->error(message);
+        calibrationOutput.send(std::make_shared<DynamicCalibrationResult>(message));
+        return ErrorCode::CALIBRATION_FAILED;
     }
+
+    logger->trace("Applying calibration to device");
+    if(flash && getPlatform() != Platform::RVC4 && !handler.getEepromData().distortionRefinements.empty()) {
+        logger->warn(
+            "Applying calibration at runtime only: only RVC4 can store distortion refinements. To flash it, remove distortion refinements with "
+            "CalibrationHandler::clearDistortionRefinement");
+        flash = false;
+    }
+    applyCalibration(handler, flash);  // After every conversion, so a refused calibration changes nothing
+    calibrationHandler = handler;
+    for(const auto& [sensor, calibration] : calibrations) pimplDCL->dynCalibImpl.setCalibration(sensor, calibration);
 
     auto& telemetryState = *pimplDCL->telemetryAggregateState;
     std::lock_guard<std::mutex> lock(telemetryState.mutex);
     telemetryState.applyResultCallbacks += 1;
+    return ErrorCode::OK;
 }
 
 void DynamicCalibration::computeMetrics(const CalibrationHandler& handler) {
@@ -860,16 +944,19 @@ void DynamicCalibration::computeMetrics(const CalibrationHandler& handler) {
 
     std::vector<std::shared_ptr<const dcl::CameraCalibrationHandle>> calibrations;
     calibrations.reserve(connectedSensors.size());
-    for(const auto& sensor : connectedSensors) {
-        calibrations.push_back(
-            DclUtils::convertDaiCalibrationToDcl(handler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel));
-    }
-
     auto dataConfidence = pimplDCL->dynCalibImpl.computeDataConfidence(sensors);
     metrics->dataConfidence = dataConfidence.passed() ? dataConfidence.value : 0.0;
 
-    auto calibrationConfidence = pimplDCL->dynCalibImpl.computeCalibrationConfidence(calibrations, sensors);
-    metrics->calibrationConfidence = calibrationConfidence.passed() ? calibrationConfidence.value : 0.0;
+    metrics->calibrationConfidence = 0.0;
+    try {
+        for(const auto& sensor : connectedSensors) {
+            calibrations.push_back(toDclCalibration(handler, sensor));
+        }
+        auto calibrationConfidence = pimplDCL->dynCalibImpl.computeCalibrationConfidence(calibrations, sensors);
+        if(calibrationConfidence.passed()) metrics->calibrationConfidence = calibrationConfidence.value;
+    } catch(const std::exception& ex) {  // Still answer, or a caller waiting for the metrics hangs
+        logger->error("Cannot evaluate the calibration: {}", ex.what());
+    }
     metricsOutput.send(metrics);
 
     auto& telemetryState = *pimplDCL->telemetryAggregateState;
@@ -923,20 +1010,6 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
         return DynamicCalibration::ErrorCode::CALIBRATION_FAILED;
     };
 
-    if(!pimplDCL->perpendicularOpticalAxis) {  // Perpendicular optical axis keeps the rectified frame stable between calibrations
-        std::string productName;
-        std::string boardName;
-        try {
-            std::tie(productName, boardName) = getProductAndBoardName();
-        } catch(const std::exception& ex) {
-            logger->warn("DynamicCalibration could not read the device name, assuming a non-modular board: {}", ex.what());
-        }
-        pimplDCL->perpendicularOpticalAxis = !isModularCameraBoard(productName, boardName);
-        logger->debug("DynamicCalibration perpendicular optical axis {} (product '{}', board '{}')",
-                      *pimplDCL->perpendicularOpticalAxis ? "enabled" : "disabled",
-                      productName,
-                      boardName);
-    }
     dcl::WorldConstraints worldConstraints;
     if(properties.worldConstraints && !markerObservations.empty()) {
         const auto sensorForSocket = [this](CameraBoardSocket socket) -> std::shared_ptr<const dcl::CameraSensorHandle> {
@@ -967,7 +1040,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
     }
 
     auto dclResult = pimplDCL->dynCalibImpl.findNewCalibration(
-        syncedSensors, pm, keepCameraCenters, keptBaselineEdges, *pimplDCL->perpendicularOpticalAxis, worldConstraints);
+        syncedSensors, pm, keepCameraCenters, keptBaselineEdges, pimplDCL->perpendicularOpticalAxis, worldConstraints);
     if(!dclResult.passed()) {
         if(isExpectedCalibrationInfoMessage(dclResult.errorMessage())) {
             logger->info("Calibration failed: {}", dclResult.errorMessage());
@@ -1080,7 +1153,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
 #endif
         if(mismatch.empty() && !connectedSensors.empty()) {
             const auto& observed = connectedSensors.front().intrinsics;  // DCL errors are in observed-image pixels, which can differ after a crop or resize
-            const auto observedScalePx = 0.5f * (observed.at(0).at(0) + observed.at(1).at(1));
+            const auto observedScalePx = 0.5f * (std::abs(observed.at(0).at(0)) + std::abs(observed.at(1).at(1)));
             const auto currentPx = sampsonErrorToPixels(static_cast<float>(dclResult.value.sampsonErrorCurrent), observedScalePx);
             const auto newPx = sampsonErrorToPixels(static_cast<float>(dclResult.value.sampsonErrorNew), observedScalePx);
             if(detail::epipolarErrorContradictsConstraints(currentPx, newPx)) {
@@ -1309,6 +1382,31 @@ void DynamicCalibration::reportMarkersNotVisible() {
     calibrationOutput.send(std::make_shared<DynamicCalibrationResult>(info));
 }
 
+void DynamicCalibration::onStart() {  // Device reads run in Pipeline::start(): Pipeline::stop() closes the device without joining the node thread
+    ensureInitialized();
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+    if(!device) {
+        return;  // run() reports the missing device
+    }
+#endif
+    {  // Perpendicular optical axis keeps the rectified frame stable
+        std::string productName;
+        std::string boardName;
+        try {
+            std::tie(productName, boardName) = getProductAndBoardName();
+        } catch(const std::exception& ex) {
+            logger->warn("DynamicCalibration could not read the device name, assuming a non-modular board: {}", ex.what());
+        }
+        pimplDCL->perpendicularOpticalAxis = !isModularCameraBoard(productName, boardName);
+        logger->debug("DynamicCalibration perpendicular optical axis {} (product '{}', board '{}')",
+                      pimplDCL->perpendicularOpticalAxis ? "enabled" : "disabled",
+                      productName,
+                      boardName);
+    }
+
+    calibrationHandler = device ? device->getCalibration() : getParentPipeline().getCalibrationData();
+}
+
 DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
     logger->trace("Initializing DynamicCalibration pipeline");
 
@@ -1337,7 +1435,6 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
         return DynamicCalibration::ErrorCode::PIPELINE_INITIALIZATION_FAILED;
     }
 
-    calibrationHandler = device ? device->getCalibration() : getParentPipeline().getCalibrationData();
     auto eepromData = calibrationHandler.getEepromData();
 
     try {
@@ -1405,8 +1502,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
     pimplDCL->device = pimplDCL->dynCalibImpl.addDevice();
     for(auto& sensor : connectedSensors) {
         dcl::resolution_t resolutionDcl{static_cast<unsigned>(sensor.resolution.first), static_cast<unsigned>(sensor.resolution.second)};
-        auto calibration = DclUtils::convertDaiCalibrationToDcl(
-            calibrationHandler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel);
+        auto calibration = toDclCalibration(calibrationHandler, sensor);
         sensor.sensorDcl = pimplDCL->dynCalibImpl.addSensor(pimplDCL->device, calibration, resolutionDcl);
     }
 
@@ -1455,8 +1551,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializeAuxiliarySensors(con
                                nullptr};
         dcl::resolution_t resolutionDcl{static_cast<unsigned>(std::max(1, sensor.resolution.first)),
                                         static_cast<unsigned>(std::max(1, sensor.resolution.second))};
-        auto calibration = DclUtils::convertDaiCalibrationToDcl(
-            calibrationHandler, daiSocketBase, sensor.socket, sensor.intrinsics, sensor.distortion, sensor.distortionModel);
+        auto calibration = toDclCalibration(calibrationHandler, sensor);
         sensor.sensorDcl = pimplDCL->dynCalibImpl.addSensor(pimplDCL->device, calibration, resolutionDcl);
         auxiliarySensors.push_back(std::move(sensor));
         logger->debug("Marker constraints: socket {} is not an image input, using its current pose", toString(socket));
@@ -1535,9 +1630,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::evaluateCommand(const std::sha
             pimplDCL->telemetryAggregateState->totalCommands += 1;
             pimplDCL->telemetryAggregateState->applyCalibrationCommands += 1;
         }
-        calibrationHandler = c.calibration;
-        setCalibration(calibrationHandler, c.flash);
-        return ErrorCode::OK;
+        return setCalibration(c.calibration, c.flash);
     } else if(std::holds_alternative<DC::Commands::StopCalibration>(cmd)) {
         logger->trace("Received StopCalibrationCommand: stopping calibration");
         {
@@ -1563,6 +1656,9 @@ DynamicCalibration::ErrorCode DynamicCalibration::evaluateCommand(const std::sha
         }
         markerObservations.clear();
         lastMarkerCoverage.reset();
+#ifdef __GLIBC__
+        malloc_trim(0);  // Keep: gives the OS back the ~130 MB the library's threads freed; glibc alone holds it until exit
+#endif
 #ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
         syncInput.tryGetAll<dai::MessageGroup>();  // Drop frames queued before the reset; a device AutoCalibration cannot reach this queue
 #endif
@@ -1650,6 +1746,7 @@ void DynamicCalibration::run() {
         return;
     }
 #endif
+    applyThreadPolicy(properties.threadPolicy, *logger);
 
     auto& telemetryState = *pimplDCL->telemetryAggregateState;
     {

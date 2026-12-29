@@ -78,7 +78,6 @@ class DeviceGate {
        private:
         DeviceInfo deviceInfo;
         int timeout;
-        std::mutex mtx;  // A request and its response share the USB endpoints: serialize exchanges across threads
     };
 
     class HTTPImpl : public GateImpl {

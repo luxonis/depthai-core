@@ -1,12 +1,12 @@
 #include "ImageManipGPU.hpp"
 
-#include <iostream>
 #include <limits>
 #include <sstream>
 
 #include "camera/HalBufferMemory.hpp"
+#include "utilities/AcceleratorMemory.hpp"
 #include "utilities/DmaHeapMemory.hpp"
-#include "utilities/GstBufferMemory.hpp"
+#include "utilities/GpuAvailability.hpp"
 
 namespace dai::gate::utility {
 
@@ -22,66 +22,20 @@ std::optional<ExternalMemoryInfo> getExternalMemoryInfo(const std::shared_ptr<Of
         return std::nullopt;
     }
 
-    if(auto dmaHeapMemory = ConvertedOffsetMemory::cast<DmaHeapMemory>(memory); dmaHeapMemory != nullptr) {
-        info.dmaBufFd = dmaHeapMemory->fd();
+    const auto source = ConvertedOffsetMemory::cast<Memory>(memory);
+    if(source == nullptr || std::dynamic_pointer_cast<AcceleratorMemory>(source) != nullptr) return std::nullopt;  // host frames are uploaded instead
+    info.dmaBufFd = AcceleratorMemory::dmaBufFd(*source);
+    if(info.dmaBufFd < 0) return std::nullopt;
+    if(const auto dmaHeapMemory = std::dynamic_pointer_cast<DmaHeapMemory>(source)) {
         info.allocationOwner = dmaHeapMemory->getAllocationOwner();
-        return info.dmaBufFd >= 0 ? std::optional<ExternalMemoryInfo>(info) : std::nullopt;
+    } else if(const auto halMemory = std::dynamic_pointer_cast<HalBufferMemory>(source)) {
+        info.allocationOwner = halMemory->pool;  // The pool owns the buffers: every frame wraps one in a new HalBufferMemory
+    } else {
+        info.allocationOwner = source;
     }
-
-    if(auto halBufferMemory = ConvertedOffsetMemory::cast<HalBufferMemory>(memory); halBufferMemory != nullptr) {
-        if(halBufferMemory->privHnd == nullptr) {
-            return std::nullopt;
-        }
-        info.dmaBufFd = halBufferMemory->privHnd->fd;
-        info.allocationOwner = halBufferMemory;
-        return info.dmaBufFd >= 0 ? std::optional<ExternalMemoryInfo>(info) : std::nullopt;
-    }
-
-    if(auto gstMemory = ConvertedOffsetMemory::cast<GstBufferMemory>(memory); gstMemory != nullptr) {
-        if(gstMemory->map.memory == nullptr || !gst_is_fd_memory(gstMemory->map.memory)) {
-            return std::nullopt;
-        }
-        info.dmaBufFd = gst_fd_memory_get_fd(gstMemory->map.memory);
-        info.allocationOwner = gstMemory;
-        return info.dmaBufFd >= 0 ? std::optional<ExternalMemoryInfo>(info) : std::nullopt;
-    }
-
-    return std::nullopt;
+    return info;
 }
 #endif
-
-void logError(const std::shared_ptr<spdlog::async_logger>& logger, const std::exception& error) {
-    if(logger != nullptr) {
-        logger->error("{}", error.what());
-    } else {
-        std::cerr << error.what() << std::endl;
-    }
-}
-
-void requireInitialized(bool initialized, const char* message) {
-    if(!initialized) {
-        throw std::runtime_error(message);
-    }
-}
-
-std::size_t validatePlaneIndex(int plane, std::size_t planeCount, const char* negativeMessage, const char* outOfBoundsMessage) {
-    if(plane < 0) {
-        throw std::invalid_argument(negativeMessage);
-    }
-    const auto planeIndex = static_cast<std::size_t>(plane);
-    if(planeIndex >= planeCount) {
-        throw std::invalid_argument(outOfBoundsMessage);
-    }
-    return planeIndex;
-}
-
-std::size_t getRequiredImageBytes(std::size_t width, std::size_t height, std::size_t strideBytes, std::size_t pixelStrideBytes) {
-    if(width == 0 || height == 0) {
-        return 0;
-    }
-
-    return ((height - 1) * strideBytes) + (width * pixelStrideBytes);
-}
 
 std::size_t getMaxBufferSize(cl_device_id device) {
     cl_ulong maxAllocBytes = 0;
@@ -167,3 +121,20 @@ std::string getBuildLog(cl_program builtProgram, cl_device_id builtDevice) {
 }
 
 }  // namespace dai::gate::utility
+
+namespace dai::gate::gpu {
+
+bool ready() {
+    static const bool ok = utils::hasGPU() && imgproc::gpu::available();
+    return ok;
+}
+
+std::shared_ptr<const imgproc::gpu::Buffer> importOf(imgproc::gpu::ImportCache& cache, const std::shared_ptr<OffsetMemory>& memory) {
+    if(!ready()) return nullptr;
+    const auto info = utility::getExternalMemoryInfo(memory);
+    if(!info) return nullptr;
+    auto buffer = cache.get(info->allocationOwner, info->dmaBufFd, info->hostPtr, memory->getData().size());
+    return buffer->empty() ? nullptr : buffer;
+}
+
+}  // namespace dai::gate::gpu

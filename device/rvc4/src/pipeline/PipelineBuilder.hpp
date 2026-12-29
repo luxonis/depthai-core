@@ -1,19 +1,15 @@
 #pragma once
 
-#include "depthai/pipeline/PipelineSchema.hpp"
-
 #include <spdlog/async.h>
 #include <spdlog/async_logger.h>
 #include <spdlog/fmt/fmt.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 
 #include "CallbackSink.hpp"
-
 #include "depthai/log/LogConstants.hpp"
-
-#include "pipeline/GstMonoCamera.hpp"
 #include "depthai/pipeline/Node.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
+#include "depthai/pipeline/PipelineSchema.hpp"
 #include "depthai/pipeline/ThreadedNode.hpp"
 
 namespace dai {
@@ -28,7 +24,6 @@ class PipelineBuilder {
 
    private:
     NodeHandler nodeHandler;
-    std::vector<std::shared_ptr<GstMonoCamera>> monoCameraHandler;
 
     volatile spdlog::level::level_enum currentLogLevel = spdlog::level::debug;
     volatile spdlog::level::level_enum currentLogLevelLoggers = spdlog::level::warn;

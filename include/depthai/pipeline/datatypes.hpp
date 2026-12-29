@@ -32,6 +32,7 @@
 #include "datatype/SpatialLocationCalculatorConfig.hpp"
 #include "datatype/SpatialLocationCalculatorData.hpp"
 #include "datatype/StereoDepthConfig.hpp"
+#include "datatype/SyncConfig.hpp"
 #include "datatype/SystemInformation.hpp"
 #include "datatype/SystemInformationRVC4.hpp"
 #include "datatype/ThermalConfig.hpp"

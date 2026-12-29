@@ -272,6 +272,14 @@ void AutoCalibration::setRunOnHost(bool runOnHost) {  // The calibration library
     dynamicCalibration->setRunOnHost(runOnHost);  // Else the gated frames still cross the link
 }
 
+void AutoCalibration::setThreadPolicy(const DynamicCalibrationThreadPolicy& policy) {
+    dynamicCalibration->setThreadPolicy(policy);
+}
+
+DynamicCalibrationThreadPolicy AutoCalibration::getThreadPolicy() const {
+    return dynamicCalibration->getThreadPolicy();
+}
+
 CalibrationHandler AutoCalibration::readCurrentCalibration() {
 #ifdef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     return getParentPipeline().getCalibrationData();  // Not cached: DynamicCalibration or setCalibration() can replace it
@@ -330,6 +338,8 @@ std::shared_ptr<AutoCalibration> AutoCalibration::build(const std::shared_ptr<Ca
 
     gate->initialConfig->open = false;
     gate->initialConfig->fps = GATE_FPS_DEFAULT;
+    left.setMaxSize(1);  // Sync holds frames from one camera while it waits for the other; keep it from draining that camera's ISP pool
+    right.setMaxSize(1);
     dynamicCalibration->syncInput.setMaxSize(1);
     return std::static_pointer_cast<AutoCalibration>(shared_from_this());
 #endif
@@ -521,6 +531,7 @@ bool AutoCalibration::updateCalibrationProcess(std::shared_ptr<dai::CalibrationH
             if(metrics->dataConfidence > initialConfig->dataConfidenceThreshold) {
                 if(metrics->calibrationConfidence > initialConfig->calibrationConfidenceThreshold) {
                     dynamicCalibrationCommandQueue.send(DCC::applyCalibration(*calibration, initialConfig->flashCalibration));
+                    if(mainLoop()) dynamicCalibrationCommandQueue.send(DCC::resetData());  // Free the images: the next update comes after a sleep, or never
                     auto resultOutput = std::make_shared<AutoCalibrationResult>(metrics->dataConfidence, metrics->calibrationConfidence, true, *calibration);
                     output.send(resultOutput);
                     recordAggregateOutput(true);
@@ -546,6 +557,7 @@ bool AutoCalibration::updateCalibrationProcess(std::shared_ptr<dai::CalibrationH
     }
 
     if(mainLoop() && calibration) {
+        dynamicCalibrationCommandQueue.send(DCC::resetData());
         auto resultOutput = std::make_shared<AutoCalibrationResult>(0., 0., false, *calibration);
         output.send(resultOutput);
         recordAggregateOutput(false);
@@ -572,9 +584,9 @@ void AutoCalibration::runContinuousMode() {
     }
 }
 
-void AutoCalibration::runOnStartMode() {
+void AutoCalibration::runOnStartMode(std::shared_ptr<dai::CalibrationHandler> calibration) {
     auto startTime = std::chrono::steady_clock::now();
-    const auto passed = updateCalibrationProcess(std::make_shared<dai::CalibrationHandler>(readCurrentCalibration()));
+    const auto passed = updateCalibrationProcess(std::move(calibration));
     auto endTime = std::chrono::steady_clock::now();
     std::chrono::duration<double> elapsed = endTime - startTime;
     recordAggregateCycle(elapsed.count());
@@ -652,7 +664,7 @@ void AutoCalibration::run() {
             break;
         case AutoCalibrationConfig::Mode::ON_START:
             logger->info("Running on-start mode.");
-            runOnStartMode();
+            runOnStartMode(std::make_shared<dai::CalibrationHandler>(readCurrentCalibration()));
             logger->info("On-start mode finished.");
             break;
         default:

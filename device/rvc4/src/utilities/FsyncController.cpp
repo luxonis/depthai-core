@@ -112,8 +112,7 @@ FsyncController::FsyncController()
     m_supportsExternalFrameSyncMode(false),
     m_strobeMinDutyCycle(0.005),
     m_strobeMaxDutyCycle(0.995),
-    m_enableExternalStrobe(false),
-    m_shutdown(false)
+    m_enableExternalStrobe(false)
 {
     std::unique_lock<std::recursive_mutex> lock(mtx);
 
@@ -469,15 +468,6 @@ void FsyncController::start() {
     configCount--;               // Start only at the last user's call: no fsync signal before all cameras are configured
     if(configCount > 0) return;  // fsync-stm itself starts in setFps
 }
-void FsyncController::cleanup() {
-    std::unique_lock<std::recursive_mutex> lock(mtx);
-    if (stmFd > -1) {
-        close(stmFd);
-        stmFd = -1;
-        m_shutdown = true;
-    }
-}
-
 void FsyncController::stop() {
     std::unique_lock<std::recursive_mutex> lock(mtx);
     if (dotProjector.isOk()) {
@@ -560,11 +550,7 @@ void FsyncController::updatelCameraExposure(uint32_t exposureNs, int cameraId) {
 void FsyncController::updateStmLedExposure(uint32_t exposureNs) {
     std::unique_lock<std::recursive_mutex> lock(mtx);
 
-    if (m_shutdown && stmFd < 0) {
-        return;
-    } else {
-        DAI_CHECK_V(stmFd >= 0, "Failed to open the fsync-stm device");
-    }
+    DAI_CHECK_V(stmFd >= 0, "Failed to open the fsync-stm device");
 
     if (m_supportsExternalFrameSyncMode) {
         struct fsync_stm_ioctl_camera_data_fixed_point cameraDataFixedPoint = {
@@ -597,11 +583,7 @@ void FsyncController::updateExternalStrobeExposure(uint32_t exposureNs) {
 
     std::unique_lock<std::recursive_mutex> lock(mtx);
 
-    if (m_shutdown && stmFd < 0) {
-        return;
-    } else {
-        DAI_CHECK_V(stmFd >= 0, "Failed to open the fsync-stm device");
-    }
+    DAI_CHECK_V(stmFd >= 0, "Failed to open the fsync-stm device");
     
     for (auto id : m_updatedChannels) {
         float fps = getFps(id);

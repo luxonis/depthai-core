@@ -4,6 +4,7 @@
         "cpp-httplib",
         "eigen3",
         "libpng",
+        "libjpeg-turbo",
         "tiff",
         "yaml-cpp",
         "nlohmann-json",

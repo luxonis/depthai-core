@@ -2,13 +2,13 @@
 
 #include <spdlog/async.h>
 
+#include <algorithm>
 #include <memory>
 
 #include "build/version.hpp"
 #include "depthai/config/config.hpp"
 #include "utility/Environment.hpp"
 #include "utility/Logging.hpp"
-#include "utility/Resources.hpp"
 #ifndef DEPTHAI_DEVICE_MANAGER_ONLY
     #include "utility/Telemetry.hpp"
 #endif  // DEPTHAI_DEVICE_MANAGER_ONLY
@@ -184,8 +184,6 @@ bool initialize(const char* additionalInfo, bool installSignalHandler, void* jav
                       build::BUILD_DATETIME,
                       build::HAVE_LIBUSB_SUPPORT);
 
-        Resources::getInstance();  // getInstance() starts the lazy loading of the resources
-
         static XLinkGlobalHandler_t xlinkGlobalHandler = {};
         xlinkGlobalHandler.protocol = X_LINK_USB_VSC;
         xlinkGlobalHandler.options = javavm;
@@ -215,6 +213,9 @@ bool initialize(const char* additionalInfo, bool installSignalHandler, void* jav
 
         // TODO(themarpe), move into XLink library
         auto xlinkEnvLevel = utility::getEnvAs<std::string>("XLINK_LEVEL", "");
+        std::transform(xlinkEnvLevel.begin(), xlinkEnvLevel.end(), xlinkEnvLevel.begin(), [](char ch) {
+            return static_cast<char>((ch >= 'A' && ch <= 'Z') ? ch + ('a' - 'A') : ch);
+        });
         if(xlinkEnvLevel == "debug") {
             mvLogDefaultLevelSet(MVLOG_DEBUG);
         } else if(xlinkEnvLevel == "info") {

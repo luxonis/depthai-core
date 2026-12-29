@@ -12,6 +12,7 @@ void bind_dynamic_calibration(pybind11::module& m, void* pCallstack) {
     namespace py = pybind11;
 
     py::class_<DynamicCalibrationProperties> DynamicCalibrationProperties(m, "DynamicCalibrationProperties", DOC(dai, DynamicCalibrationProperties));
+    py::class_<DynamicCalibrationThreadPolicy> dynamicCalibrationThreadPolicy(m, "DynamicCalibrationThreadPolicy", DOC(dai, DynamicCalibrationThreadPolicy));
 
     auto dynamicCalibration = ADD_NODE(DynamicCalibration);
 
@@ -19,6 +20,12 @@ void bind_dynamic_calibration(pybind11::module& m, void* pCallstack) {
     auto cb = callstack->top();
     callstack->pop();
     cb(m, pCallstack);
+
+    dynamicCalibrationThreadPolicy.def(py::init<>())
+        .def_readwrite("schedulerThreads", &DynamicCalibrationThreadPolicy::schedulerThreads, DOC(dai, DynamicCalibrationThreadPolicy, schedulerThreads))
+        .def_readwrite("openCvThreads", &DynamicCalibrationThreadPolicy::openCvThreads, DOC(dai, DynamicCalibrationThreadPolicy, openCvThreads))
+        .def_readwrite("niceness", &DynamicCalibrationThreadPolicy::niceness, DOC(dai, DynamicCalibrationThreadPolicy, niceness))
+        .def_readwrite("cpuAffinity", &DynamicCalibrationThreadPolicy::cpuAffinity, DOC(dai, DynamicCalibrationThreadPolicy, cpuAffinity));
 
     dynamicCalibration.def_readonly("qualityOutput", &DynamicCalibration::qualityOutput, DOC(dai, node, DynamicCalibration, qualityOutput))
         .def_readonly("coverageOutput", &DynamicCalibration::coverageOutput, DOC(dai, node, DynamicCalibration, coverageOutput))
@@ -39,6 +46,8 @@ void bind_dynamic_calibration(pybind11::module& m, void* pCallstack) {
 #endif
         .def("setRunOnHost", &DynamicCalibration::setRunOnHost, py::arg("runOnHost"), DOC(dai, node, DynamicCalibration, setRunOnHost))
         .def("runOnHost", &DynamicCalibration::runOnHost, DOC(dai, node, DynamicCalibration, runOnHost))
+        .def("setThreadPolicy", &DynamicCalibration::setThreadPolicy, py::arg("policy"), DOC(dai, node, DynamicCalibration, setThreadPolicy))
+        .def("getThreadPolicy", &DynamicCalibration::getThreadPolicy, DOC(dai, node, DynamicCalibration, getThreadPolicy))
         .def("setWorldConstraints", &DynamicCalibration::setWorldConstraints, py::arg("constraints"), DOC(dai, node, DynamicCalibration, setWorldConstraints))
         .def("setWorldConstraintsFromJson",
              &DynamicCalibration::setWorldConstraintsFromJson,

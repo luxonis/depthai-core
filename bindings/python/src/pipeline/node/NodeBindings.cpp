@@ -1,6 +1,9 @@
 #include "NodeBindings.hpp"
 
 #include <memory>
+#include <stack>
+#include <thread>
+#include <unordered_map>
 
 #include "Common.hpp"
 #include "depthai/pipeline/DeviceNode.hpp"
@@ -14,14 +17,8 @@
 #include "depthai/pipeline/node/internal/XLinkInHost.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
 #include "depthai/pipeline/node/internal/XLinkOutHost.hpp"
-#include "pipeline/ThreadedNodeImpl.hpp"
-
 #include "hedley/hedley.h"
-
-#include <stack>
-#include <thread>
-#include <unordered_map>
-
+#include "pipeline/ThreadedNodeImpl.hpp"
 #include "pybind11/stl_bind.h"
 
 thread_local std::stack<dai::Pipeline*> implicitPipelines;
@@ -56,7 +53,7 @@ static void addMovedBetaNames(py::handle oldModule, std::string oldModulePath, s
             for(const auto& moved : movedNames) {
                 if(name != moved.name) continue;
                 const std::string message = oldModulePath + "." + name + " is deprecated, use " + moved.newModulePath + "." + name + " instead";
-                if(PyErr_WarnEx(PyExc_DeprecationWarning, message.c_str(), 1) < 0) throw py::error_already_set();
+                if(PyErr_WarnEx(PyExc_FutureWarning, message.c_str(), 1) < 0) throw py::error_already_set();
                 return py::getattr(moved.newModule, moved.name);
             }
             throw py::attribute_error("module '" + oldModulePath + "' has no attribute '" + name + "'");
@@ -369,10 +366,8 @@ void NodeBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("descendants", &Node::DatatypeHierarchy::descendants);
 
     py::class_<node::internal::XLinkIn, DeviceNode, py::smart_holder> pyXLinkIn(daiNodeInternalModule, "XLinkIn", DOC(dai, node, internal, XLinkIn));
-    py::class_<node::internal::XLinkOut, DeviceNode, py::smart_holder> pyXLinkOut(
-        daiNodeInternalModule, "XLinkOut", DOC(dai, node, internal, XLinkOut));
-    py::class_<node::internal::XLinkInHost, Node, py::smart_holder> pyXLinkInHost(
-        daiNodeInternalModule, "XLinkInHost", DOC(dai, node, internal, XLinkInHost));
+    py::class_<node::internal::XLinkOut, DeviceNode, py::smart_holder> pyXLinkOut(daiNodeInternalModule, "XLinkOut", DOC(dai, node, internal, XLinkOut));
+    py::class_<node::internal::XLinkInHost, Node, py::smart_holder> pyXLinkInHost(daiNodeInternalModule, "XLinkInHost", DOC(dai, node, internal, XLinkInHost));
     py::class_<node::internal::XLinkOutHost, Node, py::smart_holder> pyXLinkOutHost(
         daiNodeInternalModule, "XLinkOutHost", DOC(dai, node, internal, XLinkOutHost));
 
@@ -420,7 +415,7 @@ void NodeBindings::bind(pybind11::module& m, void* pCallstack) {
                          int queueSize,
                          std::vector<Node::DatatypeHierarchy> types,
                          bool waitForMessage) {
-                 PyErr_WarnEx(PyExc_DeprecationWarning, "Constructing Input explicitly is deprecated, use createInput method instead.", 1);
+                 PyErr_WarnEx(PyExc_FutureWarning, "Constructing Input explicitly is deprecated, use createInput method instead.", 1);
                  return std::shared_ptr<Node::Input>(new Node::Input(parent, {name, group, blocking, queueSize, types, waitForMessage}));
              }),
              py::arg("parent"),
@@ -473,7 +468,7 @@ void NodeBindings::bind(pybind11::module& m, void* pCallstack) {
     nodeOutputType.value("MSender", Node::Output::Type::MSender).value("SSender", Node::Output::Type::SSender);
     pyOutput
         .def(py::init([](Node& parent, const std::string& name, const std::string& group, std::vector<Node::DatatypeHierarchy> types) {
-                 PyErr_WarnEx(PyExc_DeprecationWarning, "Constructing Output explicitly is deprecated, use createOutput method instead.", 1);
+                 PyErr_WarnEx(PyExc_FutureWarning, "Constructing Output explicitly is deprecated, use createOutput method instead.", 1);
                  return std::shared_ptr<Node::Output>(new Node::Output(parent, {name, group, std::move(types)}));
              }),
              py::arg("parent"),

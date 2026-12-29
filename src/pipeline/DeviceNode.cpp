@@ -33,10 +33,8 @@ Properties& DeviceNode::getProperties() {
 void DeviceNode::run() {}
 
 void DeviceNode::setLogLevel(dai::LogLevel level) {
-    const bool isHostNode = runOnHost();
-    if(isHostNode) {
-        ThreadedNode::setLogLevel(level);
-    } else {
+    ThreadedNode::setLogLevel(level);
+    if(!runOnHost()) {
         int64_t myid = id;
         device->setNodeLogLevel(myid, level);
     }

@@ -1,16 +1,15 @@
-#include <memory>
-#include <unordered_map>
-
-#include "DatatypeBindings.hpp"
-#include "pipeline/CommonBindings.hpp"
-
-#include "depthai/common/TensorInfo.hpp"
-#include "depthai/pipeline/datatype/NNData.hpp"
-
 #include <pybind11/cast.h>
 #include <pybind11/chrono.h>
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>
+
+#include <memory>
+#include <unordered_map>
+
+#include "DatatypeBindings.hpp"
+#include "depthai/common/TensorInfo.hpp"
+#include "depthai/pipeline/datatype/NNData.hpp"
+#include "pipeline/CommonBindings.hpp"
 
 #define FORCE_IMPORT_ARRAY
 #include <xtensor-python/pyarray.hpp>

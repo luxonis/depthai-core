@@ -1,5 +1,6 @@
 """Black-box cases P-1 to P-6 from img_detections_filter_test_spec.md."""
 
+import time
 from datetime import timedelta
 
 import depthai as dai
@@ -49,6 +50,14 @@ def set_mask(msg, rows):
         msg.setSegmentationMask(frame)
 
 
+def wait_for_masks(mask_inputs, timeout=1.0):
+    """Masks travel on their own queue thread; the node drops rounds whose masks have not arrived yet."""
+    deadline = time.monotonic() + timeout
+    while any(mask_input.getSize() == 0 for mask_input in mask_inputs):
+        assert time.monotonic() < deadline, "source masks did not reach the node"
+        time.sleep(0.001)
+
+
 def require_output(out, t, expected, mask=None, tolerance=1e-4):
     assert out is not None
     assert out.getTransformation() is not None
@@ -95,11 +104,11 @@ def test_p1_public_api(_case):
 def test_p2_beta_names_are_deprecated_aliases(_case):
     if not hasattr(dai, "beta"):
         pytest.skip("depthai is built without the beta API")
-    with pytest.warns(DeprecationWarning, match=r"use depthai\.node\.ImgDetectionsFilter"):
+    with pytest.warns(FutureWarning, match=r"use depthai\.node\.ImgDetectionsFilter"):
         assert dai.beta.node.ImgDetectionsFilter is dai.node.ImgDetectionsFilter
-    with pytest.warns(DeprecationWarning, match=r"use depthai\.ImgDetectionsFilterConfig"):
+    with pytest.warns(FutureWarning, match=r"use depthai\.ImgDetectionsFilterConfig"):
         assert dai.beta.ImgDetectionsFilterConfig is dai.ImgDetectionsFilterConfig
-    with pytest.warns(DeprecationWarning, match=r"use depthai\.ImgDetectionsFilterProperties"):
+    with pytest.warns(FutureWarning, match=r"use depthai\.ImgDetectionsFilterProperties"):
         assert dai.beta.ImgDetectionsFilterProperties is dai.ImgDetectionsFilterProperties
 
 
@@ -191,6 +200,34 @@ def test_p6_average_mask_union(_case):
         ], tolerance=1e-3)
 
 
+@pytest.mark.parametrize("mode", list(dai.ImgDetectionsFilterConfig.OverlapMode.__members__.values()))
+def test_within_input_duplicate_suppression(mode):
+    with dai.Pipeline(False) as pipeline:
+        node = pipeline.create(dai.node.ImgDetectionsFilter)
+        assert node.initialConfig.suppressWithinInputs is False
+        node.initialConfig.suppressWithinInputs = True
+        node.initialConfig.overlapMode = mode
+        queue = node.inputs["merged_tiles"].createInputQueue()
+        output = node.out.createOutputQueue()
+        t = transformation(8, 4)
+        data = [
+            (1, 0.5, 2, 2, 2, 2), (1, 0.75, 6, 2, 2, 2), (1, 0.875, 2, 2, 2, 2),
+            (1, 0.625, 2, 2, 2, 2), (2, 0.6875, 2, 2, 2, 2),
+        ]
+        msg = message(t, data)
+        set_mask(msg, [[0, 1, 2, 3, 4, 255, 255, 255]])
+        expected = [data[1], data[2], data[4]]
+        mask = [[255, 0, 1, 255, 2, 255, 255, 255]]
+        if mode == dai.ImgDetectionsFilterConfig.OverlapMode.OFF:
+            expected, mask = data, [[0, 1, 2, 3, 4, 255, 255, 255]]
+        elif mode == dai.ImgDetectionsFilterConfig.OverlapMode.AVERAGE:
+            mask = [[1, 0, 1, 1, 2, 255, 255, 255]]
+        pipeline.start()
+        queue.send(msg)
+        require_output(output.get(timeout=timedelta(seconds=1)), t, expected, mask)
+        assert msg.getCvSegmentationMask().tolist() == [[0, 1, 2, 3, 4, 255, 255, 255]]
+
+
 def test_source_mask_rejects_hidden_detection_before_nms():
     with dai.Pipeline(False) as pipeline:
         node = pipeline.create(dai.node.ImgDetectionsFilter)
@@ -208,6 +245,7 @@ def test_source_mask_rejects_hidden_detection_before_nms():
         mask.setTransformation(t)
         pipeline.start()
         masks.send(mask)
+        wait_for_masks([node.inputSourceMasks["a"]])
         for _ in range(2):
             in_a.send(message(t, [(1, 0.9, 3, 2, 4, 4)]))
             in_b.send(message(t, [(1, 0.8, 4, 2, 4, 4)]))
@@ -238,6 +276,7 @@ def test_seam_crossing_person_survives_hidden_box_centers(mode):
             mask.setData(pixels.ravel())
             mask.setTransformation(t)
             masks[index].send(mask)
+        wait_for_masks([node.inputSourceMasks[key] for key in ("a", "b")])
         expected = [data[1]]
         if mode == dai.ImgDetectionsFilterConfig.OverlapMode.OFF:
             expected = data

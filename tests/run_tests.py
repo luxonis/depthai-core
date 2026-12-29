@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 import threading
 import argparse
 import re
@@ -124,6 +125,8 @@ def compute_or_result(results):
 
 
 if __name__ == "__main__":
+    if sys.stdout is not None:
+        sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser()
     # Positional argument for the path to the test directory
     default_path = pathlib.Path(__file__) / ".." / ".." / "build"

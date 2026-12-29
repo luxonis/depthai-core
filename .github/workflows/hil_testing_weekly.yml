@@ -12,9 +12,13 @@ on:
         type: boolean
         default: true
       test_sanitizers:
-        description: Run sanitizer tests
+        description: Run ASan/UBSan sanitizer tests
         type: boolean
         default: true
+      test_tsan:
+        description: Run TSan tests
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -32,7 +36,9 @@ jobs:
       test_all: ${{ steps.selection.outputs.test_all }}
     steps:
       - id: selection
-        run: echo "test_all=${{ !inputs.test_os && !inputs.test_replay && !inputs.test_sanitizers }}" >> "$GITHUB_OUTPUT"
+        env:
+          TEST_ALL: ${{ !inputs.test_os && !inputs.test_replay && !inputs.test_sanitizers && !inputs.test_tsan }}
+        run: echo "test_all=$TEST_ALL" >> "$GITHUB_OUTPUT"
 
   rvc4-fwp:
     uses: ./.github/workflows/rvc4_fwp.yml
@@ -50,9 +56,9 @@ jobs:
     uses: ./.github/workflows/test_child.yml
     with:
       flavor: "vanilla"
-      luxonis_os_versions_to_test: "['1.33.0','1.35.0','1.44.0']"
-      luxonis_os_versions_to_test_rgb: "['1.44.0']"
-      luxonis_os_versions_to_test_usb: "['1.44.0']"
+      luxonis_os_versions_to_test: "['1.35.0','1.45.0','1.49.1']"
+      luxonis_os_versions_to_test_rgb: "['1.49.1']"
+      luxonis_os_versions_to_test_usb: "['1.49.1']"
     secrets:
       INFLUXDB_TEST_REPORT_BUCKET: ${{ secrets.INFLUXDB_TEST_REPORT_BUCKET }}
       INFLUXDB_ORG: ${{ secrets.INFLUXDB_ORG }}
@@ -65,11 +71,11 @@ jobs:
 
   run_tsan_tests:
     needs: [select_tests, rvc4-fwp]
-    if: inputs.test_sanitizers || needs.select_tests.outputs.test_all == 'true'
+    if: inputs.test_tsan
     uses: ./.github/workflows/test_child.yml
     with:
       flavor: "tsan"
-      luxonis_os_versions_to_test: "['1.44.0']"
+      luxonis_os_versions_to_test: "['1.49.1']"
     secrets:
       INFLUXDB_TEST_REPORT_BUCKET: ${{ secrets.INFLUXDB_TEST_REPORT_BUCKET }}
       INFLUXDB_ORG: ${{ secrets.INFLUXDB_ORG }}
@@ -86,7 +92,7 @@ jobs:
     uses: ./.github/workflows/test_child.yml
     with:
       flavor: "asan-ubsan"
-      luxonis_os_versions_to_test: "['1.44.0']"
+      luxonis_os_versions_to_test: "['1.49.1']"
     secrets:
       INFLUXDB_TEST_REPORT_BUCKET: ${{ secrets.INFLUXDB_TEST_REPORT_BUCKET }}
       INFLUXDB_ORG: ${{ secrets.INFLUXDB_ORG }}
@@ -102,8 +108,8 @@ jobs:
     if: inputs.test_os || needs.select_tests.outputs.test_all == 'true'
     uses: ./.github/workflows/test_child_windows.yml
     with:
-      luxonis_os_versions_to_test: "['1.44.0']"
-      luxonis_os_versions_to_test_usb: '["1.44.0"]'
+      luxonis_os_versions_to_test: "['1.49.1']"
+      luxonis_os_versions_to_test_usb: '["1.49.1"]'
     secrets:
       INFLUXDB_TEST_REPORT_BUCKET: ${{ secrets.INFLUXDB_TEST_REPORT_BUCKET }}
       INFLUXDB_ORG: ${{ secrets.INFLUXDB_ORG }}
@@ -123,7 +129,7 @@ jobs:
       job_prefix: "vanilla-replay"
       enable_replay_tests: true
       rvc2_timeout_minutes: 1440
-      luxonis_os_versions_to_test: "['1.44.0']"
+      luxonis_os_versions_to_test: "['1.49.1']"
     secrets:
       INFLUXDB_TEST_REPORT_BUCKET: ${{ secrets.INFLUXDB_TEST_REPORT_BUCKET }}
       INFLUXDB_ORG: ${{ secrets.INFLUXDB_ORG }}
@@ -140,8 +146,8 @@ jobs:
     uses: ./.github/workflows/test_child_mac.yml
     with:
       flavor: "vanilla"
-      luxonis_os_versions_to_test: "['1.44.0']"
-      luxonis_os_versions_to_test_usb: '["1.44.0"]'
+      luxonis_os_versions_to_test: "['1.49.1']"
+      luxonis_os_versions_to_test_usb: '["1.49.1"]'
     secrets:
       INFLUXDB_TEST_REPORT_BUCKET: ${{ secrets.INFLUXDB_TEST_REPORT_BUCKET }}
       INFLUXDB_ORG: ${{ secrets.INFLUXDB_ORG }}
@@ -167,6 +173,8 @@ jobs:
         with:
           family: core
           fallback-families: core-tests
+
+      - uses: ./.github/actions/rust-cache
 
       - name: Install dependencies
         run: |
@@ -220,6 +228,9 @@ jobs:
           GITHUB_HEAD_REF: ${{ github.head_ref }}
           GITHUB_WORKFLOW: ${{ github.workflow }}
         run: |
+          python3 -m venv venv
+          source venv/bin/activate
+          pip install -q -r scripts/ci/requirements.txt
           python3 scripts/ci/report_failed_tests.py "slackNotificationPayload.json"
           curl -X POST https://slack.com/api/chat.postMessage \
             -H "Authorization: Bearer $SLACK_BOT_TOKEN" \

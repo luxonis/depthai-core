@@ -1,6 +1,7 @@
 #include "H26xParsers.hpp"
 
 #include <cmath>
+#include <stdexcept>
 #include <tuple>
 
 #include "depthai/utility/Memory.hpp"
@@ -8,19 +9,23 @@
 namespace dai {
 namespace utility {
 
+typedef unsigned int uint;
+typedef unsigned long ulong;
+using buf = span<const std::uint8_t>;
+
 template <typename T>
 struct H26xParser {
    protected:
-    virtual void parseNal(const std::vector<std::uint8_t>& bs, unsigned int start, std::vector<SliceType>& out) = 0;
-    std::vector<SliceType> parseBytestream(const std::vector<std::uint8_t>& bs, bool breakOnFirst);
+    virtual void parseNal(buf bs, unsigned int start, std::vector<SliceType>& out) = 0;
+    std::vector<SliceType> parseBytestream(buf bs, bool breakOnFirst);
 
    public:
-    static std::vector<SliceType> getTypes(const std::vector<std::uint8_t>& bs, bool breakOnFirst);
+    static std::vector<SliceType> getTypes(buf bs, bool breakOnFirst);
     virtual ~H26xParser() = default;
 };
 
 struct H264Parser : H26xParser<H264Parser> {
-    void parseNal(const std::vector<std::uint8_t>& bs, unsigned int start, std::vector<SliceType>& out);
+    void parseNal(buf bs, unsigned int start, std::vector<SliceType>& out);
 };
 
 struct H265Parser : H26xParser<H265Parser> {
@@ -33,12 +38,8 @@ struct H265Parser : H26xParser<H265Parser> {
     unsigned int log2DiffMaxMinLumaCodingBlockSize = 0;  // In sequence parameter set
     unsigned int log2MinLumaCodingBlockSizeMinus3 = 0;   // In sequence parameter set
 
-    void parseNal(const std::vector<std::uint8_t>& bs, unsigned int start, std::vector<SliceType>& out);
+    void parseNal(buf bs, unsigned int start, std::vector<SliceType>& out);
 };
-
-typedef unsigned int uint;
-typedef unsigned long ulong;
-typedef const std::vector<std::uint8_t> buf;
 
 SliceType getSliceType(uint num, Profile p) {
     switch(p) {
@@ -78,7 +79,12 @@ SliceType getSliceType(uint num, Profile p) {
     }
 }
 
-bool scodeEq(buf& bs, uint pos, buf& code) {
+std::uint8_t byteAt(buf bs, uint pos) {
+    if(pos >= bs.size()) throw std::out_of_range("H26x parser: read past end of bitstream");
+    return bs[pos];
+}
+
+bool scodeEq(buf bs, uint pos, buf code) {
     if(bs.size() - pos > code.size()) {
         for(uint i = 0; i < code.size(); ++i) {
             if(bs[pos + i] != code[i]) return false;
@@ -88,9 +94,9 @@ bool scodeEq(buf& bs, uint pos, buf& code) {
         return false;
 }
 
-uint findStart(buf& bs, uint pos) {
-    buf codeLong = {0, 0, 0, 1};
-    buf codeShort = {0, 0, 1};
+uint findStart(buf bs, uint pos) {
+    static constexpr std::uint8_t codeLong[] = {0, 0, 0, 1};
+    static constexpr std::uint8_t codeShort[] = {0, 0, 1};
     uint size = bs.size();
     for(uint i = pos; i < size; ++i) {
         if(bs[i] == 0) {
@@ -104,9 +110,9 @@ uint findStart(buf& bs, uint pos) {
     return size;
 }
 
-uint findEnd(buf& bs, uint pos) {
-    buf end1 = {0, 0, 0};
-    buf end2 = {0, 0, 1};
+uint findEnd(buf bs, uint pos) {
+    static constexpr std::uint8_t end1[] = {0, 0, 0};
+    static constexpr std::uint8_t end2[] = {0, 0, 1};
     uint size = bs.size();
     for(uint i = pos; i < size; ++i) {
         if(bs[i] == 0) {
@@ -118,22 +124,23 @@ uint findEnd(buf& bs, uint pos) {
     return size;
 }
 
-uint readUint(buf& bs, ulong start, ulong end) {
+uint readUint(buf bs, ulong start, ulong end) {
+    if(end > bs.size() * 8) throw std::out_of_range("H26x parser: read past end of bitstream");
     uint ret = 0;
     for(ulong i = start; i < end; ++i) {
         uint bit = (bs[(uint)(i / 8)] & (1 << (7 - i % 8))) > 0;
-        ret += bit * (1 << (end - i - 1));
+        ret += bit * (1u << (end - i - 1));
     }
     return ret;
 }
 
-std::tuple<uint, ulong> readGE(buf& bs, ulong pos) {
+std::tuple<uint, ulong> readGE(buf bs, ulong pos) {
     uint count = 0;
     ulong size = bs.size() * 8;
     while(pos < size) {
         std::uint8_t bit = bs[(uint)(pos / 8)] & (char)(1 << (7 - pos % 8));
         if(bit == 0) {
-            ++count;
+            if(++count > 31) throw std::out_of_range("H26x parser: exp-Golomb code too long");
             ++pos;
         } else
             break;
@@ -141,18 +148,21 @@ std::tuple<uint, ulong> readGE(buf& bs, ulong pos) {
     ++count;
     ulong start = pos;
     ulong end = pos + count;
-    if(end > size) exit(30);
     return std::make_tuple(readUint(bs, start, end) - 1, end);
 }
 
 template <typename T>
-std::vector<SliceType> H26xParser<T>::getTypes(buf& buffer, bool breakOnFirst) {
+std::vector<SliceType> H26xParser<T>::getTypes(buf buffer, bool breakOnFirst) {
     T p;
-    return p.parseBytestream(buffer, breakOnFirst);
+    try {
+        return p.parseBytestream(buffer, breakOnFirst);
+    } catch(const std::out_of_range&) {  // Malformed or truncated bitstream
+        return {};
+    }
 }
 
 template <typename T>
-std::vector<SliceType> H26xParser<T>::parseBytestream(buf& bs, bool breakOnFirst) {
+std::vector<SliceType> H26xParser<T>::parseBytestream(buf bs, bool breakOnFirst) {
     uint pos = 0;
     uint size = bs.size();
     std::vector<SliceType> ret;
@@ -167,9 +177,9 @@ std::vector<SliceType> H26xParser<T>::parseBytestream(buf& bs, bool breakOnFirst
     return ret;
 }
 
-void H264Parser::parseNal(buf& bs, uint start, std::vector<SliceType>& out) {
+void H264Parser::parseNal(buf bs, uint start, std::vector<SliceType>& out) {
     uint pos = start;
-    uint nalUnitType = bs[pos++] & 31;
+    uint nalUnitType = byteAt(bs, pos++) & 31;
     uint nalUnitHeaderBytes = 1;
     if(nalUnitType == 14 || nalUnitType == 20 || nalUnitType == 21) {
         uint avc3dExtensionFlag = 0;
@@ -190,11 +200,11 @@ void H264Parser::parseNal(buf& bs, uint start, std::vector<SliceType>& out) {
     }
 }
 
-void H265Parser::parseNal(buf& bs, uint start, std::vector<SliceType>& out) {
-    nalUnitType = (bs[start] & 126) >> 1;
+void H265Parser::parseNal(buf bs, uint start, std::vector<SliceType>& out) {
+    nalUnitType = (byteAt(bs, start) & 126) >> 1;
     uint pos = start + 2;
     if(nalUnitType == 33) {  // 33 = sequence parameter set (SPS)
-        uint spsMaxSubLayersMinus1 = (bs[pos] & 14) >> 1;
+        uint spsMaxSubLayersMinus1 = (byteAt(bs, pos) & 14) >> 1;
         ++pos;
         const auto bpos1 = std::get<1>(readGE(bs, pos * 8));  // We don't need this value
         uint chr;
@@ -258,10 +268,12 @@ void H265Parser::parseNal(buf& bs, uint start, std::vector<SliceType>& out) {
                 ++bpos2;
             }
             uint ctbLog2SizeY = log2MinLumaCodingBlockSizeMinus3 + 3 + log2DiffMaxMinLumaCodingBlockSize;
-            uint ctbSizeY = 1 << ctbLog2SizeY;
-            uint picWidthInCtbsY = ceil(picWidthInLumaSamples / ctbSizeY);
-            uint picHeightInCtbsY = ceil(picHeightInLumaSamples / ctbSizeY);
+            if(ctbLog2SizeY > 31) throw std::out_of_range("H26x parser: invalid SPS coding block size");
+            uint ctbSizeY = 1u << ctbLog2SizeY;
+            uint picWidthInCtbsY = (picWidthInLumaSamples + ctbSizeY - 1) / ctbSizeY;
+            uint picHeightInCtbsY = (picHeightInLumaSamples + ctbSizeY - 1) / ctbSizeY;
             uint picSizeInCtbsY = picWidthInCtbsY * picHeightInCtbsY;
+            if(picSizeInCtbsY == 0) throw std::out_of_range("H26x parser: slice without a valid SPS");
             uint vlen = ceil(log2(picSizeInCtbsY));
             bpos2 += vlen;
         }
@@ -278,10 +290,10 @@ void H265Parser::parseNal(buf& bs, uint start, std::vector<SliceType>& out) {
     }
 }
 
-std::vector<SliceType> getTypesH264(buf& bs, bool breakOnFirst) {
+std::vector<SliceType> getTypesH264(buf bs, bool breakOnFirst) {
     return H264Parser::getTypes(bs, breakOnFirst);
 }
-std::vector<SliceType> getTypesH265(buf& bs, bool breakOnFirst) {
+std::vector<SliceType> getTypesH265(buf bs, bool breakOnFirst) {
     return H265Parser::getTypes(bs, breakOnFirst);
 }
 

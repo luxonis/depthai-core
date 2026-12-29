@@ -28,8 +28,13 @@ if(NOT CONFIG_MODE OR (CONFIG_MODE AND NOT DEPTHAI_SHARED_LIBS))
 
         if(DEPTHAI_PYTHON_EMBEDDED_MODULE)
             find_package(Python COMPONENTS Interpreter Development.Embed REQUIRED)
+        elseif(CMAKE_VERSION VERSION_GREATER_EQUAL 3.26)
+            find_package(Python COMPONENTS Interpreter Development.Module OPTIONAL_COMPONENTS Development.SABIModule REQUIRED)
         else()
             find_package(Python COMPONENTS Interpreter Development.Module REQUIRED)
+        endif()
+        if(NOT PYTHON_EXECUTABLE AND Python_EXECUTABLE)
+            set(PYTHON_EXECUTABLE "${Python_EXECUTABLE}")
         endif()
         find_package(pybind11 CONFIG REQUIRED)
         # Print out the pybind11 version that was found
@@ -55,7 +60,9 @@ if(NOT CONFIG_MODE OR (CONFIG_MODE AND NOT DEPTHAI_SHARED_LIBS))
     # spdlog for library and device logging
     find_package(spdlog ${_QUIET} CONFIG REQUIRED)
 
-    if(DEPTHAI_ENABLE_CURL OR DEPTHAI_ENABLE_REMOTE_CONNECTION)
+    # Replay directory hashing uses libcrypto. Curl and remote connection use it too.
+    # The RVC4 firmware compiles the same source and does not link libcrypto.
+    if(NOT DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4 OR DEPTHAI_ENABLE_CURL OR DEPTHAI_ENABLE_REMOTE_CONNECTION)
         find_package(OpenSSL REQUIRED)
     endif()
     # Log collection dependencies
@@ -136,7 +143,7 @@ if(NOT DEPTHAI_JSON_EXTERNAL)
     FetchContent_MakeAvailable(nlohmann_json)
     list(APPEND targets_to_export nlohmann_json)
 else()
-    find_package(nlohmann_json CONFIG REQUIRED)
+    find_package(nlohmann_json 3.9.0 CONFIG REQUIRED)
 endif()
 
 if(NOT DEPTHAI_LIBNOP_EXTERNAL)
@@ -187,12 +194,15 @@ else()
     FetchContent_Declare(
         XLink
         GIT_REPOSITORY https://github.com/luxonis/XLink.git
-        GIT_TAG        a5b18b12aeb6b8f3dce8f6395bf91d0db1856f28
+        GIT_TAG        0a39cd8828762d51462fd70f5f3c5a802ca35af2
     )
 
     FetchContent_MakeAvailable(
         XLink
     )
+endif()
+if(NOT CONFIG_MODE)
+    target_compile_definitions(XLinkPublic INTERFACE XLINK_MAX_STREAM_RES=64)
 endif()
 set(BUILD_SHARED_LIBS "${_BUILD_SHARED_LIBS_SAVED}")
 unset(_BUILD_SHARED_LIBS_SAVED)

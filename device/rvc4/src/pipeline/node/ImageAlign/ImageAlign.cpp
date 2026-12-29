@@ -5,25 +5,29 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <fstream>
-#include <iostream>
-#include <opencv2/calib3d.hpp>
-#include <opencv2/imgproc/imgproc.hpp>
-#include <sstream>
+#include <memory>
+#include <optional>
 #include <unordered_set>
 #include <vector>
 
+#include "ImageAlignGPU.hpp"
 #include "depthai/common/DepthUnit.hpp"
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/pipeline/datatype/ImageAlignConfig.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/utility/ImageAlignDepth.hpp"
 #include "depthai/utility/matrixOps.hpp"
-#include "hexagon/ImageAlignDsp/shared/ImageAlignDspConfig.h"
+#include "imgproc/Arith.hpp"
+#include "imgproc/Calib.hpp"
+#include "imgproc/FrameViews.hpp"
+#include "imgproc/Remap.hpp"
 #include "pipeline/NodeTiming.hpp"
+#include "pipeline/utilities/Alignment/FrameRemap.hpp"
+#include "pipeline/utilities/Alignment/ImageAlignCpu.hpp"
 #include "pipeline/utilities/Alignment/RectifiedBounds.hpp"
+#include "pipeline/utilities/Alignment/StereoMatrices.hpp"
+#include "utilities/GpuAvailability.hpp"
 #include "utilities/ImageRemap.hpp"
-#include "vendor/DeviceError.hpp"
-#include "vendor/dai_device_dsp.h"
 
 namespace dai {
 namespace gate {
@@ -54,43 +58,15 @@ bool hasValidIntrinsics(const std::array<std::array<float, 3>, 3>& matrix) {
            && std::isfinite(matrix[2][2]) && matrix[2][2] != 0.0f;
 }
 
-cv::Mat vecToCvMat(int rows, int cols, int type, const std::vector<float>& orig) {
-    cv::Mat cvMat = cv::Mat(rows, cols, type);
-    memcpy(cvMat.data, orig.data(), orig.size() * sizeof(orig[0]));
-    return cvMat;
+bool isContinuous(const imgproc::ConstImageView& view) {
+    return view.height() == 1 || view.stride() == static_cast<std::int64_t>(view.rowBytes());
 }
 
-cv::Mat arrayToCvMat(int rows, int cols, int type, const std::array<std::array<float, 3>, 3>& orig) {
-    cv::Mat cvMat = cv::Mat(rows, cols, type);
-    memcpy(cvMat.data, orig.data(), orig.size() * sizeof(orig[0]));
-    return cvMat;
-}
-
-std::pair<cv::Mat, cv::Mat> computeRectificationMatrices(cv::Mat M1, cv::Mat d1, cv::Mat M2, cv::Mat d2, cv::Size imageSize, cv::Mat R, cv::Mat T) {
-    cv::Mat R1, R2, P1, P2, Q;
-    cv::Mat _cv_M1, _cv_M2, _cv_d1, _cv_d2, _cv_R, _cv_T;
-    M1.convertTo(_cv_M1, CV_64FC1);
-    M2.convertTo(_cv_M2, CV_64FC1);
-    d1.convertTo(_cv_d1, CV_64FC1);
-    d2.convertTo(_cv_d2, CV_64FC1);
-    R.convertTo(_cv_R, CV_64FC1);
-    T.convertTo(_cv_T, CV_64FC1);
-    _cv_T = _cv_T.t();
-
-    cv::stereoRectify(
-        _cv_M1, _cv_d1, _cv_M2, _cv_d2, imageSize, _cv_R, _cv_T, R1, R2, P1, P2, Q);  // todo expose alpha param to user for increased fov, maybe flags?
-
-    cv::Mat cv_R1, cv_R2;
-    R1.convertTo(cv_R1, CV_32FC1);
-    R2.convertTo(cv_R2, CV_32FC1);
-
-    return std::make_pair(cv_R1, cv_R2);
-}
-
-std::string matToString(const cv::Mat& mat) {
-    std::ostringstream oss;
-    oss << mat;
-    return oss.str();
+detail::FrameMap cpuRemapMap(const imgproc::Image& mapX, const imgproc::Image& mapY, ImgFrame::Type type) {
+    detail::FrameMapOptions options;
+    options.interp = isYuv420(type) ? imgproc::Interp::Linear : imgproc::Interp::Nearest;
+    options.yuv = detail::YuvRemap::Planes;
+    return detail::FrameMap(mapX.view(), mapY.view(), options);
 }
 
 }  // namespace
@@ -126,7 +102,6 @@ std::pair<bool, std::string> ImageAlign::allocatePools(
     }
 
     uint32_t frameSize = std::max(static_cast<uint32_t>(roundf(width * height * bpp)), warp1MinSize);
-    up_plgPoolImageAlign = std::make_shared<Pool<ImgFrame>>(poolFrames, frameSize);
     up_plgWarpPool1 = std::make_shared<Pool<ImgFrame>>(poolFrames, frameSize);
 
     uint32_t outFrameSize = std::max(static_cast<uint32_t>(roundf(alignWidth * alignHeight * bpp)), warp2MinSize);
@@ -171,78 +146,82 @@ void ImageAlign::extractCalibrationData(int depthWidth, int depthHeight) {
         translationVec = {tempVector[0] * 10, tempVector[1] * 10, tempVector[2] * 10};  // convert from cm to mm
     }
 
-    const std::vector<float> depthToAlignTranslation(translationVec.begin(), translationVec.end());
+    const auto& M1 = depthSourceIntrinsics;
+    const auto& M2 = alignSourceIntrinsics;
+    const auto& d1 = depthDistortionCoefficients;
+    const std::vector<float> dNone(alignDistortionCoefficients.size(), 0.0f);
+    const auto& R = inputToAlignRotation;
+    const auto& T = translationVec;
+    const imgproc::Size imageSize{depthWidth, depthHeight};
+    const auto rectification = detail::computeRectificationMatrices(M1, d1, M2, dNone, imageSize, R, T);
+    const auto& R1 = rectification.r1;
+    const auto& R2 = rectification.r2;
 
-    auto cv_M1 = arrayToCvMat(3, 3, CV_32FC1, depthSourceIntrinsics);
-    auto cv_M2 = arrayToCvMat(3, 3, CV_32FC1, alignSourceIntrinsics);
-
-    cv::Mat cv_d1;
-    if(depthDistortionCoefficients.size() != 0) {
-        cv_d1 = vecToCvMat(1, depthDistortionCoefficients.size(), CV_32FC1, depthDistortionCoefficients);
-    }
-    cv::Mat cv_dNone;
-    if(alignDistortionCoefficients.size() != 0) {
-        cv_dNone = vecToCvMat(1, alignDistortionCoefficients.size(), CV_32FC1, std::vector<float>(alignDistortionCoefficients.size(), 0.0f));
-    }
-
-    auto cv_R = arrayToCvMat(3, 3, CV_32FC1, inputToAlignRotation);
-    auto cv_T = vecToCvMat(1, 3, CV_32FC1, depthToAlignTranslation);
-    cv::Mat cv_R1, cv_R2;
-    cv::Size imageSize = cv::Size(depthWidth, depthHeight);
-    std::tie(cv_R1, cv_R2) = computeRectificationMatrices(cv_M1, cv_d1, cv_M2, cv_dNone, imageSize, cv_R, cv_T);
-
-    dai::CameraModel cameraModel = dai::CameraModel::Perspective;  // todo
-
-    auto cv_targetCamMatrix = cv_M1.clone();
-    const auto bounds = detail::rectifiedBounds(imageSize, cv_M1, cv_d1, cv_R1, {alignWidth, alignHeight}, cv_M2, cv_R2, logger.get());
+    const auto d1Values = detail::doublesOf(d1);
+    const auto bounds = detail::rectifiedBounds(
+        imageSize, detail::toMat3(M1), d1Values, detail::toMat3(R1), {alignWidth, alignHeight}, detail::toMat3(M2), detail::toMat3(R2), logger.get());
     auto rectifiedSize = bounds.size();
     if(inputFrameType == ImgFrame::Type::NV12 || inputFrameType == ImgFrame::Type::YUV420p) {
         rectifiedSize.width += rectifiedSize.width % 2;
         rectifiedSize.height += rectifiedSize.height % 2;
     }
-    cv_targetCamMatrix.at<float>(0, 2) -= bounds.x;
-    cv_targetCamMatrix.at<float>(1, 2) -= bounds.y;
-    auto cv_meshSize = rectifiedSize;
+    auto targetCamMatrix = M1;
+    targetCamMatrix[0][2] -= static_cast<float>(bounds.x);
+    targetCamMatrix[1][2] -= static_cast<float>(bounds.y);
 
-    cv::initUndistortRectifyMap(cv_M1, cv_d1, cv_R1, cv_targetCamMatrix, cv_meshSize, CV_32FC1, map_x_1, map_y_1);
+    imgproc::ensureImage(map_x_1, rectifiedSize.width, rectifiedSize.height, imgproc::Elem::F32, 1);
+    imgproc::ensureImage(map_y_1, rectifiedSize.width, rectifiedSize.height, imgproc::Elem::F32, 1);
+    imgproc::UndistortMaps rectifyMaps;
+    rectifyMaps.x = map_x_1.view();
+    rectifyMaps.y = map_y_1.view();
+    imgproc::initUndistortRectifyMap({detail::toMat3(M1), d1Values, detail::toMat3(R1), detail::cameraValues(targetCamMatrix)}, rectifyMaps);
 
-    cv::Mat cv_newR = cv_R2 * (cv_R * cv_R1.t());
-    cv::Mat cv_newT = cv_R2 * cv_T.t();
+    const auto newR = detail::product(R2, detail::productTransposedB(R, R1));
+    const auto newT = detail::productTransposedB(R2, T);
 
     for(size_t i = 0; i < 3; i++) {
         for(size_t j = 0; j < 3; j++) {
-            this->depthToAlignExtrinsics[i][j] = cv_newR.at<float>(i, j);
+            this->depthToAlignExtrinsics[i][j] = newR[i][j];
         }
     }
     for(size_t i = 0; i < 3; i++) {
-        this->depthToAlignExtrinsics[i][3] = cv_newT.at<float>(i);
+        this->depthToAlignExtrinsics[i][3] = newT[i];
     }
 
-    cv::Mat cv_combinedExtrinsics = cv::Mat::eye(4, 4, CV_32F);
-    cv_newR.copyTo(cv_combinedExtrinsics(cv::Rect(0, 0, 3, 3)));
-    cv_newT.copyTo(cv_combinedExtrinsics(cv::Rect(3, 0, 1, 3)));
+    const auto R_back = detail::transposed(R2);
 
-    cv::Mat cv_R_back = cv_R2.t();
+    imgproc::ensureImage(map_x_2, alignWidth, alignHeight, imgproc::Elem::F32, 1);
+    imgproc::ensureImage(map_y_2, alignWidth, alignHeight, imgproc::Elem::F32, 1);
+    imgproc::UndistortMaps alignMaps;
+    alignMaps.x = map_x_2.view();
+    alignMaps.y = map_y_2.view();
+    imgproc::initUndistortRectifyMap({detail::toMat3(targetCamMatrix), detail::doublesOf(dNone), detail::toMat3(R_back), detail::cameraValues(M2)}, alignMaps);
 
-    cv_meshSize = cv::Size(alignWidth, alignHeight);
+    if(inputFrameType == ImgFrame::Type::RAW16) {
+        auto tables = detail::depthAlignTables(R1, targetCamMatrix, rectifiedSize, R, M2, T, {alignWidth, alignHeight});
+        rectifiedRayZ = std::move(tables.rectifiedRayZ);
+        alignedDepthScales = std::move(tables.alignedDepthScales);
+        alignedDepthOffset = tables.alignedDepthOffset;
+    }
 
-    cv::initUndistortRectifyMap(cv_targetCamMatrix, cv_dNone, cv_R_back, cv_M2, cv_meshSize, CV_32FC1, map_x_2, map_y_2);
-
-    logger->debug("R = {}", matToString(cv_R));
-    logger->debug("T = {}", matToString(cv_T));
-    logger->debug("M1 = {}", matToString(cv_M1));
-    logger->debug("M2 = {}", matToString(cv_M2));
-    logger->debug("R1 = {}", matToString(cv_R1));
-    logger->debug("R2 = {}", matToString(cv_R2));
-    logger->debug("TARGET_MATRIX = {}", matToString(cv_targetCamMatrix));
-    logger->debug("newT = {}", matToString(cv_newT));
-    logger->debug("newR = {}", matToString(cv_newR));
-    logger->debug("combinedExtrinsics = {}", matToString(cv_combinedExtrinsics));
-    logger->debug("R_back = {}", matToString(cv_R_back));
+    if(logger->should_log(spdlog::level::debug)) {
+        const auto combinedExtrinsics = detail::combinedExtrinsics(newR, newT);
+        logger->debug("R = {}", detail::matToString(R));
+        logger->debug("T = {}", detail::matToString(T.data(), 1, 3));
+        logger->debug("M1 = {}", detail::matToString(M1));
+        logger->debug("M2 = {}", detail::matToString(M2));
+        logger->debug("R1 = {}", detail::matToString(R1));
+        logger->debug("R2 = {}", detail::matToString(R2));
+        logger->debug("TARGET_MATRIX = {}", detail::matToString(targetCamMatrix));
+        logger->debug("newT = {}", detail::matToString(newT.data(), 3, 1));
+        logger->debug("newR = {}", detail::matToString(newR));
+        logger->debug("combinedExtrinsics = {}", detail::matToString(combinedExtrinsics.data(), 4, 4));
+        logger->debug("R_back = {}", detail::matToString(R_back));
+    }
 }
 
-void ImageAlign::shiftMesh(cv::Mat& meshX, int shiftX) {
-    meshX = meshX + cv::Scalar(shiftX);
+void ImageAlign::shiftMesh(imgproc::Image& meshX, int shiftX) {
+    imgproc::floatOp(meshX.view(), imgproc::FloatOp::Add, shiftX);
 }
 
 void ImageAlign::initialize(const std::shared_ptr<ImgFrame>& inputImg,
@@ -288,9 +267,9 @@ void ImageAlign::initialize(const std::shared_ptr<ImgFrame>& inputImg,
     alignSourceIntrinsics = alignTransformForIntrinsics.getIntrinsicMatrix();
     inputAlignToTransform = alignTransformForIntrinsics;
 
-    const auto previousRectifiedSize = map_x_1.size();
+    const auto previousRectifiedSize = map_x_1.view().size();
     extractCalibrationData(inputImg->getWidth(), inputImg->getHeight());
-    if(allocated && map_x_1.size() != previousRectifiedSize) {
+    if(allocated && map_x_1.view().size() != previousRectifiedSize) {
         allocated = false;
         if(warpInited) {
             warp1.Close();
@@ -300,8 +279,8 @@ void ImageAlign::initialize(const std::shared_ptr<ImgFrame>& inputImg,
     }
 
     if(hwSupportedFrameType
-       && (!isDsxSizeSupported(inputImg->getWidth(), inputImg->getHeight(), map_x_1.cols, map_x_1.rows)
-           || !isDsxSizeSupported(map_x_1.cols, map_x_1.rows, alignWidth, alignHeight))) {
+       && (!isDsxSizeSupported(inputImg->getWidth(), inputImg->getHeight(), map_x_1.width(), map_x_1.height())
+           || !isDsxSizeSupported(map_x_1.width(), map_x_1.height(), alignWidth, alignHeight))) {
         hwSupportedFrameType = false;
         if(warpInited) {
             warp1.Close();
@@ -313,25 +292,25 @@ void ImageAlign::initialize(const std::shared_ptr<ImgFrame>& inputImg,
     }
 
     if(warpInited && hwSupportedFrameType) {
-        warp1.SetWarpMesh(map_x_1, map_y_1);
-        warp2.SetWarpMesh(map_x_2, map_y_2);
+        warp1.SetWarpMesh(map_x_1.view(), map_y_1.view());
+        warp2.SetWarpMesh(map_x_2.view(), map_y_2.view());
     }
 
     if(!warpInited && hwSupportedFrameType) {
         allocated = false;  // Rebuild pools with the accelerator's buffer requirements when switching back from CPU.
         warpInited = true;
         dai::WarpProperties warp1Config;
-        warp1Config.outputWidth = map_x_1.cols;
-        warp1Config.outputHeight = map_x_1.rows;
-        warp1Config.meshWidth = map_x_1.cols;
-        warp1Config.meshHeight = map_x_1.rows;
+        warp1Config.outputWidth = map_x_1.width();
+        warp1Config.outputHeight = map_x_1.height();
+        warp1Config.meshWidth = map_x_1.width();
+        warp1Config.meshHeight = map_x_1.height();
         warp1Config.interpolation = dai::Interpolation::BILINEAR;
 
         int warpErr = warp1.Init(warp1Config, inputImg->getWidth(), inputImg->getHeight(), inputFrameType, inputFrameType);
         if(warpErr) {
             throw std::runtime_error(fmt::format("Failed initializing left warp node: {}!", warpErr));
         }
-        warp1.SetWarpMesh(map_x_1, map_y_1);
+        warp1.SetWarpMesh(map_x_1.view(), map_y_1.view());
 
         dai::WarpProperties warp2Config;
         warp2Config.outputWidth = alignWidth;
@@ -340,15 +319,15 @@ void ImageAlign::initialize(const std::shared_ptr<ImgFrame>& inputImg,
         warp2Config.meshHeight = alignHeight;
         warp2Config.interpolation = dai::Interpolation::BILINEAR;
 
-        warpErr = warp2.Init(warp2Config, map_x_1.cols, map_x_1.rows, inputFrameType, inputFrameType);
+        warpErr = warp2.Init(warp2Config, map_x_1.width(), map_x_1.height(), inputFrameType, inputFrameType);
         if(warpErr) {
             throw std::runtime_error(fmt::format("Failed initializing right warp node: {}!", warpErr));
         }
-        warp2.SetWarpMesh(map_x_2, map_y_2);
+        warp2.SetWarpMesh(map_x_2.view(), map_y_2.view());
     }
 
-    auto [success, msg] = allocatePools(map_x_1.cols,
-                                        map_x_1.rows,
+    auto [success, msg] = allocatePools(map_x_1.width(),
+                                        map_x_1.height(),
                                         alignWidth,
                                         alignHeight,
                                         inputFrameType,
@@ -360,13 +339,9 @@ void ImageAlign::initialize(const std::shared_ptr<ImgFrame>& inputImg,
     }
 }
 
-void ImageAlign::buildStage1() {
-    dai::device::openDspSession(dai_device_dsp_open_align, "dai_device_dsp_open_align");  // Warms up the DSP: else later calls can fail (CDSP race)
-}
-
 void ImageAlign::run() {
     using namespace std::chrono;
-    logger->info("{} running on {}.", this->getName(), runOnHost() ? "host" : "device");
+    logger->info("{} running on device.", this->getName());
 
     auto pipeline = getParentPipeline();
 
@@ -390,9 +365,17 @@ void ImageAlign::run() {
 
     int previousShiftFactor = 0;
 
-    dai::device::openDspSession(dai_device_dsp_open_align, "dai_device_dsp_open_align");
-
-    std::shared_ptr<AcceleratorMemory> inConfigData = AcceleratorMemory::create(sizeof(ImageAlignDspConfig));
+    if(properties.backend != Backend::GPU) logger->info("ImageAlign CPU backend enabled");
+    imgproc::Image cpuShifted;
+    std::vector<float> cpuDepthLut(detail::kDepthShiftLutSize);  // Heap: 256 KB would overflow the node thread stack
+    imgproc::GatherMap cpuFirstMap, cpuSecondMap;
+    bool cpuConfigurationDirty = true;
+    std::int64_t cpuInputStride = -1;
+    std::optional<detail::FrameMap> cpuRectifyMap, cpuAlignMap;
+    std::unique_ptr<ImageAlignGPU> gpu;
+    bool gpuConfigurationDirty = true;
+    bool gpuAttempted = false;
+    bool hwFallbackLogged = false;
 
     bool warpInited = false;
     bool hwSupportedFrameType = false;
@@ -463,6 +446,10 @@ void ImageAlign::run() {
         }
 
         if(currentInputs.differsFrom(previousInputs)) {
+            gpuConfigurationDirty = true;
+            cpuConfigurationDirty = true;
+            cpuRectifyMap.reset();
+            cpuAlignMap.reset();
             hwSupportedFrameType = hwSupportedFrameTypes.count(inputFrameType);
             initialize(inputImg, inputAlignToImg, inputAlignToTransform, hwSupportedFrameType, warpInited);
             previousInputs = currentInputs;
@@ -488,13 +475,39 @@ void ImageAlign::run() {
         int currentShiftFactor = constantShiftFactor - previousShiftFactor;
 
         if(currentShiftFactor != 0) {
+            gpuConfigurationDirty = true;
+            cpuConfigurationDirty = true;
+            cpuRectifyMap.reset();
             shiftMesh(map_x_1, -currentShiftFactor);
             if(warpInited && hwSupportedFrameType) {
-                warp1.SetWarpMesh(map_x_1, map_y_1);
+                warp1.SetWarpMesh(map_x_1.view(), map_y_1.view());
             }
         }
 
         previousShiftFactor = constantShiftFactor;
+
+        const bool fusedDepth = inputIsDepth && staticDepthPlane == 0;
+        const imgproc::Size rectifiedSize = map_x_1.view().size();
+        const bool gpuEligible =
+            fusedDepth && rectifiedSize.width <= ImageAlignGPU::kMaxWidth && isContinuous(imgproc::planeView(static_cast<const ImgFrame&>(*inputImg), 0));
+        if(properties.backend == Backend::HW && inputIsDepth && !hwFallbackLogged) {
+            hwFallbackLogged = true;
+            logger->warn("HW backend is selected but the hardware is not available. Using the CPU backend instead.");
+        }
+
+        if(properties.backend == Backend::GPU && gpuEligible && !gpuAttempted) {
+            gpuAttempted = true;
+            if(dai::utils::hasGPU()) {
+                try {
+                    gpu = std::make_unique<ImageAlignGPU>();
+                    logger->info("ImageAlign RAW16 GPU backend enabled");
+                } catch(const std::exception& error) {
+                    logger->warn("GPU backend is selected but the GPU is not available. Using the CPU backend instead. ({})", error.what());
+                }
+            } else {
+                logger->warn("GPU backend is selected but the GPU is not available. Using the CPU backend instead.");
+            }
+        }
 
         auto tAbsoluteBeginning = steady_clock::now();
         auto tGotInput = tAbsoluteBeginning;
@@ -503,96 +516,78 @@ void ImageAlign::run() {
             t1 = steady_clock::now();
         }
 
-        auto depthImgRectified = up_plgWarpPool1->get();
-
-        depthImgRectified->setMetadata(*inputImg);
-        depthImgRectified->setWidth(map_x_1.cols);
-        depthImgRectified->setHeight(map_x_1.rows);
-        depthImgRectified->setType(inputImg->getType());
-        depthImgRectified->fb.stride = depthImgRectified->fb.width * depthImgRectified->getBytesPerPixel();
-        depthImgRectified->fb.p1Offset = 0;
-        depthImgRectified->fb.p2Offset = 0;
-        depthImgRectified->fb.p3Offset = 0;
-        if(inputFrameType == ImgFrame::Type::NV12 || inputFrameType == ImgFrame::Type::YUV420p) {
-            depthImgRectified->fb.p2Offset = depthImgRectified->fb.stride * depthImgRectified->fb.height;
-            depthImgRectified->fb.p3Offset = depthImgRectified->fb.p2Offset;
-            if(inputFrameType == ImgFrame::Type::YUV420p) {
-                depthImgRectified->fb.p3Offset += (depthImgRectified->fb.stride / 2) * (depthImgRectified->fb.height / 2);
+        bool useGpu = gpu && gpuEligible;
+        std::shared_ptr<ImgFrame> warp2Input;
+        const auto fusedCpuShift = [&]() {
+            const auto inputFrame = imgproc::planeView(static_cast<const ImgFrame&>(*inputImg), 0);
+            const std::int64_t inputStride = inputFrame.stride() / static_cast<std::int64_t>(sizeof(uint16_t));
+            if(cpuConfigurationDirty || cpuInputStride != inputStride) {
+                cpuFirstMap = imgproc::GatherMap::fromFloat(map_x_1.view(), map_y_1.view(), inputFrame.size(), static_cast<int>(inputStride));
+                cpuSecondMap = imgproc::GatherMap::fromFloat(map_x_2.view(), map_y_2.view(), rectifiedSize, rectifiedSize.width);
+                detail::fillDepthShiftLut(cpuDepthLut, depthToAlignExtrinsics[0][3] * depthSourceIntrinsics[0][0]);
+                imgproc::ensureImage(cpuShifted, rectifiedSize.width, rectifiedSize.height, imgproc::Elem::U16, 1);
+                cpuInputStride = inputStride;
+                cpuConfigurationDirty = false;
             }
-        }
+            detail::remapAndShiftDepth(inputFrame,
+                                       cpuShifted.view(),
+                                       cpuFirstMap.view().offsets.row<int32_t>(0),
+                                       cpuDepthLut,
+                                       depthToAlignExtrinsics[0][3] > 0,
+                                       rectifiedRayZ.data(),
+                                       detail::ImageAlignCpuParallelFor{2});
+        };
+        if(fusedDepth && !useGpu) {
+            fusedCpuShift();
+        } else if(!useGpu) {
+            auto depthImgRectified = up_plgWarpPool1->get();
 
-        // todo each step could run on its own thread for max throughput
-        if(hwSupportedFrameType) {
-            warp1.Run(inputImg, depthImgRectified);
-        } else {
-            remapFrame(*inputImg, *depthImgRectified, map_x_1, map_y_1);
-        }
-
-        if(PRINT_DEBUG) {
-            t2 = steady_clock::now();
-            auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
-            logger->warn("Align step1 took '{}' ms.", elapsed);
-        }
-
-        auto shiftedOutput = up_plgPoolImageAlign->get();
-
-        if(PRINT_DEBUG) {
-            t1 = steady_clock::now();
-        }
-
-        auto warp2Input = depthImgRectified;
-
-        if(inputIsDepth && staticDepthPlane == 0) {
-            shiftedOutput->setMetadata(*inputImg);
-            shiftedOutput->setWidth(map_x_1.cols);
-            shiftedOutput->setHeight(map_x_1.rows);
-            shiftedOutput->setType(inputImg->getType());
-            shiftedOutput->fb.stride = shiftedOutput->fb.width * shiftedOutput->getBytesPerPixel();
-
-            std::shared_ptr<AcceleratorMemory> inDepthImgRectified = AcceleratorMemory::convert(depthImgRectified->data);
-            std::shared_ptr<AcceleratorMemory> outShiftedOutput = AcceleratorMemory::convert(shiftedOutput->data);
-
-            auto startDSP = high_resolution_clock::now();
-
-            auto& config = *reinterpret_cast<ImageAlignDspConfig*>(inConfigData->data());
-
-            config.depthSourceIntrinsics = depthSourceIntrinsics;
-            config.alignSourceIntrinsics = alignSourceIntrinsics;
-            config.depthToAlignExtrinsics = depthToAlignExtrinsics;
-            config.width = shiftedOutput->fb.width;
-            config.height = shiftedOutput->fb.height;
-            config.stride = shiftedOutput->fb.stride;
-            config.bpp = shiftedOutput->getBytesPerPixel();
-
-            int nErr = 0;
-            const dai_device_buf dspIn0 = dai::device::toDeviceBuf(*inDepthImgRectified), dspConfig = dai::device::toDeviceBuf(*inConfigData),
-                                 dspOut = dai::device::toDeviceBuf(*outShiftedOutput);
-            nErr = dai_device_dsp_shift_depth(&dspIn0, &dspConfig, &dspOut);
-
-            if(nErr != 0) {
-                logger->error("alignDepthImg failed with code {}", nErr);
+            depthImgRectified->setMetadata(*inputImg);
+            depthImgRectified->setWidth(rectifiedSize.width);
+            depthImgRectified->setHeight(rectifiedSize.height);
+            depthImgRectified->setType(inputImg->getType());
+            depthImgRectified->fb.stride = depthImgRectified->fb.width * depthImgRectified->getBytesPerPixel();
+            depthImgRectified->fb.p1Offset = 0;
+            depthImgRectified->fb.p2Offset = 0;
+            depthImgRectified->fb.p3Offset = 0;
+            if(inputFrameType == ImgFrame::Type::NV12 || inputFrameType == ImgFrame::Type::YUV420p) {
+                depthImgRectified->fb.p2Offset = depthImgRectified->fb.stride * depthImgRectified->fb.height;
+                depthImgRectified->fb.p3Offset = depthImgRectified->fb.p2Offset;
+                if(inputFrameType == ImgFrame::Type::YUV420p) {
+                    depthImgRectified->fb.p3Offset += (depthImgRectified->fb.stride / 2) * (depthImgRectified->fb.height / 2);
+                }
             }
 
-            shiftedOutput->data = AcceleratorMemory::convert(outShiftedOutput);
+            // todo each step could run on its own thread for max throughput
+            if(hwSupportedFrameType) {
+                warp1.Run(inputImg, depthImgRectified);
+            } else {
+                if(!cpuRectifyMap) cpuRectifyMap = cpuRemapMap(map_x_1, map_y_1, inputFrameType);
+                remapFrame(*inputImg, *depthImgRectified, *cpuRectifyMap);
+            }
 
-            auto stopDSP = high_resolution_clock::now();
+            if(PRINT_DEBUG) {
+                t2 = steady_clock::now();
+                auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
+                logger->warn("Align step1 took '{}' ms.", elapsed);
+            }
 
-            auto durationDSP = duration_cast<microseconds>(stopDSP - startDSP);
-            logger->debug("ImageAlign depth shift took {} ms.", durationDSP.count() / 1000.0f);
+            if(PRINT_DEBUG) {
+                t1 = steady_clock::now();
+            }
 
-            warp2Input = shiftedOutput;
+            warp2Input = depthImgRectified;
+
+            if(PRINT_DEBUG) {
+                t2 = steady_clock::now();
+                auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
+                logger->warn("Align step2 took '{}' ms.", elapsed);
+            }
+
+            if(PRINT_DEBUG) {
+                t1 = steady_clock::now();
+            }
         }
-
-        if(PRINT_DEBUG) {
-            t2 = steady_clock::now();
-            auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
-            logger->warn("Align step2 took '{}' ms.", elapsed);
-        }
-
-        if(PRINT_DEBUG) {
-            t1 = steady_clock::now();
-        }
-
         auto alignedImg = up_plgWarpPool2->get();
         if(PRINT_DEBUG) {
             t2 = steady_clock::now();
@@ -620,16 +615,57 @@ void ImageAlign::run() {
             alignedImg->fb.p3Offset = alignedImg->fb.p2Offset + (alignedImg->fb.stride / 2) * (alignedImg->fb.height / 2);
         }
 
-        if(hwSupportedFrameType) {
+        const auto fusedCpuConvert = [&]() {
+            const auto outputFrame = imgproc::planeView(*alignedImg, 0);
+            const auto offsets = cpuSecondMap.view().offsets;
+            detail::requireDepthViews(cpuShifted.view(), outputFrame, static_cast<size_t>(offsets.width()) * offsets.height(), alignedDepthScales.size());
+            detail::remapAndConvertDepth(
+                cpuShifted.view(), outputFrame, offsets.row<int32_t>(0), alignedDepthScales.data(), alignedDepthOffset, detail::ImageAlignCpuParallelFor{2});
+        };
+        if(useGpu) {
+            useGpu = detail::runGpuWithCpuFallback(
+                gpu,
+                [&](ImageAlignGPU& backend) {
+                    if(gpuConfigurationDirty) {
+                        backend.configure(map_x_1.view(),
+                                          map_y_1.view(),
+                                          map_x_2.view(),
+                                          map_y_2.view(),
+                                          inputImg->getWidth(),
+                                          inputImg->getHeight(),
+                                          rectifiedRayZ,
+                                          alignedDepthScales);
+                        gpuConfigurationDirty = false;
+                    }
+                    backend.run(imgproc::planeView(static_cast<const ImgFrame&>(*inputImg), 0),
+                                imgproc::planeView(*alignedImg, 0),
+                                depthToAlignExtrinsics[0][3] * depthSourceIntrinsics[0][0],
+                                alignedDepthOffset);
+                },
+                [&]() {
+                    fusedCpuShift();
+                    fusedCpuConvert();
+                },
+                [&](const std::exception& error) { logger->warn("ImageAlign GPU failed; using CPU from this frame on: {}", error.what()); });
+        } else if(fusedDepth) {
+            fusedCpuConvert();
+        } else if(hwSupportedFrameType) {
             warp2.Run(warp2Input, alignedImg);
         } else {
-            remapFrame(*warp2Input, *alignedImg, map_x_2, map_y_2);
+            if(!cpuAlignMap) cpuAlignMap = cpuRemapMap(map_x_2, map_y_2, inputFrameType);
+            remapFrame(*warp2Input, *alignedImg, *cpuAlignMap);
         }
 
         if(PRINT_DEBUG) {
             t2 = steady_clock::now();
             auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
             logger->warn("Align step3 took '{}' ms.", elapsed);
+        }
+
+        if(inputIsDepth && !fusedDepth) {
+            const auto alignedFrame = imgproc::planeView(*alignedImg, 0);
+            impl::imageAlignConvertDepth(
+                alignedFrame.data(), alignWidth, alignHeight, static_cast<int>(alignedFrame.stride()), alignedDepthScales.data(), alignedDepthOffset);
         }
 
         alignedImg->setInstanceNum((uint32_t)alignTo);
@@ -639,6 +675,8 @@ void ImageAlign::run() {
         alignedImg->transformation = inputAlignToTransform;
 
         auto tProcessed = steady_clock::now();
+        const char* backendName = useGpu ? "gpu" : "cpu";  // image_align_node_test.cpp parses this last word of the log line.
+        logger->debug("ImageAlign processing {} ms, backend {}", duration<double, std::milli>(tProcessed - tGotInput).count(), backendName);
         auto alignedDistortion = alignedImg->transformation.getDistortionCoefficients();
         alignedImg->transformation.setDistortionCoefficients(std::vector<float>(alignedDistortion.size(), 0.0f));
         {

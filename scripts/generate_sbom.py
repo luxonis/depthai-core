@@ -111,6 +111,10 @@ SUBMODULES = {  # path -> (name, license, supplier, source-mode scope, enabled b
         "pybind11-opencv-numpy", "Apache-2.0", None, "optional", "DEPTHAI_BUILD_PYTHON=ON and DEPTHAI_MERGED_TARGET=ON",
         lambda cache: on(cache, "DEPTHAI_BUILD_PYTHON") and on(cache, "DEPTHAI_MERGED_TARGET"),
     ),
+    "device/rvc4/external/cpp-subprocess": (
+        "cpp-subprocess", "MIT", None, "required",
+        "DEPTHAI_ENABLE_DEVICE_RVC4_FW=ON (default); RVC4 firmware only, listed in the firmware SBOM", lambda cache: False,
+    ),
 }
 
 VENDORED = (  # (path, name, (version file, regex), license, upstream, source-mode scope, enabled by, condition)

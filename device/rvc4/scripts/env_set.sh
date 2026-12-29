@@ -17,3 +17,12 @@ export ASAN_OPTIONS=alloc_dealloc_mismatch=0:abort_on_error=1:suppressions=/tmp/
 # camera.qcom.so pulls in libclang_rt.ubsan_standalone whose deadly-signal handler
 # would swallow SIGSEGV and _exit(1) without a core dump - keep it disarmed
 export UBSAN_OPTIONS=handle_segv=0:handle_sigbus=0:handle_sigill=0:handle_sigfpe=0:handle_abort=0:handle_sigtrap=0
+
+# Dynamic calibration library (DynamicCalibration / AutoCalibration nodes) thread policy.
+# 1 scheduler worker and 3 OpenCV threads off the prime core (cpu5): each 1 Hz loadImage() burst peaks at
+# ~320 % CPU (3 cores) instead of ~500 %, and DCL uses ~130 MB less RAM, for 4-10 % longer image loads.
+# A DynamicCalibration::setThreadPolicy() call from the host overrides these defaults.
+export DCL_SCHEDULER_THREADS=1
+export DCL_OPENCV_THREADS=3
+export DCL_THREAD_AFFINITY=0-4
+export DAI_IMGPROC_CL_CACHE=/data/depthai/cl-cache

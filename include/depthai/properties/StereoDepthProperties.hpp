@@ -36,6 +36,13 @@ struct StereoDepthProperties : PropertiesSerializable<Properties, StereoDepthPro
          */
         uint16_t stepHeight = 16;
 
+        /**
+         * Mesh array size in bytes expected for a 'width' x 'height' input: one (y, x) float pair per mesh point
+         */
+        std::uint64_t expectedSize(std::uint32_t width, std::uint32_t height) const {
+            return std::uint64_t(width / stepWidth + 1) * (height / stepHeight + 1) * 2 * sizeof(float);
+        }
+
         DEPTHAI_SERIALIZE_DECL(RectificationMesh, meshLeftUri, meshRightUri, meshSize, stepWidth, stepHeight);
     };
 

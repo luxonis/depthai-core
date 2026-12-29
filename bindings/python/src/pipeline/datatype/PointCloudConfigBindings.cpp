@@ -1,12 +1,11 @@
+#include <pybind11/chrono.h>
+#include <pybind11/numpy.h>
+
 #include <memory>
 
 #include "DatatypeBindings.hpp"
-#include "pipeline/CommonBindings.hpp"
-
 #include "depthai/pipeline/datatype/PointCloudConfig.hpp"
-
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
+#include "pipeline/CommonBindings.hpp"
 
 void bind_pointcloudconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -25,6 +24,12 @@ void bind_pointcloudconfig(pybind11::module& m, void* pCallstack) {
 
     config.def(py::init<>())
         .def("__repr__", &PointCloudConfig::str)
+        .def("getMinDistance", &PointCloudConfig::getMinDistance, DOC(dai, PointCloudConfig, getMinDistance))
+        .def("setMinDistance", &PointCloudConfig::setMinDistance, DOC(dai, PointCloudConfig, setMinDistance))
+        .def("getMaxDistance", &PointCloudConfig::getMaxDistance, DOC(dai, PointCloudConfig, getMaxDistance))
+        .def("setMaxDistance", &PointCloudConfig::setMaxDistance, DOC(dai, PointCloudConfig, setMaxDistance))
+        .def("getVoxelSize", &PointCloudConfig::getVoxelSize, DOC(dai, PointCloudConfig, getVoxelSize))
+        .def("setVoxelSize", &PointCloudConfig::setVoxelSize, DOC(dai, PointCloudConfig, setVoxelSize))
         .def("getOrganized", &PointCloudConfig::getOrganized, DOC(dai, PointCloudConfig, getOrganized))
         .def("setOrganized", &PointCloudConfig::setOrganized, DOC(dai, PointCloudConfig, setOrganized))
         .def("getTransformationMatrix", &PointCloudConfig::getTransformationMatrix, DOC(dai, PointCloudConfig, getTransformationMatrix))
@@ -74,7 +79,7 @@ void bind_pointcloudconfig(pybind11::module& m, void* pCallstack) {
         .def(
             "getSparse",
             [](const PointCloudConfig& cfg) {
-                if(PyErr_WarnEx(PyExc_DeprecationWarning, "getSparse() is deprecated, use getOrganized() instead (note: sparse == !organized).", 1) < 0)
+                if(PyErr_WarnEx(PyExc_FutureWarning, "getSparse() is deprecated, use getOrganized() instead (note: sparse == !organized).", 1) < 0)
                     throw py::error_already_set();
                 return !cfg.getOrganized();
             },
@@ -82,7 +87,7 @@ void bind_pointcloudconfig(pybind11::module& m, void* pCallstack) {
         .def(
             "setSparse",
             [](PointCloudConfig& cfg, bool sparse) -> PointCloudConfig& {
-                if(PyErr_WarnEx(PyExc_DeprecationWarning, "setSparse() is deprecated, use setOrganized() instead (note: sparse == !organized).", 1) < 0)
+                if(PyErr_WarnEx(PyExc_FutureWarning, "setSparse() is deprecated, use setOrganized() instead (note: sparse == !organized).", 1) < 0)
                     throw py::error_already_set();
                 return cfg.setOrganized(!sparse);
             },

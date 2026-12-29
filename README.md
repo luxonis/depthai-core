@@ -114,6 +114,10 @@ leave them unset (`any`) when mixing local and remote devices.
 ## Dependencies
 - CMake >= 3.20
 - C/C++17 compiler
+- Rust, for the image kernels in `rust/imgproc`: the build downloads Rust 1.89.0 (about 110 MB, checked with SHA-256)
+  into `<build>/rust`, or into the folder of the environment variable `DEPTHAI_RUST_CACHE_DIR`. For a native build on
+  another system than Linux x86-64 and arm64 (glibc), macOS and Windows x64 (MSVC), or without a network, set
+  `-D DEPTHAI_RUSTC=<path>` to a `rustc` >= 1.89.
 - [Linux] libudev >= 1.0.0
 - [optional] OpenCV 4 (required if building examples and for record and replay)
 - [optional] PCL (required for point cloud example)
@@ -173,6 +177,38 @@ cmake -S . -B build -D'BUILD_SHARED_LIBS=ON'
 cmake --build build --parallel [num CPU cores]
 ```
 
+### Building with a local Basalt source
+
+To iterate on a local checkout of Basalt instead of letting vcpkg fetch it from GitHub, build and install `luxonis/basalt-headers` (`vcpkg_deps` branch) and `luxonis/basalt` (`depthai` branch) into a shared install prefix, then point `depthai-core` to that prefix.
+
+**Prerequisites:** CMake `CONFIG` packages for `Eigen3` (>= 3.4), `Sophus`, `cereal`, `fmt`, `TBB`, `magic_enum`, and `OpenCV` (`core`, `imgproc`, `calib3d`, `highgui`) must be discoverable via your system paths or `CMAKE_PREFIX_PATH` (for example, from a prior `vcpkg_installed/<triplet>` directory).
+
+1. Clone and install `basalt-headers` (use the `vcpkg_deps` branch, which provides CMake install/export rules):
+   ```
+   git clone -b vcpkg_deps https://github.com/luxonis/basalt-headers.git
+   cmake -S basalt-headers -B basalt-headers/build \
+       -DCMAKE_INSTALL_PREFIX=/path/to/basalt-install
+   cmake --build basalt-headers/build --target install --parallel [num CPU cores]
+   ```
+2. Clone and install `basalt` (use the `depthai` branch, which provides the `basalt_sdk` target):
+   ```
+   git clone -b depthai https://github.com/luxonis/basalt.git
+   cmake -S basalt -B basalt/build \
+       -DBASALT_SDK_ONLY=ON \
+       -DCMAKE_PREFIX_PATH=/path/to/basalt-install \
+       -DCMAKE_INSTALL_PREFIX=/path/to/basalt-install
+   cmake --build basalt/build --target install --parallel [num CPU cores]
+   ```
+3. Configure and build `depthai-core` with `DEPTHAI_BASALT_SUPPORT=ON` and `CMAKE_PREFIX_PATH` set to the install prefix:
+   ```
+   cmake -S . -B build \
+       -DDEPTHAI_BASALT_SUPPORT=ON \
+       -DCMAKE_PREFIX_PATH=/path/to/basalt-install
+   cmake --build build --parallel [num CPU cores]
+   ```
+
+> ℹ️ By default (`DEPTHAI_VCPKG_INTERNAL_ONLY=ON`), vcpkg does not pull `basalt` and CMake resolves `basalt-headers` and `basalt_sdk` from `CMAKE_PREFIX_PATH`. If you build with `-DDEPTHAI_VCPKG_INTERNAL_ONLY=OFF`, vcpkg enables the `basalt` feature automatically; remove `"basalt"` from `vcpkg.json` (or `cmake/depthaiVcpkgFeatures.cmake`) while iterating locally.
+
 ## Building the FW
 
 The RVC4 firmware is in [device/rvc4](device/rvc4/README.md). Each build of the library builds it automatically from
@@ -197,7 +233,7 @@ that folder and embeds it, so the firmware always matches the host library of th
 
 
 ## Installation and Integration
-Installation of the DepthAI library is currently only available as a dynamic library. To install the library, use the following command:
+To install the library as a dynamic library, use the following command (for a static library, set `BUILD_SHARED_LIBS=OFF` and see [Using find_package for integration](#using-find_package-for-integration)):
 
 ```
 cmake -S . -B build -D'BUILD_SHARED_LIBS=ON' -D'CMAKE_INSTALL_PREFIX=[path/to/install/dir]'
@@ -243,6 +279,11 @@ And point CMake to your install directory:
 
 If library was installed to default search path like `/usr/local` on Linux, specifying `CMAKE_PREFIX_PATH` isn't necessary as CMake will find it automatically.
 
+A static install (`BUILD_SHARED_LIBS=OFF`) also needs the libraries it was built with, so add the vcpkg install directory of that build to the path as well:
+```
+-D'CMAKE_PREFIX_PATH=[path/to/install/dir];[path/to/build/dir]/vcpkg_installed/[triplet]'
+```
+
 
 ### Vcpkg integration
 For VCPKG integration, check out the example [here](https://github.com/luxonis/depthai_vcpkg_example).
@@ -264,6 +305,11 @@ g++ -std=c++17 main.cpp -o main \
     -L[path/to/install/dir]/lib -Wl,-rpath,[path/to/install/dir]/lib \
     -ldepthai-core -lopencv_core
 ```
+
+A static library (`-D BUILD_SHARED_LIBS=OFF`) also needs the archive of the image kernels and the system libraries of
+the Rust standard library, after `-ldepthai-core`: `-ldai_imgproc -lgcc_s -lutil -lrt -lpthread -lm -ldl` (Linux),
+`-ldai_imgproc -lSystem` (macOS), `dai_imgproc.lib kernel32.lib ntdll.lib userenv.lib ws2_32.lib dbghelp.lib`
+(Windows). CMake users get them from the `depthai::core` target.
 
 `definitions.hpp` has only the definitions of the `depthai::core` target. A build with `-D'DEPTHAI_MERGED_TARGET=OFF'` puts the OpenCV and PCL definitions on the separate targets `depthai::opencv` and `depthai::pcl`, so they are not in the header. This section does not cover that build.
 
@@ -336,9 +382,9 @@ The following environment variables can be set to alter default behavior of the 
 | DEPTHAI_DEBUGGER                     | Enables debugger-friendly behavior. `ON` is equivalent to `DEPTHAI_WATCHDOG=0` and `DEPTHAI_RPC_READ_TIMEOUT=0`. Explicit values of those variables still take precedence.                                                                                                                                                                                                                                                                                                                        |
 | DEPTHAI_WATCHDOG                     | Sets device watchdog timeout. Useful for debugging (`DEPTHAI_WATCHDOG=0`), to prevent device reset while the process is paused.                                                                                                                                                                                                                                                                                                                                                                   |
 | DEPTHAI_WATCHDOG_INITIAL_DELAY       | Specifies delay after which the device watchdog starts.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| DEPTHAI_SEARCH_TIMEOUT               | Specifies timeout in milliseconds for device searching in blocking functions.                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| DEPTHAI_SEARCH_TIMEOUT               | Specifies timeout in milliseconds for device searching in blocking functions. A device that still answers as held by a host (booted, as for a moment after its previous host exited) is waited for within this time before it is used as found, and one that then stops answering is rebooting and is waited for `DEPTHAI_BOOTUP_TIMEOUT` longer; to try the connection at once instead (it fails while the device is held), pass a `DeviceInfo` with its state set (as `getAllConnectedDevices()` returns them) or set this to 0.                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | DEPTHAI_CONNECT_TIMEOUT              | Specifies timeout in milliseconds for establishing a connection to a given device.                                                                                                                                                                                                                                                                                                                                                                                                                |
-| DEPTHAI_BOOTUP_TIMEOUT               | Specifies timeout in milliseconds for waiting the device to boot after sending the binary.                                                                                                                                                                                                                                                                                                                                                                                                        |
+| DEPTHAI_BOOTUP_TIMEOUT               | Specifies timeout in milliseconds for waiting the device to boot after sending the binary, and for a device seen rebooting after its host died (see `DEPTHAI_SEARCH_TIMEOUT`).                                                                                                                                                                                                                                                                                                                                                                                                        |
 | DEPTHAI_RECONNECT_TIMEOUT            | Specifies timeout in milliseconds for reconnecting to a device after a connection loss. If set to 0, reconnect is disabled.                                                                                                                                                                                                                                                                                                                                                                       |
 | DEPTHAI_PROTOCOL                     | Restricts default search to the specified protocol. Options: `any`, `usb`, `tcpip`, `tcpshd`.                                                                                                                                                                                                                                                                                                                                                                                                     |
 | DEPTHAI_PLATFORM                     | Restricts default search to the specified platform. Options: `any`, `rvc2`, `rvc3`, `rvc4`.                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -370,6 +416,7 @@ The following environment variables can be set to alter default behavior of the 
 | DEPTHAI_ZOO_MODELS_PATH              | (Default) depthai_models - Folder where zoo model description files are stored                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | DEPTHAI_RECORD                       | Enables holistic record to the specified directory.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | DEPTHAI_REPLAY                       | Replays holistic replay from the specified file or directory.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| DEPTHAI_REPLAY_ON_END                | How that replay ends when it is enabled with `DEPTHAI_REPLAY`: `loop` (default), `stop` (play once and stop the pipeline after every stream finishes), or `nothing` (play once and leave the pipeline running). Overrides `replayOnEnd` in the recording's `record_config.json`. It does not apply when replay is started with `pipeline.enableHolisticReplay`. |
 | DEPTHAI_PROFILING                    | Enables runtime profiling of data transfer between the host and connected devices. Set to 1 to enable. Requires DEPTHAI_LEVEL=debug or lower to print.                                                                                                                                                                                                                                                                                                                                            |
 | DEPTHAI_PIPELINE_DEBUGGING           | Enables pipeline debugging with state dumps. DEPTHAI_LEVEL=trace is required to print the state dumps.                                                                                                                                                                                                                                                                                                                                                                                            |
 | DEPTHAI_AUTOCALIBRATION              | Runs recalibration of the stereo pair and, by default, flashes successful calibration to non-volatile memory (EEPROM). `CONTINUOUS`: runs check repetitively; `ON_START`: runs calibration only at the start of the pipeline; `OFF`: no recalibration. The same mode can be configured from code with `pipeline.setAutoCalibrationMode(...)`. If this environment variable is set, it overrides the pipeline-set value. AutoCalibration currently initializes only for stereo inputs at 1280x800. |

@@ -62,6 +62,7 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
     using DeviceNodeCRTP::DeviceNodeCRTP;
     StereoDepth(std::unique_ptr<Properties> props);
     Properties& getProperties();
+    void buildStage1() override;
 
    private:
     void setRvc2ProfilePreset(PresetMode mode);
@@ -190,6 +191,8 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
      * width: 1280 / 16 + 1 = 81
      *
      * height: 800 / 16 + 1 = 51
+     *
+     * See `loadMeshData` for the mesh size check.
      */
     void loadMeshFiles(const std::filesystem::path& pathLeft, const std::filesystem::path& pathRight);
 
@@ -197,6 +200,9 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
      * Specify mesh calibration data for 'left' and 'right' inputs, as vectors of bytes.
      * Overrides useHomographyRectification behavior.
      * See `loadMeshFiles` for the expected data format
+     *
+     * When 'left' is linked to a Camera output with a requested size, pipeline build
+     * throws if the mesh size does not match that size and the mesh step.
      */
     void loadMeshData(const std::vector<std::uint8_t>& dataLeft, const std::vector<std::uint8_t>& dataRight);
 
@@ -239,7 +245,16 @@ class StereoDepth : public DeviceNodeCRTP<DeviceNode, StereoDepth, StereoDepthPr
     void setDepthAlign(Properties::DepthAlign align);
 
     /**
-     * @param camera Set the camera from whose perspective the disparity/depth will be aligned
+     * Align disparity/depth to the perspective of the given camera socket.
+     *
+     * Sets StereoDepthProperties::depthAlignCamera. When not AUTO, it takes precedence over the
+     * StereoDepthConfig DepthAlign mode (set with the other setDepthAlign overload or initialConfig).
+     * Whether the output matches the raw or the rectified view of that camera is decided by the
+     * device firmware and is not set here. To choose explicitly between the rectified and the raw
+     * view of the left or right input, use setDepthAlign(Properties::DepthAlign) with RECTIFIED_LEFT /
+     * RECTIFIED_RIGHT or LEFT / RIGHT instead. The RVC4 firmware does not read this setting.
+     *
+     * @param camera Camera from whose perspective the disparity/depth will be aligned
      */
     void setDepthAlign(CameraBoardSocket camera);
 

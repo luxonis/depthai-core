@@ -1,8 +1,10 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 #if defined(__unix__) && !defined(__APPLE__)
     #include <fcntl.h>
     #include <sys/mman.h>
@@ -19,27 +21,66 @@ namespace dai {
 class SharedMemory : public Memory {
    protected:
     long fd = -1;
-    void* mapping;
+    void* mapping = nullptr;
+    std::size_t mappedSize = 0;
+
     void mapFd() {
+        unmapFd();
         if(fd < 0) {
-        }
-#if defined(__unix__) && !defined(__APPLE__)
-        mapping = mmap(NULL, getSize(), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-        if(mapping == NULL) {
-        }
-#endif
-    }
-    void unmapFd() {
-        if(mapping == NULL) {
             return;
         }
 #if defined(__unix__) && !defined(__APPLE__)
-        munmap(mapping, getSize());
+        const std::size_t currentSize = getSize();
+        if(currentSize == 0) {
+            return;
+        }
+        void* mapped = mmap(nullptr, currentSize, PROT_READ | PROT_WRITE, MAP_SHARED, static_cast<int>(fd), 0);
+        if(mapped == MAP_FAILED) {
+            throw std::runtime_error("Failed to map shared memory");
+        }
+        mapping = mapped;
+        mappedSize = currentSize;
 #endif
+    }
+
+    void unmapFd() {
+        if(mapping == nullptr) {
+            return;
+        }
+#if defined(__unix__) && !defined(__APPLE__)
+        munmap(mapping, mappedSize);
+#endif
+        mapping = nullptr;
+        mappedSize = 0;
+    }
+
+    void closeFd() {
+        unmapFd();
+#if defined(__unix__) && !defined(__APPLE__)
+        if(fd >= 0) {
+            close(static_cast<int>(fd));
+        }
+#endif
+        fd = -1;
     }
 
    public:
     SharedMemory() = default;
+    SharedMemory(const SharedMemory&) = delete;
+    SharedMemory& operator=(const SharedMemory&) = delete;
+
+    SharedMemory(SharedMemory&& other) noexcept
+        : fd(std::exchange(other.fd, -1)), mapping(std::exchange(other.mapping, nullptr)), mappedSize(std::exchange(other.mappedSize, 0)) {}
+
+    SharedMemory& operator=(SharedMemory&& other) noexcept {
+        if(this != &other) {
+            closeFd();
+            fd = std::exchange(other.fd, -1);
+            mapping = std::exchange(other.mapping, nullptr);
+            mappedSize = std::exchange(other.mappedSize, 0);
+        }
+        return *this;
+    }
 
     SharedMemory(long argFd) : fd(argFd) {
         mapFd();
@@ -47,7 +88,6 @@ class SharedMemory : public Memory {
 
     SharedMemory(long argFd, std::size_t size) : fd(argFd) {
         setSize(size);
-        mapFd();
     }
 
     SharedMemory(const char* name) {
@@ -67,61 +107,80 @@ class SharedMemory : public Memory {
         (void)name;
         fd = -1;
 #endif
-
-        setSize(size);
-        mapFd();
+        try {
+            setSize(size);
+        } catch(...) {
+            closeFd();
+            throw;
+        }
     }
 
     ~SharedMemory() override;
 
     SharedMemory& operator=(long argFd) {
-        unmapFd();
-        fd = argFd;
-        mapFd();
-
+        if(fd != argFd) {
+            closeFd();
+            fd = argFd;
+            mapFd();
+        }
         return *this;
     }
 
     span<std::uint8_t> getData() override {
-        if(mapping == NULL) {
+        if(mapping == nullptr) {
             mapFd();
         }
-
-        return {(uint8_t*)mapping, getSize()};
+        return {static_cast<std::uint8_t*>(mapping), mapping != nullptr ? mappedSize : 0};
     }
+
     span<const std::uint8_t> getData() const override {
-        return {(const uint8_t*)mapping, getSize()};
+        return {static_cast<const std::uint8_t*>(mapping), mapping != nullptr ? mappedSize : 0};
     }
+
     std::size_t getMaxSize() const override {
-#if defined(__unix__) && !defined(__APPLE__)
-        struct stat fileStats;
-        fstat(fd, &fileStats);
-
-        return fileStats.st_size;
-#else
-        return 0;
-#endif
-    }
-    std::size_t getOffset() const override {
-#if defined(__unix__) && !defined(__APPLE__)
-        return ftell(fdopen(fd, "r"));
-#else
-        return 0;
-#endif
-    }
-    void setSize(std::size_t size) override {
-        if(mapping != NULL) {
-            unmapFd();
+        if(fd < 0) {
+            return 0;
         }
-
 #if defined(__unix__) && !defined(__APPLE__)
-        if(ftruncate(fd, size) < 0) {
+        struct stat fileStats {};
+        if(fstat(static_cast<int>(fd), &fileStats) != 0 || fileStats.st_size < 0) {
+            return 0;
+        }
+        return static_cast<std::size_t>(fileStats.st_size);
+#else
+        return 0;
+#endif
+    }
+
+    std::size_t getOffset() const override {
+        if(fd < 0) {
+            return 0;
+        }
+#if defined(__unix__) && !defined(__APPLE__)
+        const off_t pos = lseek(static_cast<int>(fd), 0, SEEK_CUR);
+        return pos >= 0 ? static_cast<std::size_t>(pos) : 0;
+#else
+        return 0;
+#endif
+    }
+
+    void setSize(std::size_t size) override {
+        unmapFd();
+#if defined(__unix__) && !defined(__APPLE__)
+        if(fd < 0 || ftruncate(static_cast<int>(fd), static_cast<off_t>(size)) < 0) {
+            if(fd >= 0) {
+                try {
+                    mapFd();
+                } catch(const std::runtime_error&) {
+                    mapping = nullptr;
+                    mappedSize = 0;
+                }
+            }
             throw std::runtime_error("Failed to set shared memory size");
         }
 #else
-        (void)size;  // size is not used
+        (void)size;
 #endif
-
         mapFd();
     }
 

@@ -50,6 +50,10 @@ cmake --build build --parallel 10
 
 The first configure builds the vcpkg dependencies and takes a long time.
 
+The image kernels in `rust/imgproc` are a Rust crate (std only, no cargo in the build): `cmake/depthaiRust.cmake`
+downloads Rust 1.89.0 into `<build>/rust` (or `$DEPTHAI_RUST_CACHE_DIR`), calls `rustc` directly and links the archive
+into `depthai-core`. Only `src/imgproc/*.cpp` call its C interface.
+
 The build also builds the RVC4 firmware from `device/rvc4` in Docker. It
 needs bash and a running Docker engine, `DEPTHAI_ACCEPT_VENDOR_EULA=yes`
 for each build, and `DEPTHAI_ACCEPT_QUALCOMM_LICENSE=yes` for the first
@@ -83,6 +87,17 @@ serialization roundtrip test that runs on RVC2 and RVC4.
 
 CI pins clang-format-18 and clang-tidy-18. Use only these versions.
 
+CI also lints the comments in the changed lines (`ci/check_comments.py`,
+the `Comment lint` workflow). A comment on a line of its own fails it, in
+every C++ and Python file except `tests/`, `examples/`, `3rdparty/`,
+`external/`, `shared/`, `generated/`, `src/bspatch/`, the vendor headers
+and dot-folders. Allowed: a Doxygen comment on a public or protected
+declaration in `include/**/*.hpp`, the `} // namespace` comments of
+clang-format, tool directives (NOLINT, clang-format off/on, noqa,
+type: ignore) and license text. Comments at the end of a line of code and
+TODOs are not checked for now. Say it in the code instead: names,
+functions, types, tests. Run the check before you open or update a PR.
+
 ```bash
 cmake -S . -B build -DDEPTHAI_CLANG_FORMAT=ON
 cmake --build build --target clangformat
@@ -92,6 +107,9 @@ cmake -S . -B build -DDEPTHAI_CLANG_TIDY=ON -DCLANG_TIDY_BIN=/usr/bin/clang-tidy
 
 bash ci/check_datatype_enum_consistency.sh
 bash ci/check_protobuf_consistency.sh
+
+pip install -r ci/requirements-binding-check.txt   # once, for tree-sitter
+python ci/check_comments.py                        # changed lines against origin/develop; --base <ref> for another base
 ```
 
 ## Rules that are easy to break

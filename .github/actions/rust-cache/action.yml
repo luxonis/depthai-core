@@ -1,0 +1,30 @@
+name: Cache pinned Rust toolchain
+description: >
+  Restores and caches the pinned Rust toolchain (DEPTHAI_RUST_CACHE_DIR) that cmake/depthaiRust.cmake downloads
+  for rust/imgproc. Use after actions/checkout so cmake/depthaiRust.cmake is present for the cache key.
+
+inputs:
+  target:
+    description: >
+      Build target kind: "native" for host builds, "rvc4" for RVC4 cross-builds (Linux x86_64 host targeting
+      aarch64-unknown-linux-gnu).
+    required: false
+    default: native
+
+runs:
+  using: composite
+  steps:
+    - name: Set DEPTHAI_RUST_CACHE_DIR
+      shell: bash
+      run: |
+        dir="$RUNNER_TEMP/depthai-rust-cache"
+        if command -v cygpath >/dev/null 2>&1; then
+          dir=$(cygpath -w "$dir")
+        fi
+        echo "DEPTHAI_RUST_CACHE_DIR=$dir" >> "$GITHUB_ENV"
+
+    - name: Cache pinned Rust toolchain
+      uses: actions/cache@v6
+      with:
+        path: ${{ env.DEPTHAI_RUST_CACHE_DIR }}
+        key: rust-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-${{ hashFiles('cmake/depthaiRust.cmake') }}

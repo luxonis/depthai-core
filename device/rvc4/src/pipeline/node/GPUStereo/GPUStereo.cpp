@@ -19,6 +19,7 @@
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "pipeline/NodeTiming.hpp"
 
 namespace {
@@ -112,6 +113,10 @@ __kernel void disp_to_depth(__global const ushort* disp, __global ushort* depth,
 }
 )CL";
 
+bool isGray8(const dai::ImgFrame& frame) {  // The same one-byte layout; Rectification keeps whichever the camera sends
+    return frame.getType() == dai::ImgFrame::Type::RAW8 || frame.getType() == dai::ImgFrame::Type::GRAY8;
+}
+
 }  // namespace
 
 namespace dai {
@@ -124,11 +129,19 @@ void GPUStereo::run() {
 
     std::shared_ptr<ImgFrame> leftFrame;
     std::shared_ptr<ImgFrame> rightFrame;
-    {
-        auto blockEvent = this->inputBlockEvent();
-        leftFrame = leftInternal.get<ImgFrame>();
-        rightFrame = rightInternal.get<ImgFrame>();
-    }
+    const auto receivePair = [&]() {
+        std::shared_ptr<MessageGroup> pair;
+        {
+            auto blockEvent = this->inputBlockEvent();
+            pair = pairInternal.get<MessageGroup>();
+        }
+        leftFrame = pair->get<ImgFrame>("output1");
+        rightFrame = pair->get<ImgFrame>("output2");
+        if(leftFrame == nullptr || rightFrame == nullptr) {
+            throw std::runtime_error("GPUStereo: the pair from the Rectification subnode needs the ImgFrames 'output1' and 'output2'");
+        }
+    };
+    receivePair();
 
     const int width = static_cast<int>(leftFrame->getWidth());
     const int height = static_cast<int>(leftFrame->getHeight());
@@ -140,8 +153,8 @@ void GPUStereo::run() {
     if(rightWidth != width || rightHeight != height) {
         throw std::runtime_error("GPUStereo expects left/right frames to have the same resolution");
     }
-    if(leftFrame->getType() != ImgFrame::Type::RAW8 || rightFrame->getType() != ImgFrame::Type::RAW8) {
-        throw std::runtime_error("GPUStereo expects RAW8 rectified inputs");
+    if(!isGray8(*leftFrame) || !isGray8(*rightFrame)) {
+        throw std::runtime_error("GPUStereo expects RAW8 or GRAY8 rectified inputs");
     }
 
     const bool depthConnected = !depth.getConnections().empty();
@@ -252,15 +265,11 @@ void GPUStereo::run() {
 
     while(mainLoop()) {
         auto tAbsoluteBeginning = std::chrono::steady_clock::now();
-        {
-            auto blockEvent = this->inputBlockEvent();
-            leftFrame = leftInternal.get<ImgFrame>();
-            rightFrame = rightInternal.get<ImgFrame>();
-        }
+        receivePair();
         auto tGotInput = std::chrono::steady_clock::now();
 
-        if(leftFrame->getType() != ImgFrame::Type::RAW8 || rightFrame->getType() != ImgFrame::Type::RAW8) {
-            throw std::runtime_error("GPUStereo expects RAW8 rectified inputs");
+        if(!isGray8(*leftFrame) || !isGray8(*rightFrame)) {
+            throw std::runtime_error("GPUStereo expects RAW8 or GRAY8 rectified inputs");
         }
         if(static_cast<int>(leftFrame->getWidth()) != width || static_cast<int>(leftFrame->getHeight()) != height
            || static_cast<int>(rightFrame->getWidth()) != width || static_cast<int>(rightFrame->getHeight()) != height) {

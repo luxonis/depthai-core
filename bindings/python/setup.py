@@ -17,6 +17,14 @@ from pathlib import Path
 
 MODULE_NAME = 'depthai'
 DEPTHAI_CLI_MODULE_NAME = 'depthai_cli'
+IS_FREE_THREADED = "free-threading build" in sys.version
+USE_STABLE_ABI = (
+    sys.implementation.name == "cpython"
+    and sys.version_info >= (3, 12)
+    and not IS_FREE_THREADED
+    and os.environ.get("DEPTHAI_PYTHON_STABLE_ABI", "ON").upper() not in ("0", "OFF", "FALSE", "NO")
+)
+STABLE_ABI_TAG = "cp315" if sys.version_info >= (3, 15) else "cp312"
 
 here = os.path.abspath(os.path.dirname(__file__))
 version_file = os.path.join(here, "generated", "version.py")
@@ -175,6 +183,11 @@ def _generate_wheel_sbom(build_dir):
             shutil.rmtree(wheel_sbom_output_dir)
 
 class BdistWheelWithSbom(bdist_wheel):
+    def finalize_options(self):
+        if USE_STABLE_ABI and not self.py_limited_api:
+            self.py_limited_api = STABLE_ABI_TAG
+        super().finalize_options()
+
     def write_wheelfile(self, wheelfile_base, *args, **kwargs):  # PEP 770; runs for both egg-info and pip dist-info
         super().write_wheelfile(wheelfile_base, *args, **kwargs)
         if not os.path.isdir(wheel_sbom_output_dir):
@@ -186,8 +199,8 @@ class BdistWheelWithSbom(bdist_wheel):
                 shutil.copy2(os.path.join(wheel_sbom_output_dir, name), sbom_dir)
 
 class CMakeExtension(Extension):
-    def __init__(self, name, sourcedir=''):
-        Extension.__init__(self, name, sources=[])
+    def __init__(self, name, sourcedir='', **kwargs):
+        Extension.__init__(self, name, sources=[], **kwargs)
         self.sourcedir = os.path.abspath(sourcedir)
 
 
@@ -258,7 +271,11 @@ class CMakeBuild(build_ext):
         build_args += ['--target=depthai']
 
 
-        cmake_args += ['-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=' + extdir, '-DPYTHON_EXECUTABLE=' + sys.executable]
+        cmake_args += [
+            '-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=' + extdir,
+            '-DPYTHON_EXECUTABLE=' + sys.executable,
+            '-DPython_EXECUTABLE=' + sys.executable,
+        ]
         if platform.system() == "Windows":
             env = {key:env[key] for key in env if key.upper() != 'pythonLocation'.upper()}
         env['pythonLocation'] = str(Path(sys.executable).parent.absolute())
@@ -338,8 +355,12 @@ class CMakeBuild(build_ext):
 
         if 'CMAKE_ARGS' in os.environ:
             cmake_args += [os.environ['CMAKE_ARGS']]
-        if ("free-threading build" in sys.version):
+        if IS_FREE_THREADED:
             cmake_args += ["-DDEPTHAI_PYTHON_GIL_FREE=ON"]
+        elif USE_STABLE_ABI:
+            cmake_args += ["-DDEPTHAI_PYTHON_STABLE_ABI=ON"]
+        if os.environ.get('DEPTHAI_CONFIGURE_ONLY') == '1':
+            cmake_args += ['-DDEPTHAI_ENABLE_DEVICE_RVC4_FW=OFF']  # Read after the vcpkg install: the package ABIs do not change
 
         if not os.path.exists(self.build_temp):
             os.makedirs(self.build_temp)
@@ -369,8 +390,8 @@ setup(
     long_description_content_type="text/markdown",
     url="https://github.com/luxonis/depthai-core/tree/main/bindings/python",
     ext_modules=[
-        CMakeExtension(MODULE_NAME, str(Path(__file__).absolute().parent.parent.parent.absolute())),
-        Extension(DEPTHAI_CLI_MODULE_NAME, sources=[])
+        CMakeExtension(MODULE_NAME, str(Path(__file__).absolute().parent.parent.parent.absolute()), py_limited_api=USE_STABLE_ABI),
+        Extension(DEPTHAI_CLI_MODULE_NAME, sources=[], py_limited_api=USE_STABLE_ABI)
     ],
     cmdclass=cmdclass,
     packages=[DEPTHAI_CLI_MODULE_NAME],

@@ -13,23 +13,23 @@ struct ChipTemperature {
     /**
      *  CPU Subsystem
      */
-    float css;
+    float css = 0.f;
     /**
      *  Media Subsystem
      */
-    float mss;
+    float mss = 0.f;
     /**
      *  Shave Array
      */
-    float upa;
+    float upa = 0.f;
     /**
      *  DRAM Subsystem
      */
-    float dss;
+    float dss = 0.f;
     /**
      *  Average of measurements
      */
-    float average;
+    float average = 0.f;
 };
 
 DEPTHAI_SERIALIZE_EXT_DECL(ChipTemperature, css, mss, upa, dss, average);

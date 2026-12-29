@@ -4,7 +4,6 @@ import logging
 import zipfile
 import glob
 import os
-import time
 import tempfile
 import subprocess
 import sys
@@ -18,6 +17,10 @@ from dataclasses import dataclass
 _logger = logging.getLogger("merger")
 
 
+def _is_python_extension_so(filename: str) -> bool:
+    return filename.endswith(".so") and (".cpython-" in filename or ".abi3" in filename)
+
+
 def _extract_versions(tag: str) -> tuple[int, ...]:
     """Extract versions from a tag.
 
@@ -28,6 +31,8 @@ def _extract_versions(tag: str) -> tuple[int, ...]:
     >>> _extract_versions("")
     ()
     """
+    if not tag:
+        return ()
     versions = list()
     REGEX = r"^[a-zA-Z]+(\d+)"
     for part in tag.split("."):
@@ -99,11 +104,11 @@ class WheelInfo:
         if require_platform_uniqueness:
             assert all(info.platform_tag == infos[0].platform_tag for info in infos)
 
-        combined_wheel_dvb = ".".join(set([info.wheel_dvb for info in infos]))
-        combined_platform_tag = ".".join(set([info.platform_tag for info in infos]))
+        combined_wheel_dvb = ".".join(sorted({info.wheel_dvb for info in infos}))
+        combined_platform_tag = ".".join(sorted({info.platform_tag for info in infos}))
 
-        combined_python_tag = ".".join([info.python_tag for info in infos])
-        combined_abi_tag = ".".join([info.abi_tag for info in infos])
+        combined_python_tag = ".".join(dict.fromkeys(info.python_tag for info in infos))
+        combined_abi_tag = ".".join(dict.fromkeys(info.abi_tag for info in infos))
 
         return WheelInfo(
             wheel_dvb=combined_wheel_dvb,
@@ -133,6 +138,10 @@ def find_all_wheels(input_folder: str, sort: bool = True) -> list[WheelInfo]:
     return infos
 
 
+def _compute_magic_hash(wheel_name: str) -> str:
+    return hashlib.sha256(wheel_name.encode("utf-8")).hexdigest()[:8]
+
+
 def _calculate_file_hash(file_path):
     """Calculate the SHA256 hash of a file."""
     hash_sha256 = hashlib.sha256()
@@ -150,7 +159,7 @@ def _generate_record_file(staging_dir: str, dist_info_dir: str):
     The RECORD file lists every file in the wheel except itself.
     """
     record_path = os.path.join(dist_info_dir, "RECORD")
-    with open(record_path, "w", encoding="utf-8") as record_file:
+    with open(record_path, "w", encoding="utf-8", newline="\n") as record_file:
         for root, _, files in os.walk(staging_dir):
             for file in files:
                 if file == "RECORD":
@@ -164,7 +173,7 @@ def _generate_record_file(staging_dir: str, dist_info_dir: str):
                 
                 record_file.write(f"{rel_path},sha256={file_hash},{file_size}\n")
         
-        record_rel_path = os.path.relpath(record_path, staging_dir)  # Empty hash and size for RECORD itself (PEP 427)
+        record_rel_path = os.path.relpath(record_path, staging_dir).replace("\\", "/")  # Empty hash and size for RECORD itself (PEP 427)
         record_file.write(f"{record_rel_path},,\n")
     
     return record_path
@@ -282,8 +291,8 @@ def _combine_wheels_linux(input_folder, output_folder, strip):
             with zipfile.ZipFile(os.path.join(input_folder, wheel_info.wheel_name), "r") as wheel_zip:
                 wheel_zip.extractall(wheel_extract_dir)
 
-            cpython_libs = [f for f in os.listdir(wheel_extract_dir) if f.endswith(".so") and "cpython" in f]
-            assert len(cpython_libs) == 1, f"Expected 1 .so file with 'cpython' in the name, got {len(cpython_libs)}"
+            cpython_libs = [f for f in os.listdir(wheel_extract_dir) if _is_python_extension_so(f)]
+            assert len(cpython_libs) == 1, f"Expected 1 Python extension .so file, got {len(cpython_libs)}: {cpython_libs}"
             cpython_lib = cpython_libs[0]
             _logger.debug(f"Found cpython lib: {cpython_lib}")
 
@@ -297,14 +306,14 @@ def _combine_wheels_linux(input_folder, output_folder, strip):
             dist_info_dir = dist_info_dirs[0]
             _logger.debug(f"Found dist-info directory: {dist_info_dir}")
 
-            extra_libs = [f for f in os.listdir(wheel_extract_dir) if f.endswith(".so") and "cpython" not in f]
+            extra_libs = [f for f in os.listdir(wheel_extract_dir) if f.endswith(".so") and not _is_python_extension_so(f)]
             _logger.debug(f"Found extra libs: {extra_libs}. Removing them.")
             for lib in extra_libs:
                 os.remove(os.path.join(wheel_extract_dir, lib))  # Duplicates: each .so is already in the .libs folder
 
             extracted_wheels.append(ExtractedWheel(wheel_info, wheel_extract_dir, cpython_lib, libs_folder, dist_info_dir))
 
-        magic_hash = str(time.perf_counter())[-5:] + "abc"
+        magic_hash = _compute_magic_hash(combined_info.wheel_name)
         _logger.info("Step: Renaming libraries in the .libs folder | Magic hash: %s", magic_hash)
         for extracted_wheel in extracted_wheels:
             wheel_info, wheel_extract_dir, cpython_lib, libs_folder, dist_info_dir = extracted_wheel
@@ -455,8 +464,8 @@ def _combine_wheels_macos(input_folder, output_folder, strip):
             with zipfile.ZipFile(os.path.join(input_folder, wheel_info.wheel_name), "r") as wheel_zip:
                 wheel_zip.extractall(wheel_extract_dir)
 
-            cpython_libs = [f for f in os.listdir(wheel_extract_dir) if f.endswith(".so") and "cpython" in f]
-            assert len(cpython_libs) == 1, f"Expected 1 .so file with 'cpython' in the name, got {len(cpython_libs)}"
+            cpython_libs = [f for f in os.listdir(wheel_extract_dir) if _is_python_extension_so(f)]
+            assert len(cpython_libs) == 1, f"Expected 1 Python extension .so file, got {len(cpython_libs)}: {cpython_libs}"
             cpython_lib = cpython_libs[0]
             _logger.debug(f"Found cpython lib: {cpython_lib}")
 
@@ -642,7 +651,7 @@ def _combine_wheels_windows(input_folder, output_folder, strip):
 
             extracted_wheels.append(ExtractedWheel(wheel_info, wheel_extract_dir, cpython_lib, data_folder, dist_info_dir))
 
-        magic_hash = str(time.perf_counter())[-5:] + "win"
+        magic_hash = _compute_magic_hash(combined_info.wheel_name)
         _logger.info(f"Step: Renaming libraries in .data/platlib folders | Magic hash: {magic_hash}")
 
         all_name_maps = {}
@@ -686,6 +695,7 @@ def _combine_wheels_windows(input_folder, output_folder, strip):
                     dll_utils.replace_needed(pyd_path, list(pyd_name_map.keys()), pyd_name_map, strip=False)
             except Exception as e:
                 _logger.error(f"Error patching {cpython_lib}: {e}")
+                raise
 
             for dll in os.listdir(platlib_dir):
                 if not dll.endswith(".dll"):
@@ -700,6 +710,7 @@ def _combine_wheels_windows(input_folder, output_folder, strip):
                         dll_utils.replace_needed(dll_path, list(dll_name_map.keys()), dll_name_map, strip=False)
                 except Exception as e:
                     _logger.error(f"Error patching {dll}: {e}")
+                    raise
 
         _logger.info("Step: Renaming DLL files")
         for extracted_wheel in extracted_wheels:

@@ -9,6 +9,7 @@
 #include <hardware/camera.h>
 #include <hardware/camera3.h>
 #include <hardware/camera_common.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 
@@ -59,20 +60,22 @@ struct gbm_bo* allocBuffer(int32_t width, int32_t height, int format) {
         {HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED, GBM_FORMAT_IMPLEMENTATION_DEFINED},
         {HAL_PIXEL_FORMAT_RAW10, GBM_FORMAT_RAW10},
         {HAL_PIXEL_FORMAT_RAW16, GBM_FORMAT_RAW16},
+        {HAL_PIXEL_FORMAT_RAW_OPAQUE, GBM_FORMAT_RAW8},  // 8-bit MIPI RAW (Seek Eagle wire bytes)
         {HAL_PIXEL_FORMAT_BLOB, GBM_FORMAT_BLOB},
     };
     const auto realFormat = formatMap.find(format);
     DAI_CHECK_IN(realFormat != formatMap.end());
-    uint32_t gbmUsage = (format == HAL_PIXEL_FORMAT_RAW16 || format == HAL_PIXEL_FORMAT_RAW10)  // Avoids RAW metadata plane DRM_IOCTL_PRIME_FD_TO_HANDLE errors
+    uint32_t gbmUsage = CameraPool::isRawHalFormat(format)  // Avoids RAW metadata plane DRM_IOCTL_PRIME_FD_TO_HANDLE errors; the CPU reads RAW frames
                             ? (GBM_BO_USAGE_CAMERA_WRITE_QTI | GBM_BO_USAGE_CPU_READ_QTI | GBM_BO_USAGE_CPU_WRITE_QTI)
                             : (0 | GBM_BO_USAGE_VIDEO_ENCODER_QTI);
-    struct gbm_bo* bo = gbm_bo_create(gbm_device, (uint32_t)width, (uint32_t)height, realFormat->second, gbmUsage);
+    const int32_t allocWidth = format == HAL_PIXEL_FORMAT_RAW_OPAQUE ? CameraPool::camxRawOpaqueStride(width) : width;
+    struct gbm_bo* bo = gbm_bo_create(gbm_device, (uint32_t)allocWidth, (uint32_t)height, realFormat->second, gbmUsage);
     if(!bo) {
         DAI_ERROR("Couldn't allocate memory on " MEMORY_PATH " for new image buffer.");
         return nullptr;
     }
 
-    if(format != HAL_PIXEL_FORMAT_RAW16 && format != HAL_PIXEL_FORMAT_RAW10) {  // RAW has no metadata plane: gbm_perform fails (DRM_IOCTL_PRIME_FD_TO_HANDLE)
+    if(!CameraPool::isRawHalFormat(format)) {  // RAW has no metadata plane: gbm_perform fails (DRM_IOCTL_PRIME_FD_TO_HANDLE)
         char prop[PROPERTY_VALUE_MAX];
         property_get("persist.qmmf.mem.color.space", prop, "ITU_R_601");
         std::string colorspace(prop);
@@ -198,6 +201,17 @@ CameraPool::CameraPool(std::optional<int> numFramesPoolOutputs, std::optional<in
     }
 }
 
+CameraPool::~CameraPool() {
+    std::lock_guard lock(bufferPoolLock);
+    for(auto& buf : bufferPool) {
+        if(buf.cachedMapping != nullptr) {
+            munmap(buf.cachedMapping, buf.cachedMappingSize);
+            buf.cachedMapping = nullptr;
+            buf.cachedMappingSize = 0;
+        }
+    }
+}
+
 void CameraPool::getUsedResources(camera3_stream_t* stream, int& curFrames, size_t& curSize, size_t& oneSize) {
     curFrames = 0;
     curSize = 0;
@@ -289,6 +303,32 @@ struct gbm_bo* CameraPool::getBo(const camera3_stream_buffer_t* buffer) {
         }
     }
     DAI_CHECK_IN(false);
+}
+
+void* CameraPool::getMappedAddress(const camera3_stream_buffer_t* buffer, std::size_t size) {
+    if(buffer == nullptr || size == 0U) {
+        return nullptr;
+    }
+    std::lock_guard lock(bufferPoolLock);
+    for(auto& buf : bufferPool) {
+        if(buffer->stream == buf.buffer.stream && buf.buffer.buffer == buffer->buffer) {
+            if(buf.cachedMapping != nullptr) {
+                return size <= buf.cachedMappingSize ? buf.cachedMapping : nullptr;
+            }
+            const auto* privHnd = (buf.buffer.buffer != nullptr) ? static_cast<const private_handle_t*>(*buf.buffer.buffer) : nullptr;
+            if(privHnd == nullptr || privHnd->fd < 0 || privHnd->size <= 0 || size > static_cast<std::size_t>(privHnd->size)) {
+                return nullptr;
+            }
+            void* mapped = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, privHnd->fd, 0);
+            if(mapped == MAP_FAILED) {
+                return nullptr;
+            }
+            buf.cachedMapping = mapped;
+            buf.cachedMappingSize = size;
+            return buf.cachedMapping;
+        }
+    }
+    return nullptr;
 }
 
 size_t CameraPool::getCurrentReservedBuffers() {

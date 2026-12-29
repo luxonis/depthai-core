@@ -1,6 +1,11 @@
 #include "depthai/pipeline/datatype/PointCloudConfig.hpp"
 
-#include <spdlog/spdlog.h>
+#include <cmath>
+#include <stdexcept>
+
+#ifndef RVC2_FW
+    #include "utility/Logging.hpp"
+#endif
 
 namespace dai {
 
@@ -9,6 +14,36 @@ PointCloudConfig::~PointCloudConfig() = default;
 void PointCloudConfig::serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& datatype) const {
     metadata = utility::serialize(*this);
     datatype = DatatypeEnum::PointCloudConfig;
+}
+
+PointCloudConfig& PointCloudConfig::setMinDistance(float value) {
+    if(!std::isfinite(value) || value < 0) throw std::invalid_argument("PointCloud minDistance must be finite and nonnegative");
+    minDistance = value;
+    return *this;
+}
+
+float PointCloudConfig::getMinDistance() const {
+    return minDistance;
+}
+
+PointCloudConfig& PointCloudConfig::setMaxDistance(float value) {
+    if(!std::isfinite(value) || value < 0) throw std::invalid_argument("PointCloud maxDistance must be finite and nonnegative");
+    maxDistance = value;
+    return *this;
+}
+
+float PointCloudConfig::getMaxDistance() const {
+    return maxDistance;
+}
+
+PointCloudConfig& PointCloudConfig::setVoxelSize(float value) {
+    if(!std::isfinite(value) || value < 0) throw std::invalid_argument("PointCloud voxelSize must be finite and nonnegative");
+    voxelSize = value;
+    return *this;
+}
+
+float PointCloudConfig::getVoxelSize() const {
+    return voxelSize;
 }
 
 bool PointCloudConfig::getOrganized() const {
@@ -66,8 +101,9 @@ PointCloudConfig& PointCloudConfig::setTargetCoordinateSystem(const std::string&
     return *this;
 }
 
+#ifndef RVC2_FW
 PointCloudConfig& PointCloudConfig::setTargetCoordinateSystem(CameraBoardSocket targetCamera, bool useSpec) {
-    spdlog::warn(
+    logger::warn(
         "PointCloudConfig::setTargetCoordinateSystem(CameraBoardSocket, bool) is deprecated. "
         "Use PointCloudConfig::setTargetCoordinateSystem(CameraBoardSocket) instead.");
     coordSystemType = CoordinateSystemType::CAMERA_SOCKET;
@@ -78,7 +114,7 @@ PointCloudConfig& PointCloudConfig::setTargetCoordinateSystem(CameraBoardSocket 
 }
 
 PointCloudConfig& PointCloudConfig::setTargetCoordinateSystem(HousingCoordinateSystem housingCS, bool useSpec) {
-    spdlog::warn(
+    logger::warn(
         "PointCloudConfig::setTargetCoordinateSystem(HousingCoordinateSystem, bool) is deprecated. "
         "Use PointCloudConfig::setTargetCoordinateSystem(HousingCoordinateSystem) instead.");
     coordSystemType = CoordinateSystemType::HOUSING;
@@ -87,6 +123,7 @@ PointCloudConfig& PointCloudConfig::setTargetCoordinateSystem(HousingCoordinateS
     useSpecTranslation = useSpec;
     return *this;
 }
+#endif
 
 PointCloudConfig::CoordinateSystemType PointCloudConfig::getCoordinateSystemType() const {
     return coordSystemType;

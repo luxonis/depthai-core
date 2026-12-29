@@ -82,3 +82,15 @@ bool HalUtil::getMetaSensorReadOutput(const camera_metadata_t* meta, uint32_t ta
     bytes = {entry.data.u8[0], entry.data.u8[1]};
     return true;
 }
+
+uint32_t HalUtil::forcedSensorMode(size_t index) {
+    return ((static_cast<uint32_t>(index) + 1) << 20 & 0x00F00000) | (1 << 24);
+}
+
+void HalUtil::setIspRouteParameters(CameraMetadata& sessionParameters, int32_t enableOfflineIfe, bool runningOnBps) {
+    auto res = sessionParameters.update(getVendorTag("org.codeaurora.qcamera3.sessionParameters.EnableOfflineIFE"), &enableOfflineIfe, 1);
+    DAI_CHECK_IN(res == 0);
+    const uint8_t cameraRunningOnBps[sizeof(int32_t)] = {static_cast<uint8_t>(runningOnBps)};  // HAL tag is TYPE_BYTE with sizeof(BOOL) bytes
+    res = sessionParameters.update(getVendorTag("com.qti.chi.bpsrealtimecam.cameraRunningOnBPS"), cameraRunningOnBps, sizeof(cameraRunningOnBps));
+    DAI_CHECK_IN(res == 0);
+}

@@ -44,7 +44,7 @@ void bind_monocamera(pybind11::module& m, void* pCallstack) {
         .def_readonly("initialControl", &MonoCamera::initialControl, DOC(dai, node, MonoCamera, initialControl))
         .def("setCamId",
              [](MonoCamera& c, int64_t id) {
-                 PyErr_WarnEx(PyExc_DeprecationWarning, "setCamId() is deprecated, use setBoardSocket() instead.", 1);
+                 PyErr_WarnEx(PyExc_FutureWarning, "setCamId() is deprecated, use setBoardSocket() instead.", 1);
                  HEDLEY_DIAGNOSTIC_PUSH
                  HEDLEY_DIAGNOSTIC_DISABLE_DEPRECATED
                  c.setCamId(id);
@@ -52,7 +52,7 @@ void bind_monocamera(pybind11::module& m, void* pCallstack) {
              })
         .def("getCamId",
              [](MonoCamera& c) {
-                 PyErr_WarnEx(PyExc_DeprecationWarning, "getCamId() is deprecated, use getBoardSocket() instead.", 1);
+                 PyErr_WarnEx(PyExc_FutureWarning, "getCamId() is deprecated, use getBoardSocket() instead.", 1);
                  HEDLEY_DIAGNOSTIC_PUSH
                  HEDLEY_DIAGNOSTIC_DISABLE_DEPRECATED
                  return c.getCamId();

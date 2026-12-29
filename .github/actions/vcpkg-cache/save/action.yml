@@ -4,7 +4,9 @@ description: >
   content changed, this job is the family's designated saver and the run is on main (the default
   branch, which vcpkg_cache_warm.yml refreshes every night). A run on any other branch restores
   its own branch's entries before main's, so an entry saved there shadows the warm one and goes
-  stale on the next runner image update; tag builds run without a cache (see the restore action).
+  stale on the next runner image update. Without the cache (VCPKG_USE_CACHE=false, the default on tags; see the
+  restore action) it saves nothing.
+  With the input artifact it also uploads the archives for the other jobs of the run (also on tag builds).
   Must follow .github/actions/vcpkg-cache/restore and the vcpkg install (CMake configure) step.
 
 inputs:
@@ -19,6 +21,12 @@ inputs:
       saves, so parallel jobs do not race for the same key and prune each other's archives.
     required: false
     default: "true"
+  artifact:
+    description: >
+      Upload the archives (after the prune) as an artifact with this name, for the jobs of this run that restore
+      with the same input artifact. The restore action of this job must have export: true.
+    required: false
+    default: ""
 
 outputs:
   changed:
@@ -35,8 +43,8 @@ runs:
       env:
         INSTALLED_GLOB: ${{ inputs.vcpkg-installed-dir }}
       run: |
-        if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-          echo "tag build: vcpkg binary cache disabled by the restore action; nothing to prune or save."
+        if [[ -z "${VCPKG_CACHE_DIR:-}" ]]; then
+          echo "vcpkg binary cache disabled by the restore action (VCPKG_USE_CACHE=false); nothing to prune or save."
           echo "changed=false" >> "$GITHUB_OUTPUT"
           exit 0
         fi
@@ -72,16 +80,40 @@ runs:
         SAVE: ${{ inputs.save }}
         EVENT: ${{ github.event_name }}
       run: |
-        if [[ -n "${VCPKG_CACHE_RESTORED_KEY:-}" && "${ADDED:-0}" -gt 0 ]]; then
+        if [[ "${VCPKG_CACHE_RESTORED_KEY:-}" == artifact\ * && "${ADDED:-0}" -gt 0 ]]; then
+          echo "::warning::vcpkg built $ADDED package(s) from source although the archives of this run ($VCPKG_CACHE_RESTORED_KEY) were restored. The job that uploaded them has other package ABIs: make its configure (tools, environment, DEPTHAI_BUILD_* options) the same as in this job."
+        elif [[ -n "${VCPKG_CACHE_RESTORED_KEY:-}" && "${ADDED:-0}" -gt 0 ]]; then
           echo "::warning::vcpkg built $ADDED package(s) from source although cache '$VCPKG_CACHE_RESTORED_KEY' was restored. This is expected once after a port, compiler, runner image or vcpkg tool change; if it repeats, the family's saver no longer produces the ABIs this job needs."
         fi
-        if [[ "$CHANGED" == "true" && ( "$SAVE" != "true" || "$GITHUB_REF" != refs/heads/main ) ]]; then
+        if [[ "$CHANGED" == "true" && "${VCPKG_CACHE_MODE:-}" == "cache" && ( "$SAVE" != "true" || "$GITHUB_REF" != refs/heads/main ) ]]; then
           echo "::notice::vcpkg binary cache content changed but this job does not save it (save=$SAVE, ref=$GITHUB_REF); vcpkg_cache_warm.yml saves it on main."
         fi
 
     - name: Save vcpkg binary cache
-      if: inputs.save == 'true' && steps.prune.outputs.changed == 'true' && github.ref == 'refs/heads/main'
+      if: inputs.save == 'true' && steps.prune.outputs.changed == 'true' && github.ref == 'refs/heads/main' && env.VCPKG_CACHE_MODE == 'cache'
       uses: actions/cache/save@v6
       with:
         path: ${{ env.VCPKG_CACHE_DIR }}
         key: ${{ env.VCPKG_CACHE_KEY }}
+
+    - name: Check the archive directory for the artifact
+      if: inputs.artifact != ''
+      shell: bash
+      run: |
+        if [[ -z "${VCPKG_CACHE_DIR:-}" ]]; then
+          echo "::error::no vcpkg archive directory to upload: restore with export: true (.github/actions/vcpkg-cache/restore)."
+          exit 1
+        fi
+
+    - name: Upload vcpkg archives for the jobs of this run
+      if: inputs.artifact != ''
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ env.VCPKG_CACHE_DIR }}
+        if-no-files-found: error
+        retention-days: 1
+        # A rerun of the job replaces the artifact of the earlier attempt.
+        overwrite: true
+        # The archives are zip files already.
+        compression-level: 0

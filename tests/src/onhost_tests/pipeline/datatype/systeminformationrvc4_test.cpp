@@ -3,6 +3,7 @@
 #include <catch2/catch_all.hpp>
 #include <stdexcept>
 
+#include "depthai/common/ChipTemperature.hpp"
 #include "depthai/utility/Serialization.hpp"
 
 namespace {
@@ -18,6 +19,18 @@ struct LegacySystemInformationRVC4 {
 
     DEPTHAI_SERIALIZE(LegacySystemInformationRVC4, ddrMemoryUsage, processMemoryUsage, cpuAvgUsage, processCpuAvgUsage, cpuUsages, chipTemperature);
 };
+
+constexpr dai::MemoryInfo defaultMemoryInfo;
+static_assert(defaultMemoryInfo.remaining == 0 && defaultMemoryInfo.used == 0 && defaultMemoryInfo.total == 0);
+
+constexpr dai::ChipTemperatureRVC4 defaultChipTemperature;
+static_assert(defaultChipTemperature.cpuss == 0.f && defaultChipTemperature.gpuss == 0.f && defaultChipTemperature.mdmss == 0.f
+              && defaultChipTemperature.video == 0.f && defaultChipTemperature.ddr == 0.f && defaultChipTemperature.camera == 0.f
+              && defaultChipTemperature.average == 0.f);
+
+constexpr dai::ChipTemperature defaultChipTemperatureRVC2;
+static_assert(defaultChipTemperatureRVC2.css == 0.f && defaultChipTemperatureRVC2.mss == 0.f && defaultChipTemperatureRVC2.upa == 0.f
+              && defaultChipTemperatureRVC2.dss == 0.f && defaultChipTemperatureRVC2.average == 0.f);
 
 }  // namespace
 

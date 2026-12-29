@@ -42,16 +42,18 @@ RemoteConnectionImpl::RemoteConnectionImpl(const std::string& address, uint16_t 
     if(!success) {
         throw std::runtime_error("Failed to initialize websocket server");
     }
-    if(serveFrontend) {
-        success = initHttpServer(address, httpPort);
-        if(!success) {
-            throw std::runtime_error("Failed to initialize http server");
+    try {
+        exposeKeyPressedService();
+        exposeTopicGroupsService();
+        exposeLibraryVersionService();
+        if(serveFrontend && !initHttpServer(address, httpPort)) {
+            throw std::runtime_error(
+                fmt::format("Failed to bind the http server to {}:{}. If another process uses the port, set another httpPort", address, httpPort));
         }
+    } catch(...) {
+        server->stop();
+        throw;
     }
-
-    exposeKeyPressedService();
-    exposeTopicGroupsService();
-    exposeLibraryVersionService();
 }
 
 RemoteConnectionImpl::~RemoteConnectionImpl() {
@@ -169,6 +171,7 @@ bool RemoteConnectionImpl::initWebsocketServer(const std::string& address, uint1
         return true;
     } catch(const std::exception& ex) {
         logger::error("Failed to start server: {}", ex.what());
+        server->stop();
         return false;
     }
 }
@@ -322,6 +325,15 @@ bool RemoteConnectionImpl::initHttpServer(const std::string& address, uint16_t p
         }
     });
 
+    httpServer->set_socket_options([](socket_t sock) {
+        int enable = 1;
+#ifdef _WIN32
+        setsockopt(sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&enable), sizeof(enable));
+#else
+        setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(enable));
+#endif
+    });
+
     auto success = httpServer->bind_to_port(address, port);
     if(!success) {
         logger::error("Failed to bind the http server to port {}", port);
@@ -341,6 +353,7 @@ bool RemoteConnectionImpl::initHttpServer(const std::string& address, uint16_t p
         std::cout << "If you are using oakapp base image, set the http port to 8082. Your current port setting is: " << port << std::endl;
     }
     httpServerThread = std::make_unique<std::thread>([this]() { httpServer->listen_after_bind(); });
+    httpServer->wait_until_ready();
     return true;
 }
 

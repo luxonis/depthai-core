@@ -16,10 +16,6 @@ target_link_libraries(utility ${OpenCV_LIBS})
 set(test_env
     # Misc
     "UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1"
-    # vcpkg dependencies are built without ASan: protobuf containers then give false container-overflow
-    # reports (inline code from instrumented objects annotates memory that libprotobuf.a then writes)
-    # TODO: remove when the vcpkg dependencies are built with ASan
-    "ASAN_OPTIONS=detect_container_overflow=0"
     "RUNNING_AS_TEST=1"
     # DepthAI
     "DEPTHAI_SEARCH_TIMEOUT=20000"
@@ -106,6 +102,7 @@ function(dai_add_example example_name example_src enable_test use_pcl)
             ${CMAKE_COMMAND}
             -DTIMEOUT_SECONDS=300
             -P ${TOP_CPP_EXAMPLES_CMAKE_DIR}/cmake/ExecuteTestTimeout.cmake
+            --
             $<TARGET_FILE:test_wrapper>
             40 # Set test timeout
             $<TARGET_FILE:${example_name}>
@@ -191,9 +188,11 @@ add_subdirectory(ModelZoo)
 add_subdirectory(NeuralNetwork)
 add_subdirectory(Remapping)
 add_subdirectory(RecordReplay)
+add_subdirectory(Rectification)
 add_subdirectory(RVC2)
 add_subdirectory(RVC4)
 add_subdirectory(StereoDepth)
+add_subdirectory(Thermal)
 add_subdirectory(ToF)
 add_subdirectory(Script)
 add_subdirectory(SpatialDetectionNetwork)

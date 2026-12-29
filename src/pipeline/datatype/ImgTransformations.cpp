@@ -233,7 +233,7 @@ float ImgTransformation::getDFov(bool source) const {
     return diagonalFovDegrees;
 }
 float ImgTransformation::getHFov(bool source) const {
-    float fx = source ? getSourceIntrinsicMatrix()[0][0] : getIntrinsicMatrix()[0][0];
+    float fx = std::abs(source ? getSourceIntrinsicMatrix()[0][0] : getIntrinsicMatrix()[0][0]);
     float fovWidth = source ? srcWidth : width;
 
     float horizontalFoV = 2 * atan(fovWidth / (2.0f * fx));
@@ -241,7 +241,7 @@ float ImgTransformation::getHFov(bool source) const {
     return horizontalFoV * 180.0f / (float)M_PI;
 }
 float ImgTransformation::getVFov(bool source) const {
-    float fy = source ? getSourceIntrinsicMatrix()[1][1] : getIntrinsicMatrix()[1][1];
+    float fy = std::abs(source ? getSourceIntrinsicMatrix()[1][1] : getIntrinsicMatrix()[1][1]);
     float fovHeight = source ? srcHeight : height;
 
     float verticalFoV = 2 * atan(fovHeight / (2.0f * fy));
@@ -285,7 +285,7 @@ ImgTransformation& ImgTransformation::addCrop(int x, int y, int width, int heigh
     std::array<std::array<float, 3>, 4> corners = {{{0, 0, 1}, {(float)width, 0, 1}, {(float)width, (float)height, 1}, {0, (float)height, 1}}};
     std::vector<std::array<float, 2>> srcCorners(4);
     for(auto i = 0; i < 4; ++i) {
-        auto corner = matrix::dehomogenizePoint3(matrix::matVecMul(transformationMatrix, corners[i]));
+        auto corner = matrix::dehomogenizePoint3(matrix::matVecMul(transformationMatrixInv, corners[i]));
         srcCorners[i] = {corner[0], corner[1]};
     }
     auto rect = impl::getOuterRotatedRect(srcCorners);

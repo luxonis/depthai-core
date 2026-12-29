@@ -26,9 +26,18 @@ struct AutoCalibrationTestAccess {
         return {std::move(calibration), std::move(report.coveragesAcquired)};
     }
 
+    static void runOnStart(AutoCalibration& node) {
+        node.runOnStartMode(std::make_shared<CalibrationHandler>());
+    }
+
+    static void update(AutoCalibration& node) {
+        node.updateCalibrationProcess(std::make_shared<CalibrationHandler>());
+    }
+
     static std::shared_ptr<MessageQueue> connect(AutoCalibration& node) {
         node.dynamicCalibration->calibrationOutput.link(node.dynamicCalibrationQueue);
         node.dynamicCalibration->coverageOutput.link(node.coverageQueue);
+        node.dynamicCalibration->metricsOutput.link(node.metricsQueue);
         return node.dynamicCalibrationCommandQueue.createOutputQueue(4, false);
     }
 
@@ -38,6 +47,10 @@ struct AutoCalibrationTestAccess {
 
     static void sendCoverage(AutoCalibration& node, const std::shared_ptr<CoverageData>& coverage) {
         node.dynamicCalibration->coverageOutput.send(coverage);
+    }
+
+    static void sendMetrics(AutoCalibration& node, const std::shared_ptr<CalibrationMetrics>& metrics) {
+        node.dynamicCalibration->metricsOutput.send(metrics);
     }
 
     static bool hasPendingResult(AutoCalibration& node) {
@@ -50,6 +63,10 @@ struct AutoCalibrationTestAccess {
 
     static bool dynamicCalibrationRunsOnHost(AutoCalibration& node) {
         return node.dynamicCalibration->runOnHost();
+    }
+
+    static DynamicCalibrationProperties& dynamicCalibrationProperties(AutoCalibration& node) {
+        return node.dynamicCalibration->properties;
     }
 };
 
@@ -80,9 +97,29 @@ class RecalibrationConsumer : public dai::node::AutoCalibration {
     std::promise<Access::Result> completed;
 };
 
+class UpdateConsumer : public dai::node::AutoCalibration {
+   public:
+    UpdateConsumer() {
+        initialConfig->dataConfidenceThreshold = 0.85f;
+        initialConfig->validationSetSize = 2;
+        initialConfig->maxIterations = 1;
+        buildInternal();
+    }
+
+    void run() override {
+        if(initialConfig->mode == dai::AutoCalibrationConfig::ON_START) {
+            Access::runOnStart(*this);
+        } else {
+            // runContinuousMode() reads the calibration from a device before each update, so run the update it makes before it sleeps.
+            Access::update(*this);
+        }
+    }
+};
+
+template <typename Consumer>
 struct ConsumerFixture {
     dai::Pipeline pipeline{false};
-    std::shared_ptr<RecalibrationConsumer> consumer = std::make_shared<RecalibrationConsumer>();
+    std::shared_ptr<Consumer> consumer = std::make_shared<Consumer>();
 
     ConsumerFixture() {
         pipeline.add(consumer);
@@ -100,7 +137,7 @@ TEST_CASE("AutoCalibration starts recalibration with fresh result and coverage m
     const auto stale = GENERATE(std::make_pair(false, false), std::make_pair(true, false), std::make_pair(false, true), std::make_pair(true, true));
     CAPTURE(stale.first, stale.second);
 
-    ConsumerFixture fixture;
+    ConsumerFixture<RecalibrationConsumer> fixture;
     auto& consumer = *fixture.consumer;
     auto commands = Access::connect(consumer);
     if(stale.first) {
@@ -155,6 +192,41 @@ TEST_CASE("AutoCalibration starts recalibration with fresh result and coverage m
     REQUIRE(result.coverages.front().second == Catch::Approx(0.9f));
 }
 
+TEST_CASE("AutoCalibration resets the calibration data when an update finishes", "[AutoCalibration]") {
+    using Commands = dai::DynamicCalibrationControl::Commands;
+    const auto mode = GENERATE(dai::AutoCalibrationConfig::ON_START, dai::AutoCalibrationConfig::CONTINUOUS);
+    const bool passes = GENERATE(true, false);
+    CAPTURE(static_cast<int>(mode), passes);
+
+    ConsumerFixture<UpdateConsumer> fixture;
+    auto& consumer = *fixture.consumer;
+    consumer.initialConfig->mode = mode;
+    auto commands = Access::connect(consumer);
+    const auto nextCommand = [&] {
+        bool timedOut = false;
+        auto command = commands->get<dai::DynamicCalibrationControl>(5s, timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(command != nullptr);
+        return command->command;
+    };
+    consumer.start();
+
+    REQUIRE(std::holds_alternative<Commands::ResetData>(nextCommand()));
+    for(int i = 0; i < consumer.initialConfig->validationSetSize; ++i) {
+        REQUIRE(std::holds_alternative<Commands::LoadImage>(nextCommand()));
+        Access::sendCoverage(consumer, std::make_shared<dai::CoverageData>());
+    }
+    REQUIRE(std::holds_alternative<Commands::ComputeCalibrationMetrics>(nextCommand()));
+    auto metrics = std::make_shared<dai::CalibrationMetrics>();
+    metrics->dataConfidence = passes ? 1.0f : 0.0f;
+    metrics->calibrationConfidence = 1.0f;
+    Access::sendMetrics(consumer, metrics);
+    if(passes) {
+        REQUIRE(std::holds_alternative<Commands::ApplyCalibration>(nextCommand()));
+    }
+    REQUIRE(std::holds_alternative<Commands::ResetData>(nextCommand()));
+}
+
 // The RVC4 firmware constructs the node from these properties and starts from their config; the construction itself
 // needs the firmware build (no subnodes) and is covered by the on-device auto_calibration_test.
 TEST_CASE("AutoCalibration on the device serializes its current config in the properties", "[AutoCalibration]") {
@@ -199,4 +271,38 @@ TEST_CASE("AutoCalibration runs on the host by default and its DynamicCalibratio
     node->setRunOnHost(true);
     REQUIRE(node->runOnHost());
     REQUIRE(Access::dynamicCalibrationRunsOnHost(*node));
+}
+
+TEST_CASE("AutoCalibration hands its thread policy to the DynamicCalibration properties", "[AutoCalibration][ThreadPolicy]") {
+    const auto type = GENERATE(dai::SerializationType::LIBNOP, dai::SerializationType::JSON, dai::SerializationType::JSON_MSGPACK);
+    CAPTURE(static_cast<int>(type));
+
+    dai::Pipeline pipeline{false};
+    auto node = pipeline.create<dai::node::AutoCalibration>();
+    // Empty by default, so the firmware defaults (DCL_* environment) stay in effect.
+    const auto unset = node->getThreadPolicy();
+    REQUIRE_FALSE(unset.schedulerThreads.has_value());
+    REQUIRE_FALSE(unset.openCvThreads.has_value());
+    REQUIRE_FALSE(unset.niceness.has_value());
+    REQUIRE_FALSE(unset.cpuAffinity.has_value());
+
+    dai::DynamicCalibrationThreadPolicy policy;
+    policy.schedulerThreads = 2;
+    policy.openCvThreads = 3;
+    policy.niceness = 5;
+    policy.cpuAffinity = std::vector<std::uint32_t>{0, 1, 2};
+    node->setThreadPolicy(policy);
+
+    // The DynamicCalibration subnode runs the library, so the policy has to reach its properties on the wire.
+    std::vector<std::uint8_t> data;
+    Access::dynamicCalibrationProperties(*node).serialize(data, type);
+    dai::DynamicCalibrationProperties decoded;
+    REQUIRE(dai::utility::deserialize(data, decoded, type));
+
+    const auto& restored = decoded.threadPolicy;
+    REQUIRE(restored.schedulerThreads == 2);
+    REQUIRE(restored.openCvThreads == 3);
+    REQUIRE(restored.niceness == 5);
+    REQUIRE(restored.cpuAffinity == std::vector<std::uint32_t>{0, 1, 2});
+    REQUIRE(node->getThreadPolicy().cpuAffinity == restored.cpuAffinity);
 }
