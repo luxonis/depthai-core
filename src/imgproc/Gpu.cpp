@@ -95,6 +95,8 @@ AffineTables::AffineTables(const Affine& m, Size dst)
     copy = Buffer::copyOf(tab.data(), tab.size() * sizeof(std::int32_t));
 }
 
+ResizeTables::ResizeTables(const ResizePlan& source) : plan(source), copy(Buffer::copyOf(plan.data(), plan.size() * sizeof(std::uint32_t))) {}
+
 DepthTable::DepthTable(const std::uint16_t* values)
     : table(values, values + depthTableSize), copy(Buffer::copyOf(table.data(), table.size() * sizeof(std::uint16_t))) {}
 
@@ -123,8 +125,13 @@ bool planes(const PlaneJob* jobs, std::size_t count) {
                 maps[2 * i + 1] = *j.remap->view().frac.abi();
                 mb[2 * i] = idOf(j.remap->buffers()[0]);
                 mb[2 * i + 1] = idOf(j.remap->buffers()[1]);
+            } else if(j.resize != nullptr) {
+                kinds[i] = 2;
+                aux[i] = reinterpret_cast<std::uintptr_t>(j.resize->resizePlan().data());
+                auxLens[i] = j.resize->resizePlan().size();
+                auxBufs[i] = j.resize->buffer().handle();
             } else {
-                throw std::runtime_error("dai::imgproc::gpu::planes: a plane without warp or remap");
+                throw std::runtime_error("dai::imgproc::gpu::planes: a plane without warp, remap or resize");
             }
         }
         return dai_gpu_planes(static_cast<std::int32_t>(count),
@@ -145,6 +152,8 @@ bool planes(const PlaneJob* jobs, std::size_t count) {
         const auto& j = jobs[i];
         if(j.warp != nullptr) {
             remapLinear(j.src, j.dst, warpAffineMap(j.dst.size(), j.warp->affine()).view(), Border::Constant, j.value);
+        } else if(j.resize != nullptr) {
+            resize(j.resize->resizePlan(), j.src, j.dst);
         } else {
             remapLinear(j.src, j.dst, j.remap->view(), Border::Constant, j.value);
         }

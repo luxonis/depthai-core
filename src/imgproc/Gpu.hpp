@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -11,6 +12,7 @@
 #include "imgproc/Geometry.hpp"
 #include "imgproc/ImageView.hpp"
 #include "imgproc/Remap.hpp"
+#include "imgproc/Resize.hpp"
 #include "imgproc/Warp.hpp"
 
 namespace dai {
@@ -38,6 +40,7 @@ class Buffer {
    private:
     friend class MapCopy;
     friend class AffineTables;
+    friend class ResizeTables;
     friend class DepthTable;
     static Buffer copyOf(const void* data, std::size_t bytes);
     void reset() noexcept;
@@ -104,6 +107,25 @@ class AffineTables {
     Size size{};
 };
 
+class ResizeTables {
+   public:
+    ResizeTables() = default;
+    explicit ResizeTables(const ResizePlan& source);
+    bool fits(const ResizePlan& other) const {
+        return !plan.empty() && plan.size() == other.size() && std::equal(other.data(), other.data() + other.size(), plan.data());
+    }
+    const ResizePlan& resizePlan() const {
+        return plan;
+    }
+    const Buffer& buffer() const {
+        return copy;
+    }
+
+   private:
+    ResizePlan plan;
+    Buffer copy;
+};
+
 struct In {
     ConstImageView view;
     const Buffer* buffer = nullptr;
@@ -124,6 +146,7 @@ struct PlaneJob {
     BorderValue value{};
     const AffineTables* warp = nullptr;
     const MapCopy* remap = nullptr;
+    const ResizeTables* resize = nullptr;
 };
 bool planes(const PlaneJob* jobs, std::size_t count);
 
