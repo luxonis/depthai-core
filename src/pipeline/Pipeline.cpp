@@ -2557,6 +2557,7 @@ void PipelineImpl::stop() {
         }
     }
     std::vector<std::thread> closeThreads;
+    closeThreads.reserve(devicesToClose.size());
     for(const auto& device : devicesToClose) {
         closeThreads.emplace_back([device]() noexcept {
             try {  // An exception that escapes a std::thread terminates the process
