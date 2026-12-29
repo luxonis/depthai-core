@@ -13,18 +13,18 @@ use plan::{PlanRef, Resizable};
 use crate::abi::{dst, export, no_overlap, require, src, values, values_mut, DaiImage, Elem, Error, Result};
 
 export! {
-    fn dai_resize_plan_words(src_w: i32, src_h: i32, dst_w: i32, dst_h: i32, fx: f64, fy: f64, elem: i32, channels: i32, interp: i32, words: *mut u32,
-                             dst_size: *mut i32) {
-        let c = plan::Config::new(src_w, src_h, dst_w, dst_h, fx, fy, elem, channels, interp)?;
+    fn dai_resize_plan_words(src_w: i32, src_h: i32, dst_w: i32, dst_h: i32, fx: f64, fy: f64, ox: f64, oy: f64, elem: i32, channels: i32, interp: i32,
+                             words: *mut u32, dst_size: *mut i32) {
+        let c = plan::Config::new(src_w, src_h, dst_w, dst_h, fx, fy, ox, oy, elem, channels, interp)?;
         let (dw, dh) = c.dst_size();
         values_mut(words, 1)?[0] = u32::try_from(c.words()).map_err(|_| Error::Size)?;
         values_mut(dst_size, 2)?.copy_from_slice(&[dw as i32, dh as i32]);
         Ok(())
     }
 
-    fn dai_resize_plan_init(plan: *mut u32, words: u32, src_w: i32, src_h: i32, dst_w: i32, dst_h: i32, fx: f64, fy: f64, elem: i32, channels: i32,
-                            interp: i32) {
-        let c = plan::Config::new(src_w, src_h, dst_w, dst_h, fx, fy, elem, channels, interp)?;
+    fn dai_resize_plan_init(plan: *mut u32, words: u32, src_w: i32, src_h: i32, dst_w: i32, dst_h: i32, fx: f64, fy: f64, ox: f64, oy: f64, elem: i32,
+                            channels: i32, interp: i32) {
+        let c = plan::Config::new(src_w, src_h, dst_w, dst_h, fx, fy, ox, oy, elem, channels, interp)?;
         require(words as usize == c.words())?;
         c.init(values_mut(plan, words as usize)?);
         Ok(())

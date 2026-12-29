@@ -11,6 +11,7 @@ class ResizePlan {
    public:
     void prepare(Size src, Size dst, Elem elem, int channels, Interp interp);
     void prepare(Size src, double fx, double fy, Elem elem, int channels, Interp interp);
+    void prepare(Size src, Size dst, double fx, double fy, double startX, double startY, Elem elem, int channels);
     bool empty() const {
         return words.empty();
     }
@@ -25,13 +26,13 @@ class ResizePlan {
     }
 
    private:
-    void build(Size srcSize, Size dstSize, double scaleX, double scaleY, Elem elemType, int channelCount, Interp interpolation);
+    void build(Size srcSize, Size dstSize, double scaleX, double scaleY, double startX, double startY, Elem elemType, int channelCount, Interp interpolation);
 
     Size src{}, asked{}, dst{};
     Elem elem = Elem::U8;
     int channels = 0;
     Interp interp = Interp::Linear;
-    double fx = 0, fy = 0;
+    double fx = 0, fy = 0, ox = 0, oy = 0;
     std::vector<std::uint32_t> words;
 };
 

@@ -1618,8 +1618,9 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
         appliedMatrix[5] += appliedMatrix[3] * static_cast<float>(planeSourceMinX) + appliedMatrix[4] * static_cast<float>(planeSourceMinY);
         appliedMatrix[8] += appliedMatrix[6] * static_cast<float>(planeSourceMinX) + appliedMatrix[7] * static_cast<float>(planeSourceMinY);
     }
-    float offsetX = std::clamp(appliedMatrix[2] / appliedMatrix[8], 0.f, static_cast<float>(dstWidth));  // Clamp: an out-of-frame shift would underflow size_t
-    float offsetY = std::clamp(appliedMatrix[5] / appliedMatrix[8], 0.f, static_cast<float>(dstHeight));
+    const float contentX = appliedMatrix[2] / appliedMatrix[8], contentY = appliedMatrix[5] / appliedMatrix[8];
+    float offsetX = std::round(std::clamp(contentX, 0.f, static_cast<float>(dstWidth)));  // Clamp: an out-of-frame shift would underflow size_t
+    float offsetY = std::round(std::clamp(contentY, 0.f, static_cast<float>(dstHeight)));
     float scaleX = appliedMatrix[0];
     float scaleY = appliedMatrix[4];
 
@@ -1628,12 +1629,10 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
     size_t appliedSrcHeight = std::max(planeSourceMaxY - planeSourceMinY, 1ul);
 
     size_t dstOffset = (size_t)offsetY * dstStride + (size_t)offsetX * bpp * numChannels;
-    size_t dstContentWidth =
-        std::min(std::max(fabs(scaleX * (float)appliedSrcWidth - (float)dstWidth) <= 0.5f ? dstWidth : roundf(scaleX * (float)appliedSrcWidth), 1.f),
-                 (float)dstWidth - offsetX);
-    size_t dstContentHeight =
-        std::min(std::max(fabs(scaleY * (float)appliedSrcHeight - (float)dstHeight) <= 0.5f ? dstHeight : roundf(scaleY * (float)appliedSrcHeight), 1.f),
-                 (float)dstHeight - offsetY);
+    const float sourceWidth = static_cast<float>(this->sourceMaxX) / ssF - planeSourceMinX;
+    const float sourceHeight = static_cast<float>(this->sourceMaxY) / ssF - planeSourceMinY;
+    size_t dstContentWidth = std::min(std::max(roundf(contentX + scaleX * sourceWidth) - offsetX, 1.f), (float)dstWidth - offsetX);
+    size_t dstContentHeight = std::min(std::max(roundf(contentY + scaleY * sourceHeight) - offsetY, 1.f), (float)dstHeight - offsetY);
 
     assert((numChannels == 1 && (bpp == 1 || bpp == 2)) || ((numChannels == 2 || numChannels == 3) && bpp == 1));
     const auto elem = bpp == 2 ? imgproc::Elem::U16 : imgproc::Elem::U8;
@@ -1760,8 +1759,13 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
                                     *this->logger);
             }
 
+            const double startX = (offsetX - appliedMatrix[2]) / scaleX;
+            const double startY = (offsetY - appliedMatrix[5]) / scaleY;
+            const bool wholeArea =
+                std::abs(startX) + std::abs(static_cast<double>(dstContentWidth) / scaleX - static_cast<double>(appliedSrcWidth)) < 1e-3
+                && std::abs(startY) + std::abs(static_cast<double>(dstContentHeight) / scaleY - static_cast<double>(appliedSrcHeight)) < 1e-3;
             bool useOpenCV = false;
-            if(optOp == OptOp::SCALE_DOWN && bpp == 1 && numChannels <= 2
+            if(wholeArea && optOp == OptOp::SCALE_DOWN && bpp == 1 && numChannels <= 2
                && fastCvDownscaleu8(srcData->offset(srcOffset),
                                     dstData->offset(dstOffset),
                                     appliedSrcWidth,
@@ -1771,7 +1775,7 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
                                     dstContentHeight,
                                     dstStride,
                                     numChannels)) {
-            } else if(fastCvEnabled && bpp == 1 && numChannels == 1) {
+            } else if(wholeArea && fastCvEnabled && bpp == 1 && numChannels == 1) {
                 int res = fcvRun([&]() {
                     return fcvScaleu8(src + srcOffset,
                                       appliedSrcWidth,
@@ -1796,11 +1800,12 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
                 bool fallbackToWarp = false;
                 try {
                     auto& plan = resizePlans[ssF > 1];
-                    plan.prepare({static_cast<int>(appliedSrcWidth), static_cast<int>(appliedSrcHeight)},
-                                 {static_cast<int>(dstContentWidth), static_cast<int>(dstContentHeight)},
-                                 elem,
-                                 numChannels,
-                                 imgproc::Interp::Linear);
+                    const imgproc::Size from{static_cast<int>(appliedSrcWidth), static_cast<int>(appliedSrcHeight)};
+                    const imgproc::Size to{static_cast<int>(dstContentWidth), static_cast<int>(dstContentHeight)};
+                    if(wholeArea)
+                        plan.prepare(from, to, elem, numChannels, imgproc::Interp::Linear);
+                    else
+                        plan.prepare(from, to, scaleX, scaleY, startX, startY, elem, numChannels);
                     imgproc::resize(plan, srcView(), dstView(dstOffset, dstContentWidth, dstContentHeight));
                 } catch(const std::runtime_error& e) {
                     fallbackToWarp = true;

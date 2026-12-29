@@ -52,16 +52,28 @@ pub struct Config {
     ky: usize,
     inv_x: f64,
     inv_y: f64,
+    ox: f64,
+    oy: f64,
 }
 
 impl Config {
+    /// The parameters of cv::resize. A destination size together with fx, fy or a start ox, oy gives a mapped linear
+    /// resize: destination pixel x reads the source at (x + 0.5) / fx - 0.5 + ox.
     #[allow(clippy::too_many_arguments, reason = "the parameters of cv::resize")]
-    pub fn new(sw: i32, sh: i32, dw: i32, dh: i32, fx: f64, fy: f64, elem: i32, cn: i32, interp: i32) -> Result<Config> {
+    pub fn new(sw: i32, sh: i32, dw: i32, dh: i32, fx: f64, fy: f64, ox: f64, oy: f64, elem: i32, cn: i32, interp: i32) -> Result<Config> {
         if sw <= 0 || sh <= 0 {
             return Err(Error::Size);
         }
-        let (dw, dh, inv_x, inv_y) = if dw != 0 || dh != 0 {
+        let mapped = (dw != 0 || dh != 0) && (fx > 0.0 || fy > 0.0 || ox != 0.0 || oy != 0.0);
+        let (dw, dh, inv_x, inv_y) = if mapped {
+            if !(fx > 0.0 && fy > 0.0 && [fx, fy, ox, oy].iter().all(|v| v.is_finite())) || interp != Interp::Linear as i32 {
+                return Err(Error::Arg);
+            }
+            (dw, dh, fx, fy)
+        } else if dw != 0 || dh != 0 {
             (dw, dh, dw as f64 / sw as f64, dh as f64 / sh as f64)
+        } else if ox != 0.0 || oy != 0.0 {
+            return Err(Error::Arg);
         } else if fx > 0.0 && fy > 0.0 {
             (cv_round(sw as f64 * fx), cv_round(sh as f64 * fy), fx, fy)
         } else {
@@ -88,7 +100,11 @@ impl Config {
             return Err(Error::Type);
         }
         let (sw, sh, dw, dh, cn) = (sw as usize, sh as usize, dw as usize, dh as usize, cn as usize);
-        let mut c = Config { sw, sh, dw, dh, elem, cn, method: Method::Copy, area_mode: false, kx: 0, ky: 0, inv_x, inv_y };
+        let mut c = Config { sw, sh, dw, dh, elem, cn, method: Method::Copy, area_mode: false, kx: 0, ky: 0, inv_x, inv_y, ox, oy };
+        if mapped {
+            c.method = if elem == Elem::U8 { Method::LinearFixed } else { Method::LinearFloat };
+            return Ok(c);
+        }
         if sw == dw && sh == dh {
             return Ok(c);
         }
@@ -193,9 +209,9 @@ fn nearest_axis(inv: f64, size: usize, ofs: &mut [u32]) {
     }
 }
 
-fn linear_pos(d: usize, scale: f64, inv: f64, area_mode: bool) -> (i32, f32) {
+fn linear_pos(d: usize, scale: f64, inv: f64, start: f64, area_mode: bool) -> (i32, f32) {
     if !area_mode {
-        let f = ((d as f64 + 0.5) * scale - 0.5) as f32;
+        let f = ((d as f64 + 0.5) * scale - 0.5 + start) as f32;
         let s = cv_floor_f32(f);
         (s, f - s as f32)
     } else {
@@ -209,7 +225,7 @@ fn linear_x(c: &Config, inv: f64, xofs: &mut [u32], alpha: &mut [u32], fixed: bo
     let scale = 1.0 / inv;
     let mut xmax = c.dw;
     for (dx, ofs) in xofs.iter_mut().enumerate() {
-        let (mut sx, mut fx) = linear_pos(dx, scale, inv, c.area_mode);
+        let (mut sx, mut fx) = linear_pos(dx, scale, inv, c.ox, c.area_mode);
         if sx < 0 {
             (fx, sx) = (0.0, 0);
         }
@@ -227,7 +243,7 @@ fn linear_y(c: &Config, inv: f64, y0: &mut [u32], y1: &mut [u32], beta: &mut [u3
     let scale = 1.0 / inv;
     let clip = |y: i32| y.clamp(0, c.sh as i32 - 1) as u32;
     for dy in 0..c.dh {
-        let (sy, fy) = linear_pos(dy, scale, inv, c.area_mode);
+        let (sy, fy) = linear_pos(dy, scale, inv, c.oy, c.area_mode);
         (y0[dy], y1[dy]) = (clip(sy), clip(sy + 1));
         write_coef(beta, dy, 1.0 - fy, fy, fixed);
     }
@@ -454,7 +470,7 @@ mod tests {
 
     #[test]
     fn a_changed_header_is_rejected() {
-        let c = Config::new(37, 21, 13, 8, 0.0, 0.0, Elem::U8 as i32, 1, Interp::Linear as i32).unwrap();
+        let c = Config::new(37, 21, 13, 8, 0.0, 0.0, 0.0, 0.0, Elem::U8 as i32, 1, Interp::Linear as i32).unwrap();
         let mut w = vec![0; c.words()];
         c.init(&mut w);
         assert!(PlanRef::new(&w).is_ok());
