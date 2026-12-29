@@ -1,9 +1,6 @@
 project(beta_parser_examples)
 cmake_minimum_required(VERSION 3.10)
 
-## function: dai_add_example(example_name example_src enable_test use_pcl)
-## function: dai_set_example_test_labels(example_name ...)
-
 dai_add_example(beta_classification_parser classification_parser.cpp OFF OFF)
 dai_add_example(beta_classification_sequence_parser classification_sequence_parser.cpp OFF OFF)
 dai_add_example(beta_embeddings_parser embeddings_parser.cpp OFF OFF)

@@ -1,13 +1,10 @@
-# Prevent from being configured
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     message(FATAL_ERROR "Use projects root CMakeLists.txt to configure")
 endif()
 
-# Add options
 option(DEPTHAI_PYTHON_TEST_EXAMPLES "Test examples - examples will be ran as a part of the test suite" OFF)
 option(DEPTHAI_PYTHON_INSTALL_EXAMPLE_REQUIREMENTS "Install Python example dependencies and download all models during builds" ON)
 
-# Specify path separator
 set(SYS_PATH_SEPARATOR ";")
 if(UNIX)
     set(SYS_PATH_SEPARATOR ":")
@@ -20,7 +17,6 @@ if(DEPTHAI_PYTHON_TEST_SKIP_MISSING_DEPENDENCIES)
     list(APPEND DEPTHAI_PYTHON_EXAMPLE_RUNNER_ARGS --skip-missing-dependencies)
 endif()
 
-# Regexes for example test failure
 set(STRICT_EXAMPLE_TEST_FAIL_REGEX "\\[warning\\];\\[error\\];\\[critical\\]")
 set(NO_DEVICE_SKIP_REGEX "No device found after .* skipping test")
 set(RELAXED_EXAMPLE_TEST_FAIL_REGEX "\\[error\\];\\[critical\\]")
@@ -45,19 +41,15 @@ else()
     )
 endif()
 
-# Function for adding new python test
 function(add_python_example example_name python_script_path)
     # Modify example name to signify that its Python based
     set(example_name "py_${example_name}")
 
-    # parse the rest of the arguments
     set(arguments ${ARGV})
     list(REMOVE_AT arguments 0 1)
 
-    # Creates a target (python my_test [args])
     add_custom_target(${example_name}
         ${CMAKE_COMMAND} -E env
-        # Environment variables
         # PATH (dlls)
         "PATH=${HUNTER_INSTALL_PREFIX}/bin${SYS_PATH_SEPARATOR}$ENV{PATH}"
         # Python path (to find compiled module)
@@ -68,7 +60,6 @@ function(add_python_example example_name python_script_path)
         # ASAN in case of sanitizers
         "${ASAN_ENVIRONMENT_VARS}"
         ${DEPTHAI_PYTHON_TEST_ENVIRONMENT}
-        # Example
         ${PYTHON_EXECUTABLE} ${DEPTHAI_PYTHON_EXAMPLE_RUNNER} ${DEPTHAI_PYTHON_EXAMPLE_RUNNER_ARGS}
         ${CMAKE_CURRENT_LIST_DIR}/${python_script_path} ${ARGN}
         DEPENDS ${TARGET_NAME} install_requirements
@@ -87,7 +78,6 @@ function(add_python_example example_name python_script_path)
             set(_outer_sanitizer_env "")
         endif()
 
-        # Adds test with 5 seconds timeout and bumps all python warnings to errors
         add_test(NAME ${example_name} COMMAND
             ${CMAKE_COMMAND} -E env
             "PATH=${HUNTER_INSTALL_PREFIX}/bin${SYS_PATH_SEPARATOR}$ENV{PATH}"
@@ -115,7 +105,6 @@ function(add_python_example example_name python_script_path)
 
         add_dependencies(${example_name} test_wrapper)
 
-        # Sets a regex catching any logged warnings, errors or critical (coming either from device or host)
         set_tests_properties (${example_name} PROPERTIES FAIL_REGULAR_EXPRESSION "${STRICT_EXAMPLE_TEST_FAIL_REGEX}")
 
         set_tests_properties (${example_name} PROPERTIES
@@ -129,9 +118,7 @@ function(add_python_example example_name python_script_path)
 endfunction()
 
 
-# Function for setting test labels, including label shortcuts
 function(dai_set_example_test_labels example_name)
-    # If not testing examples, return
     if(NOT DEPTHAI_PYTHON_TEST_EXAMPLES)
         return()
     endif()
@@ -146,7 +133,6 @@ function(dai_set_example_test_labels example_name)
             list(APPEND expanded_labels ${label})
         endif()
     endforeach()
-    # Add "cpp_example" label
     list(APPEND expanded_labels "python_example")
     set_tests_properties(${example_name} PROPERTIES LABELS "${expanded_labels}")
 endfunction()
