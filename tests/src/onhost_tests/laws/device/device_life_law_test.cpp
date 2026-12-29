@@ -66,7 +66,7 @@ TEST_CASE("after each loss of the link the device connects again, and the pipeli
     Seen<State> states;
     device->setMaxReconnectionAttempts(3, [&](Status s) { statuses.add(s); });
     dai::Pipeline p(device);
-    p.setDeviceStateCallback([&](std::shared_ptr<dai::Device> d, State s) {
+    p.setDeviceStateCallback([&](const std::shared_ptr<dai::Device>& d, State s) {
         if(d == device) states.add(s);
     });
     Echo echo(camera, p);
@@ -106,7 +106,7 @@ TEST_CASE("a device that does not come back fails one time and stops the pipelin
     Seen<State> states;
     device->setMaxReconnectionAttempts(attempts, [&](Status s) { statuses.add(s); });
     dai::Pipeline p(device);
-    p.setDeviceStateCallback([&](std::shared_ptr<dai::Device>, State s) { states.add(s); });
+    p.setDeviceStateCallback([&](const std::shared_ptr<dai::Device>&, State s) { states.add(s); });
     Echo echo(camera, p);
     p.start();
     REQUIRE(echo.works(0));
@@ -115,9 +115,9 @@ TEST_CASE("a device that does not come back fails one time and stops the pipelin
     CHECK_FALSE(p.isRunning());
     CHECK(device->isClosed());
     CHECK(device->getDeviceState() == State::FAILED);
-    std::vector<Status> expectedStatuses(size_t(attempts), Status::RECONNECTING);
+    std::vector<Status> expectedStatuses(static_cast<size_t>(attempts), Status::RECONNECTING);
     expectedStatuses.push_back(Status::RECONNECT_FAILED);
-    std::vector<State> expectedStates(size_t(attempts), State::RECONNECTING);
+    std::vector<State> expectedStates(static_cast<size_t>(attempts), State::RECONNECTING);
     expectedStates.insert(expectedStates.begin(), State::DISCONNECTED);
     expectedStates.push_back(State::FAILED);
     CHECK(statuses.get() == expectedStatuses);
@@ -199,7 +199,7 @@ TEST_CASE("a camera that is silent is a lost camera", "[.]") {
 }
 
 TEST_CASE("close and the loss of the link at any time end the device without a hang", "[.]") {
-    const auto seed = unsigned(std::stoi(mode()));
+    const auto seed = static_cast<unsigned>(std::stoi(mode()));
     Rand r(seed);
     const int dropAt = r.integer(0, 12), closeAt = r.integer(0, 3);  // The remote call that the loss interrupts, and the messages before the close
     CAPTURE(seed, dropAt, closeAt);
@@ -210,7 +210,7 @@ TEST_CASE("close and the loss of the link at any time end the device without a h
         const auto device = std::make_shared<dai::Device>(camera.info());
         const auto calls = camera.calls().size();
         trouble.t = std::thread([&, calls] {
-            soon([&] { return camera.calls().size() >= calls + size_t(dropAt); }, 1s);
+            soon([&] { return camera.calls().size() >= calls + static_cast<size_t>(dropAt); }, 1s);
             camera.drop();
             camera.restore();
         });

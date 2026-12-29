@@ -40,7 +40,7 @@ struct Firmware {  // Sends what the device nodes of a health check send
         if(health.calibration != Health::NONE) camera.setCalibration(dai::CalibrationHandler(data));
         camera.on("getConnectedIMU", health.imu == Health::MISSING ? "NONE" : "BMI270");
         if(health.imu == Health::BROKEN) camera.on("getConnectedIMU", [](const Json&) -> Json { throw std::runtime_error("I2C"); });
-        camera.on("getIrDrivers", std::vector<std::tuple<std::string, int, int>>(size_t(health.drivers != 0), {"LM3644", 2, 99}));
+        camera.on("getIrDrivers", std::vector<std::tuple<std::string, int, int>>(static_cast<size_t>(health.drivers != 0), {"LM3644", 2, 99}));
         if(health.drivers == -2) camera.on("getIrDrivers", [](const Json&) -> Json { throw std::runtime_error("I2C"); });
         camera.on("setIrLaserDotProjectorBrightness", health.drivers > 0);
         camera.on("setIrFloodLightBrightness", health.drivers > 1);
@@ -73,7 +73,7 @@ struct Firmware {  // Sends what the device nodes of a health check send
                     const auto start = std::chrono::steady_clock::now();
                     for(int n = 1; frame && camera.send(p.streamName, *frame); ++n) {
                         std::this_thread::sleep_until(start + n * 4ms);  // hygiene: allow-sleep: the speed of the camera is the input of the test
-                        fps = float(n) / std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
+                        fps = static_cast<float>(n) / std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
                     }
                 }
             }

@@ -40,7 +40,7 @@ TEST_CASE("a downloaded recording has the same files, and an error leaves nothin
         if(offset + length > data.size() || length > MB) throw std::runtime_error("past the end");
         size_t count = reply == NOTHING ? 0 : length - (offset % 3 == 0 && length > 1 ? 1 : 0);  // The camera may send less
         for(size_t at = 0; at < count;) {
-            const size_t part = std::min(count - at, size_t(r.integer(1, int(MB))));
+            const size_t part = std::min(count - at, static_cast<size_t>(r.integer(1, static_cast<int>(MB))));
             const auto from = data.begin() + offset + at;
             camera.send(a.at(4), Bytes(from, from + part));
             at += part;
@@ -53,7 +53,7 @@ TEST_CASE("a downloaded recording has the same files, and an error leaves nothin
     const TemporaryFolder folder;
     for(int n = 0; n < 4; ++n) {
         store.clear();
-        for(int k = n; k > 0; --k) store["folder/" + std::to_string(k) + ".mcap"] = bytes(r, size_t(r.integer(1, int(2 * MB))));
+        for(int k = n; k > 0; --k) store["folder/" + std::to_string(k) + ".mcap"] = bytes(r, static_cast<size_t>(r.integer(1, static_cast<int>(2 * MB))));
         if(n) store["empty"] = {};
         if(n == 1) store["exact.bin"] = bytes(r, MB);
         const auto to = folder.path / std::to_string(n);
@@ -101,15 +101,15 @@ TEST_CASE("the replay cache of the camera gets the bytes and the names of the ho
     std::map<std::string, Bytes> model;
     for(int n = 0; n < 12; ++n) {
         const auto name = "f" + std::to_string(r.integer(0, 2));
-        const size_t offset = size_t(r.integer(0, 1000));
-        const auto data = bytes(r, n == 0 ? (5 << 20) + 1 : size_t(r.integer(1, 100000)));
+        const size_t offset = static_cast<size_t>(r.integer(0, 1000));
+        const auto data = bytes(r, n == 0 ? (5 << 20) + 1 : static_cast<size_t>(r.integer(1, 100000)));
         broken = n % 5 == 4;
         if(broken) CHECK_THROWS_WITH(Cache::write(device, "h1", name, offset, data), Catch::Matchers::ContainsSubstring("disk is full"));
         if(broken) continue;
         Cache::write(device, "h1", name, offset, data);
         auto& file = model["h1/" + name];
         file.resize(std::max(file.size(), offset + data.size()));
-        std::copy(data.begin(), data.end(), file.begin() + std::ptrdiff_t(offset));
+        std::copy(data.begin(), data.end(), file.begin() + static_cast<std::ptrdiff_t>(offset));
         CHECK((cache == model));
     }
     const auto writes = camera.calls("replayCacheWriteStream").size();

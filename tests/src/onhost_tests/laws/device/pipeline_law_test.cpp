@@ -120,16 +120,17 @@ static std::shared_ptr<dai::Buffer> randomMessage(Rand& r, int n) {
     if(form == 2) {
         const auto detections = std::make_shared<dai::ImgDetections>();
         for(int k = r.integer(0, 9); k > 0; --k)
-            detections->detections.emplace_back(dai::RotatedRect({float(r.real(0, 1)), 0.5f}, {0.1f, 0.2f}, 3), float(r.real(0, 1)), uint32_t(k));
+            detections->detections.emplace_back(
+                dai::RotatedRect({static_cast<float>(r.real(0, 1)), 0.5f}, {0.1f, 0.2f}, 3), static_cast<float>(r.real(0, 1)), static_cast<uint32_t>(k));
         m = detections;
     }
     if(form == 3) {
         const auto imu = std::make_shared<dai::IMUData>();
-        imu->packets.resize(size_t(r.integer(1, 50)));
-        for(auto& packet : imu->packets) packet.acceleroMeter.x = float(r.real(-9, 9));
+        imu->packets.resize(static_cast<size_t>(r.integer(1, 50)));
+        for(auto& packet : imu->packets) packet.acceleroMeter.x = static_cast<float>(r.real(-9, 9));
         m = imu;
     }
-    if(form == 4) m = std::make_shared<dai::Buffer>(), m->setData(bytes(r, size_t(r.integer(1, 60000))));
+    if(form == 4) m = std::make_shared<dai::Buffer>(), m->setData(bytes(r, static_cast<size_t>(r.integer(1, 60000))));
     if(form == 5) {
         const auto group = std::make_shared<dai::MessageGroup>();
         group->add("image", frameOf(randomImage(r, 30, 20)));
@@ -137,8 +138,8 @@ static std::shared_ptr<dai::Buffer> randomMessage(Rand& r, int n) {
         m = group;
     }
     m->setSequenceNum(n);
-    m->setTimestamp(std::chrono::steady_clock::time_point(std::chrono::nanoseconds(int64_t(r.g()) << 20)));
-    m->setTimestampDevice(std::chrono::steady_clock::time_point(std::chrono::nanoseconds(int64_t(r.g()) << 20)));
+    m->setTimestamp(std::chrono::steady_clock::time_point(std::chrono::nanoseconds(static_cast<int64_t>(r.g()) << 20)));
+    m->setTimestampDevice(std::chrono::steady_clock::time_point(std::chrono::nanoseconds(static_cast<int64_t>(r.g()) << 20)));
     return m;
 }
 static void requireEqual(const std::shared_ptr<dai::ADatatype>& a, const std::shared_ptr<dai::ADatatype>& b) {
@@ -205,8 +206,8 @@ TEST_CASE("a message that the device sends in parts is one message on the host")
         const auto metadata = dai::StreamMessageParser::serializeMetadata(frame);
         std::vector<uint8_t> all(frame->getData().begin(), frame->getData().end());
         all.insert(all.end(), metadata.begin(), metadata.end());
-        const auto packets = uint32_t((all.size() + part - 1) / part);
-        camera.send(stream, std::make_shared<dai::PacketizedData>(packets, uint32_t(all.size())));
+        const auto packets = static_cast<uint32_t>((all.size() + part - 1) / part);
+        camera.send(stream, std::make_shared<dai::PacketizedData>(packets, static_cast<uint32_t>(all.size())));
         for(size_t at = 0; at < all.size(); at += part) camera.send(stream, {all.begin() + at, all.begin() + std::min(all.size(), at + part)});
         bool timedOut = false;
         requireEqual(frame, out->get(5s, timedOut));

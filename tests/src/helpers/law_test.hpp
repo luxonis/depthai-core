@@ -15,7 +15,7 @@ using Mat4 = std::array<std::array<float, 4>, 4>;
 // LAW_SEEDS=20 gives 20 times more inputs, LAW_SHIFT=1000 gives other inputs: a rule must hold for them too
 inline unsigned fromEnvironment(const char* name, unsigned otherwise) {
     const char* text = std::getenv(name);
-    return text ? unsigned(std::atoi(text)) : otherwise;
+    return text ? static_cast<unsigned>(std::atoi(text)) : otherwise;
 }
 struct Rand {  // The same numbers on each compiler: std::uniform_*_distribution is not portable, std::mt19937 is
     std::mt19937 g;
@@ -24,7 +24,7 @@ struct Rand {  // The same numbers on each compiler: std::uniform_*_distribution
         return lo + (hi - lo) * (g() / 4294967296.0);
     }
     int integer(int lo, int hi) {  // Closed interval
-        return lo + int(g() % unsigned(hi - lo + 1));
+        return lo + static_cast<int>(g() % static_cast<unsigned>(hi - lo + 1));
     }
 };
 

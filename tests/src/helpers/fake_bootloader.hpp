@@ -65,7 +65,7 @@ struct FakeBootloader {
         if(error.empty()) std::copy(data.begin(), data.end(), flash.begin() + offset);
         for(int n = 1; progress && n <= progressSteps; ++n) {
             response::FlashStatusUpdate update;
-            update.progress = float(n) / float(progressSteps);
+            update.progress = static_cast<float>(n) / static_cast<float>(progressSteps);
             send(update);
         }
         response::FlashComplete done;
@@ -80,7 +80,7 @@ struct FakeBootloader {
         uint32_t command;
         std::memcpy(&command, data.data(), 4);
         commands.push_back(command);
-        const auto config = size_t(dai::bootloader::getStructure(type).offset.at(Section::BOOTLOADER_CONFIG));
+        const auto config = static_cast<size_t>(dai::bootloader::getStructure(type).offset.at(Section::BOOTLOADER_CONFIG));
         if(command == request::GET_BOOTLOADER_VERSION) {
             response::BootloaderVersion v;
             v.major = version[0], v.minor = version[1], v.patch = version[2];
@@ -96,24 +96,24 @@ struct FakeBootloader {
         } else if(command == request::UPDATE_FLASH) {
             const auto r = as<request::UpdateFlash>(data);
             const auto section = r.storage == request::UpdateFlash::BOOTLOADER ? Section::BOOTLOADER : Section::APPLICATION;
-            write(size_t(dai::bootloader::getStructure(type).offset.at(section)), packets(r.numPackets, r.totalSize), true);
+            write(static_cast<size_t>(dai::bootloader::getStructure(type).offset.at(section)), packets(r.numPackets, r.totalSize), true);
         } else if(command == request::UPDATE_FLASH_EX_2) {
             const auto r = as<request::UpdateFlashEx2>(data);
             write(r.offset, packets(r.numPackets, r.totalSize), true);
         } else if(command == request::READ_FLASH) {
             const auto r = as<request::ReadFlash>(data);
             response::ReadFlash a;
-            a.success = size_t(r.offset) + r.totalSize <= flash.size(), a.totalSize = r.totalSize, a.numPackets = (r.totalSize + 99999) / 100000;
+            a.success = static_cast<size_t>(r.offset) + r.totalSize <= flash.size(), a.totalSize = r.totalSize, a.numPackets = (r.totalSize + 99999) / 100000;
             strcpy(a.errorMsg, a.success ? "" : "past the end");
             send(a);
             for(uint32_t n = 0; a.success && n < r.totalSize; n += 100000) camera.send(CHANNEL, part(r.offset + n, std::min(r.totalSize - n, 100000u)));
         } else if(command == request::SET_BOOTLOADER_CONFIG) {
             const auto r = as<request::SetBootloaderConfig>(data);
-            const auto offset = r.offset < 0 ? config : size_t(r.offset);
+            const auto offset = r.offset < 0 ? config : static_cast<size_t>(r.offset);
             write(offset, r.clearConfig ? Bytes(16 << 10, 0xFF) : packets(r.numPackets, r.totalSize), false);
         } else if(command == request::GET_BOOTLOADER_CONFIG) {
             const auto r = as<request::GetBootloaderConfig>(data);
-            const auto at = r.offset < 0 ? config : size_t(r.offset);
+            const auto at = r.offset < 0 ? config : static_cast<size_t>(r.offset);
             uint32_t size = 0xFFFFFFFF;
             if(at + 4 <= flash.size()) std::memcpy(&size, &flash[at], 4);  // BSON begins with its size
             response::GetBootloaderConfig a;
@@ -132,7 +132,7 @@ struct FakeBootloader {
             send(a);
         } else if(command == request::GET_MEMORY_DETAILS) {
             response::MemoryDetails a;
-            a.hasMemory = 1, a.memory = as<request::GetMemoryDetails>(data).memory, a.memorySize = int64_t(flash.size()) << 20;
+            a.hasMemory = 1, a.memory = as<request::GetMemoryDetails>(data).memory, a.memorySize = static_cast<int64_t>(flash.size()) << 20;
             strcpy(a.memoryInfo, "a flash");
             send(a);
         } else if(command == request::IS_USER_BOOTLOADER) {

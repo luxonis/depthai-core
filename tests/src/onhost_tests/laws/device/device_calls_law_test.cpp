@@ -9,9 +9,9 @@ struct Row {
 };
 
 static std::vector<Row> getters(Rand& r) {
-    const auto i = [&] { return int(r.g() >> 1); };
-    const auto f = [&] { return float(r.real(-100, 100)); };
-    const auto big = [&] { return int64_t(r.g()) << 20; };
+    const auto i = [&] { return static_cast<int>(r.g() >> 1); };
+    const auto f = [&] { return static_cast<float>(r.real(-100, 100)); };
+    const auto big = [&] { return static_cast<int64_t>(r.g()) << 20; };
     const auto flag = [&] { return r.integer(0, 1) == 1; };
     const auto socket = Socket(r.integer(0, 5));
     const auto level = [&] { return dai::LogLevel(r.integer(0, 6)); };
@@ -66,7 +66,7 @@ static std::vector<Row> getters(Rand& r) {
         {"getEthernetLinkSpeed", i(), [](Device& d) { return Json(d.getEthernetLinkSpeed()); }, Json::array({""})},
         {"getEthernetLinkDuplex", i(), [](Device& d) { return Json(d.getEthernetLinkDuplex()); }},
         {"getEmmcMemorySize", big(), [](Device& d) { return Json(d.getEmmcMemorySize()); }},
-        {"getFlashMemorySize", uint64_t(big()), [](Device& d) { return Json(d.getFlashMemorySize()); }},
+        {"getFlashMemorySize", static_cast<uint64_t>(big()), [](Device& d) { return Json(d.getFlashMemorySize()); }},
         {"getIrDrivers", drivers, [](Device& d) { return Json(d.getIrDrivers()); }},
         {"hasCrashDump", flag(), [](Device& d) { return Json(d.hasCrashDump()); }},
         {"getSystemInformationLoggingRate", f(), [](Device& d) { return Json(d.getSystemInformationLoggingRate()); }},
@@ -85,7 +85,7 @@ static std::vector<Row> getters(Rand& r) {
          [](Device& d) {
              const auto info = d.getReplayCacheInfo();
              Json rows = Json::array();
-             for(const auto& x : info.entries) rows.push_back(Json::array({x.key, int(x.kind), x.sourceHash, x.sizeBytes, x.lastUseMs, x.inUse}));
+             for(const auto& x : info.entries) rows.push_back(Json::array({x.key, static_cast<int>(x.kind), x.sourceHash, x.sizeBytes, x.lastUseMs, x.inUse}));
              return Json::array({info.limitBytes, info.usedBytes, rows});
          }},
     };
@@ -122,15 +122,16 @@ TEST_CASE("a setter of the device sends exactly its arguments, and an error of t
     };
     for(unsigned seed = 0; seed < 3; ++seed) {
         Rand r(seed);
-        const int a = int(r.g() >> 1), b = int(r.g() >> 1), c = int(r.g() >> 1);
-        const float f = float(r.real(0, 1)), g = float(r.real(0, 1));
+        const int a = static_cast<int>(r.g() >> 1), b = static_cast<int>(r.g() >> 1), c = static_cast<int>(r.g() >> 1);
+        const float f = static_cast<float>(r.real(0, 1)), g = static_cast<float>(r.real(0, 1));
         const bool flag = r.integer(0, 1);
         const auto socket = Socket(r.integer(0, 5));
         const auto level = dai::LogLevel(r.integer(0, 6));
         const auto uri = text(r), name = "recording-" + std::to_string(a);
         const auto good = Json::array({true, ""});
         const auto role = dai::ExternalFrameSyncRole(r.integer(-1, 2));
-        const std::unordered_map<Socket, std::pair<std::string, uint32_t>> blobs = {{Socket::CAM_A, {uri, 7}}, {Socket::CAM_B, {"b", uint32_t(a)}}};
+        const std::unordered_map<Socket, std::pair<std::string, uint32_t>> blobs = {{Socket::CAM_A, {uri, 7}},
+                                                                                    {Socket::CAM_B, {"b", static_cast<uint32_t>(a)}}};
         const std::vector<dai::CameraFeatures> features = {FakeCamera::sensor(socket, dai::CameraSensorType::MONO, {{a, b}})};
         const auto calibration = eeprom(r, {Socket::CAM_A, Socket::CAM_B});
         dai::DeviceProperties properties;
@@ -143,11 +144,11 @@ TEST_CASE("a setter of the device sends exactly its arguments, and an error of t
             {"setLogLevel", {level}, [&] { return device.setLogLevel(level), Json(); }},
             {"setNodeLogLevel", {a, level}, [&] { return device.setNodeLogLevel(a, level), Json(); }},
             {"setProperties", {properties}, [&] { return device.setProperties(properties), Json(); }},
-            {"setCameraTuningBlob", {uri, a}, [&] { return device.setCameraTuningBlob(uri, uint32_t(a)), Json(); }},
+            {"setCameraTuningBlob", {uri, a}, [&] { return device.setCameraTuningBlob(uri, static_cast<uint32_t>(a)), Json(); }},
             {"setCameraSocketTuningBlobs", {blobs}, [&] { return device.setCameraSocketTuningBlobs(blobs), Json(); }},
             {"setCameraSocketTuningBlobs",
              Json::array({Json::array({Json::array({socket, Json::array({uri, a})})})}),
-             [&] { return device.setCameraSocketTuningBlob(socket, uri, uint32_t(a)), Json(); }},
+             [&] { return device.setCameraSocketTuningBlob(socket, uri, static_cast<uint32_t>(a)), Json(); }},
             {"setXLinkChunkSize", {a}, [&] { return device.setXLinkChunkSize(a), Json(); }},
             {"setSippBufferSize", {a}, [&] { return device.setSippBufferSize(a), Json(); }},
             {"setSippDmaBufferSize", {a}, [&] { return device.setSippDmaBufferSize(a), Json(); }},
@@ -162,7 +163,7 @@ TEST_CASE("a setter of the device sends exactly its arguments, and an error of t
             {"flashBootHeader", Json::array(), [&] { return device.flashBootHeader(), Json(); }},
             {"flashUsbRecoveryBootHeader", Json::array(), [&] { return device.flashUsbRecoveryBootHeader(), Json(); }},
             {"overrideCameraFeatures", {features, uri}, [&] { return device.overrideCameraFeatures(features, uri), Json(); }},
-            {"setReplayCacheLimit", {a}, [&] { return device.setReplayCacheLimit(uint64_t(a)), Json(); }},
+            {"setReplayCacheLimit", {a}, [&] { return device.setReplayCacheLimit(static_cast<uint64_t>(a)), Json(); }},
             {"clearReplayCache", Json::array(), [&] { return device.clearReplayCache(), Json(); }},
             {"deleteRecording", {name}, [&] { return device.deleteRecording(name), Json(); }},
             {"setCalibration", {calibration}, [&] { return device.setCalibration(calibration), Json(); }, good},
@@ -210,10 +211,10 @@ TEST_CASE("the flash is read and written in sectors, and holds what was written"
         const size_t size = n == 0 ? 0 : n == 1 ? SIZE - offset : n % 3 == 0 ? SECTOR : r.integer(1, 2 * SECTOR);
         CAPTURE(offset, size);
         const auto data = bytes(r, size);
-        device.flashWrite(data, uint32_t(offset));
+        device.flashWrite(data, static_cast<uint32_t>(offset));
         std::copy(data.begin(), data.end(), model.begin() + offset);
         CHECK((flash == model));
-        const size_t from = r.integer(0, SIZE), count = r.integer(0, int(SIZE - from));
+        const size_t from = r.integer(0, SIZE), count = r.integer(0, static_cast<int>(SIZE - from));
         CHECK((device.flashRead(uint32_t(count), uint32_t(from)) == std::vector<uint8_t>(model.begin() + from, model.begin() + from + count)));
     }
     const auto calls = camera.calls("flashWrite").size();

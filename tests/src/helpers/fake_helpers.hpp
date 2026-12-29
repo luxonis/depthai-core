@@ -41,7 +41,7 @@ inline int watchdogLimit() {
         double average = 0, running = 0;
         std::string other;
         std::ifstream("/proc/loadavg") >> average >> other >> other >> running;
-        return 200 * (1 + int(std::max(average, running) / std::thread::hardware_concurrency()));
+        return 200 * (1 + static_cast<int>(std::max(average, running) / std::thread::hardware_concurrency()));
     }();
     return limit;
 }
@@ -52,23 +52,24 @@ inline std::string mode() {  // What the parent process asks for: LAW_MODE=
 }
 
 inline std::string text(Rand& r) {
-    std::string s(size_t(r.integer(0, 20)), ' ');
-    for(auto& c : s) c = char(r.integer(32, 126));
+    std::string s(static_cast<size_t>(r.integer(0, 20)), ' ');
+    for(auto& c : s) c = static_cast<char>(r.integer(32, 126));
     return s;
 }
 inline std::vector<uint8_t> bytes(Rand& r, size_t n) {
     std::vector<uint8_t> b(n);
-    for(auto& x : b) x = uint8_t(r.g());
+    for(auto& x : b) x = static_cast<uint8_t>(r.g());
     return b;
 }
 inline dai::EepromData eeprom(Rand& r, const std::vector<Socket>& sockets) {
     dai::EepromData e;
     e.productName = "OAK-" + std::to_string(r.g()), e.boardName = text(r), e.batchTime = r.g(), e.boardOptions = r.g();
+    const auto pixels = [&] { return static_cast<float>(r.real(1, 4000)); };
     for(auto s : sockets) {
         auto& c = e.cameraData[s];
-        c.width = uint16_t(r.integer(1, 4000)), c.height = uint16_t(r.integer(1, 4000));
-        c.intrinsicMatrix = {{float(r.real(1, 4000)), 0, float(r.real(1, 4000))}, {0, float(r.real(1, 4000)), float(r.real(1, 4000))}, {0, 0, 1}};
-        c.distortionCoeff.assign(14, float(r.real(-1, 1)));
+        c.width = static_cast<uint16_t>(r.integer(1, 4000)), c.height = static_cast<uint16_t>(r.integer(1, 4000));
+        c.intrinsicMatrix = {{pixels(), 0, pixels()}, {0, pixels(), pixels()}, {0, 0, 1}};
+        c.distortionCoeff.assign(14, static_cast<float>(r.real(-1, 1)));
     }
     return e;
 }

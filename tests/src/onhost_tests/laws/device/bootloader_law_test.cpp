@@ -10,7 +10,7 @@ static const Result good = {true, ""};
 struct TemporaryFile {
     std::filesystem::path path = std::filesystem::temp_directory_path() / ("bootloader_law_" + std::to_string(std::random_device{}()));
     explicit TemporaryFile(const Bytes& data) {
-        std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+        std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
     }
     ~TemporaryFile() {
         std::filesystem::remove(path);
@@ -50,8 +50,8 @@ TEST_CASE("the flash memory holds what was written to it, for data, files, confi
         const size_t size = n == 0   ? 1
                             : n == 1 ? (5 << 20) + 1
                             : n == 2 ? 5 << 20
-                                     : size_t(r.integer(1, 300000)),
-                     offset = size_t(r.integer(0, int(model.size() - size)));
+                                     : static_cast<size_t>(r.integer(1, 300000)),
+                     offset = static_cast<size_t>(r.integer(0, static_cast<int>(model.size() - size)));
         const auto data = bytes(r, size);
         CAPTURE(n, size, offset);
         const int form = n % 4;
@@ -64,7 +64,7 @@ TEST_CASE("the flash memory holds what was written to it, for data, files, confi
         apply(offset, data);
         CHECK((fake.flash == model));
 
-        const size_t count = size_t(r.integer(1, 250000)), from = size_t(r.integer(0, int(model.size() - count)));
+        const size_t count = static_cast<size_t>(r.integer(1, 250000)), from = static_cast<size_t>(r.integer(0, static_cast<int>(model.size() - count)));
         const Bytes wanted(model.begin() + from, model.begin() + from + count);
         Bytes got(form == 1 ? count : 0);
         if(form == 0) CHECK(bl.readCustom(Memory::FLASH, from, count, got, progress.callback) == good);
@@ -84,7 +84,7 @@ TEST_CASE("the flash memory holds what was written to it, for data, files, confi
 
     for(auto place : {Type::AUTO, Type::USB, Type::NETWORK}) {
         CAPTURE(int(place));
-        const auto offset = size_t(dai::bootloader::getStructure(place == Type::AUTO ? type : place).offset.at(Section::BOOTLOADER_CONFIG));
+        const auto offset = static_cast<size_t>(dai::bootloader::getStructure(place == Type::AUTO ? type : place).offset.at(Section::BOOTLOADER_CONFIG));
         DeviceBootloader::Config config;
         config.setStaticIPv4("10.0.0." + std::to_string(r.integer(1, 254)), "255.0.0.0", "10.0.0.1");
         CHECK(bl.flashConfig(config, Memory::FLASH, place) == good);
@@ -105,7 +105,7 @@ TEST_CASE("the flash memory holds what was written to it, for data, files, confi
 
     fake.flash = model = Bytes(model.size(), 7);
     CHECK(bl.flashClear() == good);
-    const auto application = size_t(structure.offset.at(Section::APPLICATION));
+    const auto application = static_cast<size_t>(structure.offset.at(Section::APPLICATION));
     CHECK(fake.flash[application] == 0xFF);  // The first header of the application
     CHECK(size_t(std::count(fake.flash.begin(), fake.flash.end(), 0xFF)) == SBR_RAW_SIZE);
     CHECK(fake.flash[application + SBR_RAW_SIZE] == 7);
@@ -137,7 +137,7 @@ TEST_CASE("the requests to the bootloader carry their arguments, and the answers
     CHECK(fake.headers[0].gpioMode == 5);
     CHECK(fake.headers[1].type == Header::USB_RECOVERY);
     for(int n : {2, 3}) {
-        const auto& h = fake.headers[size_t(n)];
+        const auto& h = fake.headers[static_cast<size_t>(n)];
         CHECK(h.type == (n == 2 ? Header::NORMAL : Header::FAST));
         CHECK(std::array<int64_t, 5>{h.frequency, h.location, h.dummyCycles, h.offset, h.gpioMode}
               == std::array<int64_t, 5>{(n - 1) * 10 + 1, (n - 1) * 10 + 2, (n - 1) * 10 + 3, (n - 1) * 10 + 4, 7});
@@ -157,7 +157,7 @@ TEST_CASE("the requests to the bootloader carry their arguments, and the answers
 }
 
 TEST_CASE("a bootloader refuses each request that is newer than its version, and the camera does not get it", "[.]") {
-    const auto patch = uint32_t(std::stoi(mode()));
+    const auto patch = static_cast<uint32_t>(std::stoi(mode()));
     FakeBootloader fake({0, 0, patch}, Type::USB);
     DeviceBootloader bl(fake.camera.info());
     CHECK(bl.getVersion() == DeviceBootloader::Version(0, 0, int(patch)));
@@ -193,7 +193,7 @@ TEST_CASE("a flashed bootloader is at its place in the flash, and a user bootloa
     CHECK((fake.booted == DeviceBootloader::getEmbeddedBootloaderBinary(Type::NETWORK)));
     Progress progress;
     const auto network = bytes(r, 70000), usb = bytes(r, 50000), user = bytes(r, 90000);
-    const auto place = [](Type type, Section section) { return size_t(dai::bootloader::getStructure(type).offset.at(section)); };
+    const auto place = [](Type type, Section section) { return static_cast<size_t>(dai::bootloader::getStructure(type).offset.at(section)); };
     CHECK(bl.flashBootloader(progress.callback, TemporaryFile(network).path) == good);
     progress.check(3);
     apply(place(Type::NETWORK, Section::BOOTLOADER), network);

@@ -113,7 +113,7 @@ TEST_CASE("a camera without the firmware of this library gets it") {
     const auto path = std::filesystem::temp_directory_path() / ("gate_law_" + std::to_string(std::random_device{}()));
     Rand r(1);
     const auto data = bytes(r, 400000);
-    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
     inNewProcesses({{"one upload", {"DEPTHAI_DEVICE_RVC4_FWP='" + path.string() + "'"}}});
     std::filesystem::remove(path);
 }

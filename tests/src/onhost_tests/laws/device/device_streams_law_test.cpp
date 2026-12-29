@@ -20,7 +20,7 @@ TEST_CASE("each log message of the device comes to each callback one time and in
     const auto add = [&] {
         const auto id = std::make_shared<int>();
         std::lock_guard<std::mutex> lock(mutex);
-        *id = device.addLogCallback([&, id](dai::LogMessage m) {
+        *id = device.addLogCallback([&, id](const dai::LogMessage& m) {
             std::lock_guard<std::mutex> inner(mutex);
             got[*id].push_back(m);
         });
@@ -36,11 +36,11 @@ TEST_CASE("each log message of the device comes to each callback one time and in
         const int form = r.integer(0, 5);
         if(form == 0 && active.size() < 4) active.insert(add());
         if(form == 1) {
-            const int id = r.integer(0, int(expected.size()));
+            const int id = r.integer(0, static_cast<int>(expected.size()));
             if(id != first) CHECK(device.removeLogCallback(id) == (active.erase(id) == 1));
         }
         if(form < 2) continue;
-        std::vector<dai::LogMessage> packet(size_t(r.integer(1, 4)));
+        std::vector<dai::LogMessage> packet(static_cast<size_t>(r.integer(1, 4)));
         for(auto& m : packet) {
             m = logMessage(r, n++);
             for(int id : active) expected[id].push_back(m);
@@ -61,7 +61,7 @@ TEST_CASE("the device prints the messages that have at least the output level") 
     FakeCamera camera;
     dai::Device device(camera.info());
     std::atomic<int> done{0};
-    device.addLogCallback([&](dai::LogMessage) { ++done; });
+    device.addLogCallback([&](const dai::LogMessage&) { ++done; });
     const std::vector<dai::LogLevel> levels = {
         dai::LogLevel::TRACE, dai::LogLevel::DEBUG, dai::LogLevel::INFO, dai::LogLevel::WARN, dai::LogLevel::ERR, dai::LogLevel::CRITICAL};
     int sent = 0;
@@ -75,11 +75,11 @@ TEST_CASE("the device prints the messages that have at least the output level") 
         std::vector<dai::LogMessage> messages;
         for(auto level : levels) {
             dai::LogMessage m;
-            m.nodeIdName = "Node", m.level = level, m.payload = "payload" + std::to_string(int(level)), m.time.sec = 1, m.time.nsec = 0;
+            m.nodeIdName = "Node", m.level = level, m.payload = "payload" + std::to_string(static_cast<int>(level)), m.time.sec = 1, m.time.nsec = 0;
             messages.push_back(m);
         }
         camera.sendLogs(messages);
-        const bool all = soon([&] { return done == sent + int(levels.size()); });
+        const bool all = soon([&] { return done == sent + static_cast<int>(levels.size()); });
         fflush(stdout);
         dup2(saved, 1), close(saved), close(file);
         REQUIRE(all);
@@ -104,7 +104,7 @@ TEST_CASE("the time synchronization finds the offset of the clocks within half o
     };
     Rand r(2);
     for(int n = 0; n < 40; ++n) {
-        const int64_t offset = int64_t(r.real(-1e15, 1e15));
+        const int64_t offset = static_cast<int64_t>(r.real(-1e15, 1e15));
         camera.clockOffsetNs = offset;
         const auto deviceTime = [&] { return std::chrono::steady_clock::now().time_since_epoch().count() + offset; };
         const auto start = deviceTime();
@@ -116,7 +116,7 @@ TEST_CASE("the time synchronization finds the offset of the clocks within half o
         Time t;
         std::memcpy(&t, answer->data(), sizeof(t));
         CHECK(t.nanoseconds < 1000000000);
-        const int64_t measured = int64_t(t.seconds * 1000000000 + t.nanoseconds) - (start + end) / 2;
+        const int64_t measured = static_cast<int64_t>(t.seconds * 1000000000 + t.nanoseconds) - (start + end) / 2;
         CHECK(std::abs(measured + offset) <= (end - start) / 2 + 1);  // 1 ns: the integer division
     }
 }
@@ -130,15 +130,15 @@ TEST_CASE("streams carry each packet in order with the same bytes, in the two di
     const auto profile = device.getProfilingData();
     size_t written = 0, writtenInTwo = 0, read = 0;
     for(int n = 0; n < 60; ++n) {
-        const size_t size = n == 0 ? 1 : n == 1 ? 5 << 20 : size_t(r.integer(1, 100000));
-        const auto a = bytes(r, size), b = bytes(r, size_t(r.integer(1, 300)));
+        const size_t size = n == 0 ? 1 : n == 1 ? 5 << 20 : static_cast<size_t>(r.integer(1, 100000));
+        const auto a = bytes(r, size), b = bytes(r, static_cast<size_t>(r.integer(1, 300)));
         const int form = r.integer(1, 4);
         CAPTURE(n, size, form);
         if(form == 2) stream.write(a);
         if(form == 1) stream.write(a.data(), a.size());
         if(form == 3) stream.write(a, b);
         if(form == 4) {
-            const size_t part = size_t(r.integer(int(size / 7) + 1, int(size) + 1));
+            const size_t part = static_cast<size_t>(r.integer(static_cast<int>(size / 7) + 1, static_cast<int>(size) + 1));
             stream.writeSplit(a.data(), a.size(), part);
             std::vector<uint8_t> all;
             while(all.size() < a.size()) {

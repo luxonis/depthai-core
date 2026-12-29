@@ -94,7 +94,7 @@ class FakeCamera {
         names[hash(name)] = name;
         answers[name] = std::move(answer);
     }
-    void on(const std::string& name, Json value) {
+    void on(const std::string& name, const Json& value) {
         on(name, Answer([value](const Json&) { return value; }));
         std::lock_guard<std::mutex> lock(mtx);
         defaults[name] = value;  // The firmware sends a value of the right type also with an error
@@ -142,7 +142,7 @@ class FakeCamera {
         if(isLost(session)) return false;
         ++s.inFlight;
         Header h = {};
-        h.type = WRITE_REQ, h.stream = *s.id, h.size = uint32_t(data.size());
+        h.type = WRITE_REQ, h.stream = *s.id, h.size = static_cast<uint32_t>(data.size());
         return write(h, data.data());
     }
     bool send(const std::string& stream, const std::shared_ptr<dai::ADatatype>& message) {
@@ -161,7 +161,7 @@ class FakeCamera {
         const auto data = std::move(s.packets.front());
         s.packets.pop_front();
         Header h = {};
-        h.type = READ_REL_REQ, h.stream = *s.id, h.size = uint32_t(data.size());
+        h.type = READ_REL_REQ, h.stream = *s.id, h.size = static_cast<uint32_t>(data.size());
         write(h);
         return data;
     }
@@ -376,7 +376,7 @@ class FakeCamera {
     bool write(Header h, const uint8_t* data = nullptr) {
         const auto now = std::chrono::steady_clock::now().time_since_epoch().count() + clockOffsetNs;
         const uint64_t seconds = now / 1000000000;
-        h.tnsec = now % 1000000000, h.tsecLow = uint32_t(seconds), h.tsecHigh = seconds >> 32;
+        h.tnsec = now % 1000000000, h.tsecLow = static_cast<uint32_t>(seconds), h.tsecHigh = seconds >> 32;
         if(h.id == 0) h.id = nextId++;
         const auto all = [this](const uint8_t* p, size_t n) {
             ssize_t k = 1;
@@ -390,7 +390,7 @@ class FakeCamera {
         Header h;
         while(recv(s, &h, sizeof(h), MSG_WAITALL) == sizeof(h)) {
             Bytes data(h.type == WRITE_REQ ? h.size : 0);
-            if(!data.empty() && recv(s, data.data(), data.size(), MSG_WAITALL) != ssize_t(data.size())) return;
+            if(!data.empty() && recv(s, data.data(), data.size(), MSG_WAITALL) != static_cast<ssize_t>(data.size())) return;
             std::unique_lock<std::mutex> lock(mtx);
             waiting = silent;
             changed.wait(lock, [this] { return !silent || !online; });
@@ -413,6 +413,7 @@ class FakeCamera {
                     write(release);
                 } else {
                     stream.packets.push_back(std::move(data));
+                    break;  // Only one stream has this number
                 }
             }
             if(h.type == RESET_REQ) ++resets;  // Before the answer: the host can continue after it

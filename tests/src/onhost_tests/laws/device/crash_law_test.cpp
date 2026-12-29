@@ -49,7 +49,7 @@ static std::set<std::filesystem::path> archives() {
 struct Received {  // What the callback of the user got
     std::mutex mutex;
     std::vector<Json> all;
-    std::function<void(std::shared_ptr<dai::CrashDump>)> callback = [this](std::shared_ptr<dai::CrashDump> d) {
+    std::function<void(std::shared_ptr<dai::CrashDump>)> callback = [this](const std::shared_ptr<dai::CrashDump>& d) {
         std::lock_guard<std::mutex> lock(mutex);
         all.push_back(std::dynamic_pointer_cast<CrashDumpRVC2>(d)->crashReports);
     };
@@ -71,7 +71,7 @@ TEST_CASE("a crash dump that the camera has at the close comes to the user one t
     if(form == 0) device.registerCrashdumpCallback(received.callback);
     if(form == 1) device.registerCrashdumpCallback(received.callback), device.removeCrashdumpCallback();
     if(form == 2) {
-        device.registerCrashdumpCallback([&](std::shared_ptr<dai::CrashDump> d) {
+        device.registerCrashdumpCallback([&](const std::shared_ptr<dai::CrashDump>& d) {
             received.callback(d);
             throw std::runtime_error("bad user");
         });
