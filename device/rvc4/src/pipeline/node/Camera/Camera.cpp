@@ -7,7 +7,6 @@
 #include "depthai/common/Extrinsics.hpp"
 #include "depthai/common/Timestamp.hpp"
 
-#include <arm_neon.h>
 #include <camera/CameraMetadata.h>
 
 #include <Eigen/Core>
@@ -39,6 +38,7 @@
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/node/ToF.hpp"
 #include "depthai/properties/CameraProperties.hpp"
+#include "imgproc/Color.hpp"
 #include "luxonis_sidechannel_data.h"
 #include "pipeline/NodeTiming.hpp"
 #include "pipeline/MultiDeviceCalibrationStore.hpp"
@@ -291,51 +291,6 @@ static std::shared_ptr<ImgFrame> cloneFrame(const std::shared_ptr<ImgFrame>& inF
     return outFrame;
 }
 
-template <bool Bgr>
-static void nv12ToRgb888i(const uint8_t* y, const uint8_t* uv, std::size_t srcStride, uint8_t* dst, int width, int height) {
-    constexpr int ri = Bgr ? 2 : 0;
-    const auto sat = [](int x) { return static_cast<uint8_t>(std::clamp(x, 0, 255)); };
-    for(int row = 0; row < height; row += 2) {
-        const uint8_t* c = uv + static_cast<std::size_t>(row / 2) * srcStride;
-        const int rows = std::min(2, height - row);
-        int x = 0;
-        for(; x + 16 <= width; x += 16) {
-            const uint8x8x2_t cuv = vld2_u8(c + x);
-            const int16x8_t u = vreinterpretq_s16_u16(vsubl_u8(cuv.val[0], vdup_n_u8(128)));
-            const int16x8_t v = vreinterpretq_s16_u16(vsubl_u8(cuv.val[1], vdup_n_u8(128)));
-            const int16x8_t dr = vaddq_s16(v, vrshrq_n_s16(vmulq_n_s16(v, 103), 8));
-            const int16x8_t dg = vsubq_s16(vrshrq_n_s16(vmlsq_n_s16(vmulq_n_s16(v, 73), u, 88), 8), v);
-            const int16x8_t db = vaddq_s16(u, vrshrq_n_s16(vmulq_n_s16(u, 198), 8));
-            const auto apply = [](int16x8_t lo, int16x8_t hi, int16x8_t d) {
-                return vqmovun_high_s16(vqmovun_s16(vaddq_s16(lo, vzip1q_s16(d, d))), vaddq_s16(hi, vzip2q_s16(d, d)));
-            };
-            for(int k = 0; k < rows; ++k) {
-                const std::size_t r = static_cast<std::size_t>(row + k);
-                const uint8x16_t yv = vld1q_u8(y + r * srcStride + x);
-                const int16x8_t lo = vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(yv)));
-                const int16x8_t hi = vreinterpretq_s16_u16(vmovl_high_u8(yv));
-                uint8x16x3_t out;
-                out.val[ri] = apply(lo, hi, dr);
-                out.val[1] = apply(lo, hi, dg);
-                out.val[2 - ri] = apply(lo, hi, db);
-                vst3q_u8(dst + r * 3 * width + 3 * x, out);
-            }
-        }
-        for(; x < width; ++x) {
-            const int u = c[x & ~1] - 128;
-            const int v = c[(x & ~1) + 1] - 128;
-            for(int k = 0; k < rows; ++k) {
-                const std::size_t r = static_cast<std::size_t>(row + k);
-                const int yy = y[r * srcStride + x];
-                uint8_t* px = dst + r * 3 * width + 3 * x;
-                px[ri] = sat(yy + v + ((103 * v + 128) >> 8));
-                px[1] = sat(yy + ((73 * v - 88 * u + 128) >> 8) - v);
-                px[2 - ri] = sat(yy + u + ((198 * u + 128) >> 8));
-            }
-        }
-    }
-}
-
 static std::shared_ptr<ImgFrame> convertToFormat(ImgFrame::Type type, std::shared_ptr<ImgFrame> inFrame) {
     DAI_CHECK_IN(inFrame);
     DAI_CHECK_IN(inFrame->getType() == ImgFrame::Type::NV12);
@@ -363,10 +318,18 @@ static std::shared_ptr<ImgFrame> convertToFormat(ImgFrame::Type type, std::share
     size_t outputSize = outFrame->getStride() * outFrame->getHeight();
     outFrame->data = dai::AcceleratorMemory::create(outputSize);
     DAI_CHECK_IN(outFrame->data);
-    const uint8_t* srcPtr = inFrame->getData().data();
-    uint8_t* dstPtr = outFrame->getData().data();
-    const auto convert = type == ImgFrame::Type::BGR888i ? nv12ToRgb888i<true> : nv12ToRgb888i<false>;
-    convert(srcPtr, srcPtr + inFrame->fb.p2Offset, inFrame->getStride(), dstPtr, static_cast<int>(inFrame->getWidth()), static_cast<int>(inFrame->getHeight()));
+    const auto src = inFrame->getData();
+    const auto dst = outFrame->getData();
+    const int width = static_cast<int>(inFrame->getWidth());
+    const int height = static_cast<int>(inFrame->getHeight());
+    const std::int64_t stride = inFrame->getStride();
+    const std::size_t uvOffset = inFrame->fb.p2Offset;
+    DAI_CHECK_IN(uvOffset <= src.size());
+    imgproc::yuv420spFullRangeToBgr(
+        imgproc::ConstImageView::wrap(src.data(), src.size(), width, height, stride, imgproc::Elem::U8, 1),
+        imgproc::ConstImageView::wrap(src.data() + uvOffset, src.size() - uvOffset, (width + 1) / 2, (height + 1) / 2, stride, imgproc::Elem::U8, 2),
+        imgproc::ImageView::wrap(dst.data(), dst.size(), width, height, 3 * std::int64_t{width}, imgproc::Elem::U8, 3),
+        type == ImgFrame::Type::BGR888i ? imgproc::ChannelOrder::BGR : imgproc::ChannelOrder::RGB);
     return outFrame;
 }
 

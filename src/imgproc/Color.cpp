@@ -63,6 +63,10 @@ void yuv420spToBgr(const ConstImageView& y, const ConstImageView& uv, std::initi
     check(dai_color_yuv420_to_bgr(y.abi(), uv.abi(), nullptr, o.view.data(), o.count, o.flags | static_cast<int>(chroma)), "yuv420spToBgr");
 }
 
+void yuv420spFullRangeToBgr(const ConstImageView& y, const ConstImageView& uv, const ImageView& dst, ChannelOrder order) {
+    check(dai_color_yuv420sp_full_to_bgr(y.abi(), uv.abi(), dst.abi(), order == ChannelOrder::RGB ? 2 : 0), "yuv420spFullRangeToBgr");
+}
+
 void yuv420pToBgr(const ConstImageView& y, const ConstImageView& u, const ConstImageView& v, std::initializer_list<ImageView> dst, ChannelOrder order) {
     const auto o = abiViews(dst, order, "yuv420pToBgr");
     check(dai_color_yuv420_to_bgr(y.abi(), u.abi(), v.abi(), o.view.data(), o.count, o.flags), "yuv420pToBgr");
