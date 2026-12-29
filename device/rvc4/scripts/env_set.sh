@@ -19,10 +19,10 @@ export ASAN_OPTIONS=alloc_dealloc_mismatch=0:abort_on_error=1:suppressions=/tmp/
 export UBSAN_OPTIONS=handle_segv=0:handle_sigbus=0:handle_sigill=0:handle_sigfpe=0:handle_abort=0:handle_sigtrap=0
 
 # Dynamic calibration library (DynamicCalibration / AutoCalibration nodes) thread policy.
-# Cap to 1 scheduler worker and 2 OpenCV threads off the prime core (cpu5) so 1 Hz loadImage() bursts stay
-# around ~210% peak CPU instead of ~500-615%, cutting DCL CPU time ~40% and RSS ~135 MB with identical outputs.
+# 1 scheduler worker and 3 OpenCV threads off the prime core (cpu5): each 1 Hz loadImage() burst peaks at
+# ~320 % CPU (3 cores) instead of ~500 %, and DCL uses ~130 MB less RAM, for 4-10 % longer image loads.
 # A DynamicCalibration::setThreadPolicy() call from the host overrides these defaults.
 export DCL_SCHEDULER_THREADS=1
-export DCL_OPENCV_THREADS=2
+export DCL_OPENCV_THREADS=3
 export DCL_THREAD_AFFINITY=0-4
 export DAI_IMGPROC_CL_CACHE=/data/depthai/cl-cache
