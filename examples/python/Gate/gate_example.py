@@ -4,8 +4,6 @@ import depthai as dai
 
 device = dai.Device()
 
-withGate = True 
-
 with dai.Pipeline(device) as pipeline:
     camera = pipeline.create(dai.node.Camera).build()
     cameraOut = camera.requestOutput((640, 400), fps=30)
@@ -15,11 +13,8 @@ with dai.Pipeline(device) as pipeline:
     cameraQueue = gate.output.createOutputQueue()
     gateControlQueue = gate.inputControl.createInputQueue()
 
-    gateControl = dai.GateControl()
-
     pipeline.start()
 
-    ellapsed = 0
     startTime = time.monotonic()
     gateOpen = True
 
@@ -48,5 +43,4 @@ with dai.Pipeline(device) as pipeline:
         key = cv2.waitKey(1)
 
         if key == ord('q'):
-            pipeline.stop()
             break

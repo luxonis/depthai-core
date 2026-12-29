@@ -3,7 +3,6 @@ import platform
 import sys, os, subprocess
 import argparse
 import re
-import platform
 
 convert_default = "empty"
 parser = argparse.ArgumentParser()

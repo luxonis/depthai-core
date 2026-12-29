@@ -90,7 +90,6 @@ def main():
                 return 1
         while time.monotonic() < deadline and pipeline.isRunning():
             time.sleep(0.05)
-        pipeline.stop()
     return 0
 
 
