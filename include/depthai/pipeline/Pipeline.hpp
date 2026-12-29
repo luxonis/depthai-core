@@ -2,6 +2,7 @@
 #pragma once
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -817,13 +818,23 @@ class Pipeline {
      * Runs the queued host tasks
      *
      * @param waitForTasks If true, wait for the first task
-     * @param timeout Maximum time to wait for the first task
+     * @param timeout Maximum time to wait for the first task. Used only when waitForTasks is true. Zero or less does not wait.
+     * To wait without a time limit, call the overload without a timeout.
      */
     void processTasks(bool waitForTasks, std::chrono::duration<double> timeout) {
         impl()->processTasks(waitForTasks, timeout);
     }
-    [[deprecated("Use the std::chrono overload")]] void processTasks(bool waitForTasks, double timeoutSeconds) {
-        if(timeoutSeconds < 0.0) {
+    /**
+     * Runs the queued host tasks
+     *
+     * @param waitForTasks If true, wait for the first task
+     * @param timeoutSeconds Maximum time to wait for the first task, in seconds. A negative value waits without a time limit.
+     */
+    [[deprecated(
+        "Use processTasks(waitForTasks) to wait without a time limit (the old negative value), or processTasks(bool, "
+        "std::chrono::duration<double>)")]] void
+    processTasks(bool waitForTasks, double timeoutSeconds) {
+        if(std::isnan(timeoutSeconds) || timeoutSeconds < 0.0) {
             processTasks(waitForTasks);
         } else {
             processTasks(waitForTasks, std::chrono::duration<double>(timeoutSeconds));

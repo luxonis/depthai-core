@@ -83,7 +83,7 @@ class RemoteConnection {
     /**
      * @brief Waits for a key event.
      *
-     * @param delayMs The delay in milliseconds to wait for a key press.
+     * @param delayMs The delay in milliseconds to wait for a key press. Zero or less waits without a time limit.
      * @return The key code of the pressed key.
      */
     [[deprecated("Use waitKey() to wait without a time limit (the old 0), or waitKey(std::chrono::milliseconds)")]] int waitKey(int delayMs);
@@ -98,7 +98,8 @@ class RemoteConnection {
     /**
      * @brief Waits for a key event.
      *
-     * @param delay The maximum time to wait for a key press. Zero or less does not wait.
+     * @param delay The maximum time to wait for a key press. Zero or less does not wait. To wait without a time limit, call the
+     * overload without a timeout.
      * @return The key code of the pressed key, or -1 if no key was pressed.
      */
     int waitKey(std::chrono::milliseconds delay);

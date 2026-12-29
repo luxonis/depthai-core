@@ -168,7 +168,7 @@ class EventsManager {
     bool waitForPendingUploads();
     /**
      * Wait for pending snaps/events to be processed by the background upload thread
-     * @param timeout Maximum time to wait. Zero or less does not wait
+     * @param timeout Maximum time to wait. Zero or less does not wait. To wait without a time limit, call the overload without a timeout
      * @return true if the pending data was uploaded before timeout, false if not - either because of timeout, dropped connection, or shutdown
      */
     bool waitForPendingUploads(std::chrono::milliseconds timeout);

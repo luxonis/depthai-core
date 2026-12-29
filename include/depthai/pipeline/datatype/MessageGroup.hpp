@@ -46,7 +46,7 @@ class MessageGroup : public Buffer {
      * True if all messages in the group are in the interval
      * @param thresholdNs Maximal interval between messages
      */
-    [[deprecated("Use the std::chrono overload")]] bool isSynced(int64_t thresholdNs) const;
+    [[deprecated("Use isSynced(std::chrono::nanoseconds)")]] bool isSynced(int64_t thresholdNs) const;
 
     /**
      * True if all messages in the group are in the interval

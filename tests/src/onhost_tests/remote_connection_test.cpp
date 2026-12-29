@@ -6,6 +6,7 @@
 #include <catch2/catch_all.hpp>
 
 #include "depthai/depthai.hpp"
+#include "depthai/utility/CompilerWarnings.hpp"
 
 #ifndef _WIN32
     #include <netinet/in.h>
@@ -19,6 +20,22 @@
 TEST_CASE("Basic remote connection test") {
     dai::RemoteConnection remoteConnection;
     auto inputQueue = remoteConnection.addTopic("input", "group");
+}
+
+TEST_CASE("RemoteConnection::waitKey: a chrono timeout of zero or less does not wait, a positive timeout waits") {
+    using namespace std::chrono_literals;
+    dai::RemoteConnection remoteConnection;
+    const auto timed = [](auto call) {
+        const auto start = std::chrono::steady_clock::now();
+        REQUIRE(call() == -1);  // No key is pressed
+        return std::chrono::steady_clock::now() - start;
+    };
+    CHECK(timed([&] { return remoteConnection.waitKey(0ms); }) < 500ms);
+    CHECK(timed([&] { return remoteConnection.waitKey(-5ms); }) < 500ms);
+    CHECK(timed([&] { return remoteConnection.waitKey(100ms); }) >= 100ms);
+    DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
+    CHECK(timed([&] { return remoteConnection.waitKey(100); }) >= 100ms);
+    DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
 }
 
 TEST_CASE("Basic remote connection test with topic removal") {

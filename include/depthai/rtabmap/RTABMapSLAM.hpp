@@ -129,7 +129,7 @@ class RTABMapSLAM : public dai::NodeCRTP<dai::node::ThreadedHostNode, RTABMapSLA
     /**
      * Set the interval at which the database is saved. 30.0s by default.
      */
-    [[deprecated("Use the std::chrono overload")]] void setSaveDatabasePeriod(double interval) {
+    [[deprecated("Use setSaveDatabasePeriod(std::chrono::duration<double>)")]] void setSaveDatabasePeriod(double interval) {
         setSaveDatabasePeriod(std::chrono::duration<double>(interval));
     }
     /**

@@ -118,10 +118,6 @@ void bind_dynamic_calibration_control(py::module& m, void* pCallstack) {
            "Create a DynamicCalibrationControl with a StartCalibration command.");
     cls.def_static(
            "startCalibration",
-           py::overload_cast<>(&DCC::startCalibration),
-           "Create a DynamicCalibrationControl with a StartCalibration command.");
-    cls.def_static(
-           "startCalibration",
            py::overload_cast<std::chrono::duration<float>, std::chrono::duration<float>, bool>(&DCC::startCalibration),
            py::arg("loadImagePeriod"),
            py::arg("calibrationPeriod") = std::chrono::duration<float>(5.0f),

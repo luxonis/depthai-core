@@ -633,7 +633,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .def(
             "processTasks",
             [](Pipeline& p, bool waitForTasks, std::chrono::duration<double> timeout) { p.processTasks(waitForTasks, timeout); },
-            py::arg("waitForTasks") = false,
+            py::arg("waitForTasks"),
             py::arg("timeout"),
             DOC(dai, Pipeline, processTasks, 2))
         .def("enableHolisticRecord", &Pipeline::enableHolisticRecord, py::arg("recordConfig"), DOC(dai, Pipeline, enableHolisticRecord))

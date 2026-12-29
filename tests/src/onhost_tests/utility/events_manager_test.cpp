@@ -22,6 +22,7 @@
 #include "depthai/pipeline/datatype/ImgDetections.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/schemas/Event.pb.h"
+#include "depthai/utility/CompilerWarnings.hpp"
 #include "depthai/utility/EventsManager.hpp"
 
 using namespace dai;
@@ -492,6 +493,29 @@ TEST_CASE("EventsManager waitForPendingUploads waits before the first connection
         server.holdApiUsage = false;
     });
     CHECK(eventsManager.waitForPendingUploads(std::chrono::milliseconds(10000)));
+    openLoop.join();
+    CHECK(server.eventRequests.load() == 1);
+}
+
+TEST_CASE("EventsManager waitForPendingUploads: the old number 0 waits without a time limit, a chrono timeout of zero or less does not wait",
+          "[EventsManager]") {
+    auto& server = fakeServer();
+    TempDir dir("events_manager_wait_zero");
+    EventsManager eventsManager("test-api-key", true);
+    eventsManager.setCacheDir(dir.path.string());
+    waitForUploadLoop(server);
+
+    REQUIRE(eventsManager.sendEvent("test_event").has_value());
+    // The server holds the upload loop, so the event stays pending.
+    CHECK_FALSE(eventsManager.waitForPendingUploads(std::chrono::milliseconds(0)));
+    CHECK_FALSE(eventsManager.waitForPendingUploads(std::chrono::milliseconds(-5)));
+    std::thread openLoop([&]() {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        server.holdApiUsage = false;
+    });
+    DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
+    CHECK(eventsManager.waitForPendingUploads(0));
+    DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
     openLoop.join();
     CHECK(server.eventRequests.load() == 1);
 }

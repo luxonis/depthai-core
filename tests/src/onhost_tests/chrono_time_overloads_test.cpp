@@ -1,7 +1,10 @@
+#include <atomic>
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <memory>
+#include <thread>
 #include <variant>
 #include <vector>
 
@@ -10,7 +13,9 @@
 #include "depthai/pipeline/datatype/CameraControl.hpp"
 #include "depthai/pipeline/datatype/DynamicCalibrationControl.hpp"
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
+#include "depthai/utility/CompilerWarnings.hpp"
 #include "depthai/utility/Serialization.hpp"
+#include "depthai/xlink/XLinkConnection.hpp"
 
 using namespace std::chrono_literals;
 
@@ -41,6 +46,28 @@ void requireSameWireFormat(const StartCalibration& actual, const StartCalibratio
 StartCalibration startCommand(const std::shared_ptr<DCC>& message) {
     REQUIRE(std::holds_alternative<StartCalibration>(message->command));
     return std::get<StartCalibration>(message->command);
+}
+
+struct TaskWait {
+    std::chrono::milliseconds elapsed;
+    bool taskRan;
+};
+
+// Calls processTasks(...) on a host-only pipeline that gets its first task after one second.
+template <typename Call>
+TaskWait processTasksWithLateTask(Call call) {
+    std::atomic<bool> taskRan{false};
+    dai::Pipeline pipeline(false);
+    std::thread poster([&] {
+        std::this_thread::sleep_for(1s);
+        pipeline.addTask([&] { taskRan = true; });
+    });
+    const auto start = std::chrono::steady_clock::now();
+    call(pipeline);
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+    const bool ran = taskRan.load();
+    poster.join();
+    return {elapsed, ran};
 }
 
 }  // namespace
@@ -133,11 +160,93 @@ TEST_CASE("CameraControl chrono overloads store microseconds", "[time_overloads]
     }
 }
 
-TEST_CASE("Pipeline::processTasks returns after the chrono timeout", "[time_overloads]") {
-    dai::Pipeline pipeline(false);
-    const auto start = std::chrono::steady_clock::now();
-    pipeline.processTasks(true, 20ms);
-    pipeline.processTasks(false, 0ms);
-    pipeline.processTasks();
-    REQUIRE(std::chrono::steady_clock::now() - start < 10s);
+TEST_CASE("Pipeline::processTasks waits without a time limit only without a timeout or with a negative number", "[time_overloads]"){
+    SECTION("no timeout: waits for the task"){const auto result = processTasksWithLateTask([](dai::Pipeline& p) { p.processTasks(true); });
+REQUIRE(result.taskRan);
+REQUIRE(result.elapsed >= 900ms);
+}
+SECTION("chrono timeout longer than the wait: returns after the task") {
+    const auto result = processTasksWithLateTask([](dai::Pipeline& p) { p.processTasks(true, 10s); });
+    REQUIRE(result.taskRan);
+    REQUIRE(result.elapsed < 9s);
+}
+SECTION("chrono timeout shorter than the wait: returns at the timeout") {
+    const auto result = processTasksWithLateTask([](dai::Pipeline& p) { p.processTasks(true, 100ms); });
+    REQUIRE_FALSE(result.taskRan);
+    REQUIRE(result.elapsed >= 100ms);
+    REQUIRE(result.elapsed < 900ms);
+}
+SECTION("chrono timeout of zero or less: does not wait") {
+    for(const auto timeout : {0ms, -5ms}) {
+        const auto result = processTasksWithLateTask([timeout](dai::Pipeline& p) { p.processTasks(true, timeout); });
+        REQUIRE_FALSE(result.taskRan);
+        REQUIRE(result.elapsed < 500ms);
+    }
+}
+SECTION("waitForTasks false: does not wait, also with a timeout") {
+    const auto result = processTasksWithLateTask([](dai::Pipeline& p) { p.processTasks(false, 10s); });
+    REQUIRE_FALSE(result.taskRan);
+    REQUIRE(result.elapsed < 500ms);
+}
+DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
+SECTION("old number -1.0 or NaN: waits for the task") {
+    for(const double timeoutSeconds : {-1.0, std::nan("")}) {
+        const auto result = processTasksWithLateTask([timeoutSeconds](dai::Pipeline& p) { p.processTasks(true, timeoutSeconds); });
+        REQUIRE(result.taskRan);
+        REQUIRE(result.elapsed >= 900ms);
+    }
+}
+SECTION("old number 0: does not wait") {
+    const auto result = processTasksWithLateTask([](dai::Pipeline& p) { p.processTasks(true, 0.0); });
+    REQUIRE_FALSE(result.taskRan);
+    REQUIRE(result.elapsed < 500ms);
+}
+SECTION("old number 0.1: returns at the timeout") {
+    const auto result = processTasksWithLateTask([](dai::Pipeline& p) { p.processTasks(true, 0.1); });
+    REQUIRE_FALSE(result.taskRan);
+    REQUIRE(result.elapsed >= 100ms);
+    REQUIRE(result.elapsed < 900ms);
+}
+DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
+}
+
+TEST_CASE("The deprecated number overloads give the same result as the chrono overloads", "[time_overloads]") {
+    DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
+    SECTION("CameraControl") {
+        dai::CameraControl number;
+        dai::CameraControl chrono;
+        number.setManualExposure(12345, 800);
+        chrono.setManualExposure(std::chrono::microseconds(12345), 800);
+        REQUIRE(number.expManual.exposureTimeUs == 12345);
+        REQUIRE(number.expManual.exposureTimeUs == chrono.expManual.exposureTimeUs);
+        REQUIRE(number.expManual.sensitivityIso == chrono.expManual.sensitivityIso);
+        REQUIRE(number.expManual.frameDurationUs == chrono.expManual.frameDurationUs);
+        number.setAutoExposureLimit(33000);
+        chrono.setAutoExposureLimit(33ms);
+        REQUIRE(number.aeMaxExposureTimeUs == 33000);
+        REQUIRE(number.aeMaxExposureTimeUs == chrono.aeMaxExposureTimeUs);
+        REQUIRE(number.cmdMask == chrono.cmdMask);
+    }
+    SECTION("StartCalibration and startCalibration") {
+        requireSameWireFormat(StartCalibration(0.25f, 7.5f, false), StartCalibration(250ms, 7500ms, false));
+        requireSameWireFormat(StartCalibration(2.0f), StartCalibration(2s));
+        requireSameWireFormat(startCommand(DCC::startCalibration(0.25f, 7.5f, false)), startCommand(DCC::startCalibration(250ms, 7500ms, false)));
+    }
+    SECTION("MessageGroup::isSynced") {
+        dai::MessageGroup group;
+        auto a = std::make_shared<dai::Buffer>();
+        auto b = std::make_shared<dai::Buffer>();
+        a->setTimestampDevice(std::chrono::time_point<std::chrono::steady_clock, std::chrono::steady_clock::duration>(1000ms));
+        b->setTimestampDevice(std::chrono::time_point<std::chrono::steady_clock, std::chrono::steady_clock::duration>(1020ms));
+        group.add("a", a);
+        group.add("b", b);
+        for(const std::int64_t thresholdNs : {std::int64_t{-1}, std::int64_t{0}, std::int64_t{19'999'999}, std::int64_t{20'000'000}}) {
+            CAPTURE(thresholdNs);
+            REQUIRE(group.isSynced(thresholdNs) == group.isSynced(std::chrono::nanoseconds(thresholdNs)));
+        }
+    }
+    SECTION("XLinkConnection::getAllConnectedDevices") {
+        REQUIRE_NOTHROW(dai::XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, true, 10));
+    }
+    DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
 }

@@ -13,6 +13,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <random>
@@ -2006,7 +2007,9 @@ void DeviceBase::setXLinkRateLimit(int maxRateBytesPerSecond, int burstSize, int
 }
 
 void DeviceBase::setXLinkRateLimit(int maxRateBytesPerSecond, int burstSize, std::chrono::microseconds wait) {
-    pimpl->rpcCall("setXLinkRateLimit", maxRateBytesPerSecond, burstSize, static_cast<int>(wait.count()));
+    const auto waitUs =
+        static_cast<int>(std::clamp<std::chrono::microseconds::rep>(wait.count(), std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
+    pimpl->rpcCall("setXLinkRateLimit", maxRateBytesPerSecond, burstSize, waitUs);
 }
 
 DeviceInfo DeviceBase::getDeviceInfo() const {

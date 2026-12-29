@@ -1,5 +1,14 @@
+#include <limits>
+
 #include "../../../helpers/fake_helpers.hpp"
+#include "depthai/utility/CompilerWarnings.hpp"
 using dai::Device;
+
+static void setXLinkRateLimitWithNumbers(Device& device, int maxRateBytesPerSecond, int burstSize, int waitUs) {
+    DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
+    device.setXLinkRateLimit(maxRateBytesPerSecond, burstSize, waitUs);
+    DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
+}
 
 struct Row {
     std::string call;
@@ -152,7 +161,9 @@ TEST_CASE("a setter of the device sends exactly its arguments, and an error of t
             {"setXLinkChunkSize", {a}, [&] { return device.setXLinkChunkSize(a), Json(); }},
             {"setSippBufferSize", {a}, [&] { return device.setSippBufferSize(a), Json(); }},
             {"setSippDmaBufferSize", {a}, [&] { return device.setSippDmaBufferSize(a), Json(); }},
-            {"setXLinkRateLimit", {a, b, c}, [&] { return device.setXLinkRateLimit(a, b, c), Json(); }},
+            {"setXLinkRateLimit", {a, b, c}, [&] { return device.setXLinkRateLimit(a, b, std::chrono::microseconds(c)), Json(); }},
+            {"setXLinkRateLimit", {a, b, c}, [&] { return setXLinkRateLimitWithNumbers(device, a, b, c), Json(); }},
+            {"setXLinkRateLimit", {a, b, std::numeric_limits<int>::max()}, [&] { return device.setXLinkRateLimit(a, b, std::chrono::hours(1000)), Json(); }},
             {"setIrLaserDotProjectorBrightness", {f, a, true}, [&] { return Json(device.setIrLaserDotProjectorIntensity(f, a)); }, flag},
             {"setIrFloodLightBrightness", {f, a, true}, [&] { return Json(device.setIrFloodLightIntensity(f, a)); }, flag},
             {"setTimesync", {a, b, flag}, [&] { return device.setTimesync(std::chrono::milliseconds(a), b, flag), Json(); }},

@@ -2,11 +2,13 @@
 
 #include <XLink/XLink.h>
 
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <thread>
 #include <vector>
 
@@ -205,7 +207,8 @@ std::vector<DeviceInfo> XLinkConnection::getAllConnectedDevices(XLinkDeviceState
 
 std::vector<DeviceInfo> XLinkConnection::getAllConnectedDevices(XLinkDeviceState_t state, bool skipInvalidDevices, std::chrono::milliseconds timeout) {
     initialize();
-    const auto timeoutMs = static_cast<int>(timeout.count());
+    const auto timeoutMs =
+        static_cast<int>(std::clamp<std::chrono::milliseconds::rep>(timeout.count(), std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
 
     std::vector<DeviceInfo> devices;
     std::vector<DeviceInfo> devicesFiltered;

@@ -106,9 +106,8 @@ class DynamicCalibrationControl : public Buffer {
                                       bool keepCameraCenters = true)
                 : loadImagePeriod(loadImagePeriod.count()), calibrationPeriod(calibrationPeriod.count()), keepCameraCenters(keepCameraCenters) {}
 
-            [[deprecated("Use the std::chrono overload")]] explicit StartCalibration(float loadImagePeriod,
-                                                                                     float calibrationPeriod = 5.0f,
-                                                                                     bool keepCameraCenters = true)
+            [[deprecated("Use StartCalibration(std::chrono::duration<float>, std::chrono::duration<float>, bool)")]] explicit StartCalibration(
+                float loadImagePeriod, float calibrationPeriod = 5.0f, bool keepCameraCenters = true)
                 : StartCalibration(std::chrono::duration<float>(loadImagePeriod), std::chrono::duration<float>(calibrationPeriod), keepCameraCenters) {}
 
             float loadImagePeriod = 0.5f;    ///< Seconds between image loads.
@@ -233,8 +232,10 @@ class DynamicCalibrationControl : public Buffer {
      * @param calibrationPeriod How often a new calibration should be executed, in seconds.
      * @return Shared pointer to a DynamicCalibrationControl command.
      */
-    [[deprecated("Use the std::chrono overload")]] [[nodiscard]] static std::shared_ptr<DynamicCalibrationControl> startCalibration(
-        float loadImagePeriod, float calibrationPeriod = 5.0f, bool keepCameraCenters = true) {
+    [[deprecated(
+        "Use startCalibration(std::chrono::duration<float>, std::chrono::duration<float>, bool), or startCalibration() for the default "
+        "periods")]] [[nodiscard]] static std::shared_ptr<DynamicCalibrationControl>
+    startCalibration(float loadImagePeriod, float calibrationPeriod = 5.0f, bool keepCameraCenters = true) {
         return startCalibration(std::chrono::duration<float>(loadImagePeriod), std::chrono::duration<float>(calibrationPeriod), keepCameraCenters);
     }
 
