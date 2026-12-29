@@ -7,7 +7,8 @@
 # .clang-tidy file, which adds to these lists or removes from them (InheritParentConfig: true).
 #
 # Run the same check on your changes: do the steps of the tidy job (configure, build the "messages"
-# target, run ci/clang_tidy_diff_filter.py and clang-tidy-diff-18.py), with origin/develop in place of HEAD^1.
+# target, run ci/clang_tidy_diff_filter.py and clang-tidy-diff-18.py), with $(git merge-base origin/develop HEAD) in
+# place of "HEAD^1 HEAD".
 Checks: >
   -*,
   bugprone-*,

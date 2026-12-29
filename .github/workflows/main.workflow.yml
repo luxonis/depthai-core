@@ -129,10 +129,15 @@ jobs:
     # Checks only the changed lines. .clang-tidy gives the checks; the WarningsAsErrors checks fail the job.
     # clang_tidy_diff_filter.py skips the files that this configuration does not compile (for example Basalt), and
     # gives each changed header the compile command of a source that includes it.
+    # On a pull request into main and on a push, HEAD^1 is main and the diff is the whole release: no check there.
     - name: Run clang-tidy on the changed lines
       shell: bash
       run: |
-        git diff -U0 --no-color HEAD^1 -- \
+        if [[ "$GITHUB_EVENT_NAME" != pull_request || "$GITHUB_BASE_REF" != develop ]]; then
+          echo "clang-tidy checks the changed lines of pull requests into develop only."
+          exit 0
+        fi
+        git diff -U0 --no-color HEAD^1 HEAD -- \
           | python3 ci/clang_tidy_diff_filter.py build build/tidy -j 4 \
           | clang-tidy-diff-18.py -p1 -path build/tidy -j4 -quiet -use-color \
               -clang-tidy-binary clang-tidy-18 \

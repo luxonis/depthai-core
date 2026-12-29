@@ -23,8 +23,8 @@ def source_path(entry):
 def dependencies(database, jobs):
     output = subprocess.run(
         ["clang-scan-deps-18", "-compilation-database", str(database), "-format", "make", "-j", str(jobs)],
-        check=True,
-        capture_output=True,
+        check=False,
+        stdout=subprocess.PIPE,
         text=True,
     ).stdout
     result = {}
@@ -89,7 +89,7 @@ def main():
     for header in headers:
         sources = [source for source, included in users.items() if header in included and source in configured]
         if sources:
-            extra[header] = header_entry(configured[min(sources, key=lambda source: len(users[source]))], header)
+            extra[header] = header_entry(configured[min(sources, key=lambda source: (len(users[source]), source))], header)
 
     database.write_text(json.dumps(entries + list(extra.values()), indent=1))
 
@@ -98,7 +98,7 @@ def main():
         if real in configured or real in extra:
             sys.stdout.write("".join(section))
         else:
-            print(f"{path}: not checked, no configured source compiles it", file=sys.stderr)
+            print(f"::notice file={path},title=clang-tidy::{path} is not checked: no configured source compiles it", file=sys.stderr)
 
 
 if __name__ == "__main__":
