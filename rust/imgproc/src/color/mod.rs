@@ -6,3 +6,4 @@ mod rgb2yuv;
 #[cfg(target_arch = "x86_64")]
 mod x86;
 pub(crate) mod yuv2rgb;
+mod yuv2rgb_full;
