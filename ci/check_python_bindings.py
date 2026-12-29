@@ -53,18 +53,46 @@ def parse(source, keep_conditionals=False):
     return PARSER.parse(source.encode()).root_node
 
 
+def template_parameter_name(param):
+    name = param.child_by_field_name("name") or param.child_by_field_name("declarator")
+    if name is None and param.type in ("type_parameter_declaration", "variadic_type_parameter_declaration"):
+        name = next((c for c in param.named_children if c.type == "type_identifier"), None)
+    if name is None and param.type == "template_template_parameter_declaration":
+        inner = [c for c in param.named_children if c.type != "template_parameter_list"]
+        return template_parameter_name(inner[0]) if inner else None
+    while name is not None and name.type not in ("type_identifier", "identifier"):
+        name = name.child_by_field_name("declarator")
+    return name.text.decode() if name is not None else None
+
+
 def template_parameter_names(declaration):
-    names = []
     parameters = declaration.child_by_field_name("parameters")
+    return [template_parameter_name(param) for param in (parameters.named_children if parameters is not None else ())]
+
+
+def substitute_template_names(value, template_names):
+    positions = {name: index for index, name in enumerate(template_names) if name is not None}
+    if not positions:
+        return value
+    pattern = r"(?<![\w:$])(" + "|".join(sorted(map(re.escape, positions), key=len, reverse=True)) + r")(?!\w)"
+    return re.sub(pattern, lambda match: f"$T{positions[match[1]]}", value)
+
+
+def template_structure(declaration, template_names):
+    parameters = declaration.child_by_field_name("parameters")
+    kinds = []
     for param in parameters.named_children if parameters is not None else ():
-        name = param.child_by_field_name("name") or param.child_by_field_name("declarator")
-        if name is None:
-            name = next((c for c in param.named_children if c.type in ("type_identifier", "identifier")), None)
-        while name is not None and name.type not in ("type_identifier", "identifier"):
-            name = name.child_by_field_name("declarator")
-        if name is not None:
-            names.append(name.text.decode())
-    return names
+        if param.type in ("type_parameter_declaration", "optional_type_parameter_declaration"):
+            kinds.append("typename")
+        elif param.type == "variadic_type_parameter_declaration":
+            kinds.append("typename...")
+        elif param.type == "template_template_parameter_declaration":
+            kinds.append("template")
+        else:
+            type_node = param.child_by_field_name("type")
+            kind = substitute_template_names(type_node.text.decode(), template_names) if type_node is not None else param.type
+            kinds.append(re.sub(r"\s+", "", kind) + ("..." if param.type == "variadic_parameter_declaration" else ""))
+    return "<" + ",".join(kinds) + ">"
 
 
 def function_signature(function, template_names=()):
@@ -84,8 +112,7 @@ def function_signature(function, template_names=()):
         if declarator is not None and declarator.type in ("identifier", "field_identifier"):
             start = declarator.start_byte - param.start_byte
             value = value[:start] + value[start + len(declarator.text):]
-        for index, name in enumerate(template_names):
-            value = re.sub(rf"(?<![\w:]){re.escape(name)}(?!\w)", f"$T{index}", value)
+        value = substitute_template_names(value, template_names)
         types.append(re.sub(r"\s+", "", value))
     qualifiers = "".join(c.text.decode() for c in function.named_children if c.type in ("type_qualifier", "ref_qualifier"))
     if types == ["void"]:
@@ -99,10 +126,11 @@ class Symbol:
     signature: str
     path: str
     line: int
+    template: str = ""
 
     @property
     def key(self):
-        return self.name + self.signature
+        return self.name + self.template + self.signature
 
 
 def public_api(source, path):
@@ -183,7 +211,10 @@ def public_api(source, path):
                     signature = function_signature(function, template_names)
                 else:
                     signature = ""
-                symbol = Symbol("::".join((*scope, name)), signature, path, node.start_point.row + 1)
+                template = ""
+                if function is not None and node.parent is not None and node.parent.type == "template_declaration":
+                    template = template_structure(node.parent, template_names)
+                symbol = Symbol("::".join((*scope, name)), signature, path, node.start_point.row + 1, template)
                 symbols[symbol.key] = symbol
             for child in node.named_children:  # Nested types occur inside field declarations; skip bodies, initializers
                 if child.type in ("class_specifier", "struct_specifier", "enum_specifier", "ERROR"):

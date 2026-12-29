@@ -62,7 +62,23 @@ class SourceParsingTests(unittest.TestCase):
         after, _ = checker.public_api(
             "namespace dai { struct S { template <typename T, int Size> void f(const std::vector<T>& v, T x, std::array<int, Size> a); }; }", "x.hpp")
         self.assertEqual(set(before), set(after))
-        self.assertIn("dai::S::f(conststd::vector<$T0>&,$T0,std::array<int,$T1>)", after)
+        self.assertIn("dai::S::f<typename,int>(conststd::vector<$T0>&,$T0,std::array<int,$T1>)", after)
+
+    def test_unnamed_template_parameters_keep_positions(self):
+        unnamed, _ = checker.public_api("namespace dai { template <typename, typename T> void f(T); }", "x.hpp")
+        named, _ = checker.public_api("namespace dai { template <typename Unused, typename T> void f(T); }", "x.hpp")
+        self.assertEqual(set(unnamed), set(named))
+        self.assertEqual(set(named), {"dai::f<typename,typename>($T1)"})
+
+    def test_template_names_like_markers_are_replaced_once(self):
+        markers, _ = checker.public_api("namespace dai { template <typename A, typename T0> void f(A, T0); }", "x.hpp")
+        plain, _ = checker.public_api("namespace dai { template <typename X, typename Y> void f(X, Y); }", "x.hpp")
+        self.assertEqual(set(markers), set(plain))
+        self.assertEqual(set(plain), {"dai::f<typename,typename>($T0,$T1)"})
+
+    def test_template_parameter_lists_keep_overloads_distinct(self):
+        api, _ = checker.public_api("namespace dai { template <typename A> void f(A); template <typename B, typename C> void f(B); }", "x.hpp")
+        self.assertEqual(set(api), {"dai::f<typename>($T0)", "dai::f<typename,typename>($T0)"})
 
     def test_unnamed_enum_values_and_void_parameters(self):
         api, errors = checker.public_api("namespace dai { enum { A, B }; void f(void); }", "x.hpp")
