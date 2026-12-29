@@ -4,6 +4,7 @@ mod median;
 mod memory;
 mod planes;
 mod remap;
+mod resize;
 mod runtime;
 mod vpp;
 

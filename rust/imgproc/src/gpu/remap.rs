@@ -34,7 +34,7 @@ pub fn affine_tables(m: &[f64; 6], dw: usize, dh: usize) -> Vec<i32> {
     t
 }
 
-fn plane_pair(s: &DaiImage, d: &DaiImage) -> Result<(Elem, usize)> {
+pub(super) fn plane_pair(s: &DaiImage, d: &DaiImage) -> Result<(Elem, usize)> {
     let cn = s.channels as usize;
     let elem = Elem::from_u8(s.elem).ok_or(Error::Type)?;
     match (elem, cn) {
