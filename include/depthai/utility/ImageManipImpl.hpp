@@ -218,6 +218,8 @@ class ImageManipMemory : public OffsetMemory {
     }
 };
 
+using _ImageManipMemory [[deprecated("Use ImageManipMemory instead")]] = ImageManipMemory;  // NOLINT(bugprone-reserved-identifier)
+
 template <typename T>
 class ImageManipBuffer {
     std::vector<T> _data;
@@ -241,6 +243,9 @@ class ImageManipBuffer {
         return span(data(), data() + size());
     }
 };
+
+template <typename T>
+using _ImageManipBuffer [[deprecated("Use ImageManipBuffer instead")]] = ImageManipBuffer<T>;  // NOLINT(bugprone-reserved-identifier)
 
 struct FrameSpecs {
     uint32_t width;
