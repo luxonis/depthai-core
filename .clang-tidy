@@ -67,9 +67,9 @@ HeaderFilterRegex: '.*/(include/depthai|src|tests/src|examples/cpp)/.*\.hpp'
 FormatStyle:     .clang-format
 User:            user
 CheckOptions:
-  # Names that a platform needs: MSVC <cmath> (M_PI) and the AddressSanitizer options hook.
+  # Names that a platform needs: MSVC <cmath> (M_PI) and the AddressSanitizer and LeakSanitizer hooks.
   - key:             bugprone-reserved-identifier.AllowedIdentifiers
-    value:           '_USE_MATH_DEFINES;__asan_default_options'
+    value:           '_USE_MATH_DEFINES;__asan_default_options;__lsan_is_turned_off'
   - key:             bugprone-argument-comment.StrictMode
     value:           '0'
   - key:             bugprone-assert-side-effect.AssertMacros
