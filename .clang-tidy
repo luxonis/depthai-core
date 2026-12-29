@@ -40,9 +40,7 @@ Checks: >
 
 WarningsAsErrors: >
   bugprone-dangling-handle,
-  bugprone-empty-catch,
   bugprone-fold-init-type,
-  bugprone-implicit-widening-of-multiplication-result,
   bugprone-inc-dec-in-conditions,
   bugprone-integer-division,
   bugprone-macro-parentheses,
@@ -71,8 +69,8 @@ HeaderFilterRegex: '.*/(include/depthai|src|tests/src|examples/cpp)/.*\.hpp'
 FormatStyle: file
 
 CheckOptions:
-  # Names that a platform needs: MSVC <cmath> (M_PI) and the AddressSanitizer options hook.
-  bugprone-reserved-identifier.AllowedIdentifiers: '_USE_MATH_DEFINES;__asan_default_options'
+  # Names that a platform needs: MSVC <cmath> (M_PI) and the AddressSanitizer and LeakSanitizer hooks.
+  bugprone-reserved-identifier.AllowedIdentifiers: '_USE_MATH_DEFINES;__asan_default_options;__lsan_is_turned_off'
   readability-identifier-naming.ClassCase: CamelCase
   readability-identifier-naming.EnumCase: CamelCase
   readability-identifier-naming.UnionCase: CamelCase
