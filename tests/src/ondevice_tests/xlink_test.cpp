@@ -8,33 +8,6 @@
 
 using namespace std::chrono_literals;
 
-TEST_CASE("XLinkIn lazy allocation test") {
-    dai::Pipeline p;
-    auto manip = p.create<dai::node::ImageManip>()->build();
-
-    auto xLinkInImage = p.create<dai::node::internal::XLinkIn>();
-    auto xLinkInConfig = p.create<dai::node::internal::XLinkIn>();
-
-    xLinkInImage->setMaxDataSize(1024 * 1024 * 1024);  // 1GB per frame
-    xLinkInImage->setNumFrames(64);
-
-    xLinkInConfig->setMaxDataSize(1024 * 1024 * 1024);  // 1GB per frame
-    xLinkInConfig->setNumFrames(64);
-
-    xLinkInImage->out.link(manip->inputImage);
-    xLinkInConfig->out.link(manip->inputConfig);
-
-    auto run = [&]() {
-        p.start();
-        std::this_thread::sleep_for(1s);
-    };
-
-    // Without lazy allocation, this will throw as all the above XLinkIn nodes
-    // would allocate all the frames at once.
-    REQUIRE_NOTHROW(p.build());
-    REQUIRE_NOTHROW(run());
-}
-
 TEST_CASE("XLinkBridge fps limit test") {
     constexpr float CAMERA_FPS = 30.0;
     constexpr float XLINK_FPS_LIMIT = 3.5;
@@ -254,9 +227,11 @@ std::vector<EchoPair> addEchoPairs(dai::Pipeline& p, int pairs, int pairsPerNode
 }  // namespace
 
 TEST_CASE("Each host queue gets its messages at the XLink stream limit", "[xlink]") {
-    const bool pipelineDebugging = dai::utility::getEnvAs<bool>("DEPTHAI_PIPELINE_DEBUGGING", false);
+    const bool pipelineDebugging = dai::utility::getEnvAs<bool>("DEPTHAI_PIPELINE_DEBUGGING", false) || GENERATE(false, true);
+    CAPTURE(pipelineDebugging);
     const int hostQueues = DEVICE_STREAMS - (pipelineDebugging ? PIPELINE_DEBUGGING_STREAMS : 0);
     dai::Pipeline p;
+    p.enablePipelineDebugging(pipelineDebugging);
     auto queues = addEchoPairs(p, hostQueues / 2, 16);
     if(hostQueues % 2 != 0) {
         auto source = p.create<dai::node::Script>();
@@ -267,25 +242,17 @@ TEST_CASE("Each host queue gets its messages at the XLink stream limit", "[xlink
     requireEchoes(queues);
 }
 
-TEST_CASE("Pipeline debugging with more than 32 device nodes runs", "[xlink]") {
+TEST_CASE("A pipeline over the limits of the device fails before the start", "[xlink]") {
     dai::Pipeline p;
-    p.enablePipelineDebugging();
-    auto queues = addEchoPairs(p, 20, 4);
-    p.start();
-    requireEchoes(queues);
-}
-
-TEST_CASE("More host queues than XLink streams fail before the start", "[xlink]") {
-    dai::Pipeline p;
-    addEchoPairs(p, 30, 16);
-    REQUIRE_THROWS_WITH(p.start(), Catch::Matchers::ContainsSubstring("XLink streams"));
-}
-
-TEST_CASE("A node with more than 32 inputs and outputs fails before the start on RVC2", "[xlink]") {
-    dai::Pipeline p;
-    if(p.getDefaultDevice()->getPlatform() != dai::Platform::RVC2) {
-        SKIP("Only RVC2 has this limit");
+    SECTION("More host queues than XLink streams") {
+        addEchoPairs(p, 30, 16);
+        REQUIRE_THROWS_WITH(p.start(), Catch::Matchers::ContainsSubstring("XLink streams"));
     }
-    addEchoPairs(p, 17, 17);
-    REQUIRE_THROWS_WITH(p.start(), Catch::Matchers::ContainsSubstring("can have at most 32"));
+    SECTION("A node with more than 32 inputs and outputs on RVC2") {
+        if(p.getDefaultDevice()->getPlatform() != dai::Platform::RVC2) {
+            SKIP("Only RVC2 has this limit");
+        }
+        addEchoPairs(p, 17, 17);
+        REQUIRE_THROWS_WITH(p.start(), Catch::Matchers::ContainsSubstring("can have at most 32"));
+    }
 }

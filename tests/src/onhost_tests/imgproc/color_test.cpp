@@ -375,3 +375,30 @@ TEST_CASE("color: swapRb matches scalar RGB/BGR swap across SIMD boundary widths
         }
     }
 }
+
+TEST_CASE("color: yuv420spFullRangeToBgr equals the full-range BT.601 formula", "[imgproc][color]") {
+    const int w = 37, h = 5;
+    Plane y(w, h, 1, Elem::U8, 7, 1);
+    Plane uv((w + 1) / 2, (h + 1) / 2, 2, Elem::U8, 9, 2);
+    golden::fillNoise(y, 3);
+    golden::fillNoise(uv, 4);
+    for(const auto order : {ip::ChannelOrder::BGR, ip::ChannelOrder::RGB}) {
+        Plane dst(w, h, 3, Elem::U8, 5, 5);
+        const auto outside = dst.outside();
+        ip::yuv420spFullRangeToBgr(static_cast<const Plane&>(y).view(), static_cast<const Plane&>(uv).view(), dst.view(), order);
+        REQUIRE(dst.outside() == outside);
+        const int ri = order == ip::ChannelOrder::RGB ? 0 : 2;
+        for(int r = 0; r < h; ++r) {
+            for(int x = 0; x < w; ++x) {
+                const int l = y.row(r)[x];
+                const int u = uv.row(r / 2)[2 * (x / 2)] - 128;
+                const int v = uv.row(r / 2)[2 * (x / 2) + 1] - 128;
+                const auto sat = [](int c) { return std::clamp(c, 0, 255); };
+                const auto* d = dst.row(r) + 3 * x;
+                REQUIRE(d[ri] == sat(l + ((359 * v + 128) >> 8)));
+                REQUIRE(d[1] == sat(l + ((-88 * u - 183 * v + 128) >> 8)));
+                REQUIRE(d[2 - ri] == sat(l + ((454 * u + 128) >> 8)));
+            }
+        }
+    }
+}

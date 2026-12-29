@@ -3,15 +3,11 @@ include(DownloadAndChecksum)
 include(VerifyLicense)
 function(DepthaiDownload)
 
-    ### VARIABLES
-    # Artifactory 
     set(DEPTHAI_BASE_URL "https://artifacts.luxonis.com/artifactory")
 
-    # Repositories
     set(DEPTHAI_REPO_SNAPSHOT "luxonis-myriad-snapshot-local")
     set(DEPTHAI_REPO_RELEASE "luxonis-myriad-release-local")
 
-    # Prefix
     set(DEPTHAI_ARTIFACT_PREFIX "depthai-device-side")
 
     set(DOWNLOADER_TIMEOUT_S 300)
@@ -65,14 +61,12 @@ function(DepthaiDownload)
 
     string(TOLOWER "${maturity}" maturity_lower)
 
-    # Switch between maturity
     if(${maturity_lower} STREQUAL "snapshot")
         set(_selected_repo "${DEPTHAI_REPO_SNAPSHOT}")
 
         # Create download directory string
         string(CONFIGURE "@DEPTHAI_BASE_URL@/@DEPTHAI_REPO_SNAPSHOT@/@DEPTHAI_ARTIFACT_PREFIX@/@commit@" _download_directory_url)
 
-        # Create _version_commit_identifier
         set(_version_commit_identifier "${commit}")
 
     elseif(${maturity_lower} STREQUAL "release")
@@ -83,7 +77,6 @@ function(DepthaiDownload)
         #string(CONFIGURE "@DEPTHAI_BASE_URL@/@DEPTHAI_REPO_SNAPSHOT@/@DEPTHAI_ARTIFACT_PREFIX@/@_commit_hash@" _download_directory_url)
         
     else()
-        # Not a recognized maturity level
         message(FATAL_ERROR "Cannot download DepthAI Device Side binaries. Maturity level not recognized (${maturity_lower})")
         return()        
     endif()
@@ -155,10 +148,8 @@ function(DepthaiDownload)
         PrintErrorMessage(${status})
         message(FATAL_ERROR "Aborting.\n")
     endif()
-    # add depthai-device-fwp.tar.xz to list
     list(APPEND "${output_list_var}" "${folder}/depthai-device-fwp-${_version_commit_identifier}.tar.xz")
 
-    # Download depthai-device firmware package license
     message(STATUS "Downloading and checking depthai-device-fwp-LICENSE")
     DownloadAndChecksum(
         "${_download_directory_url}/depthai-device-fwp-${_version_commit_identifier}-LICENSE" # File
@@ -171,72 +162,12 @@ function(DepthaiDownload)
         PrintErrorMessage(${status})
         message(FATAL_ERROR "Aborting.\n")
     endif()
-    # add depthai-device-fwp-LICENSE to list
     list(APPEND "${output_list_var}" "${folder}/depthai-device-fwp-${_version_commit_identifier}-LICENSE")
     DepthaiVerifyDownloadedLicense(
         "${folder}/depthai-device-fwp-${_version_commit_identifier}-LICENSE"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../notices/depthai-device-RVC2-LICENSE"
     )
-    
 
-
-    ## # depthai.cmd
-    ## message(STATUS "Downloading and checking depthai.cmd")
-    ## DownloadAndChecksum(
-    ##     "${_download_directory_url}/depthai-${_version_commit_identifier}.cmd" # File
-    ##     "${_download_directory_url}/depthai-${_version_commit_identifier}.sha256.checksum" # File checksum
-    ##     "${folder}/depthai-${_version_commit_identifier}.cmd"
-    ##     status
-    ## )
-    ## if(${status})
-    ##     message(STATUS "\nCouldn't download depthai.cmd\n")
-    ##     PrintErrorMessage(${status})
-    ##     message(FATAL_ERROR "Aborting.\n")
-    ## endif()
-    ## # add depthai.cmd to list
-    ## list(APPEND "${output_list_var}" "${folder}/depthai-${_version_commit_identifier}.cmd")
-    ## 
-
-    ## if(NOT _download_patch_only)
-    ##     # depthai-usb2.cmd
-    ##     message(STATUS "Downloading and checking depthai-usb2.cmd")
-    ##     DownloadAndChecksum(
-    ##         "${_download_directory_url}/depthai-usb2-${_version_commit_identifier}.cmd" # File
-    ##         "${_download_directory_url}/depthai-usb2-${_version_commit_identifier}.sha256.checksum" # File checksum
-    ##         "${folder}/depthai-usb2-${_version_commit_identifier}.cmd"
-    ##         status
-    ##     )
-
-    ##     if(${status})
-    ##         message(STATUS "\nCouldn't download depthai-usb2.cmd.\n")
-    ##         PrintErrorMessage(${status})
-    ##         message(FATAL_ERROR "Aborting.\n")
-    ##     endif()
-
-    ##     # add depthai-usb2.cmd to list
-    ##     list(APPEND "${output_list_var}" "${folder}/depthai-usb2-${_version_commit_identifier}.cmd")
-
-    ## endif(NOT _download_patch_only)
-
-    ## # depthai-usb2-patch.patch
-    ## message(STATUS "Downloading and checking depthai-usb2-patch.patch")
-    ## DownloadAndChecksum(
-    ##     "${_download_directory_url}/depthai-usb2-patch-${_version_commit_identifier}.patch" # File
-    ##     "${_download_directory_url}/depthai-usb2-patch-${_version_commit_identifier}.sha256.checksum" # File checksum
-    ##     "${folder}/depthai-usb2-patch-${_version_commit_identifier}.patch"
-    ##     status
-    ## )
-    ## if(${status})
-    ##     message(STATUS "\nCouldn't download depthai-usb2-patch.patch.\n")
-    ##     PrintErrorMessage(${status})
-    ##     message(FATAL_ERROR "Aborting.\n")
-    ## endif()    
-
-    ## # add depthai-usb2.cmd to list
-    ## list(APPEND "${output_list_var}" "${folder}/depthai-usb2-patch-${_version_commit_identifier}.patch")
-    
-    
-    # Propagate the variable to parent
     set("${output_list_var}" "${${output_list_var}}" PARENT_SCOPE)
 
 endfunction()

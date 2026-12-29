@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 import sys
+from pathlib import Path
 
 import pytest
 
 import depthai as dai
 
-def test_utf8_path_asset_manager(tmp_path):
+@pytest.mark.parametrize("path_type", [str, Path])
+def test_utf8_path_asset_manager(tmp_path, path_type):
 
     FILE_CONTENTS="Hello World 👍"
 
@@ -15,5 +17,5 @@ def test_utf8_path_asset_manager(tmp_path):
     tmp_sneaky_file_path.write_bytes(FILE_CONTENTS.encode("utf-8"))
 
     assetManager = dai.AssetManager()
-    asset = assetManager.set('test', tmp_sneaky_file_path)
+    asset = assetManager.set('test', path_type(tmp_sneaky_file_path))
     assert(bytes(asset.data) == FILE_CONTENTS.encode("utf-8"))

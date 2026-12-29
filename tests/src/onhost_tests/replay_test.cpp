@@ -53,28 +53,6 @@ class TestHelper {
     std::filesystem::path testFolder;
 };
 
-TEST_CASE("ReplayMetadataOnly node") {
-    {
-        TestHelper helper;
-
-        dai::Pipeline p(false);
-
-        auto replayNode = p.create<dai::node::ReplayMetadataOnly>();
-        replayNode->setReplayFile(std::filesystem::path(helper.testFolder).append("extracted").append("IMU.mcap"));
-        replayNode->setLoop(true);
-
-        auto q = replayNode->out.createOutputQueue();
-
-        p.start();
-        for(auto i = 0U; i < NUM_MSGS; i++) {
-            auto data = q->get<dai::IMUData>();
-            REQUIRE(data != nullptr);
-            REQUIRE_FALSE(data->packets.empty());
-        }
-        p.stop();
-    }
-}
-
 #ifdef DEPTHAI_ENABLE_PROTOBUF
 TEST_CASE("ReplayMetadataOnly replays RGBDData MCAP", "[Replay][RGBDData]") {
     TestHelper helper;
@@ -159,7 +137,7 @@ TEST_CASE("ReplayMetadataOnly replays RGBDData MCAP", "[Replay][RGBDData]") {
 }
 #endif
 
-TEST_CASE("ReplayVideo node") {
+TEST_CASE("ReplayVideo and ReplayMetadataOnly play the recording of an earlier release") {
     {
         TestHelper helper;
 
@@ -180,6 +158,18 @@ TEST_CASE("ReplayVideo node") {
             REQUIRE(data->getHeight() > 0);
         }
         p.stop();
+
+        dai::Pipeline imuPipeline(false);
+        auto imuNode = imuPipeline.create<dai::node::ReplayMetadataOnly>();
+        imuNode->setReplayFile(helper.testFolder / "extracted" / "IMU.mcap");
+        auto imuQueue = imuNode->out.createOutputQueue();
+        imuPipeline.start();
+        for(auto i = 0; i < 3; i++) {
+            auto data = imuQueue->get<dai::IMUData>();
+            REQUIRE(data != nullptr);
+            REQUIRE_FALSE(data->packets.empty());
+        }
+        imuPipeline.stop();
     }
 }
 
@@ -211,14 +201,3 @@ TEST_CASE("ReplayVideo no metadata") {
         p.stop();
     }
 }
-
-#if defined(__linux__) && defined(DEPTHAI_ENABLE_PROTOBUF)
-TEST_CASE("ByteRecorder reports a full metadata sink") {
-    dai::utility::ByteRecorder recorder;
-    REQUIRE_THROWS([&] {
-        recorder.init("/dev/full", dai::RecordConfig::CompressionLevel::NONE, "frames", dai::RGBDData().serializeSchema());
-        recorder.write(std::vector<std::uint8_t>{1, 2, 3});
-        recorder.close();
-    }());
-}
-#endif

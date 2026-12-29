@@ -7,11 +7,6 @@
 #include "depthai/common/Extrinsics.hpp"
 #include "depthai/common/Timestamp.hpp"
 
-extern "C" {
-#include <fastcv/fastcv.h>
-#include <fastcv/fastcvExt.h>
-}
-
 #include <camera/CameraMetadata.h>
 
 #include <Eigen/Core>
@@ -43,6 +38,7 @@ extern "C" {
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/node/ToF.hpp"
 #include "depthai/properties/CameraProperties.hpp"
+#include "imgproc/Color.hpp"
 #include "luxonis_sidechannel_data.h"
 #include "pipeline/NodeTiming.hpp"
 #include "pipeline/MultiDeviceCalibrationStore.hpp"
@@ -52,7 +48,6 @@ extern "C" {
 #include "utilities/DeviceModel.hpp"
 #include "utilities/DeviceTreeDiscovery.hpp"
 #include "utilities/ErrorMacros.hpp"
-#include "utilities/FastCvUtils.hpp"
 #include "utilities/FsyncController.hpp"
 #include "utilities/OSUtils.hpp"
 #include "utilities/StereoPairs.hpp"
@@ -323,24 +318,18 @@ static std::shared_ptr<ImgFrame> convertToFormat(ImgFrame::Type type, std::share
     size_t outputSize = outFrame->getStride() * outFrame->getHeight();
     outFrame->data = dai::AcceleratorMemory::create(outputSize);
     DAI_CHECK_IN(outFrame->data);
-    const uint8_t* srcPtr = inFrame->getData().data();
-    uint8_t* dstPtr = outFrame->getData().data();
-    fcvRun([&]() {
-        fcvColorYCbCr420PseudoPlanarToRGB888u8(srcPtr,
-                                               srcPtr + inFrame->fb.p2Offset,
-                                               inFrame->getWidth(),
-                                               inFrame->getHeight(),
-                                               inFrame->getStride(),
-                                               inFrame->getStride(),
-                                               dstPtr,
-                                               outFrame->getStride());
-    });
-    if(type == ImgFrame::Type::BGR888i) {
-        auto tmpData = dai::AcceleratorMemory::create(outputSize);
-        DAI_CHECK_IN(dstPtr && tmpData && tmpData->data());
-        fcvRun([&]() { fcvColorRGB888ToBGR888u8(dstPtr, inFrame->getWidth(), inFrame->getHeight(), 0, tmpData->data(), 0); });
-        outFrame->data = tmpData;
-    }
+    const auto src = inFrame->getData();
+    const auto dst = outFrame->getData();
+    const int width = static_cast<int>(inFrame->getWidth());
+    const int height = static_cast<int>(inFrame->getHeight());
+    const std::int64_t stride = inFrame->getStride();
+    const std::size_t uvOffset = inFrame->fb.p2Offset;
+    DAI_CHECK_IN(uvOffset <= src.size());
+    imgproc::yuv420spFullRangeToBgr(
+        imgproc::ConstImageView::wrap(src.data(), src.size(), width, height, stride, imgproc::Elem::U8, 1),
+        imgproc::ConstImageView::wrap(src.data() + uvOffset, src.size() - uvOffset, (width + 1) / 2, (height + 1) / 2, stride, imgproc::Elem::U8, 2),
+        imgproc::ImageView::wrap(dst.data(), dst.size(), width, height, 3 * std::int64_t{width}, imgproc::Elem::U8, 3),
+        type == ImgFrame::Type::BGR888i ? imgproc::ChannelOrder::BGR : imgproc::ChannelOrder::RGB);
     return outFrame;
 }
 

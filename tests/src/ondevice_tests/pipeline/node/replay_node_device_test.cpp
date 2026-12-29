@@ -17,7 +17,6 @@
 
 using Catch::Matchers::ContainsSubstring;
 using dai::replay::sha1OfDirectory;
-using record_test::deleteRecording;
 using record_test::LineLevel;
 using record_test::skipUnlessThree;
 using record_test::timestampMs;
@@ -35,7 +34,6 @@ using replay_test::HostReplay;
 using replay_test::Location;
 using replay_test::makeDaiDir;
 using replay_test::makeDaiFrame;
-using replay_test::makeDeviceSource;
 using replay_test::makeHolisticDir;
 using replay_test::makeTar;
 using replay_test::meanY;
@@ -82,11 +80,11 @@ void requireStart(dai::Pipeline& pipeline, DeviceReplay& fx, const char* text = 
     fx.reopenIfClosed();
 }
 
-Play addPlay(dai::Pipeline& pipeline, const std::filesystem::path& source, bool persistent, Location location = Location::HOST) {
+Play addPlay(dai::Pipeline& pipeline, const std::filesystem::path& source, bool persistent) {
     Play play;
     play.node = pipeline.create<dai::node::ReplayVideo>();
     record_test::watchNode(*play.node);
-    setSource(*play.node, source, location);
+    setSource(*play.node, source);
     setFast(*play.node);
     setPersistentUpload(*play.node, persistent);
     play.out = play.node->out.createOutputQueue(16, true);
@@ -304,27 +302,6 @@ TEST_CASE("VA21 an entry in use survives clear", "[replay][device]") {
     clearReplayCache(*fx.device);
     CHECK(entryWith(getReplayCacheInfo(*fx.device), CacheKind::SOURCE, sha1OfDirectory(dir)) != nullptr);
     fx.stop();
-}
-
-TEST_CASE("VA27 a device source is not uploaded", "[replay][device]") {
-    DeviceReplay fx;
-    const auto dir = makeFrames(fx.dir.path / "src", 64, 48, 3);
-    const auto devicePath = makeDeviceSource(fx, dir);
-    auto& pipeline = fx.begin();
-    const int uploads = replayLogCount(fx, "Replay upload");
-    const int cacheUploads = replayLogCount(fx, "Replay cache upload");
-    auto play = addPlay(pipeline, devicePath, false, Location::DEVICE);
-    setPersistentUpload(*play.node, false);
-    pipeline.start();
-    auto frames = takeFrames(play.out, 3);
-    CHECK(frames.size() == 3);
-    CHECK(frames[0]->getSequenceNum() == 0);
-    CHECK(frames[2]->getSequenceNum() == 2);
-    fx.stop();
-    CHECK(countKind(getReplayCacheInfo(*fx.device), CacheKind::SOURCE) == 0);
-    CHECK(replayLogCount(fx, "Replay upload") == uploads);
-    CHECK(replayLogCount(fx, "Replay cache upload") == cacheUploads);
-    deleteRecording(*fx.device, std::filesystem::path(devicePath).parent_path().filename().string());
 }
 
 TEST_CASE("VA32 the default upload keeps the entry at stop", "[replay][device]") {

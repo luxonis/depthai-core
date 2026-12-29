@@ -36,16 +36,16 @@
 namespace dai {
 namespace node {
 
-namespace {
-
-using Steady = std::chrono::steady_clock;
-using SteadyTime = Steady::time_point;
-
 struct FileSnap {
     std::filesystem::path path;
     std::uintmax_t size = 0;
     std::filesystem::file_time_type mtime{};
 };
+
+namespace {
+
+using Steady = std::chrono::steady_clock;
+using SteadyTime = Steady::time_point;
 
 FileSnap snapOf(const std::filesystem::path& path) {
     FileSnap snap;

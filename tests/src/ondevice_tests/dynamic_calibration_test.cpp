@@ -996,15 +996,17 @@ TEST_CASE("DynamicCalibration: calibrates on the RVC4 device") {
     p.wait();
 }
 
-TEST_CASE("DynamicCalibration: on the RVC4 device, loads camera frames and applies a calibration") {
+TEST_CASE("DynamicCalibration: loads camera frames and applies a calibration") {
+    const bool runOnHost = GENERATE(false, true);
+    CAPTURE(runOnHost);
     auto device = std::make_shared<dai::Device>();
-    if(device->getPlatform() != dai::Platform::RVC4) {
+    if(!runOnHost && device->getPlatform() != dai::Platform::RVC4) {
         SKIP("Running DynamicCalibration on the device requires an RVC4 device");
     }
-    // The cameras feed the Sync subnode on the device: no frame crosses the link, only commands and results.
+    // On the device, the cameras feed the Sync subnode there: no frame crosses the link, only commands and results.
     std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
     auto p = makePipeline(device, dynCalib, true);
-    dynCalib->setRunOnHost(false);
+    dynCalib->setRunOnHost(runOnHost);
 
     auto commandInput = dynCalib->inputControl.createInputQueue();
     auto coverageOutput = dynCalib->coverageOutput.createOutputQueue();
@@ -1023,7 +1025,10 @@ TEST_CASE("DynamicCalibration: on the RVC4 device, loads camera frames and appli
     REQUIRE(eeprom.cameraData.count(dai::CameraBoardSocket::CAM_B) == 1);
     const float expectedFx = eeprom.cameraData[dai::CameraBoardSocket::CAM_B].intrinsicMatrix[0][0] + 1.0f;
     eeprom.cameraData[dai::CameraBoardSocket::CAM_B].intrinsicMatrix[0][0] = expectedFx;
-    commandInput->send(dai::DynamicCalibrationControl::applyCalibration(dai::CalibrationHandler(eeprom), false));
+    dai::CalibrationHandler calibration(eeprom);
+    const auto refinement = *getRefinedHandler().getDistortionRefinement(dai::CameraBoardSocket::CAM_C);
+    calibration.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, refinement);
+    commandInput->send(dai::DynamicCalibrationControl::applyCalibration(calibration, false));
 
     const auto currentFx = [&device]() { return device->getCalibration().getEepromData().cameraData.at(dai::CameraBoardSocket::CAM_B).intrinsicMatrix[0][0]; };
     const auto deadline = std::chrono::steady_clock::now() + 10s;
@@ -1031,6 +1036,9 @@ TEST_CASE("DynamicCalibration: on the RVC4 device, loads camera frames and appli
         std::this_thread::sleep_for(100ms);
     }
     REQUIRE(currentFx() == Catch::Approx(expectedFx));
+    const auto applied = device->getCalibration().getDistortionRefinement(dai::CameraBoardSocket::CAM_B);
+    REQUIRE(applied.has_value());
+    CHECK(applied->coefficients == refinement.coefficients);
 
     device->setCalibration(original);
     p.stop();
@@ -1121,21 +1129,19 @@ class CountingNameReads : public dai::node::DynamicCalibration {
 };
 }  // namespace
 
-TEST_CASE("DynamicCalibration: the RVC4 firmware keeps the calibration library off the prime core by default") {
-    // DCL_THREAD_AFFINITY=0-4 in device/rvc4/scripts/env_set.sh
-    for(const auto& thread : dclThreadsOnDevice(std::nullopt)) {
-        REQUIRE(thread["cpus"] == "0-4");
-    }
-}
-
 TEST_CASE("DynamicCalibration: a host thread policy reaches the calibration library threads on RVC4") {
-    dai::DynamicCalibrationThreadPolicy policy;
-    policy.openCvThreads = 3;
-    policy.niceness = 5;
-    policy.cpuAffinity = std::vector<std::uint32_t>{0, 1, 2};
+    std::optional<dai::DynamicCalibrationThreadPolicy> policy;
+    std::string cpus = "0-4";  // Not the prime core: DCL_THREAD_AFFINITY=0-4 in device/rvc4/scripts/env_set.sh
+    if(GENERATE(false, true)) {
+        policy.emplace();
+        policy->openCvThreads = 3;
+        policy->niceness = 5;
+        policy->cpuAffinity = std::vector<std::uint32_t>{0, 1, 2};
+        cpus = "0-2";
+    }
     for(const auto& thread : dclThreadsOnDevice(policy)) {
-        REQUIRE(thread["cpus"] == "0-2");
-        REQUIRE(thread["nice"] == 5);
+        REQUIRE(thread["cpus"].get<std::string>() == cpus);
+        if(policy) REQUIRE(thread["nice"] == 5);
     }
 }
 

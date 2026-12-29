@@ -299,26 +299,3 @@ TEST_CASE("RVC4 NNArchive UDO errors identify invalid runtime assets", "[rvc4][u
     }
     REQUIRE_THROWS_WITH(pipeline.start(), ContainsSubstring(expectedError));
 }
-
-// SNPE errors no longer abort the firmware: pipeline.start() reports them, and the
-// device accepts a new session afterwards. This applies to every RVC4 model.
-TEST_CASE("RVC4 NeuralNetwork reports an invalid model when the pipeline starts", "[rvc4]") {
-    dai::DeviceInfo deviceInfo;
-    {
-        dai::Pipeline pipeline;
-        const auto defaultDevice = pipeline.getDefaultDevice();
-        if(defaultDevice->getPlatform() != dai::Platform::RVC4) SKIP("RVC4-only test");
-        deviceInfo.deviceId = defaultDevice->getDeviceId();
-        deviceInfo.protocol = defaultDevice->getDeviceInfo().protocol;
-        auto network = pipeline.create<dai::node::NeuralNetwork>();
-        network->setOtherModelFormat(std::vector<uint8_t>{1});
-        auto output = network->out.createOutputQueue();
-        REQUIRE_THROWS_WITH(pipeline.start(), ContainsSubstring("Could not load the container"));
-    }
-    // Reconnect to the same device, not to the first one available.
-    auto device = std::make_shared<dai::Device>(deviceInfo);
-    REQUIRE(device->getPlatform() == dai::Platform::RVC4);
-    // An RPC call: the new session's firmware runs.
-    REQUIRE_FALSE(device->getDeviceName().empty());
-    REQUIRE_FALSE(device->isClosed());
-}

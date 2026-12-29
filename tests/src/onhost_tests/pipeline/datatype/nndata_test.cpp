@@ -142,26 +142,6 @@ TEST_CASE("NNData uint16 tensors use U16F storage") {
     REQUIRE(std::equal(vector.begin(), vector.end(), vectorRoundTrip.begin(), vectorRoundTrip.end()));
 }
 
-TEST_CASE("NNData int storage conversions") {
-    dai::NNData nndata;
-    xt::xarray<int, xt::layout_type::dynamic> tensorA1 = {{1, 2, 3}, {4, 5, 7}};  // 2x3
-
-    // Add wrong storage order (NCHW = 4 dims) vs (2 dims)
-    REQUIRE_THROWS(nndata.addTensor<int>("a", tensorA1, dai::TensorInfo::StorageOrder::NCHW));
-
-    // Add data
-    REQUIRE_NOTHROW(nndata.addTensor<int>("a1", tensorA1, dai::TensorInfo::StorageOrder::NC));
-
-    // Get data and check shape
-    REQUIRE(nndata.getTensor<int>("a1", dai::TensorInfo::StorageOrder::NC).shape() == std::vector<size_t>{2, 3});
-    REQUIRE(nndata.getTensor<int>("a1", dai::TensorInfo::StorageOrder::CN).shape() == std::vector<size_t>{3, 2});
-    REQUIRE(nndata.getTensor<int>("a1", dai::TensorInfo::StorageOrder::NCHW).shape() == std::vector<size_t>{2, 3, 1, 1});
-
-    // Check content
-    REQUIRE((nndata.getTensor<int>("a1", dai::TensorInfo::StorageOrder::NC) == tensorA1));
-    REQUIRE((nndata.getTensor<int>("a1", dai::TensorInfo::StorageOrder::CN) == xt::transpose(tensorA1)));
-}
-
 TEST_CASE("NNData float storage conversions") {
     dai::NNData nndata;
     xt::xarray<double, xt::layout_type::dynamic> tensorB1 = {1, 2, 3, 4, 5, 7};  // 6

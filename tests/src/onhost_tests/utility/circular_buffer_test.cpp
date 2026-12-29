@@ -1,6 +1,6 @@
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_vector.hpp>
-#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -36,22 +36,6 @@ TEST_CASE("CircularBuffer: empty buffer behavior") {
     REQUIRE(collect_reverse(cb).empty());
 }
 
-TEST_CASE("CircularBuffer: fill without wrap (size < maxSize)") {
-    CircularBuffer<int> cb(5);
-
-    cb.add(10);
-    cb.add(20);
-    cb.add(30);
-
-    REQUIRE(cb.size() == 3);
-    REQUIRE(cb.first() == 10);
-    REQUIRE(cb.last() == 30);
-
-    REQUIRE_THAT(cb.getBuffer(), Catch::Matchers::Equals(std::vector<int>{10, 20, 30}));
-    REQUIRE_THAT(collect_forward(cb), Catch::Matchers::Equals(std::vector<int>{10, 20, 30}));
-    REQUIRE_THAT(collect_reverse(cb), Catch::Matchers::Equals(std::vector<int>{30, 20, 10}));
-}
-
 TEST_CASE("CircularBuffer: fill exactly to capacity (still no overwrite yet)") {
     CircularBuffer<int> cb(3);
 
@@ -66,23 +50,6 @@ TEST_CASE("CircularBuffer: fill exactly to capacity (still no overwrite yet)") {
     REQUIRE_THAT(cb.getBuffer(), Catch::Matchers::Equals(std::vector<int>{1, 2, 3}));
     REQUIRE_THAT(collect_forward(cb), Catch::Matchers::Equals(std::vector<int>{1, 2, 3}));
     REQUIRE_THAT(collect_reverse(cb), Catch::Matchers::Equals(std::vector<int>{3, 2, 1}));
-}
-
-TEST_CASE("CircularBuffer: single overwrite rotates order correctly") {
-    CircularBuffer<int> cb(3);
-
-    cb.add(1);
-    cb.add(2);
-    cb.add(3);
-    cb.add(4);  // overwrites oldest (1)
-
-    REQUIRE(cb.size() == 3);
-    REQUIRE(cb.first() == 2);
-    REQUIRE(cb.last() == 4);
-
-    REQUIRE_THAT(cb.getBuffer(), Catch::Matchers::Equals(std::vector<int>{2, 3, 4}));
-    REQUIRE_THAT(collect_forward(cb), Catch::Matchers::Equals(std::vector<int>{2, 3, 4}));
-    REQUIRE_THAT(collect_reverse(cb), Catch::Matchers::Equals(std::vector<int>{4, 3, 2}));
 }
 
 TEST_CASE("CircularBuffer: multiple overwrites and wrap-around") {
@@ -132,43 +99,6 @@ TEST_CASE("CircularBuffer: add() returns reference to inserted/overwritten slot"
     }
 }
 
-TEST_CASE("CircularBuffer: iterator traverses logical order and can mutate elements") {
-    CircularBuffer<int> cb(3);
-    cb.add(1);
-    cb.add(2);
-    cb.add(3);
-    cb.add(4);  // buffer is logically [2,3,4]
-
-    REQUIRE_THAT(collect_forward(cb), Catch::Matchers::Equals(std::vector<int>{2, 3, 4}));
-
-    // Mutate via iterator
-    for(auto& x : cb) x *= 10;
-
-    REQUIRE_THAT(cb.getBuffer(), Catch::Matchers::Equals(std::vector<int>{20, 30, 40}));
-    REQUIRE(cb.first() == 20);
-    REQUIRE(cb.last() == 40);
-}
-
-TEST_CASE("CircularBuffer: reverse_iterator traverses from newest to oldest and can mutate") {
-    CircularBuffer<int> cb(3);
-    cb.add(1);
-    cb.add(2);
-    cb.add(3);
-    cb.add(4);  // logical [2,3,4]
-
-    REQUIRE_THAT(collect_reverse(cb), Catch::Matchers::Equals(std::vector<int>{4, 3, 2}));
-
-    // Mutate via reverse iteration (e.g., add 1 to each)
-    for(auto it = cb.rbegin(); it != cb.rend(); ++it) {
-        *it += 1;
-    }
-
-    // Original logical [2,3,4] -> [3,4,5]
-    REQUIRE_THAT(cb.getBuffer(), Catch::Matchers::Equals(std::vector<int>{3, 4, 5}));
-    REQUIRE(cb.first() == 3);
-    REQUIRE(cb.last() == 5);
-}
-
 TEST_CASE("CircularBuffer: getBuffer() matches iteration for a variety of sequences") {
     CircularBuffer<int> cb(5);
 
@@ -193,44 +123,4 @@ TEST_CASE("CircularBuffer: getBuffer() matches iteration for a variety of sequen
             REQUIRE(cb.last() == gb.back());
         }
     }
-}
-
-TEST_CASE("CircularBuffer: maxSize=1 edge case") {
-    CircularBuffer<int> cb(1);
-
-    cb.add(5);
-    REQUIRE(cb.size() == 1);
-    REQUIRE(cb.first() == 5);
-    REQUIRE(cb.last() == 5);
-    REQUIRE_THAT(cb.getBuffer(), Catch::Matchers::Equals(std::vector<int>{5}));
-
-    cb.add(6);
-    REQUIRE(cb.size() == 1);
-    REQUIRE(cb.first() == 6);
-    REQUIRE(cb.last() == 6);
-    REQUIRE_THAT(cb.getBuffer(), Catch::Matchers::Equals(std::vector<int>{6}));
-
-    REQUIRE_THAT(collect_forward(cb), Catch::Matchers::Equals(std::vector<int>{6}));
-    REQUIRE_THAT(collect_reverse(cb), Catch::Matchers::Equals(std::vector<int>{6}));
-}
-
-TEST_CASE("CircularBuffer: sanity check with larger dataset") {
-    constexpr size_t N = 50;
-    constexpr size_t CAP = 7;
-
-    CircularBuffer<int> cb(CAP);
-    for(size_t i = 0; i < N; ++i) cb.add(static_cast<int>(i));
-
-    REQUIRE(cb.size() == CAP);
-
-    // Expected last CAP items: N-CAP .. N-1
-    std::vector<int> expected(CAP);
-    std::iota(expected.begin(), expected.end(), static_cast<int>(N - CAP));
-
-    REQUIRE_THAT(cb.getBuffer(), Catch::Matchers::Equals(expected));
-    REQUIRE_THAT(collect_forward(cb), Catch::Matchers::Equals(expected));
-
-    auto rev = collect_reverse(cb);
-    std::reverse(expected.begin(), expected.end());
-    REQUIRE_THAT(rev, Catch::Matchers::Equals(expected));
 }

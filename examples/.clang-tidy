@@ -1,0 +1,7 @@
+---
+# Examples: the checks of ../.clang-tidy, without the checks that do not fit a short example program.
+InheritParentConfig: true
+Checks: >
+  -bugprone-exception-escape,
+  -performance-avoid-endl,
+  -readability-function-size

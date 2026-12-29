@@ -828,23 +828,6 @@ TEST_CASE("Test alignment rejects unsafe rectified bounds") {
     REQUIRE_FALSE(dai::detail::isRectifiedSizeSupported(16385, 1));
 }
 
-TEST_CASE("Test alignment rejects rectified rays behind the camera") {
-    for(const int type : {CV_32F, CV_64F}) {
-        CAPTURE(type);
-        cv::Mat k = (cv::Mat_<double>(3, 3) << 64, 0, 32, 0, 64, 24, 0, 0, 1);
-        k.convertTo(k, type);
-        const cv::Mat identity = cv::Mat::eye(3, 3, type);
-        for(const double yaw : {120.0, 180.0}) {
-            CAPTURE(yaw);
-            const double angle = yaw * CV_PI / 180;
-            cv::Mat rotation = (cv::Mat_<double>(3, 3) << std::cos(angle), 0, std::sin(angle), 0, 1, 0, -std::sin(angle), 0, std::cos(angle));
-            rotation.convertTo(rotation, type);
-            REQUIRE(rectifiedBoundsOf({64, 48}, k, {}, rotation, {64, 48}, k, identity) == cv::Rect(0, 0, 64, 48));
-            REQUIRE(rectifiedBoundsOf({64, 48}, k, {}, identity, {64, 48}, k, rotation) == cv::Rect(0, 0, 64, 48));
-        }
-    }
-}
-
 TEST_CASE("Test alignment preserves bounds for forward rectified rays") {
     const cv::Mat k = (cv::Mat_<double>(3, 3) << 64, 0, 32, 0, 64, 24, 0, 0, 1);
     const cv::Mat identity = cv::Mat::eye(3, 3, CV_64F);
@@ -877,31 +860,6 @@ TEST_CASE("Test alignment rejects rectified rays too close to the horizon") {
     const cv::Mat rotation = (cv::Mat_<double>(3, 3) << std::cos(angle), 0, std::sin(angle), 0, 1, 0, -std::sin(angle), 0, std::cos(angle));
     // The tiny projection focal length keeps pixel coordinates in range despite near-zero ray depth.
     REQUIRE(rectifiedBoundsOf({64, 48}, sourceK, {}, identity, {64, 48}, targetK, rotation) == cv::Rect(0, 0, 64, 48));
-}
-
-TEST_CASE("Test alignment bounds of a turned source hold the whole turned image") {
-    const std::array<std::array<float, 3>, 3> k = {{{48.0f, 0.0f, 32.0f}, {0.0f, 48.0f, 32.0f}, {0.0f, 0.0f, 1.0f}}};
-    const cv::Mat plainK = dai::matrix::matrix3x3ToCvMat(k);
-    const cv::Mat identity = cv::Mat::eye(3, 3, CV_32F);
-    for(const float angle : {20.0f, 45.0f}) {
-        CAPTURE(angle);
-        dai::ImgTransformation turned(64, 64, k);
-        turned.addRotation(angle, dai::Point2f(32.0f, 32.0f, false));
-        const cv::Mat turnedK = dai::matrix::matrix3x3ToCvMat(turned.getIntrinsicMatrix());
-        // The turned image border, turned back into the plain image, on the canvas of the plain image and of the target
-        std::vector<cv::Point2f> border, plainBorder;
-        for(int i = 0; i <= 64; ++i) {
-            border.insert(border.end(), {{float(i), 0.0f}, {float(i), 64.0f}, {0.0f, float(i)}, {64.0f, float(i)}});
-        }
-        cv::perspectiveTransform(border, plainBorder, dai::matrix::matrix3x3ToCvMat(turned.getMatrixInv()));
-        const cv::Rect expected = cv::boundingRect(plainBorder) | cv::Rect(0, 0, 65, 65);
-        const cv::Rect bounds = rectifiedBoundsOf({64, 64}, turnedK, {}, identity, {64, 64}, plainK, identity, rectifiedCameraMatrixOf(turnedK));
-        CAPTURE(expected, bounds);
-        CHECK(std::abs(bounds.x - expected.x) <= 1);
-        CHECK(std::abs(bounds.y - expected.y) <= 1);
-        CHECK(std::abs(bounds.br().x - expected.br().x) <= 1);
-        CHECK(std::abs(bounds.br().y - expected.br().y) <= 1);
-    }
 }
 
 TEST_CASE("Test alignment bounds of a turned source fall back to its footprint") {

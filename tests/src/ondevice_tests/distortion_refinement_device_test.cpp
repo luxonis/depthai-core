@@ -27,12 +27,7 @@ TEST_CASE("A distortion refinement reaches the device's runtime calibration and 
     CHECK(back->nx == 4);
     CHECK(back->gridBounds == refinement.gridBounds);
     CHECK(back->coefficients == refinement.coefficients);
-}
 
-TEST_CASE("flashCalibration refuses distortion refinements on a device that cannot store them") {
-    dai::Device device;
-    if(device.getPlatform() == dai::Platform::RVC4) SKIP("RVC4 stores refinements next to its EEPROM");
-    auto calibration = device.readCalibration();
-    calibration.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, smallRefinement());
-    CHECK_THROWS_AS(device.flashCalibration(calibration), dai::EepromError);  // Thrown before anything is sent to the EEPROM
+    // Only RVC4 can store refinements. On another device, the error comes before anything is sent to the EEPROM
+    if(device.getPlatform() != dai::Platform::RVC4) CHECK_THROWS_AS(device.flashCalibration(calibration), dai::EepromError);
 }
