@@ -42,6 +42,7 @@ struct Calculator {
                std::optional<Config> initial = std::nullopt)
         : configs(!initial) {  // Without an initial config, each picture needs a config message
         node->setRunOnHost(true);
+        node->setLogLevel(dai::LogLevel::ERR);  // DEPTHAI_LEVEL can hide the error that a test reads
         if(configs) node->inputConfig.setWaitForMessage(true);
         if(initial) node->initialConfig = std::make_shared<Config>(*initial);
         depth = node->inputDepth.createInputQueue();
