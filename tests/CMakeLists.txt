@@ -547,6 +547,31 @@ dai_set_test_labels(pipeline_stop_full_queue_test onhost ci)
 dai_add_test(pipeline_schema_running_test src/onhost_tests/pipeline/pipeline_schema_running_test.cpp)
 dai_set_test_labels(pipeline_schema_running_test onhost ci)
 
+# Rule tests of the message queues and the pipeline (src/helpers/law_test.hpp)
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    foreach(name device_info_law_test initial_config_thread_law_test message_group_law_test message_queue_law_test pipeline_assets_law_test
+                 pipeline_graph_law_test pipeline_life_cycle_law_test stream_packet_law_test)
+        if(NOT name STREQUAL "stream_packet_law_test" OR DEPTHAI_BUILD_BETA)  # It knows all message types
+            dai_add_test(${name} src/onhost_tests/laws/pipeline/${name}.cpp)
+            dai_set_test_labels(${name} onhost ci)
+            set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "DEPTHAI_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/law_cache/${name}")
+        endif()
+    endforeach()
+    if(DEPTHAI_BUILD_BETA)  # As for stream_message_parser_test
+        target_include_directories(stream_packet_law_test PRIVATE "$<TARGET_PROPERTY:XLink,INCLUDE_DIRECTORIES>")
+        target_link_libraries(stream_packet_law_test PRIVATE XLink)
+    endif()
+endif()
+# The same with a fake camera (src/helpers/fake_camera.hpp)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_ENABLE_PROTOBUF AND DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
+    foreach(name pipeline_auto_calibration_law_test pipeline_camera_life_law_test pipeline_camera_loss_law_test pipeline_device_law_test
+                 pipeline_environment_law_test pipeline_recordings_law_test)
+        dai_add_test(${name} src/onhost_tests/laws/pipeline/${name}.cpp)
+        dai_set_test_labels(${name} onhost ci)
+        set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "DEPTHAI_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/law_cache/${name}")
+    endforeach()
+endif()
+
 # StreamMessageParser tests
 dai_add_test(stream_message_parser_test src/onhost_tests/stream_message_parser_test.cpp)
 # The allocator test uses XLink's private headers, including platform compatibility headers.
@@ -958,10 +983,6 @@ endif()
 dai_add_test(spatial_location_calculator_test src/ondevice_tests/pipeline/node/spatial_location_calculator_test.cpp)
 dai_set_test_labels(spatial_location_calculator_test ondevice rvc2_all rvc4 ci)
 
-# Pipeline test
-dai_add_test(pipeline_test src/ondevice_tests/pipeline_test.cpp)
-dai_set_test_labels(pipeline_test ondevice rvc2_all ci)
-
 # Pipeline debugging tests
 dai_add_test(pipeline_debugging_rvc4_test src/ondevice_tests/pipeline_debugging_rvc4_test.cpp)
 dai_set_test_labels(pipeline_debugging_rvc4_test rvc4 ci)
@@ -1023,10 +1044,6 @@ set_tests_properties(pointcloud_stop_test PROPERTIES FAIL_REGULAR_EXPRESSION "No
 # RGBD test
 dai_add_test(rgbd_test src/ondevice_tests/rgbd_test.cpp)
 dai_set_test_labels(rgbd_test ondevice rvc2_all rvc4 ci noreplayrvc2poe)
-
-# Input/Output naming test
-dai_add_test(input_output_naming_test src/ondevice_tests/input_output_naming_test.cpp)
-dai_set_test_labels(input_output_naming_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)
 
 # Production network config test
 dai_add_test(production_network_config_test src/ondevice_tests/production_network_config_test.cpp)
