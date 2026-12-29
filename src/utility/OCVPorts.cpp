@@ -69,7 +69,7 @@ struct PointPort {
 };
 
 template <typename Tp, typename DotTp>
-static int SklanskyPort(PointPort<Tp>** array, int start, int end, int* stack, int nsign, int sign2) {
+static int SklanskyPort(PointPort<Tp>** array, int start, int end, int* stack, int nsign, int sign2) {  // NOLINT(readability-identifier-naming): OpenCV name
     int incr = end > start ? 1 : -1;
     int pprev = start, pcur = pprev + incr, pnext = pcur + incr;
     int stacksize = 3;
