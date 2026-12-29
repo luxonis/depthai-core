@@ -42,6 +42,7 @@
 #include "depthai/xlink/XLinkConstants.hpp"
 #include "device/CrashDumpManager.hpp"
 #include "device/DeviceGate.hpp"
+#include "device/DeviceLensHealth.hpp"
 #include "device/DeviceReplayCache.hpp"
 #include "device/StereoPairUtils.hpp"
 #include "nanorpc/core/client.h"
@@ -2893,6 +2894,10 @@ void DeviceBase::setReplayCacheLimit(std::uint64_t bytes) {
 void DeviceBase::clearReplayCache() {
     requireRvc4(*this, "Replay cache");
     pimpl->rpcCallCheckedVoid("replayCacheClear");
+}
+
+std::map<CameraBoardSocket, utility::LensHealth> DeviceLensHealth::read(DeviceBase& device) {
+    return device.pimpl->rpcCallChecked<std::map<CameraBoardSocket, utility::LensHealth>>("getLensHealth");
 }
 
 std::tuple<bool, std::string, std::uint64_t> DeviceReplayCache::prepareFile(DeviceBase& device, const std::string& hash, std::uint64_t totalBytes) {

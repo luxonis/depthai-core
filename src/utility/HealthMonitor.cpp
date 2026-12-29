@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <exception>
+#include <map>
 #include <string>
 #include <utility>
 
 #include "depthai/device/Device.hpp"
 #include "depthai/pipeline/node/internal/XLinkInHost.hpp"
+#include "device/DeviceLensHealth.hpp"
 #include "utility/Logging.hpp"
 
 namespace dai {
@@ -23,6 +25,7 @@ constexpr std::size_t MIN_IMAGE_SAMPLES = 5;
 constexpr std::size_t MIN_IMU_SAMPLES = 50;
 constexpr float MIN_FRAMES_IN_SILENCE = 3.0f;  // For cameras slower than one frame per WINDOW / 3
 constexpr auto TEMPERATURE_PERIOD = std::chrono::seconds(10);
+constexpr auto LENS_PERIOD = std::chrono::seconds(1);
 constexpr float TEMPERATURE_HYSTERESIS_CELSIUS = 5.0f;
 
 std::string describe(const PartHealth& health) {
@@ -69,6 +72,7 @@ void SensorMonitor::restart(TimePoint now) {
     lensImage.clear();
     lensUnreadable = false;
     lensRestart = true;
+    lensOnDevice = false;
     lens = LensHealth::LEARNING;
 }
 
@@ -94,7 +98,7 @@ void SensorMonitor::onMessage(const void* stream, const ADatatype& message, Time
 
     if(const auto* frame = dynamic_cast<const ImgFrame*>(&message)) {
         image.add(*frame);
-        lensUnreadable = !copyLuma(*frame, lensImage, lensWidth, lensHeight);
+        if(!lensOnDevice) lensUnreadable = !copyLuma(*frame, lensImage, lensWidth, lensHeight);
     } else if(const auto* imu = dynamic_cast<const IMUData*>(&message)) {
         if(imu->packets.empty()) return;
         packets.push_back(imu->packets.back());
@@ -126,18 +130,36 @@ void SensorMonitor::finishWindow() {
     }
 }
 
-PartHealth SensorMonitor::evaluate(TimePoint now) const {
+PartHealth SensorMonitor::evaluate(TimePoint now, bool reachesHost) const {
     std::lock_guard<std::mutex> lock(mtx);
     auto result = health;
-    if(now - lastMessage > silenceTimeout) {
+    if(!reachesHost) {
+        if(!lensOnDevice) {
+            result.status = HealthStatus::UNKNOWN;
+            result.message = describe(health) + " sends no data to the host, so it is not checked.";
+            return result;
+        }
+        result.status = HealthStatus::GOOD;  // Only the lens is checked, by the device
+        result.message.clear();
+    } else if(now - lastMessage > silenceTimeout) {
         result.status = HealthStatus::WARNING;
         result.message = describe(health) + " sends no data. Unless the application stopped it or it waits for a trigger, restart the device.";
-    } else if(health.part == HealthPart::CAMERA && result.status != HealthStatus::WARNING && (lensUnreadable || lens != LensHealth::GOOD)) {
+        return result;
+    }
+    if(health.part == HealthPart::CAMERA && result.status != HealthStatus::WARNING && (lensUnreadable || lens != LensHealth::GOOD)) {
         const bool isLensProblem = !lensUnreadable && (lens == LensHealth::COVERED || lens == LensHealth::PARTLY_COVERED || lens == LensHealth::BLURRY);
         result.status = isLensProblem ? HealthStatus::WARNING : HealthStatus::UNKNOWN;
         result.message = lensUnreadable ? describeUnreadableImage(health.socket) : describeLensHealth(health.socket, lens);
     }
     return result;
+}
+
+void SensorMonitor::setLensFromDevice(LensHealth result) {
+    std::lock_guard<std::mutex> lock(mtx);
+    lensOnDevice = true;
+    lensUnreadable = false;
+    lensImage.clear();
+    lens = result;
 }
 
 void SensorMonitor::checkLens() {
@@ -173,7 +195,7 @@ std::shared_ptr<SensorMonitor> HealthMonitor::addSensor(const std::shared_ptr<De
     identity.deviceId = monitored.temperature.deviceId;
     identity.part = part;
     identity.socket = socket;
-    return monitored.sensors.emplace_back(Sensor{std::make_shared<SensorMonitor>(std::move(identity), fps)}).monitor;
+    return monitored.sensors.emplace_back(Sensor{std::make_shared<SensorMonitor>(std::move(identity), fps), socket}).monitor;
 }
 
 void HealthMonitor::addBridge(const std::shared_ptr<Device>& device,
@@ -194,6 +216,7 @@ void HealthMonitor::restart() {
         for(auto& sensor : monitored.sensors) sensor.monitor->restart(now);
         monitored.temperature.status = HealthStatus::UNKNOWN;
         monitored.nextTemperatureReading = now;
+        monitored.nextLensReading = now;
     }
     std::lock_guard<std::mutex> lock(mtx);
     latest.clear();
@@ -205,16 +228,22 @@ void HealthMonitor::update(const std::shared_ptr<const Callback>& callback) {
     for(auto& monitored : devices) {
         const bool isRunning = !monitored.device->isClosed() && monitored.device->getDeviceState() == DeviceState::RUNNING;
         const bool isHostBusy = std::any_of(monitored.bridges.begin(), monitored.bridges.end(), [](const auto& bridge) { return bridge->isSending(); });
+        std::map<CameraBoardSocket, LensHealth> deviceLenses;
+        if(isRunning && now >= monitored.nextLensReading && monitored.device->getPlatform() == Platform::RVC4) {
+            monitored.nextLensReading = now + LENS_PERIOD;
+            try {
+                deviceLenses = DeviceLensHealth::read(*monitored.device);
+            } catch(const std::exception& ex) {
+                logger::debug("The device did not report its lens checks, so the host checks the streamed images: {}", ex.what());
+            }
+        }
         for(auto& sensor : monitored.sensors) {
             if(!isRunning) sensor.monitor->restart(now);
             if(isHostBusy) sensor.monitor->postponeSilence(now);  // A full blocking queue in the application stops the streams too
+            const auto deviceLens = deviceLenses.find(sensor.socket);
+            if(deviceLens != deviceLenses.end()) sensor.monitor->setLensFromDevice(deviceLens->second);
             sensor.monitor->checkLens();
-            auto health = sensor.monitor->evaluate(now);
-            if(!sensor.reachesHost) {
-                health.status = HealthStatus::UNKNOWN;
-                health.message = describe(health) + " sends no data to the host, so it is not checked.";
-            }
-            current.push_back(std::move(health));
+            current.push_back(sensor.monitor->evaluate(now, sensor.reachesHost));
         }
         if(isRunning && now >= monitored.nextTemperatureReading) {
             monitored.nextTemperatureReading = now + TEMPERATURE_PERIOD;

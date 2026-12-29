@@ -64,15 +64,17 @@ bool copyLuma(const ImgFrame& frame, std::vector<std::uint8_t>& luma, std::size_
         if(interleaved) return (data[first + i + 2 * x] + 2u * data[first + i + 2 * x + 1] + data[first + i + 2 * x + 2]) / 4u;
         return data[first + i];
     };
-    const std::size_t step = w > 1920 ? 2 : 1;
+    const std::size_t step = std::max<std::size_t>(1, w / 640);  // The lens check is tuned on images about 640 pixels wide
     width = w / step;
     height = h / step;
     luma.resize(width * height);
     for(std::size_t y = 0; y < height; ++y) {
         for(std::size_t x = 0; x < width; ++x) {
             const std::size_t sx = x * step, sy = y * step;
-            const unsigned value = step == 1 ? pixel(sx, sy) : (pixel(sx, sy) + pixel(sx + 1, sy) + pixel(sx, sy + 1) + pixel(sx + 1, sy + 1) + 2u) / 4u;
-            luma[y * width + x] = static_cast<std::uint8_t>(value);
+            unsigned sum = 0;
+            for(std::size_t dy = 0; dy < step; ++dy)
+                for(std::size_t dx = 0; dx < step; ++dx) sum += pixel(sx + dx, sy + dy);
+            luma[y * width + x] = static_cast<std::uint8_t>((sum + step * step / 2) / (step * step));
         }
     }
     return true;

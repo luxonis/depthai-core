@@ -663,6 +663,7 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
             makeFrame(args, timestamps, dai::ImgFrame::Type::NV12, false, socket, currentOutputs[outIndex].transformation);
 
         if(outIndex == maxResolutionIndex) {
+            if(lensMonitor) lensMonitor->offer(NV12frame);
             for(size_t i = 0; i < currentOutputs.size(); ++i) {
                 if(!currentOutputs[i].ispOutput) {
                     continue;
@@ -1493,6 +1494,7 @@ void Camera::run() {
         setDeviceId(serialNumber);
     }
     refreshMultiDeviceCalibration();
+    if(selectedSensorType != CameraSensorType::TOF && !mockIspEnabled) lensMonitor = std::make_unique<LensMonitor>(properties.boardSocket);
 
     for(auto& cameraOutput : currentOutputs) {  // FastCV (manip.Init()) must init after SNPE: race, so it runs here in run()
         if(cameraOutput.resizer != nullptr) {

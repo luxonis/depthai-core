@@ -33,8 +33,7 @@ class ImageHealthCheck {
 
 std::string describeImageProblem(CameraBoardSocket socket, ImageHealth health);
 
-/// Luma of an 8-bit gray, YUV or RGB frame, halved in size when wider than 1920. False for other formats, such as encoded frames
-bool copyLuma(const ImgFrame& frame, std::vector<std::uint8_t>& luma, std::size_t& width, std::size_t& height);
+bool copyLuma(const ImgFrame& frame, std::vector<std::uint8_t>& luma, std::size_t& width, std::size_t& height);  // Binned to about 640 wide
 std::string describeLensHealth(CameraBoardSocket socket, LensHealth health);
 std::string describeUnreadableImage(CameraBoardSocket socket);
 

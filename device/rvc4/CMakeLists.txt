@@ -486,6 +486,7 @@ set(DEPTHAI_COMMON_SOURCES
     src/utilities/IMUDiscovery.cpp
     src/utilities/AnonymousTelemetryId.cpp
     src/pipeline/node/Camera/Camera.cpp
+    src/pipeline/node/Camera/LensMonitor.cpp
     src/pipeline/node/ImgTransformationUtils.cpp
     src/pipeline/MultiDeviceCalibrationStore.cpp
 )

@@ -46,7 +46,7 @@ TEST_CASE("A frozen camera is reported after it lasts for a whole window, a blac
         for(const auto end = now + duration; now < end; now += milliseconds(500)) {
             monitor.onMessage(&stream, frozen ? good : makeFrame(base, static_cast<unsigned>(now.time_since_epoch() / milliseconds(500))), now);
         }
-        return monitor.evaluate(now);
+        return monitor.evaluate(now, true);
     };
 
     const auto learning = run(60, false, seconds(12));
@@ -70,7 +70,7 @@ TEST_CASE("Two streams of one camera are not compared with each other") {
         monitor.onMessage(&streams[0], frozen, now);
         monitor.onMessage(&streams[1], otherFrozen, now);
     }
-    CHECK(monitor.evaluate(now).status == HealthStatus::WARNING);
+    CHECK(monitor.evaluate(now, true).status == HealthStatus::WARNING);
 }
 
 TEST_CASE("Silence is reported, but not for a slow camera or a busy application") {
@@ -82,11 +82,11 @@ TEST_CASE("Silence is reported, but not for a slow camera or a busy application"
     busy.postponeSilence(START + seconds(9));
 
     const auto now = START + seconds(12);
-    CHECK(fast.evaluate(now).status == HealthStatus::WARNING);
-    CHECK_THAT(fast.evaluate(now).message, Catch::Matchers::ContainsSubstring("CAM_B sends no data"));
-    CHECK(slow.evaluate(now).status == HealthStatus::UNKNOWN);
-    CHECK(busy.evaluate(now).status == HealthStatus::UNKNOWN);
-    CHECK(slow.evaluate(START + seconds(31)).status == HealthStatus::WARNING);
+    CHECK(fast.evaluate(now, true).status == HealthStatus::WARNING);
+    CHECK_THAT(fast.evaluate(now, true).message, Catch::Matchers::ContainsSubstring("CAM_B sends no data"));
+    CHECK(slow.evaluate(now, true).status == HealthStatus::UNKNOWN);
+    CHECK(busy.evaluate(now, true).status == HealthStatus::UNKNOWN);
+    CHECK(slow.evaluate(START + seconds(31), true).status == HealthStatus::WARNING);
 }
 
 TEST_CASE("A stuck IMU is reported, a disabled gyroscope is not") {
@@ -103,5 +103,23 @@ TEST_CASE("A stuck IMU is reported, a disabled gyroscope is not") {
         message.packets.push_back(packet);
         monitor.onMessage(&stream, message, now);
     }
-    CHECK(monitor.evaluate(now).status == (stuck ? HealthStatus::WARNING : HealthStatus::GOOD));
+    CHECK(monitor.evaluate(now, true).status == (stuck ? HealthStatus::WARNING : HealthStatus::GOOD));
+}
+
+TEST_CASE("A camera that checks its lens on the device is reported without streaming to the host") {
+    SensorMonitor monitor(identity(dai::HealthPart::CAMERA), 30.0f);
+    monitor.restart(START);
+    const auto now = START + seconds(60);
+    CHECK(monitor.evaluate(now, false).status == HealthStatus::UNKNOWN);
+
+    monitor.setLensFromDevice(dai::utility::LensHealth::GOOD);
+    CHECK(monitor.evaluate(now, false).status == HealthStatus::GOOD);
+    monitor.setLensFromDevice(dai::utility::LensHealth::LEARNING);
+    CHECK(monitor.evaluate(now, false).status == HealthStatus::UNKNOWN);
+    monitor.setLensFromDevice(dai::utility::LensHealth::COVERED);
+    CHECK(monitor.evaluate(now, false).status == HealthStatus::WARNING);
+    CHECK_THAT(monitor.evaluate(now, false).message, Catch::Matchers::ContainsSubstring("CAM_B"));
+
+    monitor.restart(now);
+    CHECK(monitor.evaluate(now, false).status == HealthStatus::UNKNOWN);
 }

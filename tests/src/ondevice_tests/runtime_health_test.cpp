@@ -2,6 +2,7 @@
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <string>
 #include <thread>
 
 #include "depthai/depthai.hpp"
@@ -49,4 +50,23 @@ TEST_CASE("Health monitoring can be turned off") {
     std::this_thread::sleep_for(std::chrono::seconds(2));
     REQUIRE(pipeline.getHealth().empty());
     REQUIRE_THROWS(pipeline.setHealthMonitoring(true));
+}
+
+TEST_CASE("An RVC4 checks the lens of a camera that sends no images to the host") {
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("The lens check runs on the device only on RVC4");
+    auto camera = pipeline.create<dai::node::Camera>()->build();
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->initialConfig->setOutputSize(320, 200);
+    camera->requestOutput({640, 400})->link(manip->inputImage);
+    pipeline.start();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    std::string message;
+    while(std::chrono::steady_clock::now() < deadline && message.find("learns") == std::string::npos) {
+        for(const auto& health : pipeline.getHealth()) {
+            if(health.part == dai::HealthPart::CAMERA) message = health.message;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    }
+    REQUIRE_THAT(message, Catch::Matchers::ContainsSubstring("first learns"));
 }

@@ -41,6 +41,20 @@ float median(std::vector<float> values) {
     return (*middle + *std::max_element(values.begin(), middle)) / 2.0f;
 }
 
+float medianMagnitude(const std::vector<float>& values) {  // Of whole numbers up to 4080, such as the Laplacian of an 8-bit image
+    std::array<std::size_t, 4081> histogram{};
+    for(const float value : values) ++histogram[static_cast<std::size_t>(std::abs(value))];
+    const std::size_t high = values.size() / 2, low = (values.size() - 1) / 2;
+    float lowValue = NaN;
+    std::size_t seen = 0;
+    for(std::size_t value = 0; value < histogram.size(); ++value) {
+        seen += histogram[value];
+        if(isNaN(lowValue) && seen > low) lowValue = static_cast<float>(value);
+        if(seen > high) return (lowValue + static_cast<float>(value)) / 2.0f;
+    }
+    return NaN;
+}
+
 float percentile(std::vector<float> values, float share) {
     std::sort(values.begin(), values.end());
     const float position = share * static_cast<float>(values.size() - 1);
@@ -56,20 +70,17 @@ std::size_t reflect(std::ptrdiff_t i, std::size_t size) {  // Mirror without rep
     return static_cast<std::size_t>(i);
 }
 
-/// Correlates the rows with kx, then the columns with ky
-Plane filter(const Plane& src, const std::vector<float>& kx, const std::vector<float>& ky) {
+Plane filter(const Plane& src, const std::vector<float>& kx, const std::vector<float>& ky) {  // The rows with kx, then the columns with ky
     const std::size_t w = src.width, h = src.height;
     const auto rx = static_cast<std::ptrdiff_t>(kx.size() / 2), ry = static_cast<std::ptrdiff_t>(ky.size() / 2);
-    Plane rows{w, h, std::vector<float>(w * h)};
+    Plane rows{w, h, std::vector<float>(w * h, 0.0f)};
     std::vector<float> padded(w + 2 * static_cast<std::size_t>(rx));
     for(std::size_t y = 0; y < h; ++y) {
         const float* in = &src.data[y * w];
         for(std::size_t i = 0; i < padded.size(); ++i) padded[i] = in[reflect(static_cast<std::ptrdiff_t>(i) - rx, w)];
         float* out = &rows.data[y * w];
-        for(std::size_t x = 0; x < w; ++x) {
-            float sum = 0.0f;
-            for(std::size_t k = 0; k < kx.size(); ++k) sum += kx[k] * padded[x + k];
-            out[x] = sum;
+        for(std::size_t k = 0; k < kx.size(); ++k) {
+            for(std::size_t x = 0; x < w; ++x) out[x] += kx[k] * padded[x + k];
         }
     }
     Plane result{w, h, std::vector<float>(w * h, 0.0f)};
@@ -108,8 +119,7 @@ std::vector<std::vector<std::pair<std::size_t, float>>> areaWeights(std::size_t 
     return weights;
 }
 
-/// Mean of the pixels each output pixel covers
-Plane shrink(const Plane& src, std::size_t width, std::size_t height) {
+Plane shrink(const Plane& src, std::size_t width, std::size_t height) {  // Mean of the pixels each output pixel covers
     const auto wx = areaWeights(src.width, width), wy = areaWeights(src.height, height);
     std::vector<float> rows(width * src.height, 0.0f);
     for(std::size_t y = 0; y < src.height; ++y) {
@@ -136,14 +146,11 @@ float magnitude(float x, float y) {
     return std::sqrt(x * x + y * y);
 }
 
-/// Edge width per tile from how much a further blur weakens the gradient at edge pixels: a sharp edge loses more
-LensHealthCheck::Features measure(const Plane& image, const Plane& smooth) {
+LensHealthCheck::Features measure(const Plane& image, const Plane& smooth) {  // Edge width per tile: a further blur weakens a sharp edge more
     LensHealthCheck::Features f;
     const std::size_t w = image.width, h = image.height;
 
-    std::vector<float> laplacian = filter(image, {1, -2, 1}, {1, -2, 1}).data;
-    for(auto& value : laplacian) value = std::abs(value);
-    f.noise = 1.4826f * median(std::move(laplacian)) / 6.0f;
+    f.noise = 1.4826f * medianMagnitude(filter(image, {1, -2, 1}, {1, -2, 1}).data) / 6.0f;
 
     const std::vector<float> sobel{-1.0f / 8, 0, 1.0f / 8}, smoothing{1, 2, 1};
     std::vector<float> wide;  // Gradient after a further blur
@@ -251,8 +258,7 @@ Plane bandPass(const Plane& smooth, const Plane& image) {
     return band;
 }
 
-/// Size of the largest group of marked tiles that touches the image border and has at least minUsual usual tiles
-int largestBorderRegion(const TileMask& marked, const TileMask& usual, int minUsual) {
+int largestBorderRegion(const TileMask& marked, const TileMask& usual, int minUsual) {  // Marked tiles on the border, minUsual of them usual
     std::array<bool, TILES> visited{};
     int largest = 0;
     for(int start = 0; start < TILES; ++start) {
@@ -371,8 +377,7 @@ LensHealthCheck::Evidence LensHealthCheck::judge(const Features& f, const Plane&
     }
     const std::size_t minLit = COVER_WINDOW * MIN_LIT_SHARE_NUM / MIN_LIT_SHARE_DEN;
 
-    // Tiles that lost their edges and detail
-    if(f.usable && lit.size() >= minLit && count(reliable) >= 8) {
+    if(f.usable && lit.size() >= minLit && count(reliable) >= 8) {  // Tiles that lost their edges and detail
         TileMask seen{}, flat{}, lost{}, gone{}, soft{};
         for(int t = 0; t < TILES; ++t) {
             flat[t] = true;
@@ -406,8 +411,7 @@ LensHealthCheck::Evidence LensHealthCheck::judge(const Features& f, const Plane&
         }
     }
 
-    // A flat region over the image border that does not move with the scene, or that changed while the camera stands still
-    if(f.usable && judged.size() >= minLit && evidence[COVER] != true) {
+    if(f.usable && judged.size() >= minLit && evidence[COVER] != true) {  // A flat border region that stays while the scene moves
         TileMask flat{}, whole{}, usual{}, occluded{};
         TileValues change{}, deviation{};
         std::vector<float> detailedChange, allChange;
@@ -443,8 +447,7 @@ LensHealthCheck::Evidence LensHealthCheck::judge(const Features& f, const Plane&
         evidence[COVER] = count(whole) * 10 >= 9 * TILES || (!noisy && count(occludedUsual) * 10 >= 9 * count(usual) && count(usual) >= 8);
     }
 
-    // Still camera: tiles that lost fine detail against the image learned at the start, such as under water drops or a smudge
-    if(!f.usable || moving || noisy) {
+    if(!f.usable || moving || noisy) {  // The rest is for a still camera: detail lost under water drops or a smudge
         degraded.clear();
         return evidence;
     }

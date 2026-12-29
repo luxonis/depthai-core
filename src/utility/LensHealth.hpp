@@ -12,13 +12,7 @@ namespace utility {
 
 enum class LensHealth : std::uint8_t { LEARNING, DARK, FEATURELESS, GOOD, COVERED, PARTLY_COVERED, BLURRY };
 
-/**
- * Finds a covered, partly covered, dirty or blurry lens from about one image per second. It first learns how sharp and
- * how textured each part of this camera's view is, from its first two minutes of lit, textured images (nothing is
- * stored), and then warns only about a change from that, once it lasts. Dark, blown out and featureless views are not
- * judged.
- */
-class LensHealthCheck {
+class LensHealthCheck {  // Learns this camera's view in its first lit minutes, then warns about a lasting change
    public:
     LensHealth add(const std::uint8_t* luma, std::size_t width, std::size_t height, std::size_t stride);
 
@@ -59,14 +53,12 @@ class LensHealthCheck {
     void learn(const Features& features, const Plane& image);
     Evidence judge(const Features& features, const Plane& band);
 
-    // Learning
     std::vector<TileValues> learnWidths;
     std::vector<float> learnNoise;
     std::deque<TileMask> learnFlat;
     std::deque<Look> learnLook;
     Plane averageImage;
 
-    // Learned
     bool learned = false;
     TileValues textured{};     // Share of learning images in which the tile had edges
     TileValues usualWidth{};   // Edge width of the tile, NaN when unknown

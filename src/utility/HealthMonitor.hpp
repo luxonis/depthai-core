@@ -31,8 +31,9 @@ class SensorMonitor {  // Fed by the threads that receive the streams, read by t
     void onMessage(const void* stream, const ADatatype& message, TimePoint now);
     void restart(TimePoint now);
     void postponeSilence(TimePoint now);
-    PartHealth evaluate(TimePoint now) const;
-    void checkLens();  // Checks the newest sampled image, called by the monitor thread only
+    PartHealth evaluate(TimePoint now, bool reachesHost) const;
+    void checkLens();                           // Checks the newest sampled image, called by the monitor thread only
+    void setLensFromDevice(LensHealth result);  // The device checks the lens itself, so the host samples no images
 
    private:
     void finishWindow();
@@ -53,6 +54,7 @@ class SensorMonitor {  // Fed by the threads that receive the streams, read by t
     std::size_t lensHeight = 0;
     bool lensUnreadable = false;
     bool lensRestart = true;
+    bool lensOnDevice = false;
     LensHealth lens = LensHealth::LEARNING;
     LensHealthCheck lensCheck;
 };
@@ -72,6 +74,7 @@ class HealthMonitor {
    private:
     struct Sensor {
         std::shared_ptr<SensorMonitor> monitor;
+        CameraBoardSocket socket;
         bool reachesHost = false;
     };
     struct MonitoredDevice {
@@ -80,6 +83,7 @@ class HealthMonitor {
         std::vector<std::shared_ptr<node::internal::XLinkInHost>> bridges;
         PartHealth temperature;
         SensorMonitor::TimePoint nextTemperatureReading;
+        SensorMonitor::TimePoint nextLensReading;
     };
 
     MonitoredDevice& getMonitored(const std::shared_ptr<Device>& device);
