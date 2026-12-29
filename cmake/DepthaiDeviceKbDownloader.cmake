@@ -3,17 +3,11 @@ include(DownloadAndChecksum)
 include(VerifyLicense)
 function(DepthaiDeviceDownloader)
 
-    ### VARIABLES
-    # Artifactory
     set(DOWNLOADER_BASE_URL "https://artifacts.luxonis.com/artifactory")
 
-    
-    # Errors and retry count
     set(DOWNLOADER_TIMEOUT_S 300)
     set(DOWNLOADER_INACTIVE_TIMEOUT_S 60)
     set(DOWNLOADER_RETRY_NUM 5)
-    ### END VARIABLES
-    
     
     # PARSE ARGUMENTS
     set(device_type ${ARGV0})
@@ -29,11 +23,9 @@ function(DepthaiDeviceDownloader)
     
     message(STATUS "Downloading ${device_type}")
 
-    # Repositories (dynamic based on parameters)
     set(DOWNLOADER_REPO_SNAPSHOT "${repo_snapshot}")
     set(DOWNLOADER_REPO_RELEASE "${repo_release}")
 
-    # Prefix (dynamic based on device_type)
     set(DOWNLOADER_ARTIFACT_PREFIX "${device_type}")
 
 
@@ -44,7 +36,6 @@ function(DepthaiDeviceDownloader)
 
     string(TOLOWER "${maturity}" maturity_lower)
 
-    # Switch between maturity
     if("${maturity_lower}" STREQUAL "snapshot")
         set(_selected_repo "${DOWNLOADER_REPO_SNAPSHOT}")
         set(commit ${commit_version_arg})
@@ -52,23 +43,18 @@ function(DepthaiDeviceDownloader)
         string(REPLACE "-ubsan" "" commit "${commit}")
         string(REPLACE "-tsan" "" commit "${commit}")
 
-        # Create download directory string
         string(CONFIGURE "@DOWNLOADER_BASE_URL@/@DOWNLOADER_REPO_SNAPSHOT@/@DOWNLOADER_ARTIFACT_PREFIX@/@commit@" _download_directory_url)
 
-        # Create _version_commit_identifier
         set(_version_commit_identifier "${commit_version_arg}")
 
     elseif("${maturity_lower}" STREQUAL "release")
         set(_selected_repo "${DOWNLOADER_REPO_RELEASE}")
         set(version ${commit_version_arg})
 
-        # Create download directory string
         string(CONFIGURE "@DOWNLOADER_BASE_URL@/@DOWNLOADER_REPO_RELEASE@/@DOWNLOADER_ARTIFACT_PREFIX@/@version@" _download_directory_url)
 
-        # Create _version_commit_identifier
         set(_version_commit_identifier "${version}")
     else()
-        # Not a recognized maturity level
         message(FATAL_ERROR "Cannot download ${device_type} binaries. Maturity level not recognized (${maturity_lower})")
         return()
     endif()
@@ -140,11 +126,9 @@ function(DepthaiDeviceDownloader)
         PrintErrorMessage(${status})
         message(FATAL_ERROR "Aborting.\n")
     endif()
-    # add depthai-device-kb-fwp.tar.xz to list
     list(APPEND "${output_list_var}" "${folder}/${device_type}-fwp-${_version_commit_identifier}.tar.xz")
 
     if("${device_type}" STREQUAL "depthai-device-rvc4")
-        # Download firmware package license
         message(STATUS "Downloading and checking ${device_type}-fwp-LICENSE")
         message(STATUS "Download URL: ${_download_directory_url}/${device_type}-fwp-${_version_commit_identifier}-LICENSE")
         DownloadAndChecksum(
@@ -158,7 +142,6 @@ function(DepthaiDeviceDownloader)
             PrintErrorMessage(${status})
             message(FATAL_ERROR "Aborting.\n")
         endif()
-        # add depthai-device-rvc4-fwp-LICENSE to list
         list(APPEND "${output_list_var}" "${folder}/${device_type}-fwp-${_version_commit_identifier}-LICENSE")
         DepthaiVerifyDownloadedLicense(
             "${folder}/${device_type}-fwp-${_version_commit_identifier}-LICENSE"
@@ -196,8 +179,6 @@ function(DepthaiDeviceDownloader)
         set(DOWNLOADER_RETRY_NUM ${_saved_retry_num})
     endif()
 
-
-    # Set list of files as output
     set("${output_list_var}" "${${output_list_var}}" PARENT_SCOPE)
 
 endfunction()

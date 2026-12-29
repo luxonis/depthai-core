@@ -103,7 +103,8 @@ std::optional<Vec3> triangulate(const std::vector<std::pair<const Reconstruction
     }
     std::vector<double> system(8 * views.size());
     for(size_t idx = 0; idx < views.size(); ++idx) {
-        const auto& [camera, point] = views[idx];
+        const ReconstructionCamera* camera = views[idx].first;
+        const Point2& point = views[idx].second;
         for(int col = 0; col < 4; ++col) {
             const auto entry = [&](int row) { return col < 3 ? camera->rotation(row, col) : camera->translation[row]; };
             system[(2 * idx) * 4 + col] = point[0] * entry(2) - entry(0);

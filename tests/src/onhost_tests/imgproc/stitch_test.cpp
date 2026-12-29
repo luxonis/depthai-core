@@ -203,12 +203,12 @@ std::vector<golden::Case> composeCases(bool libm) {
     const ViewsCase three{3, 48, 40, 30, 2, false};
     std::vector<ComposeCase> list;
     if(libm) {
-        list = {{WarpKind::Cylindrical, SeamMethod::GraphCutColor, 3, three}, {WarpKind::Spherical, SeamMethod::DpColor, 0, three}};
+        list = std::vector<ComposeCase>{{WarpKind::Cylindrical, SeamMethod::GraphCutColor, 3, three}, {WarpKind::Spherical, SeamMethod::DpColor, 0, three}};
     } else {
-        list = {{WarpKind::Plane, SeamMethod::None, 0, three},
-                {WarpKind::Plane, SeamMethod::GraphCutColorGrad, 2, three},
-                {WarpKind::Plane, SeamMethod::GraphCutColor, 5, {2, 37, 29, 25, 1, true}},
-                {WarpKind::Plane, SeamMethod::Voronoi, 4, {3, 420, 300, 280, 4, false}}};
+        list = std::vector<ComposeCase>{{WarpKind::Plane, SeamMethod::None, 0, three},
+                                        {WarpKind::Plane, SeamMethod::GraphCutColorGrad, 2, three},
+                                        {WarpKind::Plane, SeamMethod::GraphCutColor, 5, {2, 37, 29, 25, 1, true}},
+                                        {WarpKind::Plane, SeamMethod::Voronoi, 4, {3, 420, 300, 280, 4, false}}};
     }
     std::vector<golden::Case> cases;
     for(const auto& p : list) cases.push_back(composeCase(p));

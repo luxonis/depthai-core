@@ -1601,6 +1601,20 @@ endif()
 dai_add_test(img_detections_filter_device_test src/ondevice_tests/pipeline/node/img_detections_filter_device_test.cpp)
 dai_set_test_labels(img_detections_filter_device_test ondevice rvc2_all rvc4 rvc4ffc ci)
 
+# Law tests: a rule that must hold for each input, checked with random inputs (src/helpers/law_test.hpp)
+set(LAW_TEST_DIR src/onhost_tests/laws)
+
+# The device code of the library with a fake camera (src/helpers/fake_camera.hpp). Only Linux has a local address for each camera
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND DEPTHAI_HAVE_OPENCV_SUPPORT)
+    foreach(name bootloader_law_test connection_law_test crash_law_test device_calls_law_test device_eeprom_law_test device_files_law_test
+                 device_life_law_test device_open_law_test device_streams_law_test gate_law_test health_check_law_test pipeline_law_test)
+        dai_add_test(${name} ${LAW_TEST_DIR}/device/${name}.cpp)
+        dai_set_test_labels(${name} onhost ci)
+        set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "DEPTHAI_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/law_cache/${name}")
+    endforeach()
+    target_link_libraries(gate_law_test PRIVATE httplib::httplib)
+endif()
+
 # Explicit Align interpolation on host and on RVC4
 dai_add_test(align_interpolation_test src/ondevice_tests/align_interpolation_test.cpp)
 dai_set_test_labels(align_interpolation_test ondevice rvc4 rvc4ffc ci)
