@@ -137,7 +137,23 @@ DEPTHAI_SERIALIZE_DEFINE(NeuralDepthConfig::AlgorithmControl)
 DEPTHAI_SERIALIZE_DEFINE(NeuralDepthConfig::PostProcessing)
 DEPTHAI_SERIALIZE_DEFINE(NeuralDepthConfig)
 DEPTHAI_SERIALIZE_DEFINE(ObjectTrackerConfig)
-DEPTHAI_SERIALIZE_DEFINE(Odometry)
+void to_json(nlohmann::json& j, const Odometry& t) {
+    utility::serialization::toJson<Odometry::NOP__MEMBERS>(j, t, std::make_index_sequence<Odometry::NOP__MEMBERS::Count>{});
+    j["angularVelocity"] = t.angularVelocity;
+    j["status"] = t.status;
+    j["mapStatus"] = t.mapStatus;
+}
+
+void from_json(const nlohmann::json& j, Odometry& t) {
+    utility::serialization::fromJson<Odometry::NOP__MEMBERS>(j, t, std::make_index_sequence<Odometry::NOP__MEMBERS::Count>{});
+    t.angularVelocity = j.value("angularVelocity", Point3d{});
+    t.status = j.value("status", Odometry::TrackingStatus::OK);
+    t.mapStatus = j.value("mapStatus", Odometry::MapStatus::NONE);
+}
+
+std::string Odometry::str() const {
+    return utility::jsonDisplay(nlohmann::json(*this));
+}
 DEPTHAI_SERIALIZE_DEFINE(PipelineEvent)
 DEPTHAI_SERIALIZE_DEFINE(NodeEventAggregationConfig)
 DEPTHAI_SERIALIZE_DEFINE(PipelineEventAggregationConfig)

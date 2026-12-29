@@ -76,6 +76,12 @@ if(NOT DEPTHAI_SHARED_LIBS)
     if(DEPTHAI_ENABLE_BACKWARD)
         find_dependency(Backward CONFIG REQUIRED)
     endif()
+    if("@DEPTHAI_HAVE_OKVIS_SUPPORT@" STREQUAL "ON")
+        set(GFLAGS_USE_TARGET_NAMESPACE TRUE)
+        find_dependency(glog CONFIG REQUIRED)
+        find_dependency(Boost REQUIRED COMPONENTS filesystem)
+        find_dependency(okvis CONFIG REQUIRED)
+    endif()
     # shortcut: the Basalt and RTABMap dependencies of a merged static target are not found here; add them when needed
     # shortcut: install-tree Linux/macOS only (Windows needs the import library installed), extend when needed
     if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT AND NOT WIN32 AND NOT TARGET dynamic_calibration_imported)

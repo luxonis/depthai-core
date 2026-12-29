@@ -22,6 +22,14 @@ class RerunNode(dai.node.ThreadedHostNode):
         self.fx = 400.0
         self.fy = 400.0
         self.intrinsicsSet = False
+        self.matchFrames = False
+
+    def matchFrameTimestamps(self):
+        self.matchFrames = True
+        self.inputPose.setBlocking(False)
+        self.inputImg.setBlocking(False)
+        self.inputPose.setMaxSize(8)
+        self.inputImg.setMaxSize(8)
 
     def getFocalLengthFromImage(self, imgFrame):
         p = self.getParentPipeline()
@@ -36,9 +44,23 @@ class RerunNode(dai.node.ThreadedHostNode):
         rr.init("depthai-vslam", spawn=True)
         rr.log("world", rr.ViewCoordinates.FLU)
         rr.log("world/ground", rr.Boxes3D(half_sizes=[3.0, 3.0, 0.00001])) 
+        poseData = imgFrame = None
         while self.mainLoop():
-            poseData = self.inputPose.get()
-            imgFrame = self.inputImg.get()
+            if poseData is None:
+                poseData = self.inputPose.get()
+            if imgFrame is None:
+                imgFrame = self.inputImg.get()
+            if poseData is None or imgFrame is None:
+                break
+            if self.matchFrames:
+                poseKey = (poseData.getTimestamp(), poseData.getSequenceNum())
+                imageKey = (imgFrame.getTimestamp(dai.CameraExposureOffset.MIDDLE), imgFrame.getSequenceNum())
+                if poseKey < imageKey:
+                    poseData = None
+                    continue
+                if imageKey < poseKey:
+                    imgFrame = None
+                    continue
             if not self.intrinsicsSet:
                 self.getFocalLengthFromImage(imgFrame)
             pclObstData = self.inputObstaclePCL.tryGet()
@@ -64,3 +86,4 @@ class RerunNode(dai.node.ThreadedHostNode):
                     rr.log("world/ground_pcl", rr.Points3D(points, colors=colors, radii=[0.01]))
                 if mapData is not None:
                     rr.log("map", rr.Image(mapData.map.getCvFrame()))
+            poseData = imgFrame = None
