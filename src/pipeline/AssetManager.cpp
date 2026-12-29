@@ -3,7 +3,6 @@
 #include <fmt/std.h>
 
 #include <algorithm>
-#include <array>
 #include <fstream>
 #include <limits>
 

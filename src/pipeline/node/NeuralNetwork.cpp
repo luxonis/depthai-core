@@ -19,7 +19,6 @@
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/host/Replay.hpp"
 #include "nn_archive/NNArchive.hpp"
-#include "openvino/BlobReader.hpp"
 #include "openvino/OpenVINO.hpp"
 #include "utility/ErrorMacros.hpp"
 

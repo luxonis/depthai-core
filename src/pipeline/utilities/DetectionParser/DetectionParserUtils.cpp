@@ -16,7 +16,6 @@
     #include <xtensor/core/xtensor_forward.hpp>
 #endif
 
-#include "DetectionParserUtils.hpp"
 #include "depthai/common/Keypoint.hpp"
 #include "depthai/common/KeypointsListT.hpp"
 #include "depthai/common/RotatedRect.hpp"

@@ -3,8 +3,6 @@
 #include <spdlog/details/os.h>
 #include <spdlog/spdlog.h>
 
-#include <mutex>
-#include <unordered_map>
 #include <utility/Logging.hpp>
 
 namespace dai {

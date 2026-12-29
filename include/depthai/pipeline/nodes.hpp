@@ -46,7 +46,6 @@
     #include "node/Vpp.hpp"
     #include "node/host/Display.hpp"
     #include "node/host/HostCamera.hpp"
-    #include "node/host/HostNode.hpp"
     #include "node/host/Record.hpp"
     #include "node/host/Replay.hpp"
 #endif

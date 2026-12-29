@@ -7,7 +7,6 @@
 #include <fstream>
 #include <memory>
 #include <random>
-#include <sstream>
 #include <stdexcept>
 
 #if defined(_WIN32) || defined(__USE_W32_SOCKETS)

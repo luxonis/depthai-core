@@ -1,9 +1,6 @@
 #include "depthai/pipeline/node/VideoEncoder.hpp"
 
-#include <stdexcept>
-
 #include "depthai/device/Device.hpp"
-#include "spdlog/spdlog.h"
 #include "utility/Logging.hpp"
 
 namespace dai {

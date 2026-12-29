@@ -2,7 +2,6 @@
 
 #include <depthai/pipeline/DeviceNode.hpp>
 #include <depthai/properties/FeatureTrackerProperties.hpp>
-#include <fstream>
 
 #include "depthai/pipeline/datatype/FeatureTrackerConfig.hpp"
 

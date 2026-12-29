@@ -4,20 +4,13 @@
 #include <spdlog/fmt/ostr.h>
 
 #include <algorithm>
-#include <array>
-#include <cctype>
 #include <chrono>
-#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
-#include <iostream>
 #include <mutex>
 #include <optional>
-#include <random>
 #include <set>
-#include <sstream>
 #include <stdexcept>
 #include <system_error>
 #include <thread>
@@ -26,8 +19,6 @@
 #include "DeviceLogger.hpp"
 #include "XLink/XLink.h"
 #include "XLink/XLinkTime.h"
-#include "depthai-bootloader-shared/Bootloader.hpp"
-#include "depthai-bootloader-shared/XLinkConstants.hpp"
 #include "depthai/build/version.hpp"
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/device/CrashDump.hpp"
@@ -36,8 +27,6 @@
 #include "depthai/log/LogLevel.hpp"
 #include "depthai/log/LogMessage.hpp"
 #include "depthai/pipeline/Assets.hpp"
-#include "depthai/pipeline/node/internal/XLinkIn.hpp"
-#include "depthai/pipeline/node/internal/XLinkOut.hpp"
 #include "depthai/utility/Serialization.hpp"
 #include "depthai/xlink/XLinkConstants.hpp"
 #include "device/CrashDumpManager.hpp"
@@ -48,7 +37,6 @@
 #include "nanorpc/packer/nlohmann_msgpack.h"
 #include "pipeline/Pipeline.hpp"
 #include "properties/GlobalProperties.hpp"
-#include "spdlog/details/os.h"
 #include "spdlog/fmt/bin_to_hex.h"
 #include "spdlog/fmt/chrono.h"
 #include "spdlog/sinks/stdout_color_sinks.h"
