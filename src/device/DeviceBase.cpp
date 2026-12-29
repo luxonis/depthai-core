@@ -1380,13 +1380,17 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
                             pimpl->reportImuFailure(*this, msg.nodeIdName, msg.payload);
                         }
 
+                        std::vector<std::shared_ptr<const std::function<void(LogMessage)>>> callbacks;
                         {
                             std::unique_lock<std::mutex> l(logCallbackMapMtx);
-                            for(const auto& msg : messages) {
-                                for(const auto& kv : logCallbackMap) {
-                                    const auto& cb = kv.second;
-                                    if(cb) cb(msg);
-                                }
+                            callbacks.reserve(logCallbackMap.size());
+                            for(const auto& kv : logCallbackMap) {
+                                if(*kv.second) callbacks.push_back(kv.second);
+                            }
+                        }
+                        for(const auto& msg : messages) {
+                            for(const auto& callback : callbacks) {
+                                (*callback)(msg);
                             }
                         }
 
@@ -2091,7 +2095,7 @@ int DeviceBase::addLogCallback(const std::function<void(LogMessage)>& callback) 
 
     int id = uniqueCallbackId++;
 
-    logCallbackMap[id] = callback;
+    logCallbackMap[id] = std::make_shared<const std::function<void(LogMessage)>>(callback);
 
     return id;
 }

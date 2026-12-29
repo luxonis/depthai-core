@@ -698,6 +698,8 @@ class DeviceBase {
     /**
      * Removes a callback
      *
+     * A callback can remove itself. A call that runs on another thread at the same time can still end after this function returns.
+     *
      * @param callbackId Id of callback to be removed
      * @returns True if callback was removed, false otherwise
      */
@@ -1452,7 +1454,7 @@ class DeviceBase {
 
     int uniqueCallbackId = 0;
     std::mutex logCallbackMapMtx;
-    std::unordered_map<int, std::function<void(LogMessage)>> logCallbackMap;
+    std::unordered_map<int, std::shared_ptr<const std::function<void(LogMessage)>>> logCallbackMap;
 
     std::mutex crashdumpCallbackMtx;
     std::function<void(std::shared_ptr<CrashDump>)> crashdumpCallback;

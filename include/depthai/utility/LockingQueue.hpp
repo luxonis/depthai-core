@@ -90,183 +90,55 @@ class LockingQueue {
 
     template <typename Rep, typename Period>
     bool waitAndConsumeAll(std::function<void(T&)> callback, std::chrono::duration<Rep, Period> timeout) {
-        {
-            std::unique_lock<std::mutex> lock(guard);
-
-            bool pred = signalPush.wait_for(lock, timeout, [this]() { return !queue.empty() || destructed; });
-            if(!pred) return false;
-            if(destructed) return false;
-
-            while(!queue.empty()) {
-                callback(queue.front());
-                queue.pop();
-            }
-        }
-
-        signalPop.notify_all();
-        return true;
+        std::unique_lock<std::mutex> lock(guard);
+        bool pred = signalPush.wait_for(lock, timeout, [this]() { return !queue.empty() || destructed; });
+        if(!pred) return false;
+        if(destructed) return false;
+        return consumeAllAndUnlock(lock, callback);
     }
 
     bool waitAndConsumeAll(std::function<void(T&)> callback) {
-        {
-            std::unique_lock<std::mutex> lock(guard);
-
-            signalPush.wait(lock, [this]() { return !queue.empty() || destructed; });
-            if(queue.empty()) return false;
-            if(destructed) return false;
-
-            while(!queue.empty()) {
-                callback(queue.front());
-                queue.pop();
-            }
-        }
-
-        signalPop.notify_all();
-        return true;
+        std::unique_lock<std::mutex> lock(guard);
+        signalPush.wait(lock, [this]() { return !queue.empty() || destructed; });
+        if(queue.empty()) return false;
+        if(destructed) return false;
+        return consumeAllAndUnlock(lock, callback);
     }
 
     bool consumeAll(std::function<void(T&)> callback) {
-        {
-            std::lock_guard<std::mutex> lock(guard);
-
-            if(queue.empty()) return false;
-
-            while(!queue.empty()) {
-                callback(queue.front());
-                queue.pop();
-            }
-        }
-
-        signalPop.notify_all();
-        return true;
+        std::unique_lock<std::mutex> lock(guard);
+        if(queue.empty()) return false;
+        return consumeAllAndUnlock(lock, callback);
     }
 
     bool push(T const& data, std::function<void(LockingQueueState, size_t)> callback = [](LockingQueueState, size_t) {}) {
-        {
-            std::unique_lock<std::mutex> lock(guard);
-            if(maxSize == 0) {
-                while(!queue.empty()) {  // maxSize can change after elements were queued
-                    queue.pop();
-                }
-                return true;
-            }
-            if(!blocking) {
-                while(queue.size() >= maxSize) {  // Drop the oldest until the next one fits; maxSize can shrink
-                    queue.pop();
-                }
-            } else {
-                if(queue.size() >= maxSize) {
-                    callback(LockingQueueState::BLOCKED, queue.size());
-                }
-                signalPop.wait(lock, [this]() { return queue.size() < maxSize || destructed; });
-                if(destructed) return false;
-            }
-
-            queue.push(data);
-
-            callback(LockingQueueState::SUCCESS, queue.size());
-        }
-        signalPush.notify_all();
-        return true;
+        return pushWhenFree(data, callback, [this](std::unique_lock<std::mutex>& lock) {
+            signalPop.wait(lock, [this]() { return queue.size() < maxSize || destructed; });
+            return true;
+        });
     }
 
     bool push(T&& data, std::function<void(LockingQueueState, size_t)> callback = [](LockingQueueState, size_t) {}) {
-        {
-            std::unique_lock<std::mutex> lock(guard);
-            if(maxSize == 0) {
-                while(!queue.empty()) {  // maxSize can change after elements were queued
-                    queue.pop();
-                }
-                return true;
-            }
-            if(!blocking) {
-                while(queue.size() >= maxSize) {  // Drop the oldest until the next one fits; maxSize can shrink
-                    queue.pop();
-                }
-            } else {
-                if(queue.size() >= maxSize) {
-                    callback(LockingQueueState::BLOCKED, queue.size());
-                }
-                signalPop.wait(lock, [this]() { return queue.size() < maxSize || destructed; });
-                if(destructed) return false;
-            }
-
-            queue.push(std::move(data));
-
-            callback(LockingQueueState::SUCCESS, queue.size());
-        }
-        signalPush.notify_all();
-        return true;
+        return pushWhenFree(std::move(data), callback, [this](std::unique_lock<std::mutex>& lock) {
+            signalPop.wait(lock, [this]() { return queue.size() < maxSize || destructed; });
+            return true;
+        });
     }
 
     template <typename Rep, typename Period>
     bool tryWaitAndPush(
         T const& data, std::chrono::duration<Rep, Period> timeout, std::function<void(LockingQueueState, size_t)> callback = [](LockingQueueState, size_t) {}) {
-        {
-            std::unique_lock<std::mutex> lock(guard);
-            if(maxSize == 0) {
-                while(!queue.empty()) {  // maxSize can change after elements were queued
-                    queue.pop();
-                }
-                return true;
-            }
-            if(!blocking) {
-                while(queue.size() >= maxSize) {  // Drop the oldest until the next one fits; maxSize can shrink
-                    queue.pop();
-                }
-            } else {
-                if(queue.size() >= maxSize) {
-                    callback(LockingQueueState::BLOCKED, queue.size());
-                }
-                bool pred = signalPop.wait_for(lock, timeout, [this]() { return queue.size() < maxSize || destructed; });
-                if(!pred) {
-                    callback(LockingQueueState::CANCELLED, queue.size());
-                }
-                if(!pred) return false;
-                if(destructed) return false;
-            }
-
-            queue.push(data);
-
-            callback(LockingQueueState::SUCCESS, queue.size());
-        }
-        signalPush.notify_all();
-        return true;
+        return pushWhenFree(data, callback, [this, timeout](std::unique_lock<std::mutex>& lock) {
+            return signalPop.wait_for(lock, timeout, [this]() { return queue.size() < maxSize || destructed; });
+        });
     }
 
     template <typename Rep, typename Period>
     bool tryWaitAndPush(
         T&& data, std::chrono::duration<Rep, Period> timeout, std::function<void(LockingQueueState, size_t)> callback = [](LockingQueueState, size_t) {}) {
-        {
-            std::unique_lock<std::mutex> lock(guard);
-            if(maxSize == 0) {
-                while(!queue.empty()) {  // maxSize can change after elements were queued
-                    queue.pop();
-                }
-                return true;
-            }
-            if(!blocking) {
-                while(queue.size() >= maxSize) {  // Drop the oldest until the next one fits; maxSize can shrink
-                    queue.pop();
-                }
-            } else {
-                if(queue.size() >= maxSize) {
-                    callback(LockingQueueState::BLOCKED, queue.size());
-                }
-                bool pred = signalPop.wait_for(lock, timeout, [this]() { return queue.size() < maxSize || destructed; });
-                if(!pred) {
-                    callback(LockingQueueState::CANCELLED, queue.size());
-                }
-                if(!pred) return false;
-                if(destructed) return false;
-            }
-
-            queue.push(std::move(data));
-
-            callback(LockingQueueState::SUCCESS, queue.size());
-        }
-        signalPush.notify_all();
-        return true;
+        return pushWhenFree(std::move(data), callback, [this, timeout](std::unique_lock<std::mutex>& lock) {
+            return signalPop.wait_for(lock, timeout, [this]() { return queue.size() < maxSize || destructed; });
+        });
     }
 
     bool empty() const {
@@ -330,6 +202,53 @@ class LockingQueue {
     }
 
    private:
+    bool consumeAllAndUnlock(std::unique_lock<std::mutex>& lock, const std::function<void(T&)>& callback) {
+        std::queue<T> items;
+        std::swap(items, queue);
+        lock.unlock();
+        signalPop.notify_all();
+        for(; !items.empty(); items.pop()) {
+            callback(items.front());
+        }
+        return true;
+    }
+
+    template <typename U, typename WaitForSpace>
+    bool pushWhenFree(U&& data, const std::function<void(LockingQueueState, size_t)>& callback, WaitForSpace waitForSpace) {
+        std::unique_lock<std::mutex> lock(guard);
+        if(maxSize == 0) {
+            while(!queue.empty()) {  // maxSize can change after elements were queued
+                queue.pop();
+            }
+            return true;
+        }
+        if(!blocking) {
+            while(queue.size() >= maxSize) {  // Drop the oldest until the next one fits; maxSize can shrink
+                queue.pop();
+            }
+        } else {
+            if(queue.size() >= maxSize) {
+                const auto size = queue.size();
+                lock.unlock();
+                callback(LockingQueueState::BLOCKED, size);
+                lock.lock();
+            }
+            if(!waitForSpace(lock)) {
+                const auto size = queue.size();
+                lock.unlock();
+                callback(LockingQueueState::CANCELLED, size);
+                return false;
+            }
+            if(destructed) return false;
+        }
+        queue.push(std::forward<U>(data));
+        const auto size = queue.size();
+        lock.unlock();
+        callback(LockingQueueState::SUCCESS, size);
+        signalPush.notify_all();
+        return true;
+    }
+
     unsigned maxSize = std::numeric_limits<unsigned>::max();
     bool blocking = true;
     std::queue<T> queue;

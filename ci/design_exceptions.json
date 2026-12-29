@@ -1,1 +1,3 @@
-{}
+{
+  "src/pipeline/MessageQueue.cpp|MessageQueue::callCallbacks|callback-under-lock": "callbacksMtx is a recursive mutex, so a callback can add or remove callbacks. removeCallback() on another thread waits until the running callbacks have finished (#2592)."
+}

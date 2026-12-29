@@ -46,7 +46,7 @@ MESSAGES = {
     "callback-under-lock": (
         "Call the callback after the lock is released: copy the callbacks while the lock is held, "
         "end the lock scope (or call unlock()), then call the copies "
-        "(example: MessageQueue::callCallbacks in src/pipeline/MessageQueue.cpp). "
+        "(example: the log callbacks in DeviceBase::init2 in src/device/DeviceBase.cpp). "
         "A callback that calls back into this object (for example to remove itself) then cannot deadlock."
     ),
 }
