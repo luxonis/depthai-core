@@ -228,8 +228,7 @@ void requireExactlyOneStereoPairedSlave(const std::map<dai::CameraBoardSocket, s
     REQUIRE(isPartOfStereoPair(slaves.front(), stereoPairs));
 }
 
-void requireStartThrows(const std::vector<CameraRequest>& requests, const std::string& errorFragment) {
-    auto device = makeRvc4DeviceOrSkip();
+void requireStartThrows(std::shared_ptr<dai::Device> device, const std::vector<CameraRequest>& requests, const std::string& errorFragment) {
     dai::Pipeline pipeline(std::move(device));
 
     for(const auto& request : requests) {
@@ -498,23 +497,21 @@ TEST_CASE("Fsync metadata state selection", "[fsync][metadata]") {
                                     {dai::CameraBoardSocket::CAM_C, dai::ImgFrame::Fsync::INPUT, 30.0f},
                                 });
     }
-}
 
-TEST_CASE("Fsync invalid configurations error out", "[fsync][metadata]") {
-    SECTION("A-S@30 | B-S@55") {
-        requireStartThrows(
-            {
-                {dai::CameraBoardSocket::CAM_A, 30.0f, dai::CameraControl::FrameSyncMode::INPUT},
-                {dai::CameraBoardSocket::CAM_B, 55.0f, dai::CameraControl::FrameSyncMode::INPUT},
-            },
-            "only 1 fsync fps");
+    SECTION("A-S@30 | B-S@55 is an error") {
+        requireStartThrows(device,
+                           {
+                               {dai::CameraBoardSocket::CAM_A, 30.0f, dai::CameraControl::FrameSyncMode::INPUT},
+                               {dai::CameraBoardSocket::CAM_B, 55.0f, dai::CameraControl::FrameSyncMode::INPUT},
+                           },
+                           "only 1 fsync fps");
     }
 
-    SECTION("A-M@30") {
-        requireStartThrows(
-            {
-                {dai::CameraBoardSocket::CAM_A, 30.0f, dai::CameraControl::FrameSyncMode::OUTPUT},
-            },
-            "unsupported on RVC4");
+    SECTION("A-M@30 is an error") {
+        requireStartThrows(device,
+                           {
+                               {dai::CameraBoardSocket::CAM_A, 30.0f, dai::CameraControl::FrameSyncMode::OUTPUT},
+                           },
+                           "unsupported on RVC4");
     }
 }

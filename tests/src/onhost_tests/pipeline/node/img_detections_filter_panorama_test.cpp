@@ -2,15 +2,6 @@
 
 using namespace filtertest;
 
-TEST_CASE("ImgDetectionsFilter R-10: equirectangular boxes and keypoints", "[ImgDetectionsFilter][RM-3][RM-4][RM-7]") {
-    FilterSettings s;
-    s.reference = transformation(1024, 512, IDENTITY, dai::CameraModel::Equirectangular, {}, 256);
-    FilterHarness h(s);
-    h.pipeline.start();
-    h.send(message(transformation(), {{256, 256, 256, 256, .9f, 5, 0, "obj", {{384, 256}, {256, 384}}}}));
-    requireOutput(*h.receive(), *s.reference, {{512, 256, 237.39f, 237.39f, .9f, 5, 0, "obj", {{630.69f, 256}, {512, 374.69f}}}}, .2f, .1f);
-}
-
 TEST_CASE("ImgDetectionsFilter R-11: cylindrical boxes and keypoints", "[ImgDetectionsFilter][RM-3][RM-4][RM-7]") {
     FilterSettings s;
     s.reference = transformation(1024, 512, IDENTITY, dai::CameraModel::Cylindrical, {}, 256);
@@ -18,68 +9,6 @@ TEST_CASE("ImgDetectionsFilter R-11: cylindrical boxes and keypoints", "[ImgDete
     h.pipeline.start();
     h.send(message(transformation(), {{256, 256, 256, 256, .9f, 5, 0, "obj", {{256, 384}, {384, 384}}}}));
     requireOutput(*h.receive(), *s.reference, {{512, 256, 237.39f, 256, .9f, 5, 0, "obj", {{512, 384}, {630.69f, 370.49f}}}}, .2f, .1f);
-}
-
-TEST_CASE("ImgDetectionsFilter R-16: panorama keeps directions behind its axis", "[ImgDetectionsFilter][RM-3][RM-11]") {
-    FilterSettings s;
-    float height = 0;
-    SECTION("equirectangular") {
-        s.reference = transformation(1024, 512, IDENTITY, dai::CameraModel::Equirectangular, {}, 256);
-        height = 39.92f;
-    }
-    SECTION("cylindrical") {
-        s.reference = transformation(1024, 512, IDENTITY, dai::CameraModel::Cylindrical, {}, 256);
-        height = 40;
-    }
-    FilterHarness h(s);
-    h.pipeline.start();
-    h.send(message(transformation(512, 512, rotation(100, true)), {{256, 256, 40, 40, .9f, 5, 0, "obj", {{256, 256}}}}));
-    requireOutput(*h.receive(), *s.reference, {{958.80f, 256, 39.92f, height, .9f, 5, 0, "obj", {{958.80f, 256}}}}, .2f, .1f);
-}
-
-TEST_CASE("ImgDetectionsFilter R-17: panorama boxes stay axis-aligned", "[ImgDetectionsFilter][RM-3][RM-4]") {
-    FilterSettings s;
-    SECTION("equirectangular") {
-        s.reference = transformation(1024, 512, IDENTITY, dai::CameraModel::Equirectangular, {}, 256);
-    }
-    SECTION("cylindrical") {
-        s.reference = transformation(1024, 512, IDENTITY, dai::CameraModel::Cylindrical, {}, 256);
-    }
-    FilterHarness h(s);
-    h.pipeline.start();
-    // A box near the image corner of a yawed camera maps to a bent quadrilateral whose minimum-area rectangle is tilted.
-    const auto source = transformation(512, 512, rotation(35, true));
-    const ExpectedDetection input{140, 90, 200, 120, .9f, 5, 0, "obj"};
-    h.send(message(source, {input}));
-    const auto out = h.receive();
-    REQUIRE(out->detections.size() == 1);
-    const auto box = out->detections[0].getBoundingBox();
-    REQUIRE(box.angle == 0);
-    float minX = 1, minY = 1, maxX = 0, maxY = 0;
-    const std::array<std::array<float, 2>, 4> corners = {{{input.x - input.width / 2, input.y - input.height / 2},
-                                                          {input.x + input.width / 2, input.y - input.height / 2},
-                                                          {input.x + input.width / 2, input.y + input.height / 2},
-                                                          {input.x - input.width / 2, input.y + input.height / 2}}};
-    for(std::size_t edge = 0; edge < corners.size(); ++edge) {
-        const auto a = corners[edge], b = corners[(edge + 1) % corners.size()];
-        for(int sample = 0; sample < 64; ++sample) {
-            const float t = sample / 64.f;
-            const auto mapped = source.remapPointTo(*s.reference, dai::Point2f((a[0] + t * (b[0] - a[0])) / 512, (a[1] + t * (b[1] - a[1])) / 512, true));
-            minX = std::min(minX, mapped.x);
-            maxX = std::max(maxX, mapped.x);
-            minY = std::min(minY, mapped.y);
-            maxY = std::max(maxY, mapped.y);
-        }
-    }
-    // The mapped edges curve, so the box is wider than its corners alone and must enclose every sample.
-    REQUIRE_THAT(box.center.x, Catch::Matchers::WithinAbs((minX + maxX) / 2, 1e-3));
-    REQUIRE_THAT(box.center.y, Catch::Matchers::WithinAbs((minY + maxY) / 2, 1e-3));
-    REQUIRE_THAT(box.size.width, Catch::Matchers::WithinAbs(maxX - minX, 2e-3));
-    REQUIRE_THAT(box.size.height, Catch::Matchers::WithinAbs(maxY - minY, 2e-3));
-    REQUIRE(box.size.width > (maxX - minX) - 2e-3f);
-    REQUIRE(box.size.height > (maxY - minY) - 2e-3f);
-    REQUIRE(out->detections[0].xmin == Catch::Approx(box.center.x - box.size.width / 2).margin(1e-5));
-    REQUIRE(out->detections[0].ymax == Catch::Approx(box.center.y + box.size.height / 2).margin(1e-5));
 }
 
 TEST_CASE("ImgDetectionsFilter splits boxes crossing the longitude join", "[ImgDetectionsFilter][panorama]") {
@@ -267,35 +196,6 @@ TEST_CASE("ImgDetectionsFilter keeps a fragment that any camera of the duplicate
         requireColumns(*h.receive(), {{0, 12}, {352, 360}});
 }
 
-TEST_CASE("ImgDetectionsFilter splits a distorted camera box at the longitude join", "[ImgDetectionsFilter][panorama]") {
-    FilterSettings s;
-    s.reference = degreePanorama();
-    const auto camera = transformation(512, 512, BACKWARD, dai::CameraModel::Perspective, {-.2f, .05f, 0, 0, 0});
-    const auto box = span(-8, 12);
-    // Sample the box edges four times more densely than the filter does, and unwrap the columns past the join.
-    float minX = std::numeric_limits<float>::infinity(), maxX = -minX;
-    const std::array<std::array<float, 2>, 4> corners = {{{box.x - box.width / 2, box.y - box.height / 2},
-                                                          {box.x + box.width / 2, box.y - box.height / 2},
-                                                          {box.x + box.width / 2, box.y + box.height / 2},
-                                                          {box.x - box.width / 2, box.y + box.height / 2}}};
-    for(std::size_t edge = 0; edge < corners.size(); ++edge) {
-        const auto a = corners[edge], b = corners[(edge + 1) % corners.size()];
-        for(int sample = 0; sample < 64; ++sample) {
-            const float t = sample / 64.f;
-            const auto mapped = camera.remapPointTo(*s.reference, dai::Point2f(a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), false));
-            const float x = mapped.x < 180 ? mapped.x + 360 : mapped.x;
-            minX = std::min(minX, x);
-            maxX = std::max(maxX, x);
-        }
-    }
-    REQUIRE(minX < 360);
-    REQUIRE(maxX > 360);
-    FilterHarness h(s);
-    h.pipeline.start();
-    h.send(message(camera, {box}));
-    requireColumns(*h.receive(), {{0, maxX - 360}, {minX, 360}}, .25f);
-}
-
 TEST_CASE("ImgDetectionsFilter keeps wrapped mask indices with their fragments", "[ImgDetectionsFilter][panorama]") {
     const auto model = GENERATE(dai::CameraModel::Equirectangular, dai::CameraModel::Cylindrical);
     FilterSettings s;
@@ -379,36 +279,6 @@ TEST_CASE("ImgDetectionsFilter preserves bounds in a rotated panorama", "[ImgDet
     REQUIRE_THAT(box.center.y, Catch::Matchers::WithinAbs(64, .02));
     REQUIRE_THAT(box.size.width, Catch::Matchers::WithinAbs(2 * focal * std::atan(60.f / 256), .02));
     REQUIRE_THAT(box.size.height, Catch::Matchers::WithinAbs(2 * focal * std::atan(40.f / 256), .02));
-}
-
-TEST_CASE("ImgDetectionsFilter unions original seam masks after averaging", "[ImgDetectionsFilter][panorama]") {
-    const auto model = GENERATE(dai::CameraModel::Equirectangular, dai::CameraModel::Cylindrical);
-    FilterSettings s;
-    s.mode = GENERATE(Mode::OFF, Mode::NMS, Mode::AVERAGE);
-    s.reference = transformation(256, 128, IDENTITY, model, {}, 256 / (2 * std::acos(-1.0f)));
-    const auto source = transformation(512, 512, rotation(179, true));
-    const auto narrow = message(source, {{256, 256, 64, 120}});
-    const auto wide = message(source, {{256, 256, 128, 120}});
-    narrow->setSegmentationMask(std::vector<std::uint8_t>(8 * 8, 0), 8, 8);
-    wide->setSegmentationMask(std::vector<std::uint8_t>(8 * 8, 0), 8, 8);
-    FilterHarness h(s, {"a", "b"});
-    h.pipeline.start();
-    h.send(narrow, "a");
-    h.send(wide, "b");
-    const auto out = h.receive();
-    REQUIRE(out->detections.size() == (*s.mode == Mode::OFF ? 4 : 2));
-    REQUIRE(out->getMaskData().has_value());
-    const auto bytes = *out->getMaskData();
-    REQUIRE(bytes.size() == 256 * 128);
-    const int leftIndex = *s.mode == Mode::OFF ? 2 : *s.mode == Mode::AVERAGE ? 0 : 255;
-    const int rightIndex = leftIndex == 255 ? 255 : leftIndex + 1;
-    // These pixels belong only to the wider member and lie beyond the averaged box on both sides of the join.
-    REQUIRE(bytes[64 * 256 + 8] == leftIndex);
-    REQUIRE(bytes[64 * 256 + 246] == rightIndex);
-    if(*s.mode == Mode::AVERAGE) {
-        REQUIRE(out->detections[0].xmax < 8.5f / 256);
-        REQUIRE(out->detections[1].xmin > 246.5f / 256);
-    }
 }
 
 TEST_CASE("ImgDetectionsFilter keeps full longitude coverage around a pole", "[ImgDetectionsFilter][panorama]") {

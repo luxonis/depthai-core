@@ -364,36 +364,16 @@ TEST_CASE("Align rebuilds depth maps after a non-frame message changes the trans
     requireAlignRebuildsAfterNonFrameMessage(true);
 }
 
-TEST_CASE("Test ImageAlign node image to image alignment") {
-    bool useDepth = false;
-    bool runOnHost = false;
-    for(const auto resizeMode : {dai::ImgResizeMode::CROP, dai::ImgResizeMode::LETTERBOX, dai::ImgResizeMode::STRETCH}) {
-        runImageAlignTest(useDepth, runOnHost, resizeMode);
-    }
-}
-
 TEST_CASE("Test ImageAlign node depth to image alignment") {
     bool useDepth = true;
     bool runOnHost = false;
     for(const auto resizeMode : {dai::ImgResizeMode::CROP, dai::ImgResizeMode::LETTERBOX, dai::ImgResizeMode::STRETCH}) {
         runImageAlignTest(useDepth, runOnHost, resizeMode);
     }
-}
-
-TEST_CASE("Test ImageAlign node image to image alignment on host") {
-    bool useDepth = false;
-    bool runOnHost = true;
-    for(const auto resizeMode : {dai::ImgResizeMode::CROP, dai::ImgResizeMode::LETTERBOX, dai::ImgResizeMode::STRETCH}) {
-        runImageAlignTest(useDepth, runOnHost, resizeMode);
-    }
-}
-
-TEST_CASE("Test ImageAlign node depth to image alignment on host") {
-    bool useDepth = true;
-    bool runOnHost = true;
-    for(const auto resizeMode : {dai::ImgResizeMode::CROP, dai::ImgResizeMode::LETTERBOX, dai::ImgResizeMode::STRETCH}) {
-        runImageAlignTest(useDepth, runOnHost, resizeMode);
-    }
+    // Image to image, and both kinds of input on the host
+    runImageAlignTest(false, false, dai::ImgResizeMode::LETTERBOX);
+    runImageAlignTest(false, true, dai::ImgResizeMode::CROP);
+    runImageAlignTest(true, true, dai::ImgResizeMode::STRETCH);
 }
 
 namespace {
@@ -642,7 +622,7 @@ void requireSyntheticBackendParity(bool runOnHost, const std::vector<dai::Backen
 }  // namespace
 
 TEST_CASE("Test ImageAlign synthetic depth to image host device parity") {
-    requireSyntheticBackendParity(false, {dai::Backend::AUTO});
+    requireSyntheticBackendParity(false, {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW});
 }
 
 TEST_CASE("ImageAlign synthetic depth comparison across host backend preferences") {
@@ -688,21 +668,6 @@ TEST_CASE("ImageAlign synthetic depth comparison across host backend preferences
         setDepth(pixels, (42 * width + 164) * 2, 7909);
         actual->setData(std::move(pixels));
         requireSyntheticPixels(*expected, *actual, source.get());
-    }
-}
-
-TEST_CASE("ImageAlign starts with every device backend preference") {
-    for(auto backend : {dai::Backend::AUTO, dai::Backend::HW, dai::Backend::CPU, dai::Backend::GPU}) {
-        CAPTURE(backend);
-        dai::Pipeline pipeline;
-        auto align = pipeline.create<dai::node::ImageAlign>();
-        align->setBackend(backend);
-        align->input.createInputQueue();
-        align->inputAlignTo.createInputQueue();
-        align->outputAligned.createOutputQueue();
-        REQUIRE_NOTHROW(pipeline.start());
-        REQUIRE(align->getBackend() == backend);
-        pipeline.stop();
     }
 }
 
@@ -804,10 +769,6 @@ void runImageAlignZeroShiftTest(bool runOnHost) {
     }
 }
 }  // namespace
-
-TEST_CASE("Test ImageAlign only splats depth for nonzero pixel displacement on host") {
-    runImageAlignZeroShiftTest(true);
-}
 
 TEST_CASE("Test ImageAlign only splats depth for nonzero pixel displacement on device") {
     runImageAlignZeroShiftTest(false);

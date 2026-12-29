@@ -57,6 +57,7 @@ int32_t dai_color_bgr_to_gray(const DaiImage* src_imgs, int32_t n_src, const Dai
 int32_t dai_color_bgr_to_yuv420(const DaiImage* src_imgs, int32_t n_src, const DaiImage* y, const DaiImage* c0, const DaiImage* c1, int32_t flags);
 int32_t dai_color_bgr_to_yuyv(const DaiImage* src_img, const DaiImage* dst_img);
 int32_t dai_color_yuv420_to_bgr(const DaiImage* y, const DaiImage* c0, const DaiImage* c1, const DaiImage* dst_imgs, int32_t n_dst, int32_t flags);
+int32_t dai_color_yuv420sp_full_to_bgr(const DaiImage* y, const DaiImage* uv, const DaiImage* dst_img, int32_t flags);
 int32_t dai_color_yuyv_to_bgr(const DaiImage* src_img, const DaiImage* dst_imgs, int32_t n_dst, int32_t flags);
 
 int32_t dai_contour_min_area_rect(const DaiImage* points, float* out);

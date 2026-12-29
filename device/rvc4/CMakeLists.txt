@@ -475,10 +475,6 @@ set(DEPTHAI_COMMON_SOURCES
     src/pipeline/node/XLinkOut.cpp
     src/pipeline/node/XLinkIn.cpp
     src/pipeline/node/DetectionParserNode.cpp
-    src/pipeline/node/ImgDetectionsFilter.cpp
-    src/pipeline/node/SegmentationParser.cpp
-    src/pipeline/node/SpatialLocationCalculator.cpp
-    src/pipeline/node/MessageDemux/MessageDemux.cpp
     src/pipeline/node/Script/Script.cpp
     src/utilities/CameraDiscovery.cpp
     src/utilities/CbaSensorDriver.cpp
@@ -489,30 +485,6 @@ set(DEPTHAI_COMMON_SOURCES
     src/pipeline/node/ImgTransformationUtils.cpp
     src/pipeline/MultiDeviceCalibrationStore.cpp
 )
-
-if(DEPTHAI_BUILD_BETA)
-    list(APPEND DEPTHAI_COMMON_SOURCES
-        src/pipeline/node/ClassificationParser.cpp
-        src/pipeline/node/ClassificationSequenceParser.cpp
-        src/pipeline/node/EmbeddingsParser.cpp
-        src/pipeline/node/FastSAMParser.cpp
-        src/pipeline/node/HRNetParser.cpp
-        src/pipeline/node/ImageOutputParser.cpp
-        src/pipeline/node/KeypointParser.cpp
-        src/pipeline/node/LaneDetectionParser.cpp
-        src/pipeline/node/MLSDParser.cpp
-        src/pipeline/node/MPPalmDetectionParser.cpp
-        src/pipeline/node/MapOutputParser.cpp
-        src/pipeline/node/PPTextDetectionParser.cpp
-        src/pipeline/node/RFDETRParser.cpp
-        src/pipeline/node/RegressionParser.cpp
-        src/pipeline/node/SCRFDParser.cpp
-        src/pipeline/node/SuperAnimalParser.cpp
-        src/pipeline/node/XFeatMonoParser.cpp
-        src/pipeline/node/XFeatStereoParser.cpp
-        src/pipeline/node/YuNetParser.cpp
-    )
-endif()
 
 # ---------------------------------------------------------------------
 # Platform-specific source list
@@ -553,7 +525,6 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/pipeline/node/Replay/Replay.cpp
     src/pipeline/node/Record/Record.cpp
     src/utilities/RecordingStoreDevice.cpp
-    src/pipeline/node/Sync/Sync.cpp
     src/pipeline/node/ImageManip/rvc4/ImageManipRvc4.cpp
     src/pipeline/node/ImageManip/rvc4/gpu/ImageManipGPU.cpp
     src/pipeline/node/PointCloud/PointCloudGpu.cpp
@@ -562,7 +533,6 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/pipeline/node/SystemResourceCounters.cpp
     src/pipeline/node/Warp/Warp.cpp
     src/pipeline/node/Rectification.cpp
-    src/pipeline/node/PipelineEventAggregation.cpp
     src/pipeline/node/Vpp/Vpp.cpp
     src/pipeline/node/Vpp/VppImpl.cpp
     src/pipeline/node/GPUStereo/GPUStereo.cpp
@@ -693,16 +663,6 @@ target_include_directories(depthai-device-core
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/src/pipeline/node/GPUStereo>"
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/src/pipeline/node/GPUStereo/gpu_stereo>"
 )
-
-# Add clang format after specifying include directories
-option(DEPTHAI_DEVICE_KB_CLANG_FORMAT "Enable clang-format target" ON)
-
-if(DEPTHAI_DEVICE_KB_CLANG_FORMAT)
-    # HEADER DIRECTORIES
-    set(header_dirs "${CMAKE_CURRENT_LIST_DIR}/include")
-    include(ClangFormat)
-    target_clangformat_setup(depthai-device-core "${header_dirs}")
-endif()
 
 # Force Colored output when using Ninja
 # Global option - affects all targets

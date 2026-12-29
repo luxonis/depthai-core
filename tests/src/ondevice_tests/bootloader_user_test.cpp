@@ -6,24 +6,16 @@
 #include "depthai/device/DeviceBootloader.hpp"
 #include "depthai/xlink/XLinkConnection.hpp"
 
-TEST_CASE("isUserBootloader returns false on a USB bootloader without sending a request") {
-    auto [found, info] = dai::DeviceBase::getAnyAvailableDevice(std::chrono::seconds(30));  // Waits for a device the previous test is still rebooting
-    REQUIRE(found);
-    dai::DeviceBootloader bootloader(info);
-    if(bootloader.getType() != dai::DeviceBootloader::Type::USB) SKIP("Needs a USB bootloader");
-
-    bootloader.close();  // Sending the unsupported request now fails, so the check must not send it
-    bool isUser = true;
-    REQUIRE_NOTHROW(isUser = bootloader.isUserBootloader());
-    REQUIRE_FALSE(isUser);
-}
-
 TEST_CASE("getFlashedVersion keeps the flashed bootloader version after the embedded bootloader is booted") {
     auto [found, info] = dai::DeviceBase::getAnyAvailableDevice(std::chrono::seconds(30));
     REQUIRE(found);
     if(info.state == X_LINK_UNBOOTED) {
         dai::DeviceBootloader bootloader(info);
         REQUIRE_FALSE(bootloader.getFlashedVersion().has_value());
+        if(bootloader.getType() == dai::DeviceBootloader::Type::USB) {
+            bootloader.close();  // Sending the unsupported request now fails, so the check must not send it
+            REQUIRE_FALSE(bootloader.isUserBootloader());
+        }
         return;
     }
 

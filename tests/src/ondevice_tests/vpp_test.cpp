@@ -283,29 +283,6 @@ TEST_CASE("DepthAI VPP multiple configs without recreating pipeline") {
     pipeline.wait();
 }
 
-TEST_CASE("DepthAI VPP rejects depth and disparity together", "[vpp-host]") {
-    auto source = node::ImageManip::create();
-    auto vpp = node::Vpp::create();
-    source->out.link(vpp->left);
-    source->out.link(vpp->right);
-    source->out.link(vpp->depth);
-    REQUIRE(vpp->depth.isConnected());
-    REQUIRE_FALSE(vpp->disparity.isConnected());
-
-    source->out.link(vpp->disparity);
-    REQUIRE_THROWS_AS(vpp->postBuildStage(), std::invalid_argument);
-}
-
-TEST_CASE("DepthAI VPP rejects neither depth nor disparity", "[vpp-host]") {
-    auto source = node::ImageManip::create();
-    auto vpp = node::Vpp::create();
-    source->out.link(vpp->left);
-    source->out.link(vpp->right);
-
-    vpp->buildStage1();
-    REQUIRE_THROWS_AS(vpp->postBuildStage(), std::invalid_argument);
-}
-
 TEST_CASE("DepthAI VPP accepts direct synchronized groups", "[vpp-host]") {
     auto source = node::Sync::create();
     auto vpp = node::Vpp::create();
@@ -355,6 +332,9 @@ TEST_CASE("DepthAI VPP preserves unlinked optional inputs", "[vpp-host]") {
     REQUIRE(vpp->sync->inputs.has("confidence"));
     REQUIRE(&vpp->confidence == confidence);
     REQUIRE(vpp->confidence.isConnected());
+
+    source->out.link(useDepth ? vpp->disparity : vpp->depth);
+    REQUIRE_THROWS_AS(vpp->postBuildStage(), std::invalid_argument);
 }
 
 TEST_CASE("DepthAI VPP accepts depth or disparity without confidence", "[depth-fw]") {

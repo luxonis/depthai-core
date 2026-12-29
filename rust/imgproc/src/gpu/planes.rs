@@ -1,15 +1,17 @@
 use super::memory::Chain;
 use super::remap::{affine_tables, check_remap, check_warp, enqueue_remap, enqueue_warp};
+use super::resize::{check_resize, enqueue_resize};
 use super::runtime::{Ctx, Family};
 use super::{gpu_call, handle_at, test_view, with_chain};
 use crate::abi::{export, DaiImage, Elem, Error, Result};
 use crate::remap::dai_remap_linear;
 
-pub static FAMILY: Family = Family::new("planes", include_str!("cl/remap.cl"), probe);
+pub static FAMILY: Family = Family::new("planes", concat!(include_str!("cl/remap.cl"), include_str!("cl/resize.cl")), probe);
 
 enum Op<'a> {
     Warp { tables: &'a [i32], tbuf: u64 },
     Remap { xy: DaiImage, xybuf: u64, fr: DaiImage, frbuf: u64 },
+    Resize { plan: &'a [u32], pbuf: u64 },
 }
 
 struct Plane<'a> {
@@ -48,6 +50,7 @@ fn check(p: &Plane) -> Result {
     match &p.op {
         Op::Warp { tables, .. } => check_warp(&p.s, &p.d, tables).map(|_| ()),
         Op::Remap { xy, fr, .. } => check_remap(&p.s, &p.d, xy, fr).map(|_| ()),
+        Op::Resize { plan, .. } => check_resize(&p.s, &p.d, plan).map(|_| ()),
     }
 }
 
@@ -55,6 +58,7 @@ fn enqueue(c: &mut Ctx, ch: &mut Chain, p: &Plane) -> Result {
     match &p.op {
         Op::Warp { tables, tbuf } => enqueue_warp(c, ch, &p.s, p.sbuf, &p.d, p.dbuf, tables, *tbuf, p.bval),
         Op::Remap { xy, xybuf, fr, frbuf } => enqueue_remap(c, ch, &p.s, p.sbuf, &p.d, p.dbuf, xy, *xybuf, fr, *frbuf, p.bval),
+        Op::Resize { plan, pbuf } => enqueue_resize(c, ch, &p.s, p.sbuf, &p.d, p.dbuf, plan, *pbuf),
     }
 }
 
@@ -79,6 +83,7 @@ export! {
             let op = match at(kinds, i)? {
                 0 => Op::Warp { tables: slice_at(at(aux, i)?, at(aux_lens, i)?)?, tbuf: handle_at(aux_bufs, i) },
                 1 => Op::Remap { xy: at(maps, 2 * i)?, xybuf: handle_at(map_bufs, 2 * i), fr: at(maps, 2 * i + 1)?, frbuf: handle_at(map_bufs, 2 * i + 1) },
+                2 => Op::Resize { plan: slice_at(at(aux, i)?, at(aux_lens, i)?)?, pbuf: handle_at(aux_bufs, i) },
                 _ => return Err(Error::Arg),
             };
             let s = at(srcs, i)?;
@@ -150,5 +155,5 @@ fn probe(c: &mut Ctx) -> Result<bool> {
         });
         good &= cpu_status == 0 && r.is_ok() && cpu == gpu;
     }
-    Ok(good)
+    Ok(good && super::resize::probe(c)?)
 }

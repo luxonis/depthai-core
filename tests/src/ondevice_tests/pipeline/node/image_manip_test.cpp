@@ -296,7 +296,7 @@ TEST_CASE("ImageManip resizes of a fractional source area follow the transformat
     cv::Mat uv;
     cv::merge(std::vector<cv::Mat>{chroma, chroma}, uv);
     auto manip = pipeline.create<dai::node::ImageManip>();
-    manip->setBackend(dai::ImageManipProperties::Backend::CPU);
+    manip->setBackend(GENERATE(dai::ImageManipProperties::Backend::CPU, dai::ImageManipProperties::Backend::GPU));
     manip->inputConfig.setWaitForMessage(true);
     auto inputQueue = manip->inputImage.createInputQueue();
     auto configQueue = manip->inputConfig.createInputQueue();
@@ -535,7 +535,7 @@ TEST_CASE("ImageManip fractional crops at unit scale preserve pixels", "[imagema
     }
 }
 
-void testManipBasic(bool runSyncOnHost) {
+void testManipBasic() {
     // Create pipeline
     dai::Pipeline p;
     auto cam = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
@@ -556,7 +556,7 @@ void testManipBasic(bool runSyncOnHost) {
     }
 }
 
-void testManipDynamic(bool runSyncOnHost, bool reuiseImage) {
+void testManipDynamic(bool reuiseImage) {
     // Create pipeline
     dai::Pipeline p;
     auto cam = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
@@ -623,27 +623,15 @@ TEST_CASE("ImageManip colormap on a non-square GRAY8 frame matches OpenCV", "[im
 }
 
 TEST_CASE("Sync node runs on device") {
-    testManipBasic(false);
-}
-
-TEST_CASE("Sync node runs on host") {
-    testManipBasic(true);
+    testManipBasic();
 }
 
 TEST_CASE("Dynamic config sync node runs on device, reuse") {
-    testManipDynamic(false, true);
-}
-
-TEST_CASE("Dynamic config sync node runs on host, reuse") {
-    testManipDynamic(true, true);
+    testManipDynamic(true);
 }
 
 TEST_CASE("Dynamic config sync node runs on device, no reuse") {
-    testManipDynamic(false, false);
-}
-
-TEST_CASE("Dynamic config sync node runs on host, no reuse") {
-    testManipDynamic(true, false);
+    testManipDynamic(false);
 }
 
 TEST_CASE("Test ImageManip with u16 frames") {

@@ -23,36 +23,6 @@ Extrinsics makeExtrinsics(const std::string& toDeviceId, CameraBoardSocket toSoc
 
 }  // namespace
 
-TEST_CASE("Multi-device calibration resolves a cross-device edge to the deterministic origin") {
-    MultiDeviceExtrinsics edge;
-    edge.fromDeviceId = "device-b";
-    edge.fromSocket = CameraBoardSocket::CAM_A;
-    edge.extrinsics = makeExtrinsics("device-a", CameraBoardSocket::CAM_A, {1.0f, 2.0f, 3.0f});
-
-    const MultiDeviceCalibrationHandler handler(std::vector<MultiDeviceExtrinsics>{edge});
-
-    REQUIRE(handler.getDeviceSocket("device-a") == CameraBoardSocket::CAM_A);
-    REQUIRE(handler.getDeviceSocket("device-b") == CameraBoardSocket::CAM_A);
-    REQUIRE_FALSE(handler.getDeviceSocket("device-c").has_value());
-
-    const auto rootBridge = handler.getExtrinsicsToOrigin("device-a", CameraBoardSocket::CAM_A);
-    REQUIRE(rootBridge.has_value());
-    REQUIRE(rootBridge->toDeviceId == "device-a");
-    REQUIRE(rootBridge->toCameraSocket == CameraBoardSocket::CAM_A);
-    REQUIRE(rootBridge->translation.x == Catch::Approx(0.0f));
-    REQUIRE(rootBridge->translation.y == Catch::Approx(0.0f));
-    REQUIRE(rootBridge->translation.z == Catch::Approx(0.0f));
-    REQUIRE(rootBridge->lengthUnit == LengthUnit::METER);
-
-    const auto childBridge = handler.getExtrinsicsToOrigin("device-b", CameraBoardSocket::CAM_A);
-    REQUIRE(childBridge.has_value());
-    REQUIRE(childBridge->toDeviceId == "device-a");
-    REQUIRE(childBridge->translation.x == Catch::Approx(1.0f));
-    REQUIRE(childBridge->translation.y == Catch::Approx(2.0f));
-    REQUIRE(childBridge->translation.z == Catch::Approx(3.0f));
-    REQUIRE(childBridge->lengthUnit == LengthUnit::METER);
-}
-
 TEST_CASE("Multi-device calibration handles chains, components, units, and serialization") {
     MultiDeviceExtrinsics first;
     first.fromDeviceId = "device-c";

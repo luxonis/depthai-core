@@ -351,6 +351,7 @@ class WarpQ : public Warp {
     struct GpuCopies {
         imgproc::gpu::MapCopy map;
         imgproc::gpu::AffineTables tables;
+        imgproc::gpu::ResizeTables resize;
     };
     std::array<GpuCopies, 2> gpuCopies;
     struct GpuPlane {
@@ -1712,7 +1713,7 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
     };
 
     auto planeOp = optOp;
-    if(gpu != nullptr && planeOp != OptOp::PERSPECTIVE) planeOp = OptOp::AFFINE;
+    if(gpu != nullptr && (planeOp == OptOp::CROP || planeOp == OptOp::AFFINE)) planeOp = OptOp::AFFINE;
     if(planeOp == OptOp::CROP
        && (appliedMatrix[2] / appliedMatrix[8] != offsetX || appliedMatrix[5] / appliedMatrix[8] != offsetY || offsetX != std::floor(offsetX)
            || offsetY != std::floor(offsetY) || appliedSrcWidth > dstWidth - static_cast<size_t>(offsetX)
@@ -1765,7 +1766,7 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
                 std::abs(startX) + std::abs(static_cast<double>(dstContentWidth) / scaleX - static_cast<double>(appliedSrcWidth)) < 1e-3
                 && std::abs(startY) + std::abs(static_cast<double>(dstContentHeight) / scaleY - static_cast<double>(appliedSrcHeight)) < 1e-3;
             bool useOpenCV = false;
-            if(wholeArea && optOp == OptOp::SCALE_DOWN && bpp == 1 && numChannels <= 2
+            if(gpu == nullptr && wholeArea && optOp == OptOp::SCALE_DOWN && bpp == 1 && numChannels <= 2
                && fastCvDownscaleu8(srcData->offset(srcOffset),
                                     dstData->offset(dstOffset),
                                     appliedSrcWidth,
@@ -1775,7 +1776,7 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
                                     dstContentHeight,
                                     dstStride,
                                     numChannels)) {
-            } else if(wholeArea && fastCvEnabled && bpp == 1 && numChannels == 1) {
+            } else if(gpu == nullptr && wholeArea && fastCvEnabled && bpp == 1 && numChannels == 1) {
                 int res = fcvRun([&]() {
                     return fcvScaleu8(src + srcOffset,
                                       appliedSrcWidth,
@@ -1806,7 +1807,16 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
                         plan.prepare(from, to, elem, numChannels, imgproc::Interp::Linear);
                     else
                         plan.prepare(from, to, scaleX, scaleY, startX, startY, elem, numChannels);
-                    imgproc::resize(plan, srcView(), dstView(dstOffset, dstContentWidth, dstContentHeight));
+                    if(gpu != nullptr && (appliedSrcWidth != dstContentWidth || appliedSrcHeight != dstContentHeight)) {
+                        const auto rawSrc = rawSrcView();
+                        const auto aligned = imgproc::alignedView(rawSrc, gpuSrcCopies.emplace_back());
+                        const auto rawDst = dstView(dstOffset, dstContentWidth, dstContentHeight);
+                        const auto& target = gpuDstTargets.emplace_back(rawDst);
+                        if(!copies.resize.fits(plan)) copies.resize = imgproc::gpu::ResizeTables(plan);
+                        gpuJob(aligned, target.view(), aligned.data() == rawSrc.data(), target.view().data() == rawDst.data()).resize = &copies.resize;
+                    } else {
+                        imgproc::resize(plan, srcView(), dstView(dstOffset, dstContentWidth, dstContentHeight));
+                    }
                 } catch(const std::runtime_error& e) {
                     fallbackToWarp = true;
                 }

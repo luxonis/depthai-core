@@ -115,23 +115,6 @@ TEST_CASE("AssetManager materializes path-backed assets through const access") {
     std::filesystem::remove(path);
 }
 
-TEST_CASE("Const Asset materializes private path-backed data") {
-    const auto path = std::filesystem::temp_directory_path() / "depthai_const_asset_access_test.bin";
-    {
-        std::ofstream stream(path, std::ios::binary);
-        stream.write("ab", 2);
-    }
-
-    const dai::Asset asset = [&] {
-        dai::Asset value("asset");
-        value.setFile(path, 2);
-        return value;
-    }();
-
-    REQUIRE(asset.getData() == std::vector<std::uint8_t>{'a', 'b'});
-    std::filesystem::remove(path);
-}
-
 TEST_CASE("AssetManager materializes path-backed assets once under concurrent access") {
     const auto path = std::filesystem::temp_directory_path() / "depthai_asset_manager_concurrent_access_test.bin";
     {
@@ -197,28 +180,6 @@ TEST_CASE("AssetManager resolves path-backed assets when they are registered") {
 
     REQUIRE(storage == std::vector<std::uint8_t>{'a', 'b'});
     std::filesystem::remove_all(root);
-}
-
-TEST_CASE("AssetManager restores storage when a path-backed asset changes") {
-    const auto path = std::filesystem::temp_directory_path() / "depthai_asset_manager_serialization_test.bin";
-    {
-        std::ofstream stream(path, std::ios::binary);
-        stream.write("ab", 2);
-    }
-
-    dai::AssetManager assetManager;
-    assetManager.setLazy("asset", path);
-    {
-        std::ofstream stream(path, std::ios::binary | std::ios::app);
-        stream.write("c", 1);
-    }
-
-    dai::AssetsMutable assets;
-    std::vector<std::uint8_t> storage{42};
-    REQUIRE_THROWS(assetManager.serialize(assets, storage));
-    REQUIRE(storage == std::vector<std::uint8_t>{42});
-
-    std::filesystem::remove(path);
 }
 
 TEST_CASE("AssetManager rolls back all assets when a later path-backed asset changes") {

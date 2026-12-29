@@ -1,5 +1,7 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -155,7 +157,28 @@ std::shared_ptr<dai::ImgFrame> createInputFrame(const cv::Mat& inputImage,
     return inputFrame;
 }
 
-void runCpuGpuBackendComparison(dai::Pipeline& pipeline, dai::ImgFrame::Type type, const std::vector<ManipComparisonCase>& cases, bool enableUndistort) {
+std::vector<std::uint8_t> visiblePixels(const dai::ImgFrame& frame) {
+    const auto data = frame.getData();
+    const auto type = frame.getType();
+    const std::size_t rowBytes = frame.getWidth() * (type == dai::ImgFrame::Type::BGR888i ? 3 : 1);
+    std::vector<std::uint8_t> out;
+    const auto plane = [&](std::size_t offset, std::size_t rows) {
+        for(std::size_t y = 0; y < rows; ++y) {
+            const auto row = data.begin() + static_cast<std::ptrdiff_t>(offset + y * frame.getStride());
+            out.insert(out.end(), row, row + static_cast<std::ptrdiff_t>(rowBytes));
+        }
+    };
+    plane(frame.fb.p1Offset, frame.getHeight());
+    if(type == dai::ImgFrame::Type::NV12) plane(frame.fb.p2Offset, frame.getHeight() / 2);
+    if(type == dai::ImgFrame::Type::BGR888p) {
+        plane(frame.fb.p2Offset, frame.getHeight());
+        plane(frame.fb.p3Offset, frame.getHeight());
+    }
+    return out;
+}
+
+void runCpuGpuBackendComparison(
+    dai::Pipeline& pipeline, dai::ImgFrame::Type type, const std::vector<ManipComparisonCase>& cases, bool enableUndistort, bool samePixels = false) {
     auto cpuManip = pipeline.create<dai::node::ImageManip>()->build();
     auto gpuManip = pipeline.create<dai::node::ImageManip>()->build();
     std::shared_ptr<dai::MessageQueue> cameraOutputQueue;
@@ -226,7 +249,16 @@ void runCpuGpuBackendComparison(dai::Pipeline& pipeline, dai::ImgFrame::Type typ
         REQUIRE(cpuFrame->getHeight() == gpuFrame->getHeight());
         REQUIRE(cpuFrame->getType() == gpuFrame->getType());
 
-        requireImagesSimilar(cpuFrame->getCvFrame(), gpuFrame->getCvFrame());
+        if(samePixels) {
+            const auto cpuPixels = visiblePixels(*cpuFrame);
+            const auto gpuPixels = visiblePixels(*gpuFrame);
+            REQUIRE(cpuPixels.size() == gpuPixels.size());
+            std::size_t different = 0;
+            for(std::size_t i = 0; i < cpuPixels.size(); ++i) different += cpuPixels[i] != gpuPixels[i];
+            REQUIRE(different == 0);
+        } else {
+            requireImagesSimilar(cpuFrame->getCvFrame(), gpuFrame->getCvFrame());
+        }
     }
 
     pipeline.stop();
@@ -474,6 +506,26 @@ TEST_CASE("ImageManip GPU backend matches CPU backend", "[ImageManip][GPU][ondev
     for(const auto type : inputTypes) {
         auto pipeline = createPipelineWithGpuOrSkip();
         runCpuGpuBackendComparison(*pipeline, type, cases, enableUndistort);
+    }
+}
+
+TEST_CASE("ImageManip GPU resize gives the bytes of the CPU resize", "[ImageManip][GPU][ondevice]") {
+    const std::vector<ManipComparisonCase> cases = {
+        {"down 1.5x", cv::Size(640, 360), [](dai::ImageManipConfig& cfg) { cfg.setOutputSize(640, 360, dai::ImageManipConfig::ResizeMode::STRETCH); }},
+        {"down 2x", cv::Size(480, 270), [](dai::ImageManipConfig& cfg) { cfg.setOutputSize(480, 270, dai::ImageManipConfig::ResizeMode::STRETCH); }},
+        {"down and up", cv::Size(416, 704), [](dai::ImageManipConfig& cfg) { cfg.setOutputSize(416, 704, dai::ImageManipConfig::ResizeMode::STRETCH); }},
+        {"up", cv::Size(1920, 1080), [](dai::ImageManipConfig& cfg) { cfg.setOutputSize(1920, 1080, dai::ImageManipConfig::ResizeMode::STRETCH); }},
+        {"letterbox", cv::Size(640, 640), [](dai::ImageManipConfig& cfg) { cfg.setOutputSize(640, 640, dai::ImageManipConfig::ResizeMode::LETTERBOX); }},
+        {"crop at odd position and resize",
+         cv::Size(300, 200),
+         [](dai::ImageManipConfig& cfg) {
+             cfg.addCrop(101, 51, 641, 401);
+             cfg.setOutputSize(300, 200, dai::ImageManipConfig::ResizeMode::STRETCH);
+         }},
+    };
+    for(const auto type : {dai::ImgFrame::Type::GRAY8, dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::BGR888i, dai::ImgFrame::Type::BGR888p}) {
+        auto pipeline = createPipelineWithGpuOrSkip();
+        runCpuGpuBackendComparison(*pipeline, type, cases, /*enableUndistort=*/false, /*samePixels=*/true);
     }
 }
 

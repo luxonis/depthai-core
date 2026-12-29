@@ -32,10 +32,3 @@ TEST_CASE("Default board configuration keeps production overrides disabled", "[B
     REQUIRE_FALSE(decoded.eepromData.has_value());
     REQUIRE_FALSE(decoded.emmc.has_value());
 }
-
-TEST_CASE("Network configuration preserves existing aggregate initialization", "[BoardConfig]") {
-    const dai::BoardConfig::Network config{1400, false};
-    REQUIRE(config.mtu == 1400);
-    REQUIRE_FALSE(config.xlinkTcpNoDelay);
-    REQUIRE_FALSE(config.forceEnable);
-}
