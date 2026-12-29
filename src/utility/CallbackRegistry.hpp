@@ -28,10 +28,11 @@ class CallbackRegistry {
     }
 
     bool remove(int id) {
+        std::shared_ptr<Entry> entry;
         std::unique_lock<std::mutex> l(mtx);
         auto it = callbacks.find(id);
         if(it == callbacks.end()) return false;
-        auto entry = it->second;
+        entry = it->second;
         callbacks.erase(it);
         callbackCount = callbacks.size();
         entry->removed = true;

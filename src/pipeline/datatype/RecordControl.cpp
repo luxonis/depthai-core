@@ -1,5 +1,8 @@
 #include "depthai/pipeline/datatype/RecordControl.hpp"
 
+#include <algorithm>
+#include <limits>
+
 namespace dai {
 
 RecordControl::~RecordControl() = default;
@@ -16,7 +19,9 @@ std::shared_ptr<RecordControl> RecordControl::start() {
 std::shared_ptr<RecordControl> RecordControl::start(std::int32_t maxFrames, std::chrono::milliseconds maxDuration) {
     auto message = start();
     message->maxFrames = maxFrames;
-    message->maxDurationMs = static_cast<std::int32_t>(maxDuration.count());
+    const auto milliseconds =
+        std::clamp<std::chrono::milliseconds::rep>(maxDuration.count(), std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::max());
+    message->maxDurationMs = static_cast<std::int32_t>(milliseconds);
     return message;
 }
 
