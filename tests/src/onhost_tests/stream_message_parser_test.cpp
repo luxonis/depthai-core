@@ -326,7 +326,7 @@ TEST_CASE("StreamPacketDesc move semantics deallocate overwritten data and reset
     dai::StreamPacketDesc first = makePacket(42, 0xAA);
     uint8_t* firstPtr = first.data;
     dai::StreamPacketDesc moved(std::move(first));
-    REQUIRE(first.data == nullptr);
+    REQUIRE(first.data == nullptr);  // NOLINT(bugprone-use-after-move): the test checks the moved-from state
     REQUIRE(first.length == 0);
     REQUIRE(first.fd == -1);
     REQUIRE(moved.data == firstPtr);
@@ -335,7 +335,7 @@ TEST_CASE("StreamPacketDesc move semantics deallocate overwritten data and reset
 
     dai::StreamPacketDesc target = makePacket(99, 0xBB);
     target = std::move(moved);
-    REQUIRE(moved.data == nullptr);
+    REQUIRE(moved.data == nullptr);  // NOLINT(bugprone-use-after-move): the test checks the moved-from state
     REQUIRE(moved.length == 0);
     REQUIRE(moved.fd == -1);
     REQUIRE(target.data == firstPtr);
