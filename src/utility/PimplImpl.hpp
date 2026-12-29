@@ -2,6 +2,8 @@
 
 #include <utility>
 
+#include "depthai/utility/Pimpl.hpp"
+
 namespace dai {
 
 template <typename T>

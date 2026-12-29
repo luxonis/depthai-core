@@ -127,10 +127,14 @@ jobs:
       run: cmake --build build --target messages --parallel 4
 
     # Checks only the changed lines. .clang-tidy gives the checks; the WarningsAsErrors checks fail the job.
+    # clang_tidy_diff_filter.py skips the files that this configuration does not compile (for example Basalt), and
+    # gives each changed header the compile command of a source that includes it.
     - name: Run clang-tidy on the changed lines
+      shell: bash
       run: |
         git diff -U0 --no-color HEAD^1 -- \
-          | clang-tidy-diff-18.py -p1 -path build -j4 -quiet -use-color \
+          | python3 ci/clang_tidy_diff_filter.py build build/tidy -j 4 \
+          | clang-tidy-diff-18.py -p1 -path build/tidy -j4 -quiet -use-color \
               -clang-tidy-binary clang-tidy-18 \
               -iregex '(src|include/depthai|tests/src|examples/cpp)/.*\.(cpp|hpp)' \
               -extra-arg=-Wno-unknown-warning-option
