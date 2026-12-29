@@ -1,11 +1,13 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -157,7 +159,19 @@ class EventsManager {
      * @param timeoutMs Timeout in milliseconds. 0 means wait until uploads are finished, connection is dropped, or manager is stopped
      * @return true if the pending data was uploaded before timeout, false if not - either because of timeout, dropped connection, or shutdown
      */
-    bool waitForPendingUploads(uint64_t timeoutMs = 0);
+    [[deprecated("Use waitForPendingUploads() to wait without a time limit (the old 0), or waitForPendingUploads(std::chrono::milliseconds)")]] bool
+    waitForPendingUploads(uint64_t timeoutMs);
+    /**
+     * Wait for pending snaps/events to be processed by the background upload thread, without a time limit
+     * @return true if the pending data was uploaded, false if not - either because of dropped connection, or shutdown
+     */
+    bool waitForPendingUploads();
+    /**
+     * Wait for pending snaps/events to be processed by the background upload thread
+     * @param timeout Maximum time to wait. Zero or less does not wait. To wait without a time limit, call the overload without a timeout
+     * @return true if the pending data was uploaded before timeout, false if not - either because of timeout, dropped connection, or shutdown
+     */
+    bool waitForPendingUploads(std::chrono::milliseconds timeout);
     /**
      * Set whether to log the responses from the server. By default, logResponse is set to false
      * @param logResponse bool
@@ -210,6 +224,7 @@ class EventsManager {
     bool uploadFile(std::shared_ptr<FileData> fileData, std::string uploadUrl);
     void uploadEventBatch();
     bool checkPendingUploadsFinished();
+    bool waitForPendingUploadsFor(std::optional<std::chrono::milliseconds> timeout);
     bool validateEvent(const proto::event::Event& inputEvent);
     void cacheEvents();
     void cacheSnapData(std::deque<std::shared_ptr<SnapData>>& inputSnapBatch);

@@ -385,5 +385,11 @@
   "dai::device::XLINK_CHANNEL_ASSET_STORAGE": "Internal stream names of the device connection, used by the library only.",
   "dai::device::XLINK_CHANNELS_INTERNAL": "Internal stream names of the device connection, used by the library only.",
   "dai::utility::EventsManager::EventsManager(constchar*,bool)": "Only for C++ text literals; a Python str uses the std::string constructor.",
-  "dai::SharedMemory::SharedMemory(SharedMemory&&)": "C++ RAII move constructor for internal SharedMemory backing; SharedMemory is not exposed to Python."
+  "dai::SharedMemory::SharedMemory(SharedMemory&&)": "C++ RAII move constructor for internal SharedMemory backing; SharedMemory is not exposed to Python.",
+  "dai::RemoteConnection::waitKey()": "Python calls waitKey(0) for no time limit, the same as OpenCV.",
+  "dai::RemoteConnection::waitKey(std::chrono::milliseconds)": "Python keeps the number overload. pybind11 converts a Python float to a std::chrono duration in seconds, so a second overload would make waitKey(0.5) mean seconds while an int means milliseconds.",
+  "dai::XLinkConnection::getAllConnectedDevices(XLinkDeviceState_t,bool,std::chrono::milliseconds)": "Python keeps the number overload. pybind11 converts a Python float to a std::chrono duration in seconds, so a second overload would make timeoutMs=0.5 mean seconds while an int means milliseconds.",
+  "dai::DynamicCalibrationControl::startCalibration()": "Python calls startCalibration() through the float overload, whose parameters all have defaults (0.5 s and 5 s).",
+  "dai::utility::EventsManager::waitForPendingUploads()": "Python calls waitForPendingUploads() through the default timeoutMs=0, which waits without a time limit.",
+  "dai::utility::EventsManager::waitForPendingUploads(std::chrono::milliseconds)": "Python keeps the number overload. pybind11 converts a Python float to a std::chrono duration in seconds, so a second overload would make waitForPendingUploads(0.5) mean seconds while an int means milliseconds."
 }

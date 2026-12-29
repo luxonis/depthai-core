@@ -53,6 +53,6 @@ int main() {
     remote.registerPipeline(pipeline);
     std::cout << "Visualizer running at http://localhost:8082\n";
 
-    while(isRunning != 0 && pipeline.isRunning() && remote.waitKey(1) != 'q') {
+    while(isRunning != 0 && pipeline.isRunning() && remote.waitKey(std::chrono::milliseconds(1)) != 'q') {
     }
 }
