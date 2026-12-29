@@ -527,6 +527,7 @@ void DetectionParser::run() {
     runtimeProperties.parser.confidenceThreshold = initialConfig->getConfidenceThreshold();
     runtimeProperties.parser.iouThreshold = initialConfig->getIouThreshold();
     const bool inputConfigSync = inputConfig.getWaitForMessage();
+    bool warnedNoTransformation = false;
 
     using namespace std::chrono;
     while(mainLoop()) {
@@ -559,7 +560,12 @@ void DetectionParser::run() {
                 imgSizesSet = true;
             }
         } else if(!imgSizesSet || properties.parser.nnFamily != DetectionNetworkType::MOBILENET) {
-            logger->warn("No image size provided for detection parser. Skipping processing and sending empty detections.");
+            if(!warnedNoTransformation) {
+                logger->warn(
+                    "NNData has no transformation, so the detection parser cannot get the input image size. It skips these messages and sends no "
+                    "detections for them.");
+                warnedNoTransformation = true;
+            }
             continue;
         }
 
