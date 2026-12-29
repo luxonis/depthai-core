@@ -1,4 +1,6 @@
 #pragma once
+#include <fp16/fp16.h>
+
 #include <cstring>
 #include <functional>
 
@@ -19,7 +21,7 @@ inline void store(uint8_t* p, Type t, double v) {
     const auto put = [p](auto x) { std::memcpy(p, &x, sizeof x); };
     if(t == Type::FP64) put(v);
     if(t == Type::FP32) put(static_cast<float>(v));
-    if(t == Type::FP16) put(static_cast<uint16_t>(cv::float16_t(static_cast<float>(v)).bits()));
+    if(t == Type::FP16) put(fp16_ieee_from_fp32_value(static_cast<float>(v)));
     if(t == Type::INT) put(static_cast<int32_t>(v));
     if(t == Type::U16F) put(static_cast<uint16_t>(v));
     if(t == Type::I8) put(static_cast<int8_t>(v));
