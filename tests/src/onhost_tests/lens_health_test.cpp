@@ -46,12 +46,12 @@ std::vector<std::uint8_t> blur(std::vector<std::uint8_t> image) {
 
 class Camera {
    public:
-    LensHealth show(const std::vector<std::uint8_t>& view, int seconds, int scale = 1) {
+    LensHealth show(const std::vector<std::uint8_t>& view, int seconds, int scale = 1, float exposure = 1.0f, bool othersSteady = false) {
         LensHealth result = LensHealth::LEARNING;
         for(int i = 0; i < seconds; ++i) {
             for(std::size_t p = 0; p < view.size(); ++p)
                 frame[p] = static_cast<std::uint8_t>(std::clamp(view[p] / scale + static_cast<int>(rng() % 5) - 2, 0, 255));
-            result = check.add(frame.data(), WIDTH, HEIGHT, WIDTH);
+            result = check.add(frame.data(), WIDTH, HEIGHT, WIDTH, exposure, othersSteady);
             warned = warned || result == LensHealth::COVERED || result == LensHealth::PARTLY_COVERED || result == LensHealth::BLURRY;
         }
         return result;
@@ -95,4 +95,17 @@ TEST_CASE("A dark view is not judged") {
     camera.show(scene, 150);
     CHECK(camera.show(scene, 30, 8) == LensHealth::DARK);
     CHECK_FALSE(camera.warned);
+}
+
+TEST_CASE("A lens taped over is reported when another camera shows the lights stayed on") {
+    const auto scene = makeScene();
+    const std::vector<std::uint8_t> tape(WIDTH * HEIGHT, 10);
+    Camera taped;
+    Camera lightsOff;
+    taped.show(scene, 150);
+    lightsOff.show(scene, 150);
+    CHECK(taped.show(tape, 5, 1, 16.0f, true) == LensHealth::COVERED);
+    CHECK(lightsOff.show(tape, 30, 1, 16.0f, false) == LensHealth::DARK);
+    CHECK_FALSE(lightsOff.warned);
+    CHECK(taped.show(scene, 60) == LensHealth::GOOD);
 }

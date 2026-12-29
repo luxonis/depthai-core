@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 #include "depthai/pipeline/PipelineHealth.hpp"
@@ -32,7 +33,8 @@ class SensorMonitor {  // Fed by the threads that receive the streams, read by t
     void restart(TimePoint now);
     void postponeSilence(TimePoint now);
     PartHealth evaluate(TimePoint now, bool reachesHost) const;
-    void checkLens();                           // Checks the newest sampled image, called by the monitor thread only
+    void checkLens(bool othersSteady);          // Checks the newest sampled image, called by the monitor thread only
+    std::optional<float> lightChange() const;   // Called by the monitor thread only
     void setLensFromDevice(LensHealth result);  // The device checks the lens itself, so the host samples no images
 
    private:
@@ -52,6 +54,7 @@ class SensorMonitor {  // Fed by the threads that receive the streams, read by t
     std::vector<std::uint8_t> lensImage;  // Newest sampled luma, not checked yet
     std::size_t lensWidth = 0;
     std::size_t lensHeight = 0;
+    float lensExposure = 1.0f;
     bool lensUnreadable = false;
     bool lensRestart = true;
     bool lensOnDevice = false;

@@ -28,6 +28,9 @@ constexpr std::size_t MIN_LIT_SHARE_NUM = 4, MIN_LIT_SHARE_DEN = 5;  // Of the c
 constexpr float REFERENCE_WEIGHT = 0.1f;                             // Of each learning image in the reference image
 constexpr int NEED[] = {5, 5, 8};                                    // Seconds of evidence for covered, partly covered and blurry
 constexpr int CLEAR = 20;                                            // Seconds without evidence to clear a warning
+constexpr std::size_t LIGHT_WINDOW = 4;                              // Images over which a sudden light drop is seen
+constexpr float BLACKOUT_DROP = 8.0f;                                // Light drop that means the view suddenly went dark
+constexpr int BLACKOUT_DECISION = 3;                                 // Images after it went dark, so the other cameras saw a light change too
 
 bool isNaN(float value) {
     return value != value;
@@ -482,7 +485,12 @@ LensHealthCheck::Evidence LensHealthCheck::judge(const Features& f, const Plane&
     return evidence;
 }
 
-LensHealth LensHealthCheck::add(const std::uint8_t* luma, std::size_t width, std::size_t height, std::size_t stride) {
+std::optional<float> LensHealthCheck::lightChange() const {
+    if(light.size() < LIGHT_WINDOW || history.empty() || !history.back().usable) return std::nullopt;
+    return light.back() / std::max(light.front(), 1e-9f);
+}
+
+LensHealth LensHealthCheck::add(const std::uint8_t* luma, std::size_t width, std::size_t height, std::size_t stride, float exposure, bool othersSteady) {
     if(width < TX * 8 || height < TY * 8) return LensHealth::FEATURELESS;
     if(learned && (width != usualBand.width || height != usualBand.height)) *this = LensHealthCheck{};
 
@@ -494,6 +502,8 @@ LensHealth LensHealthCheck::add(const std::uint8_t* luma, std::size_t width, std
 
     history.push_back(features);
     if(history.size() > BLUR_WINDOW) history.pop_front();
+    light.push_back(features.mean / std::max(exposure, 1e-9f));
+    if(light.size() > LIGHT_WINDOW) light.pop_front();
     if(!learned) {
         learn(features, image);
         return LensHealth::LEARNING;
@@ -515,6 +525,13 @@ LensHealth LensHealthCheck::add(const std::uint8_t* luma, std::size_t width, std
         quiet = anyEvidence ? 0 : quiet + 1;
         if(quiet >= CLEAR) active.reset();
     }
+    if(features.usable) {
+        blackout = 0;
+        blackoutCovered = false;
+    } else if(blackout > 0 || (light.size() == LIGHT_WINDOW && light.back() * BLACKOUT_DROP < light.front())) {
+        if(++blackout == BLACKOUT_DECISION) blackoutCovered = othersSteady;  // Switching the lights off darkens the other cameras too
+    }
+    if(blackoutCovered) return LensHealth::COVERED;
     if(active) return *active == COVER ? LensHealth::COVERED : *active == PARTIAL ? LensHealth::PARTLY_COVERED : LensHealth::BLURRY;
     if(std::none_of(evidence.begin(), evidence.end(), [](const auto& e) { return e.has_value(); })) {
         return features.usable ? LensHealth::FEATURELESS : LensHealth::DARK;

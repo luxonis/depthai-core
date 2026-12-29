@@ -14,8 +14,15 @@ enum class LensHealth : std::uint8_t { LEARNING, DARK, FEATURELESS, GOOD, COVERE
 
 class LensHealthCheck {  // Learns this camera's view in its first lit minutes, then warns about a lasting change
    public:
-    LensHealth add(const std::uint8_t* luma, std::size_t width, std::size_t height, std::size_t stride);
+    LensHealth add(const std::uint8_t* luma,
+                   std::size_t width,
+                   std::size_t height,
+                   std::size_t stride,
+                   float exposure = 1.0f,       // Exposure time times sensitivity, in any unit
+                   bool othersSteady = false);  // Another camera of the device is lit and its light did not drop
+    std::optional<float> lightChange() const;   // Light now divided by the light a few images ago, empty while dark
 
+    static constexpr float STEADY_LIGHT = 0.5f;  // A light change above this in another camera means the lights stayed on
     static constexpr int TILES_X = 8;
     static constexpr int TILES_Y = 6;
     static constexpr int TILES = TILES_X * TILES_Y;
@@ -68,6 +75,9 @@ class LensHealthCheck {  // Learns this camera's view in its first lit minutes, 
     Plane usualBand;
 
     std::deque<Features> history;
+    std::deque<float> light;       // Image mean divided by the exposure
+    int blackout = 0;              // Images since the view suddenly went dark, 0 while lit
+    bool blackoutCovered = false;  // Only this camera went dark, so its lens is covered
     std::deque<TileMask> degraded;
     bool moving = true;
     std::array<int, KINDS> score{};

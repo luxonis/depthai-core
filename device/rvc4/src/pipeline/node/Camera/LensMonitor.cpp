@@ -11,6 +11,7 @@ constexpr auto PERIOD = std::chrono::seconds(1);
 
 std::mutex resultsMtx;
 std::map<CameraBoardSocket, utility::LensHealth> results;
+std::map<CameraBoardSocket, std::optional<float>> lightChanges;
 
 }  // namespace
 
@@ -25,6 +26,7 @@ LensMonitor::~LensMonitor() {
     worker.join();
     std::lock_guard<std::mutex> lock(resultsMtx);
     results.erase(socket);
+    lightChanges.erase(socket);
 }
 
 void LensMonitor::offer(const std::shared_ptr<ImgFrame>& frame) {
@@ -57,11 +59,18 @@ void LensMonitor::run() {
         std::size_t width = 0;
         std::size_t height = 0;
         const bool readable = utility::copyLuma(*frame, luma, width, height);
+        const float exposure = std::chrono::duration<float, std::micro>(frame->getExposureTime()).count() * static_cast<float>(frame->getSensitivity());
         frame.reset();  // The camera gets its buffer back before the check runs
         if(!readable) continue;
-        const auto health = check.add(luma.data(), width, height, width);
+        bool othersSteady = false;
+        {
+            std::lock_guard<std::mutex> lock(resultsMtx);
+            for(const auto& [other, change] : lightChanges) othersSteady |= other != socket && change.value_or(0.0f) > utility::LensHealthCheck::STEADY_LIGHT;
+        }
+        const auto health = check.add(luma.data(), width, height, width, exposure, othersSteady);
         std::lock_guard<std::mutex> lock(resultsMtx);
         results[socket] = health;
+        lightChanges[socket] = check.lightChange();
     }
 }
 

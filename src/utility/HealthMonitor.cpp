@@ -98,7 +98,10 @@ void SensorMonitor::onMessage(const void* stream, const ADatatype& message, Time
 
     if(const auto* frame = dynamic_cast<const ImgFrame*>(&message)) {
         image.add(*frame);
-        if(!lensOnDevice) lensUnreadable = !copyLuma(*frame, lensImage, lensWidth, lensHeight);
+        if(!lensOnDevice) {
+            lensUnreadable = !copyLuma(*frame, lensImage, lensWidth, lensHeight);
+            lensExposure = std::chrono::duration<float, std::micro>(frame->getExposureTime()).count() * static_cast<float>(frame->getSensitivity());
+        }
     } else if(const auto* imu = dynamic_cast<const IMUData*>(&message)) {
         if(imu->packets.empty()) return;
         packets.push_back(imu->packets.back());
@@ -162,21 +165,27 @@ void SensorMonitor::setLensFromDevice(LensHealth result) {
     lens = result;
 }
 
-void SensorMonitor::checkLens() {
+void SensorMonitor::checkLens(bool othersSteady) {
     std::vector<std::uint8_t> luma;
     std::size_t width = 0;
     std::size_t height = 0;
+    float exposure = 1.0f;
     {
         std::lock_guard<std::mutex> lock(mtx);
         if(std::exchange(lensRestart, false)) lensCheck = {};
         luma.swap(lensImage);
         width = lensWidth;
         height = lensHeight;
+        exposure = lensExposure;
     }
     if(luma.empty()) return;
-    const auto result = lensCheck.add(luma.data(), width, height, width);
+    const auto result = lensCheck.add(luma.data(), width, height, width, exposure, othersSteady);
     std::lock_guard<std::mutex> lock(mtx);
     if(!lensRestart) lens = result;
+}
+
+std::optional<float> SensorMonitor::lightChange() const {
+    return lensCheck.lightChange();
 }
 
 HealthMonitor::MonitoredDevice& HealthMonitor::getMonitored(const std::shared_ptr<Device>& device) {
@@ -242,7 +251,10 @@ void HealthMonitor::update(const std::shared_ptr<const Callback>& callback) {
             if(isHostBusy) sensor.monitor->postponeSilence(now);  // A full blocking queue in the application stops the streams too
             const auto deviceLens = deviceLenses.find(sensor.socket);
             if(deviceLens != deviceLenses.end()) sensor.monitor->setLensFromDevice(deviceLens->second);
-            sensor.monitor->checkLens();
+            const bool othersSteady = std::any_of(monitored.sensors.begin(), monitored.sensors.end(), [&](const Sensor& other) {
+                return &other != &sensor && other.monitor->lightChange().value_or(0.0f) > LensHealthCheck::STEADY_LIGHT;
+            });
+            sensor.monitor->checkLens(othersSteady);
             current.push_back(sensor.monitor->evaluate(now, sensor.reachesHost));
         }
         if(isRunning && now >= monitored.nextTemperatureReading) {
