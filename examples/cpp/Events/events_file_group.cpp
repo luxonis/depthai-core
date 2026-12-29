@@ -134,7 +134,7 @@ int main() {
 
     cv::destroyAllWindows();
     // Wait for pending snaps to be uploaded
-    if(eventsManager->waitForPendingUploads(std::chrono::seconds(10))) {
+    if(eventsManager->waitForPendingUploads(10000)) {
         std::cout << "Pending uploads have been successfully uploaded" << std::endl;
     } else {
         std::cout << "Pending uploads were discarded due to timeout (10s) or dropped connection" << std::endl;

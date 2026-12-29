@@ -276,12 +276,13 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
         tasks.push(std::move(task));
     }
 
-    void processTasks(bool waitForTasks = false, std::optional<std::chrono::duration<double>> timeout = std::nullopt) {
+    void processTasks(bool waitForTasks = false, double timeoutSeconds = -1.0) {
+        bool timeoutSet = timeoutSeconds >= 0.0;
         if(waitForTasks) {
             std::function<void()> task;
             bool success;
-            if(timeout.has_value()) {
-                success = tasks.tryWaitAndPop(task, *timeout);
+            if(timeoutSet) {
+                success = tasks.tryWaitAndPop(task, std::chrono::duration<double>(timeoutSeconds));
             } else {
                 success = tasks.waitAndPop(task);
             }
@@ -805,29 +806,8 @@ class Pipeline {
     void stop() {
         impl()->stop();
     }
-    /**
-     * Runs the queued host tasks
-     *
-     * @param waitForTasks If true, wait without a time limit for the first task
-     */
-    void processTasks(bool waitForTasks = false) {
-        impl()->processTasks(waitForTasks);
-    }
-    /**
-     * Runs the queued host tasks
-     *
-     * @param waitForTasks If true, wait for the first task
-     * @param timeout Maximum time to wait for the first task
-     */
-    void processTasks(bool waitForTasks, std::chrono::duration<double> timeout) {
-        impl()->processTasks(waitForTasks, timeout);
-    }
-    [[deprecated("Use the std::chrono overload")]] void processTasks(bool waitForTasks, double timeoutSeconds) {
-        if(timeoutSeconds < 0.0) {
-            processTasks(waitForTasks);
-        } else {
-            processTasks(waitForTasks, std::chrono::duration<double>(timeoutSeconds));
-        }
+    void processTasks(bool waitForTasks = false, double timeoutSeconds = -1.0) {
+        impl()->processTasks(waitForTasks, timeoutSeconds);
     }
     void run() {
         impl()->run();

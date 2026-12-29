@@ -522,17 +522,7 @@ class DeviceBase {
      * @param burstSize Size in Bytes for how much to attempt to send once, 0 = auto
      * @param waitUs Time in microseconds to wait for replenishing tokens, 0 = auto
      */
-    [[deprecated("Use the std::chrono overload")]] void setXLinkRateLimit(int maxRateBytesPerSecond, int burstSize, int waitUs);
-
-    /**
-     * Sets the maximum transmission rate for the XLink connection on device side,
-     * using a simple token bucket algorithm. Useful for bandwidth throttling
-     *
-     * @param maxRateBytesPerSecond Rate limit in Bytes/second
-     * @param burstSize Size in Bytes for how much to attempt to send once, 0 = auto
-     * @param wait Time to wait for replenishing tokens, 0 = auto
-     */
-    void setXLinkRateLimit(int maxRateBytesPerSecond, int burstSize = 0, std::chrono::microseconds wait = std::chrono::microseconds(0));
+    void setXLinkRateLimit(int maxRateBytesPerSecond, int burstSize = 0, int waitUs = 0);
 
     /**
      * Get the Device Info object o the device which is currently running

@@ -29,7 +29,7 @@ TEST_CASE("Device sustains camera and processing load for five minutes", "[stres
 
         auto camera = pipeline.create<dai::node::Camera>()->build(feature.socket);
         // At 30 FPS, 10 ms exposure exercises the full IR duty cycle even in a bright scene.
-        camera->initialControl.setManualExposure(10ms, 800);
+        camera->initialControl.setManualExposure(10000, 800);
         cameras.emplace(feature.socket, camera);
         // Bound capture to 1080p and align dimensions for H.264 encoding.
         const auto size = std::make_pair(std::min(1920u, camera->getMaxWidth()) / 32 * 32, std::min(1080u, camera->getMaxHeight()) / 2 * 2);

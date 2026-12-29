@@ -37,7 +37,7 @@ void bind_record_control(pybind11::module& m, void* pCallstack) {
             "maxFrames"_a,
             "maxDurationMs"_a,
             "maxSizeKb"_a,
-            DOC(dai, RecordControl, start, 4))
+            DOC(dai, RecordControl, start, 3))
         .def_static("stop", &RecordControl::stop, DOC(dai, RecordControl, stop))
         .def("getDatatype", &RecordControl::getDatatype, DOC(dai, RecordControl, getDatatype));
 }

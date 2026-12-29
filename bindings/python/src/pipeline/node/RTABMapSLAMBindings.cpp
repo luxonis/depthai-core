@@ -1,4 +1,3 @@
-#include <pybind11/chrono.h>
 #include <pybind11/eval.h>
 
 #include "Common.hpp"
@@ -41,15 +40,7 @@ void bind_rtabmapslamnode(pybind11::module& m, void* pCallstack) {
         .def("saveDatabase", &RTABMapSLAM::saveDatabase, DOC(dai, node, RTABMapSLAM, saveDatabase))
         .def(
             "setSaveDatabasePeriodically", &RTABMapSLAM::setSaveDatabasePeriodically, py::arg("save"), DOC(dai, node, RTABMapSLAM, setSaveDatabasePeriodically))
-        .def(
-            "setSaveDatabasePeriod",
-            [](RTABMapSLAM& self, double period) { self.setSaveDatabasePeriod(std::chrono::duration<double>(period)); },
-            py::arg("period"),
-            DOC(dai, node, RTABMapSLAM, setSaveDatabasePeriod))
-        .def("setSaveDatabasePeriod",
-             py::overload_cast<std::chrono::duration<double>>(&RTABMapSLAM::setSaveDatabasePeriod),
-             py::arg("period"),
-             DOC(dai, node, RTABMapSLAM, setSaveDatabasePeriod, 2))
+        .def("setSaveDatabasePeriod", &RTABMapSLAM::setSaveDatabasePeriod, py::arg("period"), DOC(dai, node, RTABMapSLAM, setSaveDatabasePeriod))
         .def("setPublishObstacleCloud", &RTABMapSLAM::setPublishObstacleCloud, py::arg("publish"), DOC(dai, node, RTABMapSLAM, setPublishObstacleCloud))
         .def("setPublishGroundCloud", &RTABMapSLAM::setPublishGroundCloud, py::arg("publish"), DOC(dai, node, RTABMapSLAM, setPublishGroundCloud))
         .def("setPublishGrid", &RTABMapSLAM::setPublishGrid, py::arg("publish"), DOC(dai, node, RTABMapSLAM, setPublishGrid))

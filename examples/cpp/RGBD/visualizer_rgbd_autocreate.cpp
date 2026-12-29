@@ -43,7 +43,7 @@ int main() {
     device->setIrLaserDotProjectorIntensity(0.7);
     // Main loop
     while(isRunning && pipeline.isRunning()) {
-        int key = remoteConnector.waitKey(std::chrono::milliseconds(1));
+        int key = remoteConnector.waitKey(1);
         if(key == 'q') {
             std::cout << "Got 'q' key from the remote connection!" << std::endl;
             break;

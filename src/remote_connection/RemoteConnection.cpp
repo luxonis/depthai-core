@@ -27,18 +27,7 @@ void RemoteConnection::registerPipeline(const Pipeline& pipeline) {
 }
 
 int RemoteConnection::waitKey(int delayMs) {
-    if(delayMs <= 0) {
-        return waitKey();
-    }
-    return waitKey(std::chrono::milliseconds(delayMs));
-}
-
-int RemoteConnection::waitKey() {
-    return impl->waitKey(std::nullopt);
-}
-
-int RemoteConnection::waitKey(std::chrono::milliseconds delay) {
-    return impl->waitKey(delay);
+    return impl->waitKey(delayMs);
 }
 
 void RemoteConnection::registerService(const std::string& serviceName, std::function<nlohmann::json(const nlohmann::json&)> callback) {

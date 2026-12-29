@@ -149,7 +149,7 @@ TEST_CASE("Camera ISP intrinsics follow sensor readout geometry", "[camera-senso
                     const auto resetStart = std::chrono::steady_clock::now();
                     bool ready = false;
                     while(std::chrono::steady_clock::now() - resetStart < std::chrono::seconds(30)) {
-                        const auto devices = dai::XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, true, std::chrono::milliseconds(50));
+                        const auto devices = dai::XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, true, 50);
                         ready = std::any_of(devices.begin(), devices.end(), [&](const auto& info) {
                             return info.deviceId == deviceInfo.deviceId
                                    && (info.state == X_LINK_UNBOOTED || info.state == X_LINK_BOOTLOADER

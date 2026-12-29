@@ -1,7 +1,5 @@
 #include "EventsManagerBindings.hpp"
 
-#include "depthai/utility/CompilerWarnings.hpp"
-
 #ifdef DEPTHAI_ENABLE_EVENTS_MANAGER
     #include "depthai/utility/EventsManager.hpp"
 #endif
@@ -88,16 +86,11 @@ void EventsManagerBindings::bind(pybind11::module& m, void* pCallstack) {
              &EventsManager::setCacheIfCannotSend,
              py::arg("cacheIfCannotUpload"),
              DOC(dai, utility, EventsManager, setCacheIfCannotSend))
-        .def(
-            "waitForPendingUploads",
-            [](EventsManager& e, uint64_t timeoutMs) {
-                DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
-                return e.waitForPendingUploads(timeoutMs);
-                DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
-            },
-            py::arg("timeoutMs") = uint64_t(0),
-            DOC(dai, utility, EventsManager, waitForPendingUploads),
-            py::call_guard<py::gil_scoped_release>())
+        .def("waitForPendingUploads",
+             &EventsManager::waitForPendingUploads,
+             py::arg("timeoutMs") = uint64_t(0),
+             DOC(dai, utility, EventsManager, waitForPendingUploads),
+             py::call_guard<py::gil_scoped_release>())
         .def("sendEvent",
              &EventsManager::sendEvent,
              py::arg("name"),

@@ -27,11 +27,7 @@ void bind_message_group(pybind11::module& m, void* pCallstack) {
             "__iter__",
             [](MessageGroup& msg) { return py::make_iterator(msg.begin(), msg.end()); },
             py::keep_alive<0, 1>())  // Keep the group alive while the iterator exists
-        .def(
-            "isSynced",
-            [](const MessageGroup& g, int64_t thresholdNs) { return g.isSynced(std::chrono::nanoseconds(thresholdNs)); },
-            py::arg("thresholdNs"),
-            DOC(dai, MessageGroup, isSynced))
+        .def("isSynced", &MessageGroup::isSynced, py::arg("thresholdNs"), DOC(dai, MessageGroup, isSynced))
         .def("getIntervalNs", &MessageGroup::getIntervalNs, DOC(dai, MessageGroup, getIntervalNs))
         .def("getTimestampSource", &MessageGroup::getTimestampSource, DOC(dai, MessageGroup, getTimestampSource))
         .def("setTimestampSource", &MessageGroup::setTimestampSource, py::arg("source"), DOC(dai, MessageGroup, setTimestampSource))

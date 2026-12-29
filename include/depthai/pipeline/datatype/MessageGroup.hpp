@@ -1,6 +1,5 @@
 #pragma once
 
-#include <chrono>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -46,13 +45,7 @@ class MessageGroup : public Buffer {
      * True if all messages in the group are in the interval
      * @param thresholdNs Maximal interval between messages
      */
-    [[deprecated("Use the std::chrono overload")]] bool isSynced(int64_t thresholdNs) const;
-
-    /**
-     * True if all messages in the group are in the interval
-     * @param threshold Maximal interval between messages
-     */
-    bool isSynced(std::chrono::nanoseconds threshold) const;
+    bool isSynced(int64_t thresholdNs) const;
 
     /**
      * Retrieves interval between the first and the last message in the group,

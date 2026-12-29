@@ -1,4 +1,3 @@
-#include <pybind11/chrono.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
@@ -51,16 +50,7 @@ void bind_dynamic_calibration_control(py::module& m, void* pCallstack) {
         .def_readwrite("force", &CalibrationQuality::force);
 
     py::class_<StartCalibration, std::shared_ptr<StartCalibration>>(cmds, "StartCalibration")
-        .def(py::init([](float loadImagePeriod, float calibrationPeriod, bool keepCameraCenters) {
-                 return StartCalibration(std::chrono::duration<float>(loadImagePeriod), std::chrono::duration<float>(calibrationPeriod), keepCameraCenters);
-             }),
-             py::arg("loadImagePeriod") = 0.5f,
-             py::arg("calibrationPeriod") = 5.0f,
-             py::arg("keepCameraCenters") = true)
-        .def(py::init<std::chrono::duration<float>, std::chrono::duration<float>, bool>(),
-             py::arg("loadImagePeriod"),
-             py::arg("calibrationPeriod") = std::chrono::duration<float>(5.0f),
-             py::arg("keepCameraCenters") = true)
+        .def(py::init<float, float, bool>(), py::arg("loadImagePeriod") = 0.5f, py::arg("calibrationPeriod") = 5.0f, py::arg("keepCameraCenters") = true)
         .def_readwrite("loadImagePeriod", &StartCalibration::loadImagePeriod)
         .def_readwrite("calibrationPeriod", &StartCalibration::calibrationPeriod)
         .def_readwrite("keepCameraCenters", &StartCalibration::keepCameraCenters);
@@ -109,22 +99,9 @@ void bind_dynamic_calibration_control(py::module& m, void* pCallstack) {
            "Create a DynamicCalibrationControl with a CalibrationQuality command.");
     cls.def_static(
            "startCalibration",
-           [](float loadImagePeriod, float calibrationPeriod, bool keepCameraCenters) {
-               return DCC::startCalibration(std::chrono::duration<float>(loadImagePeriod), std::chrono::duration<float>(calibrationPeriod), keepCameraCenters);
-           },
+           &DCC::startCalibration,
            py::arg("loadImagePeriod") = 0.5f,
            py::arg("calibrationPeriod") = 5.0f,
-           py::arg("keepCameraCenters") = true,
-           "Create a DynamicCalibrationControl with a StartCalibration command.");
-    cls.def_static(
-           "startCalibration",
-           py::overload_cast<>(&DCC::startCalibration),
-           "Create a DynamicCalibrationControl with a StartCalibration command.");
-    cls.def_static(
-           "startCalibration",
-           py::overload_cast<std::chrono::duration<float>, std::chrono::duration<float>, bool>(&DCC::startCalibration),
-           py::arg("loadImagePeriod"),
-           py::arg("calibrationPeriod") = std::chrono::duration<float>(5.0f),
            py::arg("keepCameraCenters") = true,
            "Create a DynamicCalibrationControl with a StartCalibration command.");
     cls.def_static(

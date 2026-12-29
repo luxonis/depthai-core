@@ -79,11 +79,7 @@ std::vector<std::string> MessageGroup::getMessageNames() const {
 }
 
 bool MessageGroup::isSynced(int64_t thresholdNs) const {
-    return isSynced(std::chrono::nanoseconds(thresholdNs));
-}
-
-bool MessageGroup::isSynced(std::chrono::nanoseconds threshold) const {
-    return getIntervalNs() <= threshold.count();
+    return getIntervalNs() <= thresholdNs;
 }
 
 }  // namespace dai

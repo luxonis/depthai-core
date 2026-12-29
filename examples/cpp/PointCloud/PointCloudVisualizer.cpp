@@ -69,7 +69,7 @@ int main() {
               << "Press 'q' in the viewer or Ctrl-C to quit.\n";
 
     while(isRunning != 0 && pipeline.isRunning()) {
-        int key = remoteConnector.waitKey(std::chrono::milliseconds(1));
+        int key = remoteConnector.waitKey(1);
         if(key == 'q') {
             std::cout << "Got 'q' key from the remote connection.\n";
             break;

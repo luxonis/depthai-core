@@ -491,7 +491,7 @@ TEST_CASE("EventsManager waitForPendingUploads waits before the first connection
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         server.holdApiUsage = false;
     });
-    CHECK(eventsManager.waitForPendingUploads(std::chrono::milliseconds(10000)));
+    CHECK(eventsManager.waitForPendingUploads(10000));
     openLoop.join();
     CHECK(server.eventRequests.load() == 1);
 }
@@ -509,7 +509,7 @@ TEST_CASE("EventsManager caches events when the events service fails", "[EventsM
         REQUIRE(eventsManager.sendEvent("test_event").has_value());
     }
     server.holdApiUsage = false;
-    REQUIRE(eventsManager.waitForPendingUploads(std::chrono::milliseconds(10000)));
+    REQUIRE(eventsManager.waitForPendingUploads(10000));
     CHECK(server.eventRequests.load() == 1);
     int cachedEvents = 0;
     for(const auto& entry : std::filesystem::directory_iterator(dir.path)) {
@@ -534,7 +534,7 @@ TEST_CASE("EventsManager drops events when the cache directory cannot be created
         REQUIRE(eventsManager.sendEvent("test_event").has_value());
     }
     server.holdApiUsage = false;
-    CHECK(eventsManager.waitForPendingUploads(std::chrono::milliseconds(10000)));
+    CHECK(eventsManager.waitForPendingUploads(10000));
     CHECK(server.eventRequests.load() == 1);
     CHECK(!std::filesystem::exists(cacheDir));
 }
@@ -590,7 +590,7 @@ TEST_CASE("EventsManager caches events with a path separator in the name as one 
             REQUIRE(eventsManager.sendEvent(names.at(i % names.size())).has_value());
         }
         server.holdApiUsage = false;
-        REQUIRE(eventsManager.waitForPendingUploads(std::chrono::milliseconds(10000)));
+        REQUIRE(eventsManager.waitForPendingUploads(10000));
     }
     CHECK(entryNames(dir.path) == std::vector<std::string>{"cache"});
     CHECK(countCacheEntries(cacheDir, "event_", "event.pb") == 300);

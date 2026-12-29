@@ -1,7 +1,6 @@
 #include "PipelineBindings.hpp"
 
 #include <pybind11/attr.h>
-#include <pybind11/chrono.h>
 #include <pybind11/gil.h>
 #ifdef __GLIBCXX__
     #include <cxxabi.h>
@@ -46,7 +45,6 @@
 #include "depthai/pipeline/node/internal/XLinkIn.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
 #include "depthai/properties/GlobalProperties.hpp"
-#include "depthai/utility/CompilerWarnings.hpp"
 #include "depthai/utility/RecordReplay.hpp"
 #include "node/NodeBindings.hpp"
 #include "pipeline/node/host/ReplayPrepare.hpp"
@@ -607,9 +605,9 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                      py::gil_scoped_release release;
                      p.start();
                  }
-                 static constexpr auto timeout = std::chrono::milliseconds(100);
+                 static constexpr double timeoutSeconds = 0.1;
                  while(p.isRunning()) {
-                     callWithoutGil([&p] { p.processTasks(false, timeout); });
+                     callWithoutGil([&p] { p.processTasks(false, timeoutSeconds); });
                      if(PyErr_CheckSignals() != 0) throw py::error_already_set();
                  }
                  callWithoutGil([&p] { p.stop(); });  // stop() joins RecordVideo threads, and a status callback can need the GIL
@@ -621,21 +619,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
              })
         .def("isBuilt", &Pipeline::isBuilt)
         .def("isRunning", &Pipeline::isRunning)
-        .def(
-            "processTasks",
-            [](Pipeline& p, bool waitForTasks, double timeoutSeconds) {
-                DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
-                p.processTasks(waitForTasks, timeoutSeconds);
-                DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
-            },
-            py::arg("waitForTasks") = false,
-            py::arg("timeoutSeconds") = -1.0)
-        .def(
-            "processTasks",
-            [](Pipeline& p, bool waitForTasks, std::chrono::duration<double> timeout) { p.processTasks(waitForTasks, timeout); },
-            py::arg("waitForTasks"),
-            py::arg("timeout"),
-            DOC(dai, Pipeline, processTasks, 2))
+        .def("processTasks", &Pipeline::processTasks, py::arg("waitForTasks") = false, py::arg("timeoutSeconds") = -1.0)
         .def("enableHolisticRecord", &Pipeline::enableHolisticRecord, py::arg("recordConfig"), DOC(dai, Pipeline, enableHolisticRecord))
         .def("enableHolisticReplay",
              py::overload_cast<const std::string&, std::optional<HolisticReplayOnEnd>>(&Pipeline::enableHolisticReplay),

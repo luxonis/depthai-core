@@ -13,19 +13,11 @@ std::shared_ptr<RecordControl> RecordControl::start() {
     return message;
 }
 
-std::shared_ptr<RecordControl> RecordControl::start(std::int32_t maxFrames, std::int32_t maxDurationMs) {
-    return start(maxFrames, std::chrono::milliseconds(maxDurationMs));
-}
-
 std::shared_ptr<RecordControl> RecordControl::start(std::int32_t maxFrames, std::chrono::milliseconds maxDuration) {
     auto message = start();
     message->maxFrames = maxFrames;
     message->maxDurationMs = static_cast<std::int32_t>(maxDuration.count());
     return message;
-}
-
-std::shared_ptr<RecordControl> RecordControl::start(std::int32_t maxFrames, std::int32_t maxDurationMs, std::int32_t maxSizeKb) {
-    return start(maxFrames, std::chrono::milliseconds(maxDurationMs), maxSizeKb);
 }
 
 std::shared_ptr<RecordControl> RecordControl::start(std::int32_t maxFrames, std::chrono::milliseconds maxDuration, std::int32_t maxSizeKb) {

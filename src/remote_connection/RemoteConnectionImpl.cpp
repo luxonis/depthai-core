@@ -74,7 +74,7 @@ RemoteConnectionImpl::~RemoteConnectionImpl() {
     }
 }
 
-int RemoteConnectionImpl::waitKey(std::optional<std::chrono::milliseconds> timeout) {
+int RemoteConnectionImpl::waitKey(int delayMs) {
     constexpr int NEUTRAL_VALUE = -1;
 
     std::unique_lock<std::mutex> lock(keyMutex);
@@ -85,10 +85,10 @@ int RemoteConnectionImpl::waitKey(std::optional<std::chrono::milliseconds> timeo
         return ret;
     }
 
-    if(!timeout.has_value()) {
+    if(delayMs <= 0) {
         keyCv.wait(lock);
-    } else if(*timeout > std::chrono::milliseconds::zero()) {
-        keyCv.wait_for(lock, *timeout);
+    } else {
+        keyCv.wait_for(lock, std::chrono::milliseconds(delayMs));
     }
 
     ret = keyPressed;

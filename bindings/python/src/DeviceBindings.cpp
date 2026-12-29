@@ -954,7 +954,7 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
             "setXLinkRateLimit",
             [](DeviceBase& d, int maxRateBytesPerSecond, int burstSize, int waitUs) {
                 py::gil_scoped_release release;
-                d.setXLinkRateLimit(maxRateBytesPerSecond, burstSize, std::chrono::microseconds(waitUs));
+                d.setXLinkRateLimit(maxRateBytesPerSecond, burstSize, waitUs);
             },
             py::arg("maxRateBytesPerSecond"),
             py::arg("burstSize") = 0,

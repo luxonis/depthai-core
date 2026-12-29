@@ -118,7 +118,7 @@ int main() {
 
         // Main loop
         while(pipeline.isRunning() && !quitEvent) {
-            if(remoteConnector.waitKey(std::chrono::milliseconds(1)) == 'q') {
+            if(remoteConnector.waitKey(1) == 'q') {
                 pipeline.stop();
                 break;
             }

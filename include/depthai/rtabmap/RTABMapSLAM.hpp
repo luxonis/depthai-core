@@ -1,7 +1,5 @@
 #pragma once
 
-#include <chrono>
-
 #include "depthai/pipeline/DeviceNode.hpp"
 #include "depthai/pipeline/Subnode.hpp"
 #include "depthai/pipeline/ThreadedHostNode.hpp"
@@ -129,14 +127,8 @@ class RTABMapSLAM : public dai::NodeCRTP<dai::node::ThreadedHostNode, RTABMapSLA
     /**
      * Set the interval at which the database is saved. 30.0s by default.
      */
-    [[deprecated("Use the std::chrono overload")]] void setSaveDatabasePeriod(double interval) {
-        setSaveDatabasePeriod(std::chrono::duration<double>(interval));
-    }
-    /**
-     * Set the interval at which the database is saved. 30 s by default.
-     */
-    void setSaveDatabasePeriod(std::chrono::duration<double> interval) {
-        databaseSaveInterval = interval.count();
+    void setSaveDatabasePeriod(double interval) {
+        databaseSaveInterval = interval;
     }
     /**
      * Whether to publish the obstacle point cloud. True by default.
