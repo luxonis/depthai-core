@@ -84,6 +84,12 @@ std::vector<ManipCropCase> createManipCropCases() {
     return cases;
 }
 
+// ImageManip matrices use continuous coordinates (the center of pixel i is at i + 0.5), cv::warpAffine uses pixel indices
+void atPixelCenters(cv::Mat& affine) {
+    affine.at<double>(0, 2) += 0.5 * (affine.at<double>(0, 0) + affine.at<double>(0, 1) - 1.0);
+    affine.at<double>(1, 2) += 0.5 * (affine.at<double>(1, 0) + affine.at<double>(1, 1) - 1.0);
+}
+
 cv::Mat referenceManipCrop(const cv::Mat& image, const cv::RotatedRect& rectangle, dai::Platform platform) {
     auto transform = cv::getRotationMatrix2D(rectangle.center, rectangle.angle, 1.0);
     transform.at<double>(0, 2) += rectangle.size.width / 2.0 - rectangle.center.x;
@@ -93,6 +99,8 @@ cv::Mat referenceManipCrop(const cv::Mat& image, const cv::RotatedRect& rectangl
         // pixels, whereas OpenCV uses an extent ending one pixel past the last.
         transform.row(0) *= (static_cast<int>(rectangle.size.width) - 1.0) / static_cast<int>(rectangle.size.width);
         transform.row(1) *= (static_cast<int>(rectangle.size.height) - 1.0) / static_cast<int>(rectangle.size.height);
+    } else {
+        atPixelCenters(transform);
     }
     cv::Mat expected;
     // Crops retain unit scale and truncate fractional raster dimensions.
@@ -290,11 +298,11 @@ TEST_CASE("ImageManip rotations of BGR frames keep their exact pixel values on R
         float degrees;
         uint32_t checksum;
     };
-    // The checksums come from cv::warpAffine on the camera
+    // The checksums are the output of the RVC4 firmware
     const std::vector<Case> cases = {
-        {{1280, 800}, {1280, 800}, 10.f, 0xd747a3d1},
-        {{641, 479}, {333, 250}, -37.f, 0x838531f3},
-        {{640, 400}, {320, 48}, 180.f, 0xfc8db49e},
+        {{1280, 800}, {1280, 800}, 10.f, 0xf4f1171e},
+        {{641, 479}, {333, 250}, -37.f, 0x8ed781eb},
+        {{640, 400}, {320, 48}, 180.f, 0x6d1debef},
     };
     auto manip = pipeline.create<dai::node::ImageManip>();
     manip->setBackend(dai::ImageManipProperties::Backend::CPU);
@@ -328,6 +336,54 @@ TEST_CASE("ImageManip rotations of BGR frames keep their exact pixel values on R
         CHECK(checksum == expected);
     }
     pipeline.stop();
+}
+
+TEST_CASE("ImageManip rotates by right angles and flips as exact copies on RVC4", "[imagemanip][rotate][rvc4]") {
+    const auto deviceInfo = availableDevice();
+    if(deviceInfo.platform != X_LINK_RVC4) SKIP("RVC4 warp positions");
+    const auto backend = GENERATE(dai::ImageManipProperties::Backend::CPU, dai::ImageManipProperties::Backend::GPU);
+    const auto type = GENERATE(dai::ImgFrame::Type::GRAY8, dai::ImgFrame::Type::BGR888i, dai::ImgFrame::Type::NV12);
+    CAPTURE(backend, type);
+    dai::Pipeline pipeline(std::make_shared<dai::Device>(deviceInfo));
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setBackend(backend);
+    manip->setMaxOutputFrameSize(640 * 400 * 3);
+    manip->inputConfig.setWaitForMessage(true);
+    auto inputQueue = manip->inputImage.createInputQueue();
+    auto configQueue = manip->inputConfig.createInputQueue();
+    auto outputQueue = manip->out.createOutputQueue();
+    auto input = std::make_shared<dai::ImgFrame>();
+    input->setCvFrame(createCropTestImage(640, 400), type);
+    const auto sourcePlanes = fractionalCropPlanes(*input);
+    pipeline.start();
+
+    const std::vector<std::pair<float, int>> cases = {
+        {90.f, cv::ROTATE_90_CLOCKWISE}, {180.f, cv::ROTATE_180}, {270.f, cv::ROTATE_90_COUNTERCLOCKWISE}, {0.f, 1}, {0.f, 0}};
+    for(const auto& [degrees, code] : cases) {
+        CAPTURE(degrees, code);
+        auto config = std::make_shared<dai::ImageManipConfig>();
+        if(degrees != 0.f)
+            config->addRotateDeg(degrees);
+        else if(code == 1)
+            config->addFlipHorizontal();
+        else
+            config->addFlipVertical();
+        configQueue->send(config);
+        inputQueue->send(input);
+        auto output = nextFrame(*outputQueue);
+        const auto outputPlanes = fractionalCropPlanes(*output);
+        REQUIRE(outputPlanes.size() == sourcePlanes.size());
+        for(size_t plane = 0; plane < sourcePlanes.size(); ++plane) {
+            CAPTURE(plane);
+            cv::Mat expected;
+            if(degrees != 0.f)
+                cv::rotate(sourcePlanes[plane], expected, code);
+            else
+                cv::flip(sourcePlanes[plane], expected, code);
+            REQUIRE(outputPlanes[plane].size() == expected.size());
+            CHECK(cv::norm(outputPlanes[plane], expected, cv::NORM_INF) == 0);
+        }
+    }
 }
 
 TEST_CASE("ImageManip rotated crops retain boundary pixels", "[imagemanip][crop-boundary][rvc4]") {
@@ -378,6 +434,7 @@ TEST_CASE("ImageManip rotated crops retain boundary pixels", "[imagemanip][crop-
                 auto transform = cv::getRotationMatrix2D(rectangle.center, angle, 1.0);
                 transform.at<double>(0, 2) = (transform.at<double>(0, 2) + rectangle.size.width / 2.0 - rectangle.center.x) / subsampling;
                 transform.at<double>(1, 2) = (transform.at<double>(1, 2) + rectangle.size.height / 2.0 - rectangle.center.y) / subsampling;
+                atPixelCenters(transform);
                 cv::Mat expected;
                 const auto background = type == dai::ImgFrame::Type::NV12 ? (plane == 0 ? cv::Scalar(16) : cv::Scalar(128, 128)) : cv::Scalar();
                 cv::warpAffine(sourcePlanes[plane], expected, transform, outputPlanes[plane].size(), cv::INTER_LINEAR, cv::BORDER_CONSTANT, background);

@@ -662,6 +662,13 @@ inline std::array<float, 2> matvecmul(std::array<std::array<float, 2>, 2> M, std
     return {x, y};
 }
 
+inline std::array<std::array<float, 3>, 3> atPixelCenters(const std::array<std::array<float, 3>, 3>& m) {
+    const float z = m[2][2] + 0.5f * (m[2][0] + m[2][1]);
+    return {{{m[0][0] - 0.5f * m[2][0], m[0][1] - 0.5f * m[2][1], m[0][2] + 0.5f * (m[0][0] + m[0][1] - z)},
+             {m[1][0] - 0.5f * m[2][0], m[1][1] - 0.5f * m[2][1], m[1][2] + 0.5f * (m[1][0] + m[1][1] - z)},
+             {m[2][0], m[2][1], z}}};
+}
+
 template <typename C>
 std::tuple<std::array<std::array<float, 3>, 3>, std::array<std::array<float, 2>, 4>, std::vector<std::array<std::array<float, 2>, 4>>> getTransform(
     const C& ops, uint32_t inputWidth, uint32_t inputHeight, uint32_t outputWidth, uint32_t outputHeight) {
