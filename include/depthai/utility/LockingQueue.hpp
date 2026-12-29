@@ -244,8 +244,8 @@ class LockingQueue {
         queue.push(std::forward<U>(data));
         const auto size = queue.size();
         lock.unlock();
-        callback(LockingQueueState::SUCCESS, size);
         signalPush.notify_all();
+        callback(LockingQueueState::SUCCESS, size);
         return true;
     }
 

@@ -1,7 +1,9 @@
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <cstdint>
+#include <future>
 #include <memory>
+#include <thread>
 #include <variant>
 #include <vector>
 
@@ -167,4 +169,23 @@ TEST_CASE("LockingQueue - callbacks can use the queue", "[LockingQueue][callback
     }));
     REQUIRE(values == std::vector<int>{1, 2});
     REQUIRE(sizes == std::vector<unsigned>{0, 0});
+}
+
+TEST_CASE("LockingQueue - a waiting reader gets the item while the push callback runs", "[LockingQueue][callback]") {
+    dai::LockingQueue<int> queue(2, true);
+    std::promise<int> popped;
+    auto poppedValue = popped.get_future();
+    std::thread reader([&]() {
+        int value = 0;
+        if(queue.waitAndPop(value)) popped.set_value(value);
+    });
+
+    bool readerGotItemDuringCallback = false;
+    REQUIRE(queue.push(7, [&](dai::LockingQueueState state, size_t) {
+        if(state == dai::LockingQueueState::SUCCESS) readerGotItemDuringCallback = poppedValue.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+    }));
+    reader.join();
+
+    REQUIRE(readerGotItemDuringCallback);
+    REQUIRE(poppedValue.get() == 7);
 }
