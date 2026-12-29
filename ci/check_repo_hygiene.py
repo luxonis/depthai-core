@@ -16,11 +16,13 @@ import argparse
 import ast
 from collections import Counter
 from dataclasses import dataclass, field
+import io
 import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
+import tokenize
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -84,8 +86,9 @@ UNSAFE_GHA_CONTEXT = re.compile(
 SHEBANG_ERREXIT = re.compile(r"^#!.*\s-[A-Za-z]*e[A-Za-z]*(?:\s|$)")
 SHELL_ERREXIT = re.compile(r"^set\s+(?:[^#\n]*?\s)?(?:-[A-Za-z]*e[A-Za-z]*|-o\s+errexit)(?:\s|$|#)")
 CPP_TAUTOLOGY_RE = re.compile(r"\b(?:REQUIRE|CHECK)\s*\(\s*true\s*\)|\b(?:REQUIRE_FALSE|CHECK_FALSE)\s*\(\s*false\s*\)")
-CPP_SLEEP_RE = re.compile(r"\b(?:sleep_for|sleep_until|usleep)\s*\(")
-CPP_STRING_LITERAL_RE = re.compile(r'"(?:\\.|[^"\\])*"')
+CPP_SLEEP_RE = re.compile(r"\b(?:sleep_for|sleep_until|usleep|nanosleep|Sleep|sleep)\s*\(")
+CMAKE_BRACKET_OPEN_RE = re.compile(r"\[(=*)\[")
+CPP_RAW_STRING_OPEN_RE = re.compile(r'R"([^\s()\\]{0,16})\(')
 ALLOW_SLEEP_MARKER = "hygiene: allow-sleep"
 CLONE_WINDOW = 20
 CLONE_MIN_CHARS = 600
@@ -234,6 +237,22 @@ def all_repo_files(root):
     return [path for path in raw.split("\0") if path]
 
 
+def _skip_cmake_comment(text, index, line):
+    length = len(text)
+    bracket = CMAKE_BRACKET_OPEN_RE.match(text, index + 1)
+    if bracket is not None:
+        closing = "]" + bracket.group(1) + "]"
+        end = text.find(closing, bracket.end())
+        if end == -1:
+            return length, line + text.count("\n", index)
+        after = end + len(closing)
+        return after, line + text.count("\n", index, after)
+    newline = text.find("\n", index)
+    if newline == -1:
+        return length, line
+    return newline, line
+
+
 def tokenize_cmake_commands(text):
     commands = []
     length = len(text)
@@ -249,10 +268,7 @@ def tokenize_cmake_commands(text):
             index += 1
             continue
         if ch == "#":
-            newline = text.find("\n", index)
-            if newline == -1:
-                break
-            index = newline
+            index, line = _skip_cmake_comment(text, index, line)
             continue
         if ch.isalpha() or ch == "_":
             start = index
@@ -275,11 +291,7 @@ def tokenize_cmake_commands(text):
                 elif c in " \t\r":
                     index += 1
                 elif c == "#":
-                    newline = text.find("\n", index)
-                    if newline == -1:
-                        index = length
-                        break
-                    index = newline
+                    index, line = _skip_cmake_comment(text, index, line)
                 elif c == ")":
                     depth -= 1
                     index += 1
@@ -910,68 +922,136 @@ def check_shell_scripts(root, candidate_sh_files):
     return problems
 
 
-def _strip_cpp_comments_per_line(text):
-    result = []
-    in_block = False
-    for raw in text.splitlines():
-        out = []
-        idx = 0
-        length = len(raw)
-        in_str = False
-        while idx < length:
-            if in_block:
-                end = raw.find("*/", idx)
-                if end == -1:
-                    idx = length
-                    break
-                in_block = False
-                idx = end + 2
-                continue
-            ch = raw[idx]
-            if in_str:
-                out.append(ch)
-                if ch == "\\" and idx + 1 < length:
-                    out.append(raw[idx + 1])
-                    idx += 2
-                    continue
-                if ch == '"':
-                    in_str = False
-                idx += 1
-                continue
-            if ch == '"':
-                in_str = True
-                out.append(ch)
-                idx += 1
-                continue
-            if ch == "/" and idx + 1 < length and raw[idx + 1] == "/":
+def _mask_cpp_source(text: str, mask_strings: bool = False) -> str:
+    out = []
+    idx = 0
+    length = len(text)
+    while idx < length:
+        ch = text[idx]
+        if ch == "/" and idx + 1 < length and text[idx + 1] == "/":
+            end = text.find("\n", idx)
+            if end == -1:
+                out.append(" " * (length - idx))
                 break
-            if ch == "/" and idx + 1 < length and raw[idx + 1] == "*":
-                in_block = True
-                idx += 2
+            out.append(" " * (end - idx))
+            idx = end
+            continue
+        if ch == "/" and idx + 1 < length and text[idx + 1] == "*":
+            end = text.find("*/", idx + 2)
+            stop = length if end == -1 else end + 2
+            out.extend("\n" if c == "\n" else " " for c in text[idx:stop])
+            idx = stop
+            continue
+        if ch == "R" and idx + 1 < length and text[idx + 1] == '"':
+            raw_match = CPP_RAW_STRING_OPEN_RE.match(text, idx)
+            prev_ok = idx == 0 or not (text[idx - 1].isalnum() or text[idx - 1] == "_") or (
+                idx >= 2 and text[idx - 2:idx] == "u8" and (idx == 2 or not (text[idx - 3].isalnum() or text[idx - 3] == "_"))
+            ) or (
+                text[idx - 1] in "uUL" and (idx == 1 or not (text[idx - 2].isalnum() or text[idx - 2] == "_"))
+            )
+            if raw_match is not None and prev_ok:
+                closing = f'){raw_match.group(1)}"'
+                end = text.find(closing, raw_match.end())
+                stop = length if end == -1 else end + len(closing)
+                if mask_strings:
+                    out.extend("\n" if c == "\n" else " " for c in text[idx:stop])
+                else:
+                    out.append(text[idx:stop])
+                idx = stop
                 continue
-            out.append(ch)
+        if ch in ('"', "'"):
+            quote = ch
+            start = idx
             idx += 1
-        result.append("".join(out))
-    return result
+            while idx < length and text[idx] != quote:
+                if text[idx] == "\\" and idx + 1 < length:
+                    idx += 2
+                elif text[idx] == "\n":
+                    break
+                else:
+                    idx += 1
+            if idx < length and text[idx] == quote:
+                idx += 1
+            segment = text[start:idx]
+            if mask_strings:
+                out.extend("\n" if c == "\n" else " " for c in segment)
+            else:
+                out.append(segment)
+            continue
+        out.append(ch)
+        idx += 1
+    return "".join(out)
+
+
+def _strip_python_comments_per_line(text: str) -> list:
+    lines = text.splitlines()
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type == tokenize.COMMENT:
+                line_idx = tok.start[0] - 1
+                if 0 <= line_idx < len(lines):
+                    lines[line_idx] = lines[line_idx][:tok.start[1]]
+    except (tokenize.TokenError, IndentationError):
+        return lines
+    return lines
+
+
+def _expand_cmake_list_args(args, variables):
+    expanded = []
+    for arg in args:
+        full_ref = CMAKE_VAR_REF.fullmatch(arg)
+        if full_ref is not None and full_ref.group(1) in variables:
+            expanded.extend(variables[full_ref.group(1)])
+            continue
+        rendered = CMAKE_VAR_REF.sub(
+            lambda m: ";".join(variables[m.group(1)]) if m.group(1) in variables else m.group(0),
+            arg,
+        )
+        for piece in rendered.split(";"):
+            if piece:
+                expanded.append(piece)
+    return expanded
+
+
+def _add_registered_test_entries(target_set, entries):
+    for item in entries:
+        name = PurePosixPath(item).name
+        if name.endswith(".cpp"):
+            target_set.add(name[:-4] + ".py")
+            target_set.add(name)
+        elif name.endswith(".py"):
+            target_set.add(name)
 
 
 def parse_python_tests_cmake(text):
     registered = set()
+    variables = {}
+    if_depth = 0
     for cmd in tokenize_cmake_commands(text):
         lower = cmd.name.lower()
-        if lower == "set" and cmd.args and cmd.args[0] == "PYBIND11_TEST_FILES":
-            entries = cmd.args[1:]
-        elif lower == "list" and len(cmd.args) >= 3 and cmd.args[0].upper() == "APPEND" and cmd.args[1] == "PYBIND11_TEST_FILES":
-            entries = cmd.args[2:]
-        else:
+        if lower == "if":
+            if_depth += 1
             continue
-        for item in entries:
-            name = PurePosixPath(item).name
-            if name.endswith(".cpp"):
-                registered.add(name[:-4] + ".py")
-                registered.add(name)
-            elif name.endswith(".py"):
-                registered.add(name)
+        if lower == "endif":
+            if_depth = max(0, if_depth - 1)
+            continue
+        if lower == "set" and cmd.args:
+            var_name = cmd.args[0]
+            entries = _expand_cmake_list_args(cmd.args[1:], variables)
+            if if_depth == 0:
+                variables[var_name] = list(entries)
+            else:
+                variables.setdefault(var_name, []).extend(entries)
+            if var_name == "PYBIND11_TEST_FILES":
+                if if_depth == 0:
+                    registered = set()
+                _add_registered_test_entries(registered, entries)
+        elif lower == "list" and len(cmd.args) >= 2 and cmd.args[0].upper() == "APPEND":
+            var_name = cmd.args[1]
+            entries = _expand_cmake_list_args(cmd.args[2:], variables)
+            variables.setdefault(var_name, []).extend(entries)
+            if var_name == "PYBIND11_TEST_FILES":
+                _add_registered_test_entries(registered, entries)
     return registered
 
 
@@ -985,9 +1065,9 @@ def is_python_binding_test(path):
     return name.endswith("_test.py") or name.startswith("test_")
 
 
-def _normalize_test_lines_for_clones(path, text):
+def _normalize_test_lines_for_clones(path: str, text: str) -> list:
     is_cpp = PurePosixPath(path).suffix.lower() in {".cpp", ".cc", ".cxx", ".hpp", ".h"}
-    stripped_lines = _strip_cpp_comments_per_line(text) if is_cpp else [line.split("#", 1)[0] for line in text.splitlines()]
+    stripped_lines = _mask_cpp_source(text, mask_strings=False).splitlines() if is_cpp else _strip_python_comments_per_line(text)
     normalized = []
     for line_no, code in enumerate(stripped_lines, 1):
         cleaned = code.strip()
@@ -1004,7 +1084,7 @@ def _normalize_test_lines_for_clones(path, text):
     return normalized
 
 
-def _is_clone_candidate_test(path):
+def _is_clone_candidate_test(path: str) -> bool:
     posix = PurePosixPath(path).as_posix()
     suffix = PurePosixPath(posix).suffix.lower()
     if posix.startswith("tests/src/") and suffix == ".cpp":
@@ -1014,38 +1094,223 @@ def _is_clone_candidate_test(path):
     return False
 
 
-def _is_sleep_call_ast(node):
+def _collect_python_sleep_bindings(tree: ast.AST) -> tuple:
+    time_aliases = {"time"}
+    sleep_aliases = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "time":
+                    time_aliases.add(alias.asname or "time")
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "time":
+            for alias in node.names:
+                if alias.name == "sleep":
+                    sleep_aliases.add(alias.asname or "sleep")
+    return time_aliases, sleep_aliases
+
+
+def _is_sleep_call_ast(node: ast.AST, time_aliases: set, sleep_aliases: set) -> bool:
     if not isinstance(node, ast.Call):
         return False
     func = node.func
     if isinstance(func, ast.Attribute) and func.attr == "sleep":
-        return isinstance(func.value, ast.Name) and func.value.id == "time"
+        return isinstance(func.value, ast.Name) and func.value.id in time_aliases
+    if isinstance(func, ast.Name):
+        return func.id in sleep_aliases
     return False
 
 
-def check_test_hygiene(root, candidate_files, changed_map, audit_all):
-    problems = []
+def _span_intersects_changed(start_line: int, end_line: int, changed) -> bool:
+    if changed is None:
+        return True
+    return any(line in changed for line in range(start_line, end_line + 1))
 
+
+def _check_python_test_registration(root, candidate_files, changed_map, audit_all, merge_base):
+    problems = []
     py_cmake_rel = "bindings/python/tests/CMakeLists.txt"
     py_cmake_path = root / py_cmake_rel
-    if py_cmake_path.is_file():
-        registered_py = parse_python_tests_cmake(py_cmake_path.read_text(encoding="utf-8", errors="replace"))
-        for path in sorted(candidate_files):
-            if not is_python_binding_test(path):
+    if not py_cmake_path.is_file():
+        return problems
+
+    registered_py = parse_python_tests_cmake(py_cmake_path.read_text(encoding="utf-8", errors="replace"))
+    paths_to_check = set()
+    for path in candidate_files:
+        if is_python_binding_test(path) and (root / path).is_file():
+            paths_to_check.add(path)
+
+    if not audit_all and py_cmake_rel in changed_map and merge_base is not None:
+        base_cmake = git_show_file(root, merge_base, py_cmake_rel)
+        if base_cmake is not None:
+            base_registered = parse_python_tests_cmake(base_cmake)
+            for name in sorted(base_registered - registered_py):
+                rel = f"bindings/python/tests/{name}"
+                if is_python_binding_test(rel) and (root / rel).is_file():
+                    paths_to_check.add(rel)
+
+    for path in sorted(paths_to_check):
+        name = PurePosixPath(path).name
+        if name not in registered_py:
+            problems.append(
+                Problem(
+                    path,
+                    1,
+                    1,
+                    "pytest-registration",
+                    f"Python test '{path}' is not listed in PYBIND11_TEST_FILES in {py_cmake_rel}",
+                )
+            )
+    return problems
+
+
+def _check_cpp_test_file(path, raw_text, changed, is_onhost, audit_all):
+    problems = []
+    raw_lines = raw_text.splitlines()
+    masked = _mask_cpp_source(raw_text, mask_strings=True)
+
+    for taut in CPP_TAUTOLOGY_RE.finditer(masked):
+        start_line = masked.count("\n", 0, taut.start()) + 1
+        end_line = masked.count("\n", 0, taut.end()) + 1
+        if not _span_intersects_changed(start_line, end_line, changed):
+            continue
+        col = taut.start() - masked.rfind("\n", 0, taut.start())
+        expr = re.sub(r"\s+", " ", taut.group(0))
+        problems.append(
+            Problem(
+                path,
+                start_line,
+                col,
+                "test-tautology",
+                f"tautological assertion '{expr}' does not verify real behaviour",
+            )
+        )
+
+    if is_onhost and not audit_all:
+        for sleep_match in CPP_SLEEP_RE.finditer(masked):
+            start_line = masked.count("\n", 0, sleep_match.start()) + 1
+            end_line = masked.count("\n", 0, sleep_match.end()) + 1
+            if not _span_intersects_changed(start_line, end_line, changed):
                 continue
-            if not (root / path).is_file():
+            if start_line <= len(raw_lines) and ALLOW_SLEEP_MARKER in raw_lines[start_line - 1]:
                 continue
-            name = PurePosixPath(path).name
-            if name not in registered_py:
+            col = sleep_match.start() - masked.rfind("\n", 0, sleep_match.start())
+            problems.append(
+                Problem(
+                    path,
+                    start_line,
+                    col,
+                    "test-host-sleep",
+                    f"avoid wall-clock sleep in onhost test (use condition variables/barriers, or annotate with '{ALLOW_SLEEP_MARKER}')",
+                )
+            )
+    return problems
+
+
+def _check_python_test_file(path, raw_text, changed, audit_all):
+    problems = []
+    raw_lines = raw_text.splitlines()
+    try:
+        tree = ast.parse(raw_text)
+    except SyntaxError:
+        return problems
+
+    time_aliases, sleep_aliases = _collect_python_sleep_bindings(tree)
+    for node in ast.walk(tree):
+        start_line = getattr(node, "lineno", None)
+        if start_line is None:
+            continue
+        end_line = getattr(node, "end_lineno", start_line) or start_line
+        if not _span_intersects_changed(start_line, end_line, changed):
+            continue
+        if isinstance(node, ast.Assert):
+            test = node.test
+            is_true = isinstance(test, ast.Constant) and test.value is True
+            is_not_false = (
+                isinstance(test, ast.UnaryOp)
+                and isinstance(test.op, ast.Not)
+                and isinstance(test.operand, ast.Constant)
+                and test.operand.value is False
+            )
+            if is_true or is_not_false:
                 problems.append(
                     Problem(
                         path,
-                        1,
-                        1,
-                        "pytest-registration",
-                        f"Python test '{path}' is not listed in PYBIND11_TEST_FILES in {py_cmake_rel}",
+                        start_line,
+                        getattr(node, "col_offset", 0) + 1,
+                        "test-tautology",
+                        "tautological 'assert True' / 'assert not False' does not verify real behaviour",
                     )
                 )
+        elif (
+            not audit_all
+            and _is_sleep_call_ast(node, time_aliases, sleep_aliases)
+            and start_line <= len(raw_lines)
+            and ALLOW_SLEEP_MARKER not in raw_lines[start_line - 1]
+        ):
+            problems.append(
+                Problem(
+                    path,
+                    start_line,
+                    getattr(node, "col_offset", 0) + 1,
+                    "test-host-sleep",
+                    f"avoid time.sleep in Python unit test (use threading.Event/Barrier, or annotate with '{ALLOW_SLEEP_MARKER}')",
+                )
+            )
+    return problems
+
+
+def _check_test_clones(root, candidate_files, changed_map, audit_all):
+    problems = []
+    clone_candidates = sorted(p for p in candidate_files if _is_clone_candidate_test(p) and (root / p).is_file())
+    if not clone_candidates:
+        return problems
+
+    all_test_files = sorted(p for p in all_repo_files(root) if _is_clone_candidate_test(p) and (root / p).is_file())
+    window_index = {}
+    parsed_cache = {}
+    for other in all_test_files:
+        norm = _normalize_test_lines_for_clones(other, (root / other).read_text(encoding="utf-8", errors="replace"))
+        parsed_cache[other] = norm
+        for idx in range(len(norm) - CLONE_WINDOW + 1):
+            window = tuple(line for _, line in norm[idx:idx + CLONE_WINDOW])
+            if sum(len(line.replace(" ", "")) for line in window) < CLONE_MIN_CHARS:
+                continue
+            entries = window_index.setdefault(window, [])
+            if len(entries) < 2 and all(existing_path != other for existing_path, _ in entries):
+                entries.append((other, norm[idx][0]))
+
+    for path in clone_candidates:
+        changed = None if audit_all else changed_map.get(path)
+        norm = parsed_cache.get(path)
+        if norm is None:
+            norm = _normalize_test_lines_for_clones(path, (root / path).read_text(encoding="utf-8", errors="replace"))
+        for idx in range(len(norm) - CLONE_WINDOW + 1):
+            slice_items = norm[idx:idx + CLONE_WINDOW]
+            if changed is not None:
+                touched = sum(1 for line_no, _ in slice_items if line_no in changed)
+                if touched < CLONE_MIN_CHANGED_LINES:
+                    continue
+            window = tuple(line for _, line in slice_items)
+            if sum(len(line.replace(" ", "")) for line in window) < CLONE_MIN_CHARS:
+                continue
+            entries = window_index.get(window, ())
+            match = next(((other_path, other_line) for other_path, other_line in entries if other_path != path), None)
+            if match is not None:
+                problems.append(
+                    Problem(
+                        path,
+                        slice_items[0][0],
+                        1,
+                        "test-copy-paste-clone",
+                        f"{CLONE_WINDOW}+ line block duplicated verbatim from {match[0]}:{match[1]}; extract a shared helper or parameterized harness",
+                    )
+                )
+                break
+    return problems
+
+
+def check_test_hygiene(root, candidate_files, changed_map, audit_all, merge_base=None):
+    problems = _check_python_test_registration(root, candidate_files, changed_map, audit_all, merge_base)
 
     for path in sorted(candidate_files):
         file_path = root / path
@@ -1059,122 +1324,14 @@ def check_test_hygiene(root, candidate_files, changed_map, audit_all):
 
         if posix.startswith("tests/src/") and suffix in {".cpp", ".cc", ".cxx", ".hpp", ".h"}:
             raw_text = file_path.read_text(encoding="utf-8", errors="replace")
-            raw_lines = raw_text.splitlines()
-            code_lines = _strip_cpp_comments_per_line(raw_text)
-            is_onhost = posix.startswith("tests/src/onhost_tests/")
-            for line_no, code in enumerate(code_lines, 1):
-                if changed is not None and line_no not in changed:
-                    continue
-                sanitized = CPP_STRING_LITERAL_RE.sub('""', code)
-                taut = CPP_TAUTOLOGY_RE.search(sanitized)
-                if taut is not None:
-                    problems.append(
-                        Problem(
-                            path,
-                            line_no,
-                            taut.start() + 1,
-                            "test-tautology",
-                            f"tautological assertion '{taut.group(0)}' does not verify real behaviour",
-                        )
-                    )
-                if is_onhost and not audit_all:
-                    sleep_match = CPP_SLEEP_RE.search(sanitized)
-                    if sleep_match is not None and ALLOW_SLEEP_MARKER not in raw_lines[line_no - 1]:
-                        problems.append(
-                            Problem(
-                                path,
-                                line_no,
-                                sleep_match.start() + 1,
-                                "test-host-sleep",
-                                f"avoid wall-clock sleep in onhost test (use condition variables/barriers, or annotate with '{ALLOW_SLEEP_MARKER}')",
-                            )
-                        )
+            problems.extend(
+                _check_cpp_test_file(path, raw_text, changed, posix.startswith("tests/src/onhost_tests/"), audit_all)
+            )
         elif posix.startswith("bindings/python/tests/") and suffix == ".py":
             raw_text = file_path.read_text(encoding="utf-8", errors="replace")
-            raw_lines = raw_text.splitlines()
-            try:
-                tree = ast.parse(raw_text)
-            except SyntaxError:
-                continue
-            for node in ast.walk(tree):
-                line_no = getattr(node, "lineno", None)
-                if line_no is None or (changed is not None and line_no not in changed):
-                    continue
-                if isinstance(node, ast.Assert):
-                    test = node.test
-                    is_true = isinstance(test, ast.Constant) and test.value is True
-                    is_not_false = (
-                        isinstance(test, ast.UnaryOp)
-                        and isinstance(test.op, ast.Not)
-                        and isinstance(test.operand, ast.Constant)
-                        and test.operand.value is False
-                    )
-                    if is_true or is_not_false:
-                        problems.append(
-                            Problem(
-                                path,
-                                line_no,
-                                getattr(node, "col_offset", 0) + 1,
-                                "test-tautology",
-                                "tautological 'assert True' / 'assert not False' does not verify real behaviour",
-                            )
-                        )
-                elif not audit_all and _is_sleep_call_ast(node):
-                    if line_no <= len(raw_lines) and ALLOW_SLEEP_MARKER not in raw_lines[line_no - 1]:
-                        problems.append(
-                            Problem(
-                                path,
-                                line_no,
-                                getattr(node, "col_offset", 0) + 1,
-                                "test-host-sleep",
-                                f"avoid time.sleep in Python unit test (use threading.Event/Barrier, or annotate with '{ALLOW_SLEEP_MARKER}')",
-                            )
-                        )
+            problems.extend(_check_python_test_file(path, raw_text, changed, audit_all))
 
-    clone_candidates = sorted(p for p in candidate_files if _is_clone_candidate_test(p) and (root / p).is_file())
-    if clone_candidates:
-        all_test_files = sorted(p for p in all_repo_files(root) if _is_clone_candidate_test(p) and (root / p).is_file())
-        window_index = {}
-        parsed_cache = {}
-        for other in all_test_files:
-            norm = _normalize_test_lines_for_clones(other, (root / other).read_text(encoding="utf-8", errors="replace"))
-            parsed_cache[other] = norm
-            for idx in range(len(norm) - CLONE_WINDOW + 1):
-                window = tuple(line for _, line in norm[idx:idx + CLONE_WINDOW])
-                if sum(len(line.replace(" ", "")) for line in window) < CLONE_MIN_CHARS:
-                    continue
-                entries = window_index.setdefault(window, [])
-                if len(entries) < 2 and all(existing_path != other for existing_path, _ in entries):
-                    entries.append((other, norm[idx][0]))
-
-        for path in clone_candidates:
-            changed = None if audit_all else changed_map.get(path)
-            norm = parsed_cache.get(path)
-            if norm is None:
-                norm = _normalize_test_lines_for_clones(path, (root / path).read_text(encoding="utf-8", errors="replace"))
-            for idx in range(len(norm) - CLONE_WINDOW + 1):
-                slice_items = norm[idx:idx + CLONE_WINDOW]
-                if changed is not None:
-                    touched = sum(1 for line_no, _ in slice_items if line_no in changed)
-                    if touched < CLONE_MIN_CHANGED_LINES:
-                        continue
-                window = tuple(line for _, line in slice_items)
-                if sum(len(line.replace(" ", "")) for line in window) < CLONE_MIN_CHARS:
-                    continue
-                entries = window_index.get(window, ())
-                match = next(((other_path, other_line) for other_path, other_line in entries if other_path != path), None)
-                if match is not None:
-                    problems.append(
-                        Problem(
-                            path,
-                            slice_items[0][0],
-                            1,
-                            "test-copy-paste-clone",
-                            f"{CLONE_WINDOW}+ line block duplicated verbatim from {match[0]}:{match[1]}; extract a shared helper or parameterized harness",
-                        )
-                    )
-                    break
-
+    problems.extend(_check_test_clones(root, candidate_files, changed_map, audit_all))
     return problems
 
 
@@ -1196,7 +1353,7 @@ def find_problems(root, base="origin/develop", audit_all=False):
     problems.extend(check_model_manifests(root, all_files))
     problems.extend(check_gha_expression_injections(root, all_files, changed_map, audit_all))
     problems.extend(check_shell_scripts(root, new_sh_files))
-    problems.extend(check_test_hygiene(root, all_files, changed_map, audit_all))
+    problems.extend(check_test_hygiene(root, all_files, changed_map, audit_all, merge_base=merge_base))
     problems.sort(key=lambda p: (p.path, p.line, p.column, p.rule))
     return problems
 
