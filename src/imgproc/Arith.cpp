@@ -21,20 +21,6 @@ void neuralMask(const ImageView& disparity, const ConstImageView& confidence, co
     check(dai_arith_neural_mask(disparity.abi(), confidence.abi(), edge.abi(), confidenceMin, edgeMax), "neuralMask");
 }
 
-void neuralOutputs(const ImageView& disparity,
-                   const ConstImageView& confidence,
-                   const ConstImageView& edge,
-                   const ImageView& disparity16,
-                   const ImageView& confidence8,
-                   const ImageView& edge8,
-                   bool mask,
-                   float confidenceMin,
-                   float edgeMax) {
-    check(dai_arith_neural_outputs(
-              disparity.abi(), confidence.abi(), edge.abi(), disparity16.abi(), confidence8.abi(), edge8.abi(), confidenceMin, edgeMax, mask ? 1 : 0),
-          "neuralOutputs");
-}
-
 void copyMakeBorder(const ConstImageView& src, const ImageView& dst, int top, int left, Border border) {
     check(dai_arith_copy_make_border(src.abi(), dst.abi(), top, left, static_cast<std::int32_t>(border)), "copyMakeBorder");
 }

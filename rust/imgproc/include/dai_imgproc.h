@@ -28,7 +28,6 @@ int32_t dai_imgproc_parallel_for(int32_t count, double work_ns, int32_t max_thre
 
 int32_t dai_arith_compare(const DaiImage* src_img, const DaiImage* dst_img, int32_t op, double value);
 int32_t dai_arith_neural_mask(const DaiImage* disp, const DaiImage* conf, const DaiImage* edge, float t_conf, float t_edge);
-int32_t dai_arith_neural_outputs(const DaiImage* disp, const DaiImage* conf, const DaiImage* edge, const DaiImage* disp16, const DaiImage* conf8, const DaiImage* edge8, float t_conf, float t_edge, int32_t mask);
 int32_t dai_arith_copy_make_border(const DaiImage* src_img, const DaiImage* dst_img, int32_t top, int32_t left, int32_t border);
 int32_t dai_arith_bitwise(const DaiImage* a, const DaiImage* b, const DaiImage* dst_img, int32_t op);
 int32_t dai_arith_set(const DaiImage* dst_img, const double* value, const DaiImage* mask);

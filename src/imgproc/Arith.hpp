@@ -14,15 +14,6 @@ enum class FloatOp : int { Add = 0, Mul = 1, Div = 2, Min = 3 };
 
 void compare(const ConstImageView& src, const ImageView& dst, CmpOp op, double value);
 void neuralMask(const ImageView& disparity, const ConstImageView& confidence, const ConstImageView& edge, float confidenceMin, float edgeMax);
-void neuralOutputs(const ImageView& disparity,
-                   const ConstImageView& confidence,
-                   const ConstImageView& edge,
-                   const ImageView& disparity16,
-                   const ImageView& confidence8,
-                   const ImageView& edge8,
-                   bool mask,
-                   float confidenceMin = 0,
-                   float edgeMax = 0);
 
 void copyMakeBorder(const ConstImageView& src, const ImageView& dst, int top, int left, Border border);
 

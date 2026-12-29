@@ -82,24 +82,13 @@ std::vector<golden::Case> cases() {
         ip::compare(a.view(), o.view(), ip::CmpOp::Le, 100.5);
         return result(o, before);
     });
-    for(int form = 0; form < 3; ++form)
-        add("neural/" + std::to_string(form), [form] {
-            Plane disparity = values(67, 3, 1, Elem::F32, 3, 21, 4000, 1.0 / 16);
-            const Plane confidence = values(67, 3, 1, Elem::F32, 3, 22, 257, 1.0 / 256), edge = values(67, 3, 1, Elem::F32, 3, 23, 100, 0.125);
-            Plane d16 = output(67, 3, 1, Elem::U16, 24), c8 = output(67, 3, 1, Elem::U8, 25), e8 = output(67, 3, 1, Elem::U8, 26);
-            const auto before = disparity.outside(), b16 = d16.outside(), bc = c8.outside(), be = e8.outside();
-            if(form == 0)
-                ip::neuralMask(disparity.view(), confidence.view(), edge.view(), 100.0f / 255.0f, 5.0f);
-            else
-                ip::neuralOutputs(disparity.view(), confidence.view(), edge.view(), d16.view(), c8.view(), e8.view(), form == 2, 100.0f / 255.0f, 5.0f);
-            Result r = result(disparity, before);
-            if(form != 0) {
-                r.add(d16, b16);
-                r.add(c8, bc);
-                r.add(e8, be);
-            }
-            return r;
-        });
+    add("neural/0", [] {
+        Plane disparity = values(67, 3, 1, Elem::F32, 3, 21, 4000, 1.0 / 16);
+        const Plane confidence = values(67, 3, 1, Elem::F32, 3, 22, 257, 1.0 / 256), edge = values(67, 3, 1, Elem::F32, 3, 23, 100, 0.125);
+        const auto before = disparity.outside();
+        ip::neuralMask(disparity.view(), confidence.view(), edge.view(), 100.0f / 255.0f, 5.0f);
+        return result(disparity, before);
+    });
     const struct {
         const char* name;
         Elem elem;
