@@ -97,8 +97,9 @@ TEST_CASE("Fixed blender samples a source that contributes at both ends of the c
 
     Image ramp(300, 8, Elem::U8, 3);
     for(int x = 0; x < 300; ++x) {
-        const auto value = static_cast<double>(x * 255 / 299);
-        dai::imgproc::setTo(ramp.view().roi({x, 0, 1, 8}), {value, value, value, 0});
+        const int value = x * 255 / 299;
+        const auto level = static_cast<double>(value);
+        dai::imgproc::setTo(ramp.view().roi({x, 0, 1, 8}), {level, level, level, 0});
     }
     const Image gray = filled(300, 8, 3, 77.0);
 

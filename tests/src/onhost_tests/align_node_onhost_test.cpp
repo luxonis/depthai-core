@@ -388,7 +388,7 @@ void runTurnedSourceTest(bool runOnHost) {
         const dai::ImgTransformation plainTransformation(SIZE, SIZE, k, dai::CameraModel::Perspective, {}, sourceExtrinsics);
         auto turnedTransformation = plainTransformation;
         if(turn.flip) turnedTransformation.addFlipHorizontal();
-        if(turn.angle != 0.0f) turnedTransformation.addRotation(turn.angle, dai::Point2f(SIZE / 2, SIZE / 2, false));
+        if(turn.angle != 0.0f) turnedTransformation.addRotation(turn.angle, dai::Point2f(SIZE / 2.0f, SIZE / 2.0f, false));
 
         cv::Mat plain(SIZE, SIZE, isDepth ? CV_16UC1 : CV_8UC1);
         for(int y = 0; y < SIZE; ++y) {
@@ -528,7 +528,7 @@ void runTurnedDistortedSourceTest(bool runOnHost) {
         CAPTURE(turn.angle, turn.flip);
         auto turnedTransformation = plainTransformation;
         if(turn.flip) turnedTransformation.addFlipHorizontal();
-        if(turn.angle != 0.0f) turnedTransformation.addRotation(turn.angle, dai::Point2f(W / 2, H / 2, false));
+        if(turn.angle != 0.0f) turnedTransformation.addRotation(turn.angle, dai::Point2f(W / 2.0f, H / 2.0f, false));
         const cv::Mat toTurned = dai::matrix::matrix3x3ToCvMat(turnedTransformation.getMatrix());
 
         for(const bool isDepth : {false, true}) {
@@ -679,7 +679,7 @@ void runAlignUnusableBoundsTest(bool runOnHost) {
 TEST_CASE("Test Align uses a new static depth plane for gray and depth frames on host") {
     constexpr int W = 320, H = 200;
     const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-    const std::array<std::array<float, 3>, 3> k = {{{200, 0, W / 2}, {0, 200, H / 2}, {0, 0, 1}}};
+    const std::array<std::array<float, 3>, 3> k = {{{200, 0, W / 2.0f}, {0, 200, H / 2.0f}, {0, 0, 1}}};
     const auto transformation = [&](float x) {
         const dai::Extrinsics extrinsics(identity, {x, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
         return dai::ImgTransformation(W, H, k, dai::CameraModel::Perspective, {}, extrinsics);
