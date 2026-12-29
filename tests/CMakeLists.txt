@@ -720,9 +720,30 @@ if(DEPTHAI_XTENSOR_SUPPORT)
     dai_set_test_labels(nndata_strides_device_test ondevice rvc2_all rvc4 ci)
 endif()
 
-#ImgDetections tests
-dai_add_test(imgdetections_test src/onhost_tests/pipeline/datatype/imgdetections_test.cpp)
-dai_set_test_labels(imgdetections_test onhost ci)
+# Rule tests of the detections, their parsers and the tracker (src/helpers/law_test.hpp)
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    foreach(name detection_archive_law_test detections_filter_law_test object_tracker_law_test segmentation_parser_law_test spatial_location_law_test)
+        dai_add_test(${name} src/onhost_tests/laws/detections/${name}.cpp)
+        dai_set_test_labels(${name} onhost ci)
+    endforeach()
+    if(DEPTHAI_FETCH_ARTIFACTS)
+        target_compile_definitions(detection_archive_law_test PRIVATE
+            BLOB_ARCHIVE_PATH="${yolo_blob_nnarchive_path}"
+            SUPERBLOB_ARCHIVE_PATH="${yolo_superblob_nnarchive_path}"
+            ONNX_ARCHIVE_PATH="${yolo_onnx_nnarchive_path}"
+        )
+    endif()
+    if(DEPTHAI_ENABLE_PROTOBUF)
+        foreach(name detections_law_test segmentation_mask_law_test)
+            dai_add_test(${name} src/onhost_tests/laws/detections/${name}.cpp)
+            dai_set_test_labels(${name} onhost ci)
+        endforeach()
+    endif()
+    if(DEPTHAI_XTENSOR_SUPPORT AND DEPTHAI_MERGED_TARGET)  # The parser makes masks only when OpenCV is merged into depthai::core
+        dai_add_test(detection_parser_law_test src/onhost_tests/laws/detections/detection_parser_law_test.cpp)
+        dai_set_test_labels(detection_parser_law_test onhost ci)
+    endif()
+endif()
 
 #ImgFrame tests
 dai_add_test(imgframe_test src/onhost_tests/pipeline/datatype/imgframe_test.cpp)
@@ -1086,17 +1107,6 @@ dai_set_test_labels(depth_node_test ondevice rvc2_all rvc4 ci noreplayrvc2poe)
 dai_add_test(depth_algorithm_selection_test src/onhost_tests/pipeline/node/depth_algorithm_selection_test.cpp)
 dai_set_test_labels(depth_algorithm_selection_test onhost ci)
 
-# Detection network test
-if(DEPTHAI_FETCH_ARTIFACTS)
-    dai_add_test(detection_network_test src/ondevice_tests/pipeline/node/detection_network_test.cpp)
-    target_compile_definitions(detection_network_test PRIVATE
-        BLOB_ARCHIVE_PATH="${yolo_blob_nnarchive_path}"
-        SUPERBLOB_ARCHIVE_PATH="${yolo_superblob_nnarchive_path}"
-        ONNX_ARCHIVE_PATH="${yolo_onnx_nnarchive_path}"
-    )
-    dai_set_test_labels(detection_network_test ondevice rvc2_all ci)
-endif()
-
 # Synthetic DetectionParser runtime tests do not require model downloads.
 if(DEPTHAI_XTENSOR_SUPPORT)
     dai_add_test(detection_parser_runtime_test src/onhost_tests/detection_parser_runtime_test.cpp)
@@ -1380,11 +1390,6 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT)
 
     dai_add_test(record_video_host_test src/onhost_tests/pipeline/node/record_video_test.cpp)
     dai_set_test_labels(record_video_host_test onhost ci)
-endif()
-if(DEPTHAI_FETCH_ARTIFACTS)
-    dai_add_test(object_tracker_test src/ondevice_tests/pipeline/node/object_tracker_test.cpp)
-    dai_set_test_labels(object_tracker_test ondevice rvc2 rvc4 ci)
-    target_compile_definitions(object_tracker_test PRIVATE VIDEO_PATH="${construction_vest}")
 endif()
 
 # Record & Replay tests
