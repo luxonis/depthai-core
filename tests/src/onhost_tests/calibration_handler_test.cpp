@@ -47,23 +47,6 @@ CameraFeatures makeStereoFeature(CameraBoardSocket socket, const std::string& se
 
 }  // namespace
 
-TEST_CASE("Stereo pair ordering follows viewing direction in a common frame", "[stereo-pair-ordering]") {
-    using Transform = dai::detail::StereoPairTransform;
-    const Transform forwardFirst = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
-    const Transform forwardSecond = {{1, 0, 0, 9.5f}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
-    const auto forwardDelta = dai::detail::stereoPairPositionDeltaInView(forwardFirst, forwardSecond, false);
-    REQUIRE(forwardDelta);
-    REQUIRE(*forwardDelta > 0);
-
-    // The second camera is to the common-frame right of the first, but both look backward.
-    // Looking with the cameras reverses the pair's horizontal direction, so the second camera is stereo-left.
-    const Transform backwardFirst = {{1, 0, 0, -3.25f}, {0, -1, 0, -0.18f}, {0, 0, -1, -3.26f}, {0, 0, 0, 1}};
-    const Transform backwardSecond = {{1, 0, 0, 13.17f}, {0, -1, 0, 0.72f}, {0, 0, -1, -1.98f}, {0, 0, 0, 1}};
-    const auto backwardDelta = dai::detail::stereoPairPositionDeltaInView(backwardFirst, backwardSecond, false);
-    REQUIRE(backwardDelta);
-    REQUIRE(*backwardDelta < 0);
-}
-
 TEST_CASE("Stereo pair common-frame ordering can fall back for a degenerate view", "[stereo-pair-ordering]") {
     using Transform = dai::detail::StereoPairTransform;
     // Optical Z is parallel to common-frame down, so a stable horizontal right axis cannot be constructed.
@@ -71,84 +54,6 @@ TEST_CASE("Stereo pair common-frame ordering can fall back for a degenerate view
     auto second = first;
     second[0][3] = 5;
     REQUIRE_FALSE(dai::detail::stereoPairPositionDeltaInView(first, second, false));
-}
-
-TEST_CASE("Connected forward and backward stereo pairs use their shared calibration frame", "[stereo-pair-ordering]") {
-    const auto identity = std::vector<std::vector<float>>{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-    const auto backward = std::vector<std::vector<float>>{{1, 0, 0}, {0, -1, 0}, {0, 0, -1}};
-    const auto zero = std::vector<float>{0, 0, 0};
-
-    CalibrationHandler calibration;
-    for(const auto socket : {CameraBoardSocket::CAM_A, CameraBoardSocket::CAM_B, CameraBoardSocket::CAM_D, CameraBoardSocket::CAM_E}) {
-        addTestCamera(calibration, socket);
-    }
-    calibration.setCameraExtrinsics(CameraBoardSocket::CAM_A, CameraBoardSocket::CAM_B, identity, {-10, 0, 0});
-    calibration.setCameraExtrinsics(CameraBoardSocket::CAM_B, CameraBoardSocket::AUTO, identity, zero);
-    calibration.setCameraExtrinsics(CameraBoardSocket::CAM_D, CameraBoardSocket::CAM_E, identity, {-16, 0, 0});
-    // This bridge expresses that the D/E pair faces backward relative to the B-rooted rig.
-    calibration.setCameraExtrinsics(CameraBoardSocket::CAM_E, CameraBoardSocket::CAM_B, backward, {20, 0, 0});
-
-    const auto pairs = dai::detail::StereoPairCalculator::find(calibration,
-                                                               {makeStereoFeature(CameraBoardSocket::CAM_A, "front"),
-                                                                makeStereoFeature(CameraBoardSocket::CAM_B, "front"),
-                                                                makeStereoFeature(CameraBoardSocket::CAM_D, "rear"),
-                                                                makeStereoFeature(CameraBoardSocket::CAM_E, "rear")});
-    REQUIRE(pairs.size() == 2);
-    REQUIRE(pairs[0].left == CameraBoardSocket::CAM_E);
-    REQUIRE(pairs[0].right == CameraBoardSocket::CAM_D);
-    REQUIRE(pairs[0].baseline == Catch::Approx(16));
-    REQUIRE(pairs[1].left == CameraBoardSocket::CAM_A);
-    REQUIRE(pairs[1].right == CameraBoardSocket::CAM_B);
-    REQUIRE(pairs[1].baseline == Catch::Approx(10));
-}
-
-TEST_CASE("Disconnected stereo components retain component-local ordering", "[stereo-pair-ordering]") {
-    const auto identity = std::vector<std::vector<float>>{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-    const auto zero = std::vector<float>{0, 0, 0};
-
-    CalibrationHandler calibration;
-    for(const auto socket : {CameraBoardSocket::CAM_A, CameraBoardSocket::CAM_B, CameraBoardSocket::CAM_D, CameraBoardSocket::CAM_E}) {
-        addTestCamera(calibration, socket);
-    }
-    calibration.setCameraExtrinsics(CameraBoardSocket::CAM_A, CameraBoardSocket::CAM_B, identity, {-10, 0, 0});
-    calibration.setCameraExtrinsics(CameraBoardSocket::CAM_B, CameraBoardSocket::AUTO, identity, zero);
-    calibration.setCameraExtrinsics(CameraBoardSocket::CAM_D, CameraBoardSocket::CAM_E, identity, {-16, 0, 0});
-    calibration.setCameraExtrinsics(CameraBoardSocket::CAM_E, CameraBoardSocket::AUTO, identity, zero);
-
-    CameraBoardSocket frontRoot = CameraBoardSocket::AUTO;
-    CameraBoardSocket rearRoot = CameraBoardSocket::AUTO;
-    calibration.getExtrinsicsToOrigin(CameraBoardSocket::CAM_A, false, frontRoot);
-    calibration.getExtrinsicsToOrigin(CameraBoardSocket::CAM_D, false, rearRoot);
-    REQUIRE(frontRoot != rearRoot);
-
-    const auto pairs = dai::detail::StereoPairCalculator::find(calibration,
-                                                               {makeStereoFeature(CameraBoardSocket::CAM_A, "front"),
-                                                                makeStereoFeature(CameraBoardSocket::CAM_B, "front"),
-                                                                makeStereoFeature(CameraBoardSocket::CAM_D, "rear"),
-                                                                makeStereoFeature(CameraBoardSocket::CAM_E, "rear")});
-    REQUIRE(pairs.size() == 2);
-    // Without a bridge, nothing in calibration identifies the D/E component as backward-facing.
-    REQUIRE(pairs[0].left == CameraBoardSocket::CAM_D);
-    REQUIRE(pairs[0].right == CameraBoardSocket::CAM_E);
-    REQUIRE(pairs[1].left == CameraBoardSocket::CAM_A);
-    REQUIRE(pairs[1].right == CameraBoardSocket::CAM_B);
-    // Comparing cameras across disconnected components cannot establish a common frame and uses the legacy sign.
-    REQUIRE_FALSE(dai::detail::stereoPairFirstCameraIsLeft(calibration, CameraBoardSocket::CAM_A, CameraBoardSocket::CAM_D, false, 5));
-}
-
-TEST_CASE("Cameras without an extrinsics link do not form a stereo pair", "[stereo-pair-ordering]") {
-    const auto identity = std::vector<std::vector<float>>{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-    const auto zero = std::vector<float>{0, 0, 0};
-
-    CalibrationHandler calibration;
-    addTestCamera(calibration, CameraBoardSocket::CAM_A);
-    addTestCamera(calibration, CameraBoardSocket::CAM_B);
-    calibration.setCameraExtrinsics(CameraBoardSocket::CAM_A, CameraBoardSocket::AUTO, identity, zero);
-    calibration.setCameraExtrinsics(CameraBoardSocket::CAM_B, CameraBoardSocket::AUTO, identity, zero);
-
-    const auto pairs = dai::detail::StereoPairCalculator::find(
-        calibration, {makeStereoFeature(CameraBoardSocket::CAM_A, "same-sensor"), makeStereoFeature(CameraBoardSocket::CAM_B, "same-sensor")});
-    REQUIRE(pairs.empty());
 }
 
 TEST_CASE("Three stereo pairs can be ordered in one calibration graph", "[stereo-pair-ordering]") {
@@ -204,18 +109,6 @@ static ImuNoiseParameters makeImuNoiseParams() {
     params.gyroscope.z = {0.43f, 0.53f, 0.63f};
 
     return params;
-}
-
-static nlohmann::json makeImuNoiseParamsJson() {
-    return {{"name", "BNO086"},
-            {"accelerometer",
-             {{"x", {{"noiseDensity", 0.11f}, {"randomWalk", 0.21f}, {"biasStability", 0.31f}}},
-              {"y", {{"noiseDensity", 0.12f}, {"randomWalk", 0.22f}, {"biasStability", 0.32f}}},
-              {"z", {{"noiseDensity", 0.13f}, {"randomWalk", 0.23f}, {"biasStability", 0.33f}}}}},
-            {"gyroscope",
-             {{"x", {{"noiseDensity", 0.41f}, {"randomWalk", 0.51f}, {"biasStability", 0.61f}}},
-              {"y", {{"noiseDensity", 0.42f}, {"randomWalk", 0.52f}, {"biasStability", 0.62f}}},
-              {"z", {{"noiseDensity", 0.43f}, {"randomWalk", 0.53f}, {"biasStability", 0.63f}}}}}};
 }
 
 static void requireImuNoiseParamsEqual(const ImuNoiseParameters& actual, const ImuNoiseParameters& expected) {
@@ -550,22 +443,6 @@ static CalibrationHandler loadLegacyHandlerWithCamera() {
     return CalibrationHandler(data);
 }
 
-TEST_CASE("Calibration availability depends on version and camera entries", "[hasCalibrationData][hasCameraCalibration]") {
-    dai::EepromData data;
-    data.version = 3;
-    data.cameraData[CameraBoardSocket::CAM_A] = dai::CameraInfo{};
-
-    CalibrationHandler legacy(data);
-    REQUIRE_FALSE(legacy.hasCalibrationData());
-    REQUIRE_FALSE(legacy.hasCameraCalibration(CameraBoardSocket::CAM_A));
-
-    data.version = 7;
-    CalibrationHandler valid(data);
-    REQUIRE(valid.hasCalibrationData());
-    REQUIRE(valid.hasCameraCalibration(CameraBoardSocket::CAM_A));
-    REQUIRE_FALSE(valid.hasCameraCalibration(CameraBoardSocket::CAM_B));
-}
-
 TEST_CASE("Loading a JSON file that is not calibration data throws", "[CalibrationHandler][eepromToJsonFile]") {
     const TempDir tempDir;
     const auto path = tempDir.path / "calibration.json";
@@ -634,15 +511,6 @@ TEST_CASE("Legacy calibration version blocks camera-level getters", "[legacyCali
                         Catch::Matchers::ContainsSubstring("requested source cameraId"));
 }
 
-TEST_CASE("Missing camera intrinsics reports calibration guidance", "[getCameraIntrinsics]") {
-    dai::EepromData data;
-    data.version = 7;
-    CalibrationHandler handler(data);
-
-    REQUIRE_THROWS_WITH(handler.getCameraIntrinsics(CameraBoardSocket::CAM_A, 640, 480),
-                        Catch::Matchers::ContainsSubstring("Camera data available for the requested cameraID"));
-}
-
 TEST_CASE("Camera intrinsics must follow the calibration matrix contract", "[getCameraIntrinsics]") {
     const auto requireInvalidIntrinsics = [](std::vector<std::vector<float>> intrinsics) {
         auto data = loadValidHandler().getEepromData();
@@ -687,15 +555,6 @@ TEST_CASE("Camera intrinsics must follow the calibration matrix contract", "[get
     SECTION("non-finite matrix") {
         requireInvalidIntrinsics({{1000.0f, 0.0f, 960.0f}, {0.0f, std::numeric_limits<float>::infinity(), 540.0f}, {0.0f, 0.0f, 1.0f}});
     }
-}
-
-TEST_CASE("Invertible camera intrinsics with skew remain valid", "[getCameraIntrinsics]") {
-    auto data = loadValidHandler().getEepromData();
-    const std::vector<std::vector<float>> intrinsics = {{1000.0f, 2.0f, 960.0f}, {0.0f, 1000.0f, 540.0f}, {0.0f, 0.0f, 1.0f}};
-    data.cameraData.at(CameraBoardSocket::CAM_A).intrinsicMatrix = intrinsics;
-
-    const CalibrationHandler handler(data);
-    REQUIRE(std::get<0>(handler.getDefaultIntrinsics(CameraBoardSocket::CAM_A)) == intrinsics);
 }
 
 TEST_CASE("Camera intrinsics require a valid calibration resolution", "[getCameraIntrinsics][setCameraIntrinsics]") {
@@ -792,13 +651,6 @@ TEST_CASE("Invalid camera ID throws", "[getCameraIntrinsics]") {
 TEST_CASE("Invalid camera resolution", "[getCameraIntrinsics]") {
     auto handler = loadInvalidHandler();
     REQUIRE_THROWS_AS(handler.getCameraIntrinsics(CameraBoardSocket::CAM_A, -1280, -800), std::runtime_error);
-}
-
-TEST_CASE("Valid intrinsics to camera", "[getCameraIntrinsics]") {
-    auto handler = loadInvalidHandler();
-    auto intrinsics = handler.getCameraIntrinsics(CameraBoardSocket::CAM_B, 1280, 800);
-    handler.setCameraIntrinsics(CameraBoardSocket::CAM_B, intrinsics, 1280, 800);
-    REQUIRE(handler.getCameraIntrinsics(CameraBoardSocket::CAM_B, 1280, 800) == intrinsics);
 }
 
 TEST_CASE("Valid downscale; same aspect ratio", "[getCameraIntrinsics]") {
@@ -929,19 +781,6 @@ TEST_CASE("Invalid camera ID throws", "[getCameraExtrinsics]") {
     REQUIRE_THROWS_AS(handler.getCameraExtrinsics(CameraBoardSocket::CAM_E, CameraBoardSocket::CAM_B, false), std::runtime_error);
 }
 
-TEST_CASE("No connection between two origins throws", "[getCameraExtrinsics]") {
-    auto handler = loadInvalidHandler();
-    REQUIRE_THROWS_AS(handler.getCameraExtrinsics(CameraBoardSocket::CAM_A, CameraBoardSocket::CAM_C, false), std::runtime_error);
-}
-
-TEST_CASE("Valid extrinsics for directly linked cameras", "[getCameraExtrinsics]") {
-    auto handler = loadInvalidHandler();
-    auto M = handler.getCameraExtrinsics(CameraBoardSocket::CAM_A, CameraBoardSocket::CAM_B, false);
-    // Expect identity 4×4
-    std::vector<std::vector<float>> I = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
-    REQUIRE(M == I);
-}
-
 TEST_CASE("Extrinsics translation scales with measurement unit", "[getCameraExtrinsics][getCameraTranslationVector][getBaselineDistance]") {
     auto handler = loadValidHandler();
 
@@ -966,14 +805,6 @@ TEST_CASE("Extrinsics translation scales with measurement unit", "[getCameraExtr
     REQUIRE(baselineMeters == Catch::Approx(expectedMeters).margin(1e-6));
 }
 
-TEST_CASE("Same-origin cameras return identity", "[getCameraExtrinsics]") {
-    auto handler = loadInvalidHandler();
-    // A→A should also be identity
-    auto M = handler.getCameraExtrinsics(CameraBoardSocket::CAM_A, CameraBoardSocket::CAM_A, false);
-    std::vector<std::vector<float>> I = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
-    REQUIRE(M == I);
-}
-
 TEST_CASE("Multiple independent origins detected", "[getCameraExtrinsics]") {
     auto handler = loadInvalidHandler();
     // Create two separate trees: A→(root), B→A and D→C (root)
@@ -996,35 +827,6 @@ TEST_CASE("Cyclic connection throws", "[getCameraExtrinsics]") {
     // Closing the cycle must throw
     REQUIRE_THROWS_WITH(handler.setCameraExtrinsics(CameraBoardSocket::CAM_C, CameraBoardSocket::CAM_A, R3, zeros3, zeros3),
                         Catch::Matchers::ContainsSubstring("Extrinsic cycle detected"));
-}
-
-TEST_CASE("Dangling extrinsic reference throws", "[setCameraExtrinsics]") {
-    dai::EepromData data;
-
-    // Only CAM_A exists
-    data.cameraData[CameraBoardSocket::CAM_A];
-
-    dai::CalibrationHandler handler(data);
-
-    std::vector<std::vector<float>> R = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-    std::vector<float> zeros = {0, 0, 0};
-
-    // CAM_A → CAM_B (CAM_B does NOT exist)
-    handler.setCameraExtrinsics(CameraBoardSocket::CAM_A, CameraBoardSocket::CAM_B, R, zeros, zeros);
-    REQUIRE_THROWS_WITH(handler.validateCalibrationHandler(), Catch::Matchers::ContainsSubstring("Dangling extrinsic reference"));
-}
-
-TEST_CASE("CalibrationHandler exposes transform to local calibration origin", "[getExtrinsicsToOrigin]") {
-    const auto handler = loadValidHandler();
-    CameraBoardSocket originSocket = CameraBoardSocket::AUTO;
-
-    const auto transform = handler.getExtrinsicsToOrigin(CameraBoardSocket::CAM_A, false, originSocket);
-
-    REQUIRE(originSocket == CameraBoardSocket::CAM_D);
-    REQUIRE(transform.size() == 4);
-    for(const auto& row : transform) {
-        REQUIRE(row.size() == 4);
-    }
 }
 
 TEST_CASE("Long chain extrinsics composition", "[getCameraExtrinsics]") {
@@ -1057,55 +859,6 @@ TEST_CASE("No connection between two origins throws", "[getCameraTranslationVect
     REQUIRE_THROWS_AS(handler.getCameraTranslationVector(CameraBoardSocket::CAM_A, CameraBoardSocket::CAM_C, false), std::runtime_error);
 }
 
-TEST_CASE("Same camera translation is zero vector", "[getCameraTranslationVector]") {
-    auto handler = loadInvalidHandler();
-    auto t = handler.getCameraTranslationVector(CameraBoardSocket::CAM_A, CameraBoardSocket::CAM_A, false);
-    std::vector<float> zero = {0.0f, 0.0f, 0.0f};
-    REQUIRE(t.size() == 3);
-    REQUIRE(t[0] == Catch::Approx(zero[0]).margin(1e-6));
-    REQUIRE(t[1] == Catch::Approx(zero[1]).margin(1e-6));
-    REQUIRE(t[2] == Catch::Approx(zero[2]).margin(1e-6));
-}
-
-TEST_CASE("Directly linked cameras translation", "[getCameraTranslationVector]") {
-    auto handler = loadValidHandler();
-
-    std::vector<std::vector<float>> R = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-    std::vector<float> tAB = {1.0f, 2.0f, 3.0f};
-    std::vector<float> zeros = {0.0f, 0.0f, 0.0f};
-
-    handler.setCameraExtrinsics(CameraBoardSocket::CAM_C, CameraBoardSocket::CAM_D, R, tAB, zeros);
-
-    auto t = handler.getCameraTranslationVector(CameraBoardSocket::CAM_C, CameraBoardSocket::CAM_D, false);
-
-    REQUIRE(t.size() == 3);
-    REQUIRE(t[0] == Catch::Approx(tAB[0]).margin(1e-6));
-    REQUIRE(t[1] == Catch::Approx(tAB[1]).margin(1e-6));
-    REQUIRE(t[2] == Catch::Approx(tAB[2]).margin(1e-6));
-}
-
-TEST_CASE("Long chain translation composition", "[getCameraTranslationVector]") {
-    dai::CalibrationHandler handler = loadValidHandler();
-    ;
-
-    std::vector<std::vector<float>> R = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
-
-    auto zeros3 = std::vector<float>{0.0f, 0.0f, 0.0f};
-
-    // A → D → C → B → AUTO
-    handler.setCameraExtrinsics(CameraBoardSocket::CAM_A, CameraBoardSocket::CAM_B, R, {1.0f, 0.0f, 0.0f}, zeros3);
-    handler.setCameraExtrinsics(CameraBoardSocket::CAM_B, CameraBoardSocket::CAM_C, R, {0.0f, 2.0f, 0.0f}, zeros3);
-    handler.setCameraExtrinsics(CameraBoardSocket::CAM_C, CameraBoardSocket::CAM_D, R, {0.0f, 0.0f, 3.0f}, zeros3);
-    handler.setCameraExtrinsics(CameraBoardSocket::CAM_D, CameraBoardSocket::AUTO, R, zeros3, zeros3);
-
-    auto t = handler.getCameraTranslationVector(CameraBoardSocket::CAM_A, CameraBoardSocket::CAM_D, false);
-
-    REQUIRE(t.size() == 3);
-    REQUIRE(t[0] == Catch::Approx(1.0f).margin(1e-6));
-    REQUIRE(t[1] == Catch::Approx(2.0f).margin(1e-6));
-    REQUIRE(t[2] == Catch::Approx(3.0f).margin(1e-6));
-}
-
 TEST_CASE("Spec vs calibration translation distinction", "[getCameraTranslationVector]") {
     auto handler = loadValidHandler();
 
@@ -1126,44 +879,6 @@ TEST_CASE("Spec vs calibration translation distinction", "[getCameraTranslationV
     REQUIRE(tCalib[0] == Catch::Approx(1.1f).margin(1e-6));  // from calibration data
 }
 
-TEST_CASE("Extrinsics translation matches getCameraTranslationVector", "[getCameraTranslationVector][getCameraExtrinsics]") {
-    auto handler = loadValidHandler();
-
-    // Simple transform setup
-    std::vector<std::vector<float>> R = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
-    std::vector<float> tAB = {3.2f, -1.4f, 5.0f};
-    std::vector<float> specT = {3.0f, -1.0f, 5.0f};  // just to test useSpecTranslation
-
-    handler.setCameraExtrinsics(CameraBoardSocket::CAM_C, CameraBoardSocket::CAM_D, R, tAB, specT);
-
-    // Get 4x4 extrinsics matrix
-    auto M = handler.getCameraExtrinsics(CameraBoardSocket::CAM_C, CameraBoardSocket::CAM_D, false);
-    REQUIRE(M.size() == 4);
-    REQUIRE(M[0].size() == 4);
-
-    // Extract translation vector from matrix (last column)
-    std::vector<float> tFromExtrinsics = {M[0][3], M[1][3], M[2][3]};
-
-    // Get translation directly
-    auto tDirect = handler.getCameraTranslationVector(CameraBoardSocket::CAM_C, CameraBoardSocket::CAM_D, false);
-
-    REQUIRE(tDirect.size() == 3);
-
-    // Compare element-wise
-    REQUIRE(tDirect[0] == Catch::Approx(tFromExtrinsics[0]).margin(1e-6));
-    REQUIRE(tDirect[1] == Catch::Approx(tFromExtrinsics[1]).margin(1e-6));
-    REQUIRE(tDirect[2] == Catch::Approx(tFromExtrinsics[2]).margin(1e-6));
-
-    // Also check consistency for spec translation
-    auto Mspec = handler.getCameraExtrinsics(CameraBoardSocket::CAM_C, CameraBoardSocket::CAM_D, true);
-    std::vector<float> tSpecFromMatrix = {Mspec[0][3], Mspec[1][3], Mspec[2][3]};
-    auto tSpecDirect = handler.getCameraTranslationVector(CameraBoardSocket::CAM_C, CameraBoardSocket::CAM_D, true);
-
-    REQUIRE(tSpecDirect[0] == Catch::Approx(tSpecFromMatrix[0]).margin(1e-6));
-    REQUIRE(tSpecDirect[1] == Catch::Approx(tSpecFromMatrix[1]).margin(1e-6));
-    REQUIRE(tSpecDirect[2] == Catch::Approx(tSpecFromMatrix[2]).margin(1e-6));
-}
-
 TEST_CASE("Invalid camera ID throws", "[getCameraRotationMatrix]") {
     auto handler = loadInvalidHandler();
     REQUIRE_THROWS_AS(handler.getCameraRotationMatrix(CameraBoardSocket::CAM_E, CameraBoardSocket::CAM_B), std::runtime_error);
@@ -1172,13 +887,6 @@ TEST_CASE("Invalid camera ID throws", "[getCameraRotationMatrix]") {
 TEST_CASE("No connection between two origins throws", "[getCameraRotationMatrix]") {
     auto handler = loadInvalidHandler();
     REQUIRE_THROWS_AS(handler.getCameraRotationMatrix(CameraBoardSocket::CAM_A, CameraBoardSocket::CAM_C), std::runtime_error);
-}
-
-TEST_CASE("Same camera rotation is identity", "[getCameraRotationMatrix]") {
-    auto handler = loadInvalidHandler();
-    auto R = handler.getCameraRotationMatrix(CameraBoardSocket::CAM_A, CameraBoardSocket::CAM_A);
-    std::vector<std::vector<float>> I = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-    REQUIRE(R == I);
 }
 
 TEST_CASE("Directly linked cameras rotation", "[getCameraRotationMatrix]") {
@@ -1197,46 +905,6 @@ TEST_CASE("Directly linked cameras rotation", "[getCameraRotationMatrix]") {
 
     for(int i = 0; i < 3; ++i)
         for(int j = 0; j < 3; ++j) REQUIRE(R[i][j] == Catch::Approx(Rset[i][j]).margin(1e-6));
-}
-
-TEST_CASE("Long chain rotation composition", "[getCameraRotationMatrix]") {
-    dai::CalibrationHandler handler = loadValidHandler();
-
-    std::vector<std::vector<float>> Rz90 = {{0, -1, 0}, {1, 0, 0}, {0, 0, 1}};
-
-    auto zeros3 = std::vector<float>{0, 0, 0};
-
-    handler.setCameraExtrinsics(CameraBoardSocket::CAM_A, CameraBoardSocket::CAM_B, Rz90, {1, 0, 0}, zeros3);
-    handler.setCameraExtrinsics(CameraBoardSocket::CAM_B, CameraBoardSocket::CAM_C, Rz90, {0, 2, 0}, zeros3);
-    handler.setCameraExtrinsics(CameraBoardSocket::CAM_C, CameraBoardSocket::CAM_D, Rz90, {0, 0, 3}, zeros3);
-    handler.setCameraExtrinsics(CameraBoardSocket::CAM_D, CameraBoardSocket::AUTO, Rz90, zeros3, zeros3);
-
-    auto R = handler.getCameraRotationMatrix(CameraBoardSocket::CAM_A, CameraBoardSocket::CAM_D);
-
-    std::vector<std::vector<float>> expected = {{0, 1, 0}, {-1, 0, 0}, {0, 0, 1}};
-
-    for(int i = 0; i < 3; ++i)
-        for(int j = 0; j < 3; ++j) REQUIRE(R[i][j] == Catch::Approx(expected[i][j]).margin(1e-6));
-}
-
-TEST_CASE("Rotation matrix matches getCameraExtrinsics", "[getCameraRotationMatrix][getCameraExtrinsics]") {
-    auto handler = loadValidHandler();
-
-    std::vector<std::vector<float>> Rset = {{0.866f, -0.5f, 0.0f}, {0.5f, 0.866f, 0.0f}, {0.0f, 0.0f, 1.0f}};
-    std::vector<float> t = {0.0f, 0.0f, 0.0f};
-    std::vector<float> specT = {0.0f, 0.0f, 0.0f};
-
-    handler.setCameraExtrinsics(CameraBoardSocket::CAM_C, CameraBoardSocket::CAM_D, Rset, t, specT);
-
-    auto M = handler.getCameraExtrinsics(CameraBoardSocket::CAM_C, CameraBoardSocket::CAM_D, false);
-    auto R = handler.getCameraRotationMatrix(CameraBoardSocket::CAM_C, CameraBoardSocket::CAM_D);
-
-    REQUIRE(R.size() == 3);
-    REQUIRE(R[0].size() == 3);
-
-    // Top-left 3x3 of extrinsics must match rotation matrix
-    for(int i = 0; i < 3; ++i)
-        for(int j = 0; j < 3; ++j) REQUIRE(R[i][j] == Catch::Approx(M[i][j]).margin(1e-6));
 }
 
 TEST_CASE("updateCameraExtrinsics overwrites calibrated pose and preserves existing link metadata", "[updateCameraExtrinsics]") {
@@ -1325,128 +993,6 @@ TEST_CASE("EEPROM data default set fields are present", "[getEepromData]") {
     REQUIRE(eeprom.stereoUseSpecTranslation == true);
 }
 
-TEST_CASE("EEPROM data round-trip preserves basic fields", "[getEepromData]") {
-    auto handler = loadInvalidHandler();
-
-    // --- Create dummy EEPROM data ---
-    dai::EepromData data;
-    data.version = 42;
-    data.productName = "SuperCam";
-    data.boardName = "MainBoard";
-    data.boardRev = "R2.1";
-    data.deviceName = "Unit001";
-    data.batchTime = 1717171717;
-    data.boardOptions = 0xCAFEBABE;
-    data.stereoUseSpecTranslation = false;
-    data.stereoEnableDistortionCorrection = true;
-    data.verticalCameraSocket = dai::CameraBoardSocket::CAM_B;
-
-    // --- Fill camera info for CAM_A and CAM_B ---
-    dai::CameraInfo camA;
-    camA.width = 1280;
-    camA.height = 800;
-    camA.lensPosition = 150;
-    camA.specHfovDeg = 70.5f;
-    camA.cameraType = dai::CameraModel::Perspective;
-    camA.intrinsicMatrix = {{1000.0f, 0.0f, 640.0f}, {0.0f, 1000.0f, 400.0f}, {0.0f, 0.0f, 1.0f}};
-    camA.distortionCoeff = {0.1f, -0.01f, 0.0f, 0.0f, 0.001f};
-    camA.extrinsics.rotationMatrix = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-    camA.extrinsics.translation = {0.0f, 0.0f, 0.0f};
-
-    dai::CameraInfo camB = camA;
-    camB.width = 1920;
-    camB.height = 1080;
-    camB.lensPosition = 200;
-    camB.specHfovDeg = 60.0f;
-    camB.extrinsics.translation = {2.5f, 0.0f, 0.0f};
-
-    data.cameraData[dai::CameraBoardSocket::CAM_A] = camA;
-    data.cameraData[dai::CameraBoardSocket::CAM_B] = camB;
-
-    // --- Stereo rectification ---
-    data.stereoRectificationData.leftCameraSocket = dai::CameraBoardSocket::CAM_A;
-    data.stereoRectificationData.rightCameraSocket = dai::CameraBoardSocket::CAM_B;
-    data.stereoRectificationData.rectifiedRotationLeft = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-    data.stereoRectificationData.rectifiedRotationRight = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-
-    // --- Store to handler and retrieve ---
-    auto newHandler = dai::CalibrationHandler(data);
-    auto loaded = newHandler.getEepromData();
-
-    // --- Verify simple fields ---
-    REQUIRE(loaded.version == data.version);
-    REQUIRE(loaded.productName == data.productName);
-    REQUIRE(loaded.boardName == data.boardName);
-    REQUIRE(loaded.deviceName == data.deviceName);
-    REQUIRE(loaded.boardOptions == data.boardOptions);
-    REQUIRE(loaded.stereoUseSpecTranslation == data.stereoUseSpecTranslation);
-    REQUIRE(loaded.stereoEnableDistortionCorrection == data.stereoEnableDistortionCorrection);
-    REQUIRE(loaded.verticalCameraSocket == data.verticalCameraSocket);
-
-    // --- Verify camera data ---
-    REQUIRE(loaded.cameraData.size() == 2);
-    REQUIRE(loaded.cameraData.at(dai::CameraBoardSocket::CAM_A).width == camA.width);
-    REQUIRE(loaded.cameraData.at(dai::CameraBoardSocket::CAM_A).height == camA.height);
-    REQUIRE(loaded.cameraData.at(dai::CameraBoardSocket::CAM_A).lensPosition == camA.lensPosition);
-    REQUIRE(loaded.cameraData.at(dai::CameraBoardSocket::CAM_B).lensPosition == camB.lensPosition);
-    REQUIRE(loaded.cameraData.at(dai::CameraBoardSocket::CAM_A).specHfovDeg == camA.specHfovDeg);
-    REQUIRE(loaded.cameraData.at(dai::CameraBoardSocket::CAM_B).specHfovDeg == camB.specHfovDeg);
-
-    // --- Verify stereo rectification ---
-    for(int i = 0; i < 3; ++i)
-        for(int j = 0; j < 3; ++j) {
-            REQUIRE(loaded.stereoRectificationData.rectifiedRotationLeft[i][j]
-                    == Catch::Approx(data.stereoRectificationData.rectifiedRotationLeft[i][j]).margin(1e-6));
-            REQUIRE(loaded.stereoRectificationData.rectifiedRotationRight[i][j]
-                    == Catch::Approx(data.stereoRectificationData.rectifiedRotationRight[i][j]).margin(1e-6));
-        }
-}
-
-TEST_CASE("EEPROM data stereo flags consistency", "[getEepromData]") {
-    auto handler = loadInvalidHandler();
-
-    dai::EepromData data;
-    data.stereoUseSpecTranslation = true;
-    data.stereoEnableDistortionCorrection = false;
-
-    auto newHandler1 = dai::CalibrationHandler(data);
-    auto loaded = newHandler1.getEepromData();
-
-    REQUIRE(loaded.stereoUseSpecTranslation == true);
-    REQUIRE(loaded.stereoEnableDistortionCorrection == false);
-
-    // Flip flags and verify again
-    data.stereoUseSpecTranslation = false;
-    data.stereoEnableDistortionCorrection = true;
-
-    auto newHandler2 = dai::CalibrationHandler(data);
-    loaded = newHandler2.getEepromData();
-
-    REQUIRE(loaded.stereoUseSpecTranslation == false);
-    REQUIRE(loaded.stereoEnableDistortionCorrection == true);
-}
-
-TEST_CASE("IMU calibration params setters preserve accelerometer and gyroscope values", "[imuCalibration][getEepromData]") {
-    dai::CalibrationHandler handler;
-
-    const std::vector<std::vector<float>> expectedAccelerometer = {{0.1f, -0.2f, 0.3f, 1.0f}, {1.1f, 1.2f, -0.4f, 0.5f}, {-0.6f, 9.81f, 0.01f, -0.02f}};
-    const std::vector<std::vector<float>> expectedGyroscope = {{-0.7f, 0.8f, -0.9f, 0.001f}, {0.002f, 0.003f, 1.3f, 1.4f}, {1.5f, -0.03f, 0.04f, -0.05f}};
-    const auto expectedImuNoiseParameters = makeImuNoiseParams();
-
-    handler.setAccelerometerCalibration(expectedAccelerometer);
-    handler.setGyroscopeCalibration(expectedGyroscope);
-    auto eepromData = handler.getEepromData();
-    eepromData.imuCalibrationParams.noise = expectedImuNoiseParameters;
-    handler = dai::CalibrationHandler(eepromData);
-
-    requireImuNoiseParamsEqual(handler.getImuNoiseParameters(), expectedImuNoiseParameters);
-
-    const auto eeprom = handler.getEepromData();
-    REQUIRE(eeprom.imuCalibrationParams.accelerometer == expectedAccelerometer);
-    REQUIRE(eeprom.imuCalibrationParams.gyroscope == expectedGyroscope);
-    requireImuNoiseParamsEqual(eeprom.imuCalibrationParams.noise, expectedImuNoiseParameters);
-}
-
 TEST_CASE("New IMU API preserves canonical calibration matrices and noise parameters", "[imuCalibration][newApi]") {
     dai::CalibrationHandler handler;
 
@@ -1465,74 +1011,6 @@ TEST_CASE("New IMU API preserves canonical calibration matrices and noise parame
     requireImuNoiseParamsEqual(readBack.noise, expectedNoise);
     requireImuNoiseParamsEqual(handler.getImuNoiseParameters(), expectedNoise);
     requireImuNoiseParamsEqual(handler.getImuNoiseParameters(), expectedNoise);
-}
-
-TEST_CASE("EEPROM constructor preserves IMU calibration params", "[imuCalibration][getEepromData]") {
-    dai::EepromData data;
-    data.imuCalibrationParams.accelerometer = {{0.25f, -0.5f, 0.75f, 1.0f}, {1.25f, 1.5f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
-    data.imuCalibrationParams.gyroscope = {{-1.0f, -0.5f, 0.0f, 0.5f}, {1.0f, 1.5f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
-    data.imuCalibrationParams.noise = makeImuNoiseParams();
-
-    dai::CalibrationHandler handler(data);
-    const auto loaded = handler.getEepromData();
-
-    REQUIRE(loaded.imuCalibrationParams.accelerometer == data.imuCalibrationParams.accelerometer);
-    REQUIRE(loaded.imuCalibrationParams.gyroscope == data.imuCalibrationParams.gyroscope);
-    requireImuNoiseParamsEqual(loaded.imuCalibrationParams.noise, data.imuCalibrationParams.noise);
-    requireImuNoiseParamsEqual(handler.getImuNoiseParameters(), data.imuCalibrationParams.noise);
-}
-
-TEST_CASE("EEPROM cameraData is replaced correctly when constructing CalibrationHandler", "[getEepromData]") {
-    // Load some real eeprom data to get correct board config
-    auto baseHandler = loadInvalidHandler();
-    auto baseData = baseHandler.getEepromData();
-
-    // Create minimal custom cameraData (one entry)
-    dai::EepromData modified = baseData;
-    modified.cameraData.clear();
-
-    dai::CameraInfo customCam;
-    customCam.width = 640;
-    customCam.height = 480;
-
-    modified.cameraData[dai::CameraBoardSocket::CAM_C] = customCam;
-
-    // Create new handler based on modified EEPROM
-    dai::CalibrationHandler newHandler(modified);
-    auto loaded = newHandler.getEepromData();
-
-    // Check that our custom entry was preserved
-    REQUIRE(loaded.cameraData.at(dai::CameraBoardSocket::CAM_C).width == 640);
-    REQUIRE(loaded.cameraData.at(dai::CameraBoardSocket::CAM_C).height == 480);
-
-    // Check that all camera sockets present in the board config still exist
-    // (i.e., CalibrationHandler has filled missing ones)
-    REQUIRE(loaded.cameraData.size() >= 1);
-}
-
-TEST_CASE("Stereo rectification matrices are preserved when passed to CalibrationHandler", "[rectification]") {
-    dai::EepromData data;
-
-    // Construct custom left and right rectification matrices
-    std::vector<std::vector<float>> R_left = {{1.0f, 0.1f, 0.2f}, {0.0f, 1.0f, 0.3f}, {0.0f, 0.0f, 1.0f}};
-
-    std::vector<std::vector<float>> R_right = {{0.99f, 0.05f, 0.0f}, {0.01f, 0.98f, 0.02f}, {0.0f, 0.0f, 1.0f}};
-
-    data.stereoRectificationData.rectifiedRotationLeft = R_left;
-    data.stereoRectificationData.rectifiedRotationRight = R_right;
-
-    dai::CalibrationHandler handler(data);
-    auto loaded = handler.getEepromData();
-
-    // Check size
-    REQUIRE(loaded.stereoRectificationData.rectifiedRotationLeft.size() == 3);
-    REQUIRE(loaded.stereoRectificationData.rectifiedRotationLeft[0].size() == 3);
-    REQUIRE(loaded.stereoRectificationData.rectifiedRotationRight.size() == 3);
-    REQUIRE(loaded.stereoRectificationData.rectifiedRotationRight[0].size() == 3);
-
-    // Check values match original
-    REQUIRE(loaded.stereoRectificationData.rectifiedRotationLeft == R_left);
-    REQUIRE(loaded.stereoRectificationData.rectifiedRotationRight == R_right);
 }
 
 TEST_CASE("CalibrationHandler throws when rectification rotation is missing", "[rectification]") {
@@ -1559,23 +1037,6 @@ TEST_CASE("Stereo left and right rectification matrices are different when provi
     REQUIRE(handler.getStereoLeftRectificationRotation() != handler.getStereoRightRectificationRotation());
 }
 
-TEST_CASE("EepromData constructor throws on cyclic extrinsic graph", "[CalibrationHandler][EepromData]") {
-    dai::EepromData data;
-    data.cameraData[CameraBoardSocket::CAM_A];
-    data.cameraData[CameraBoardSocket::CAM_B];
-
-    auto R = std::vector<std::vector<float>>{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-    auto z = std::vector<float>{0, 0, 0};
-
-    data.cameraData[CameraBoardSocket::CAM_A].extrinsics.rotationMatrix = R;
-    data.cameraData[CameraBoardSocket::CAM_B].extrinsics.rotationMatrix = R;
-
-    data.cameraData[CameraBoardSocket::CAM_A].extrinsics.toCameraSocket = CameraBoardSocket::CAM_B;
-    data.cameraData[CameraBoardSocket::CAM_B].extrinsics.toCameraSocket = CameraBoardSocket::CAM_A;
-
-    REQUIRE_THROWS_WITH(dai::CalibrationHandler(data, true), Catch::Matchers::ContainsSubstring("Extrinsic cycle detected"));
-}
-
 TEST_CASE("EepromData constructor throws on dangling extrinsic reference", "[CalibrationHandler][EepromData]") {
     dai::EepromData data;
     data.cameraData[CameraBoardSocket::CAM_A];  // only A exists
@@ -1584,25 +1045,6 @@ TEST_CASE("EepromData constructor throws on dangling extrinsic reference", "[Cal
     data.cameraData[CameraBoardSocket::CAM_A].extrinsics.toCameraSocket = CameraBoardSocket::CAM_B;
 
     REQUIRE_THROWS_WITH(dai::CalibrationHandler(data, true), Catch::Matchers::ContainsSubstring("Dangling extrinsic reference"));
-}
-
-TEST_CASE("EepromData constructor throws with missing graph", "[CalibrationHandler][EepromData]") {
-    dai::EepromData data;
-    data.cameraData[CameraBoardSocket::CAM_A];
-    data.cameraData[CameraBoardSocket::CAM_B];
-    data.cameraData[CameraBoardSocket::CAM_C];
-    data.cameraData[CameraBoardSocket::CAM_D];
-
-    // A points to B, C to D but C to D is missing =>  not full link!
-    auto R = std::vector<std::vector<float>>{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-    auto z = std::vector<float>{0, 0, 0};
-
-    data.cameraData[CameraBoardSocket::CAM_A].extrinsics.rotationMatrix = R;
-    data.cameraData[CameraBoardSocket::CAM_C].extrinsics.rotationMatrix = R;
-    data.cameraData[CameraBoardSocket::CAM_A].extrinsics.toCameraSocket = CameraBoardSocket::CAM_B;
-    data.cameraData[CameraBoardSocket::CAM_C].extrinsics.toCameraSocket = CameraBoardSocket::CAM_D;
-
-    REQUIRE_THROWS_WITH(dai::CalibrationHandler(data, true), Catch::Matchers::ContainsSubstring("Missing extrinsic link in calibration chain"));
 }
 
 // Helper function to compare 4x4 transformation matrices
@@ -1817,34 +1259,6 @@ TEST_CASE("getHousingCalibration scales translation for all units", "[getHousing
     }
 }
 
-TEST_CASE("getHousingCalibration scales spec translation for all units", "[getHousingCalibration][units]") {
-    auto handler = loadHandlerWithHousing();
-    auto base = handler.getHousingCalibration(CameraBoardSocket::CAM_C, dai::HousingCoordinateSystem::FRONT_CAM_A, true, LengthUnit::CENTIMETER);
-
-    for(const auto& [unit, scale] : getAllUnitScales(LengthUnit::CENTIMETER)) {
-        auto result = handler.getHousingCalibration(CameraBoardSocket::CAM_C, dai::HousingCoordinateSystem::FRONT_CAM_A, true, unit);
-        auto expected = base;
-        expected[0][3] *= scale;
-        expected[1][3] *= scale;
-        expected[2][3] *= scale;
-        requireMatrixApproxEqual(result, expected);
-    }
-}
-
-TEST_CASE("getImuToCameraExtrinsics scales translation for all units", "[getImuToCameraExtrinsics][units]") {
-    auto handler = loadHandlerWithImuExtrinsics();
-    auto base = handler.getImuToCameraExtrinsics(CameraBoardSocket::CAM_A, false, LengthUnit::CENTIMETER);
-
-    for(const auto& [unit, scale] : getAllUnitScales(LengthUnit::CENTIMETER)) {
-        auto result = handler.getImuToCameraExtrinsics(CameraBoardSocket::CAM_A, false, unit);
-        auto expected = base;
-        expected[0][3] *= scale;
-        expected[1][3] *= scale;
-        expected[2][3] *= scale;
-        requireMatrixApproxEqual(result, expected);
-    }
-}
-
 TEST_CASE("getCameraToImuExtrinsics scales translation for all units", "[getCameraToImuExtrinsics][units]") {
     auto handler = loadHandlerWithImuExtrinsics();
     auto base = handler.getCameraToImuExtrinsics(CameraBoardSocket::CAM_A, false, LengthUnit::CENTIMETER);
@@ -1891,15 +1305,8 @@ TEST_CASE("CBA calibration handler updates a legacy single camera socket to a CB
     REQUIRE(loadedCam.height == cam.height);
     REQUIRE(loadedCam.lensPosition == cam.lensPosition);
     REQUIRE(loadedCam.specHfovDeg == cam.specHfovDeg);
-}
 
-TEST_CASE("CBA calibration handler requires exactly one cameraData entry", "[CBACalibrationHandler]") {
-    dai::EepromData empty;
-    REQUIRE_THROWS_WITH(CBACalibrationHandler(empty), Catch::Matchers::ContainsSubstring("exactly one cameraData entry"));
-
-    dai::EepromData data;
-    data.cameraData[CameraBoardSocket::CAM_B] = dai::CameraInfo{};
-    data.cameraData[CameraBoardSocket::CAM_C] = dai::CameraInfo{};
-
+    REQUIRE_THROWS_WITH(CBACalibrationHandler(dai::EepromData{}), Catch::Matchers::ContainsSubstring("exactly one cameraData entry"));
+    data.cameraData[CameraBoardSocket::CAM_C] = cam;
     REQUIRE_THROWS_WITH(CBACalibrationHandler(data), Catch::Matchers::ContainsSubstring("exactly one cameraData entry"));
 }

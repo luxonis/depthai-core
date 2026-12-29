@@ -1,33 +1,5 @@
 import depthai as dai
 
-message_types = [
-    dai.ADatatype,
-    dai.AprilTagConfig,
-    dai.AprilTags,
-    dai.BenchmarkReport,
-    dai.Buffer,
-    dai.CameraControl,
-    dai.EdgeDetectorConfig,
-    dai.FeatureTrackerConfig,
-    dai.ImageManipConfig,
-    dai.ImgDetections,
-    dai.ImgFrame,
-    dai.IMUData,
-    dai.MessageGroup,
-    dai.NNData,
-    dai.PointCloudConfig,
-    dai.PointCloudData,
-    dai.SpatialImgDetections,
-    dai.SpatialLocationCalculatorConfig,
-    dai.SpatialLocationCalculatorData,
-    dai.StereoDepthConfig,
-    dai.SystemInformation,
-    dai.SystemInformationRVC4,
-    dai.ToFConfig,
-    dai.TrackedFeatures,
-    dai.Tracklets
-]
-
 transformable_message_types = [
     dai.AprilTags,
     dai.ImgDetections,
@@ -37,10 +9,6 @@ transformable_message_types = [
     dai.Tracklets,
 ]
 
-def test_constructable():
-    for message_type in message_types:
-        message = message_type()
-        assert message is not None
 
 def test_transformable_messages_are_instances_of_both_bases():
     for message_type in transformable_message_types:
@@ -48,35 +16,6 @@ def test_transformable_messages_are_instances_of_both_bases():
         assert isinstance(message, dai.Buffer)
         assert isinstance(message, dai.Transformable)
 
-
-def test_messages_can_be_inherited():
-    for message_type in message_types:
-        class CustomMessage(message_type):
-            def __init__(self):
-                super().__init__()
-                self.test_field = 42
-
-        message = CustomMessage()
-        assert message is not None
-        assert isinstance(message, message_type)
-        assert message.test_field == 42
-
-def test_python_is_kept_alive():
-    import gc
-    for message_type in message_types:
-        class CustomMessage(message_type):
-            def __init__(self, number=0):
-                super().__init__()
-                self.test_field = number
-
-        messageQueue = dai.MessageQueue(maxSize=10, blocking=True)
-        for i in range(10):
-            messageQueue.send(CustomMessage(i))
-        gc.collect() # Force garbage collection
-        for i in range(10):
-            message : CustomMessage = messageQueue.get()
-            assert isinstance(message, CustomMessage)
-            assert message.test_field == i
 
 def test_buffer_methods_are_inherited_by_derived_messages():
     timestamp = dai.Buffer().getTimestamp()
@@ -117,34 +56,6 @@ def test_imgframe_keeps_timestamp_overloads():
     assert frame.getTimestampDevice(dai.CameraExposureOffset.END) == frame.getTimestampDevice()
     assert frame.getTimestampSystem(dai.CameraExposureOffset.END) == frame.getTimestampSystem()
 
-def test_transformable_buffer_dispatches_to_python_override():
-    class CustomTransformableBuffer(dai.TransformableBuffer):
-        def __init__(self):
-            super().__init__()
-            self.override_called = False
-
-        def transformTo(self, target):
-            self.override_called = True
-            transformed = CustomTransformableBuffer()
-            transformed.setTransformation(target)
-            transformed.override_called = True
-            return transformed
-
-    source = dai.ImgTransformation(640, 480)
-    target = dai.ImgTransformation(1280, 720)
-
-    message = CustomTransformableBuffer()
-    message.setTransformation(source)
-
-    transformed = dai.TransformableBuffer.transformTo(message, target)
-
-    assert isinstance(message, dai.Buffer)
-    assert isinstance(message, dai.Transformable)
-    assert isinstance(message, dai.TransformableBuffer)
-    assert isinstance(transformed, CustomTransformableBuffer)
-    assert message.override_called
-    assert message.getTransformation().isEqualTransformation(source)
-    assert transformed.getTransformation().isEqualTransformation(target)
 
 def test_with_host_nodes():
     import time

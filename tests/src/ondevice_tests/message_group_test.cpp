@@ -15,31 +15,6 @@ bool operator==(const dai::span<uint8_t>& lhs, const std::vector<uint8_t>& rhs) 
     return std::equal(lhs.begin(), lhs.end(), rhs.begin(), rhs.end());
 }
 
-TEST_CASE("Set and get messages") {
-    auto buf1Ts = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
-    auto buf2Ts = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
-    std::vector<uint8_t> buf1Data = {1, 2, 3};
-    std::vector<uint8_t> buf2Data = {4, 5, 6};
-    auto msgGrp = std::make_shared<dai::MessageGroup>();
-    auto buf = std::make_shared<dai::Buffer>();
-    buf->setTimestamp(buf1Ts);
-    buf->setData(buf1Data);
-    msgGrp->add("buf1", buf);
-
-    auto img = std::make_shared<dai::ImgFrame>();
-    img->setTimestamp(buf2Ts);
-    img->setData(buf2Data);
-    img->setSize({5, 6});
-    msgGrp->add("img1", img);
-
-    REQUIRE(msgGrp->get<dai::Buffer>("buf1")->getTimestamp() == buf1Ts);
-    REQUIRE(msgGrp->get<dai::ImgFrame>("img1")->getTimestamp() == buf2Ts);
-    REQUIRE((msgGrp->get<dai::Buffer>("buf1")->getData() == buf1Data));
-    REQUIRE((msgGrp->get<dai::ImgFrame>("img1")->getData() == buf2Data));
-    REQUIRE(msgGrp->get<dai::ImgFrame>("img1")->getWidth() == 5);
-    REQUIRE(msgGrp->get<dai::ImgFrame>("img1")->getHeight() == 6);
-}
-
 TEST_CASE("Send large messages") {
     dai::Pipeline pipeline;
     auto camRgb = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);

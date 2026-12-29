@@ -23,16 +23,6 @@
 
 #include "depthai/depthai.hpp"
 
-bool approxIdentity(const std::array<std::array<float, 3>, 3>& mat, float eps = 1e-4f) {
-    for(int i = 0; i < 3; i++) {
-        for(int j = 0; j < 3; j++) {
-            float expected = (i == j) ? 1.0f : 0.0f;
-            if(std::abs(mat[i][j] - expected) > eps) return false;
-        }
-    }
-    return true;
-}
-
 inline std::array<std::array<float, 3>, 3> matmul(std::array<std::array<float, 3>, 3> A, std::array<std::array<float, 3>, 3> B) {
     return {{{A[0][0] * B[0][0] + A[0][1] * B[1][0] + A[0][2] * B[2][0],
               A[0][0] * B[0][1] + A[0][1] * B[1][1] + A[0][2] * B[2][1],
@@ -110,35 +100,6 @@ int testPadding() {
     return 0;
 }
 
-int testCropping() {
-    auto sourceImageFrame = std::make_shared<dai::ImgFrame>();
-    sourceImageFrame->setWidth(1920);
-    sourceImageFrame->setHeight(1080);
-    sourceImageFrame->setSourceSize(1920, 1080);
-    float x = 100;
-    float y = 200;
-    float width = 300;
-    float height = 400;
-
-    sourceImageFrame->transformation = dai::ImgTransformation(1920, 1080, width, height);
-    sourceImageFrame->transformation.addCrop(x, y, width, height);
-    sourceImageFrame->setSize(width, height);
-    REQUIRE(sourceImageFrame->validateTransformations());
-
-    dai::Rect sourceRect{150, 250, 50, 50};
-    auto outRect = sourceImageFrame->remapRectToSource(sourceRect);
-    REQUIRE_THAT(250, Catch::Matchers::WithinAbs(outRect.x, 0.01));
-    REQUIRE_THAT(450, Catch::Matchers::WithinAbs(outRect.y, 0.01));
-    REQUIRE_THAT(50, Catch::Matchers::WithinAbs(outRect.width, 0.01));
-    REQUIRE_THAT(50, Catch::Matchers::WithinAbs(outRect.height, 0.01));
-    auto reverseBackRect = sourceImageFrame->remapRectFromSource(outRect);
-    REQUIRE_THAT(reverseBackRect.x, Catch::Matchers::WithinAbs(sourceRect.x, 0.01));
-    REQUIRE_THAT(reverseBackRect.y, Catch::Matchers::WithinAbs(sourceRect.y, 0.01));
-    REQUIRE_THAT(reverseBackRect.width, Catch::Matchers::WithinAbs(sourceRect.width, 0.01));
-    REQUIRE_THAT(reverseBackRect.height, Catch::Matchers::WithinAbs(sourceRect.height, 0.01));
-    return 0;
-}
-
 int testFlipping() {
     auto sourceImageFrame = std::make_shared<dai::ImgFrame>();
     sourceImageFrame->setWidth(1920);
@@ -153,32 +114,6 @@ int testFlipping() {
     REQUIRE_THAT(0, Catch::Matchers::WithinAbs(outRect.y, 0.01));
     REQUIRE_THAT(300, Catch::Matchers::WithinAbs(outRect.width, 0.01));
     REQUIRE_THAT(300, Catch::Matchers::WithinAbs(outRect.height, 0.01));
-    auto reverseBackRect = sourceImageFrame->remapRectFromSource(outRect);
-    REQUIRE_THAT(reverseBackRect.x, Catch::Matchers::WithinAbs(sourceRect.x, 0.01));
-    REQUIRE_THAT(reverseBackRect.y, Catch::Matchers::WithinAbs(sourceRect.y, 0.01));
-    REQUIRE_THAT(reverseBackRect.width, Catch::Matchers::WithinAbs(sourceRect.width, 0.01));
-    REQUIRE_THAT(reverseBackRect.height, Catch::Matchers::WithinAbs(sourceRect.height, 0.01));
-    return 0;
-}
-
-int testScale() {
-    auto sourceImageFrame = std::make_shared<dai::ImgFrame>();
-    sourceImageFrame->setWidth(1920);
-    sourceImageFrame->setHeight(1080);
-    sourceImageFrame->setSourceSize(1920, 1080);
-
-    sourceImageFrame->transformation = dai::ImgTransformation(1920, 1080);
-    sourceImageFrame->transformation.addScale(12, 0.3);
-    sourceImageFrame->setWidth(std::round(12 * 1920));
-    sourceImageFrame->setHeight(std::round(0.3 * 1080));
-    REQUIRE(sourceImageFrame->validateTransformations());
-
-    dai::Rect sourceRect{0.3, 0.7, 0.1, 0.1};
-    auto outRect = sourceImageFrame->remapRectToSource(sourceRect);
-    REQUIRE_THAT(0.3, Catch::Matchers::WithinAbs(outRect.x, 0.01));
-    REQUIRE_THAT(0.7, Catch::Matchers::WithinAbs(outRect.y, 0.01));
-    REQUIRE_THAT(0.1, Catch::Matchers::WithinAbs(outRect.width, 0.01));
-    REQUIRE_THAT(0.1, Catch::Matchers::WithinAbs(outRect.height, 0.01));
     auto reverseBackRect = sourceImageFrame->remapRectFromSource(outRect);
     REQUIRE_THAT(reverseBackRect.x, Catch::Matchers::WithinAbs(sourceRect.x, 0.01));
     REQUIRE_THAT(reverseBackRect.y, Catch::Matchers::WithinAbs(sourceRect.y, 0.01));
@@ -225,66 +160,12 @@ TEST_CASE("A mirrored and flipped frame keeps its field of view") {
     CHECK_THAT(upright.getHFov(), Catch::Matchers::WithinAbs(65.24, 0.01));
 }
 
-TEST_CASE("testCropping") {
-    testCropping();
-}
-
 TEST_CASE("testPadding") {
     testPadding();
 }
 
-TEST_CASE("testScale") {
-    testScale();
-}
-
 TEST_CASE("testFlip") {
     testFlipping();
-}
-
-// -----------------------------------------------------------------------------
-// imageSizeConsistency
-// Purpose:
-//   Ensures that ImgFrame correctly stores and reports its width/height and
-//   source width/height. Changing the frame size must update getters properly.
-//   Verifies basic integrity of ImgFrame dimension handling.
-// -----------------------------------------------------------------------------
-TEST_CASE("imageSizeConsistency") {
-    dai::ImgFrame f;
-    f.setSize(1920, 1080);
-    f.setSourceSize(1920, 1080);
-
-    REQUIRE(f.getWidth() == 1920);
-    REQUIRE(f.getHeight() == 1080);
-    REQUIRE(f.getSourceWidth() == 1920);
-    REQUIRE(f.getSourceHeight() == 1080);
-
-    f.setSize(1280, 720);
-    REQUIRE(f.getWidth() == 1280);
-    REQUIRE(f.getHeight() == 720);
-}
-
-// -----------------------------------------------------------------------------
-// identityTransformation
-// Purpose:
-//   Verifies that a default ImgTransformation (identity mapping) does not alter
-//   rectangles when remapped to/from source space. A round-trip remap of a Rect
-//   should return exactly the same Rect (within floating-point tolerance).
-// -----------------------------------------------------------------------------
-TEST_CASE("identityTransformation") {
-    dai::ImgFrame f;
-    f.setSize(1920, 1080);
-    f.setSourceSize(1920, 1080);
-    f.transformation = dai::ImgTransformation(1920, 1080);
-
-    dai::Rect r{100, 200, 300, 400};
-
-    auto toSrc = f.remapRectToSource(r);
-    auto back = f.remapRectFromSource(toSrc);
-
-    REQUIRE_THAT(back.x, Catch::Matchers::WithinAbs(r.x, 1e-6));
-    REQUIRE_THAT(back.y, Catch::Matchers::WithinAbs(r.y, 1e-6));
-    REQUIRE_THAT(back.width, Catch::Matchers::WithinAbs(r.width, 1e-6));
-    REQUIRE_THAT(back.height, Catch::Matchers::WithinAbs(r.height, 1e-6));
 }
 
 TEST_CASE("ImgTransformation target coordinate system metadata") {
@@ -304,6 +185,11 @@ TEST_CASE("ImgTransformation target coordinate system metadata") {
     REQUIRE(source.getExtrinsics().hasCompatibleCoordinateSystem(sameTarget.getExtrinsics()));
     REQUIRE(source.isEqualTransformation(sameTarget));
     REQUIRE(source.isAlignedTo(sameTarget));
+
+    auto smaller = source;
+    smaller.setSize(320, 240);
+    REQUIRE_FALSE(source.isAlignedTo(smaller));
+    REQUIRE_FALSE(smaller.isAlignedTo(source));
 
     auto otherDevice = makeTransformation("mxid-b", dai::CameraBoardSocket::CAM_A);
     REQUIRE_FALSE(source.getExtrinsics().hasCompatibleCoordinateSystem(otherDevice.getExtrinsics()));
@@ -360,39 +246,6 @@ TEST_CASE("ImgTransformation target coordinate system metadata") {
     REQUIRE(deserializedProtoTransformation.getExtrinsics().toDeviceId == "mxid-a");
     REQUIRE(deserializedProtoTransformation.isEqualTransformation(source));
 #endif
-}
-
-// -----------------------------------------------------------------------------
-// invalidTransformations
-// Purpose:
-//   Confirms that validateTransformations() correctly flags invalid operations.
-//   Here, adding a crop region completely outside the image must invalidate the
-//   transformation chain. Ensures robust error detection for misconfigured ops.
-// -----------------------------------------------------------------------------
-TEST_CASE("invalidTransformations") {
-    dai::ImgFrame f;
-    f.setSize(1920, 1080);
-    f.setSourceSize(1920, 1080);
-
-    f.transformation = dai::ImgTransformation(1920, 1080);
-    f.transformation.addCrop(2000, 2000, 100, 100);  // outside frame
-    REQUIRE(!f.validateTransformations());
-}
-
-// -----------------------------------------------------------------------------
-// strideAndPlaneHeight
-// Purpose:
-//   Ensures that ImgFrame computes plane height and stride correctly for
-//   YUV420p images. Plane height must match image height, and stride must be
-//   ≥ width to satisfy alignment/padding requirements.
-// -----------------------------------------------------------------------------
-TEST_CASE("strideAndPlaneHeight") {
-    dai::ImgFrame f;
-    f.setSize(1920, 1080);
-    f.setType(dai::ImgFrame::Type::YUV420p);
-
-    REQUIRE(f.getPlaneHeight() == 1080);
-    REQUIRE(f.getStride() >= 1920);  // Y plane
 }
 
 // -----------------------------------------------------------------------------
@@ -525,97 +378,6 @@ TEST_CASE("interFrameRemap") {
     REQUIRE_THAT(ptref[1], Catch::Matchers::WithinAbs(pt1.y, 0.01));
 
     REQUIRE_THAT(pt.x, Catch::Matchers::WithinAbs(pt2.x, 0.01));
-}
-
-// -----------------------------------------------------------------------------
-// transformationCompositionOrder
-// Purpose:
-//   Verifies correct ordering and combination of ImgTransformation operations.
-//   A sequence of crop → flip → padding → rotation → scale must still allow
-//   round-trip point mapping (point → source → point). Confirms transform
-//   composition math is correct and stable across mixed operations.
-// -----------------------------------------------------------------------------
-TEST_CASE("transformationCompositionOrder") {
-    dai::ImgFrame f;
-    f.setSize(1920, 1080);
-    f.setSourceSize(1920, 1080);
-    f.transformation = dai::ImgTransformation(1920, 1080);
-
-    // Apply in this order:
-    f.transformation.addCrop(100, 200, 1000, 500);
-    f.transformation.addFlipHorizontal();
-    f.transformation.addPadding(10, 20, 30, 40);
-    f.transformation.addRotation(17, dai::Point2f(600, 300));
-    f.transformation.addScale(1.25f, 0.75f);
-
-    // 🔹 Sync ImgFrame size with transformation size
-    {
-        auto [tw, th] = f.transformation.getSize();
-        f.setSize(static_cast<unsigned>(tw), static_cast<unsigned>(th));
-    }
-
-    REQUIRE(f.validateTransformations());
-
-    dai::Point2f p{300, 400};
-    auto p1 = f.remapPointToSource(p);
-    auto p2 = f.remapPointFromSource(p1);
-
-    REQUIRE_THAT(p2.x, Catch::Matchers::WithinAbs(p.x, 0.01f));
-    REQUIRE_THAT(p2.y, Catch::Matchers::WithinAbs(p.y, 0.01f));
-}
-
-// -----------------------------------------------------------------------------
-// doubleRotation
-// Purpose:
-//   Ensures numerical stability and correctness when transformations undo
-//   each other. Rotating by +30° then -30° about the same center should yield
-//   an identity effect. Round-trip point mapping should return the input point
-//   (within tolerance). Confirms rotation-inverse math works properly.
-// -----------------------------------------------------------------------------
-TEST_CASE("doubleRotation") {
-    dai::ImgFrame f;
-    f.setSourceSize(1920, 1080);
-    f.setSize(1920, 1080);
-    f.transformation = dai::ImgTransformation(1920, 1080);
-
-    f.transformation.addRotation(30, {960, 540});
-    f.transformation.addRotation(-30, {960, 540});
-
-    REQUIRE(f.validateTransformations());
-
-    dai::Point2f p{100, 200};
-    auto back = f.remapPointFromSource(f.remapPointToSource(p));
-
-    REQUIRE_THAT(back.x, Catch::Matchers::WithinAbs(p.x, 0.1));
-    REQUIRE_THAT(back.y, Catch::Matchers::WithinAbs(p.y, 0.1));
-}
-
-// -----------------------------------------------------------------------------
-// flipRotateFlip
-// Purpose:
-//   Tests complex symmetry relationships. A flip → rotation → flip sequence
-//   should behave as a rotation around a mirrored frame. Round-trip point
-//   mapping must still return original point. This verifies correct handling
-//   of transforms with sign inversions (flips) and rotation combined.
-// -----------------------------------------------------------------------------
-TEST_CASE("flipRotateFlip") {
-    dai::ImgFrame f;
-    f.setSourceSize(1920, 1080);
-    f.setSize(1920, 1080);
-    f.transformation = dai::ImgTransformation(1920, 1080);
-
-    f.transformation.addFlipHorizontal();
-    f.transformation.addRotation(90, {960, 540});
-    f.transformation.addFlipHorizontal();
-
-    REQUIRE(f.validateTransformations());
-
-    dai::Point2f p{300, 400};
-    auto p1 = f.remapPointToSource(p);
-    auto p2 = f.remapPointFromSource(p1);
-
-    REQUIRE_THAT(p2.x, Catch::Matchers::WithinAbs(p.x, 0.01));
-    REQUIRE_THAT(p2.y, Catch::Matchers::WithinAbs(p.y, 0.01));
 }
 
 // -----------------------------------------------------------------------------

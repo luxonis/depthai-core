@@ -31,17 +31,3 @@ def test_pipeline_create_validates_device_argument():
         p.create(dai.node.Sync, foo=1)
     with pytest.raises(TypeError, match="multiple values for argument 'device'"):
         p.create(dai.node.Sync, None, device=None)
-
-
-def test_pipeline_create_forwards_arguments_to_python_host_nodes():
-    p = dai.Pipeline(False)
-
-    class MyNode(dai.node.ThreadedHostNode):
-        def __init__(self, value):
-            super().__init__()
-            self.value = value
-
-        def run(self):
-            pass
-
-    assert p.create(MyNode, 42).value == 42

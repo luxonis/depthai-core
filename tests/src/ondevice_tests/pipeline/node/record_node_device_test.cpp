@@ -398,6 +398,13 @@ TEST_CASE("VR15 a device recording replays its raw frames", "[record][device]") 
         const auto bytes = sent->getData();
         CHECK(replay_test::pixelsEqual(*frame, {bytes.begin(), bytes.end()}, 64, 48, dai::ImgFrame::Type::NV12));
     }
+    store.stop();
+    CHECK(replay_test::countKind(replay_test::getReplayCacheInfo(*store.device), replay_test::CacheKind::SOURCE) == 0);
+    for(const std::string text : {"Replay upload", "Replay cache upload"}) {
+        CAPTURE(text);
+        CHECK(store.devLog.countSubstring(text) == 0);
+        CHECK(store.hostLog.countSubstring(text) == 0);
+    }
 }
 
 struct EncodedRecording {
@@ -405,10 +412,10 @@ struct EncodedRecording {
     std::shared_ptr<dai::RecordStatus> stopped;
 };
 
-static EncodedRecording recordEncoded(Store& store, const std::string& name, dai::VideoEncoderProperties::Profile profile, bool changeProfile) {
+static EncodedRecording recordEncoded(Store& store, const std::string& name, dai::VideoEncoderProperties::Profile profile, int width, int height) {
     auto& pipeline = store.begin();
     const auto source = store.dir.path / "src";
-    makeDaiDir(source, 320, 240, rangeSeq(50), rangeTs(50));
+    makeDaiDir(source, width, height, rangeSeq(50), rangeTs(50));
     auto replay = pipeline.create<dai::node::ReplayVideo>();
     record_test::watchNode(*replay);
     replay_test::setRunOnHost(*replay, true);
@@ -418,7 +425,7 @@ static EncodedRecording recordEncoded(Store& store, const std::string& name, dai
     replay_test::setFps(*replay, 10.f);
     auto encoder = pipeline.create<dai::node::VideoEncoder>();
     encoder->setDefaultProfilePreset(25.f, dai::VideoEncoderProperties::Profile::H264_MAIN);
-    if(changeProfile) encoder->setProfile(profile);
+    encoder->setProfile(profile);
     replay->out.link(encoder->input);
     auto record = pipeline.create<dai::node::RecordVideo>();
     record_test::watchNode(*record);
@@ -573,67 +580,12 @@ TEST_CASE("VR26 a legacy image recording runs on the host", "[record][device]") 
 }
 
 TEST_CASE("VV3 fifty encoded frames keep consecutive sequence numbers", "[record][device]") {
+    using Profile = dai::VideoEncoderProperties::Profile;
+    const auto [profile, width, height] = GENERATE(table<Profile, int, int>({{Profile::H264_MAIN, 320, 240}, {Profile::MJPEG, 1920, 1080}}));
+    CAPTURE(profile, width, height);
     Store store;
-    const auto done = recordEncoded(store, uniqueName("VV3"), dai::VideoEncoderProperties::Profile::H264_MAIN, false);
+    const auto done = recordEncoded(store, uniqueName("VV3"), profile, width, height);
     checkEncodedFiles(store, done);
-}
-
-TEST_CASE("VV5 MJPEG video keeps fifty frames", "[record][device]") {
-    Store store;
-    const auto name = uniqueName("VV5");
-    auto& pipeline = store.begin();
-    const auto source = store.dir.path / "src";
-    makeDaiDir(source, 1920, 1080, rangeSeq(50), rangeTs(50));
-    auto replay = pipeline.create<dai::node::ReplayVideo>();
-    record_test::watchNode(*replay);
-    replay_test::setRunOnHost(*replay, true);
-    replay_test::setSource(*replay, source);
-    replay_test::setLoop(*replay, false);
-    replay_test::setStopPipelineAtEnd(*replay, false);
-    replay_test::setFps(*replay, 10.f);
-    auto encoder = pipeline.create<dai::node::VideoEncoder>();
-    encoder->setDefaultProfilePreset(25.f, dai::VideoEncoderProperties::Profile::H264_MAIN);
-    encoder->setProfile(dai::VideoEncoderProperties::Profile::MJPEG);
-    replay->out.link(encoder->input);
-    auto record = pipeline.create<dai::node::RecordVideo>();
-    record_test::watchNode(*record);
-    setFormat(*record, record_test::Format::VIDEO);
-    setRecordingName(*record, name);
-    setOutputDirectory(*record, store.dir.path);
-    setStreamName(*record, "enc");
-    setFps(*record, 25u);
-    setTransferToHost(*record, false);
-    encoder->out.link(record->input);
-    pipeline.start();
-    REQUIRE(record_test::waitUntil([&] { return store.devLog.countSubstring("Record wrote frame") >= 50; }, std::chrono::seconds(60)));
-    store.stop();
-    downloadRecording(*store.device, name, store.dir.path);
-    expectFiles(store.dir.path / name, {"enc.mcap", "enc.mp4"});
-    CHECK(record_test::countVideoFrames(store.dir.path / name / "enc.mp4", store.dir.path / name / "enc.mcap") == 50);
-}
-
-TEST_CASE("VH1 holistic raw frames from three cameras", "[record][device]") {
-    Store store;
-    dai::RecordConfig config;
-    config.outputDir = store.dir.path;
-    config.format = dai::RecordFormat::RAW_FRAMES;
-    const auto tar = runHolistic(store, config, false, 10);
-    checkRawMembers(tar, false);
-    int files = 0;
-    for(const auto& entry : std::filesystem::directory_iterator(store.dir.path)) {
-        if(entry.is_regular_file()) ++files;
-    }
-    CHECK(files == 1);
-    CHECK_FALSE(holisticNamed(listRecordings(*store.device)));
-}
-
-TEST_CASE("VH3 holistic raw frames include the IMU", "[record][device]") {
-    Store store;
-    dai::RecordConfig config;
-    config.outputDir = store.dir.path;
-    config.format = dai::RecordFormat::RAW_FRAMES;
-    const auto tar = runHolistic(store, config, true, 10);
-    checkRawMembers(tar, true);
 }
 
 TEST_CASE("VH4 holistic video writes one mp4 and mcap per camera", "[record][device]") {
@@ -670,7 +622,14 @@ TEST_CASE("VH11 holistic replay returns frames from each camera", "[record][devi
     dai::RecordConfig config;
     config.outputDir = store.dir.path;
     config.format = dai::RecordFormat::RAW_FRAMES;
-    const auto tar = runHolistic(store, config, false, 10);
+    const auto tar = runHolistic(store, config, true, 10);
+    checkRawMembers(tar, true);
+    int files = 0;
+    for(const auto& entry : std::filesystem::directory_iterator(store.dir.path)) {
+        if(entry.is_regular_file()) ++files;
+    }
+    CHECK(files == 1);
+    CHECK_FALSE(holisticNamed(listRecordings(*store.device)));
     auto& pipeline = store.replacePipeline();
     skipUnlessThree(*store.device);
     auto cameras = addCameras(pipeline, 1280, 720, 10.f, 16, true);

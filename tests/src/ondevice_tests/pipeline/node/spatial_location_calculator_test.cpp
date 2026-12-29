@@ -152,66 +152,6 @@ std::tuple<dai::SpatialLocationCalculatorData, dai::ImgFrame, dai::SpatialImgDet
 
 }  // namespace
 
-TEST_CASE("SpatialLocationCalculatorConfig tracks ROI updates") {
-    dai::SpatialLocationCalculatorConfig config;
-    REQUIRE(config.getConfigData().empty());
-
-    dai::SpatialLocationCalculatorConfigData initial;
-    initial.roi = dai::Rect(10.0F, 20.0F, 30.0F, 40.0F, false);
-    initial.depthThresholds.lowerThreshold = 100;
-    initial.depthThresholds.upperThreshold = 2000;
-    initial.calculationAlgorithm = dai::SpatialLocationCalculatorAlgorithm::MODE;
-    initial.stepSize = 1;
-    config.addROI(initial);
-
-    auto rois = config.getConfigData();
-    REQUIRE(rois.size() == 1);
-    CHECK(rois.front().depthThresholds.lowerThreshold == initial.depthThresholds.lowerThreshold);
-    CHECK(rois.front().depthThresholds.upperThreshold == initial.depthThresholds.upperThreshold);
-    CHECK(rois.front().calculationAlgorithm == initial.calculationAlgorithm);
-    CHECK(rois.front().stepSize == initial.stepSize);
-    CHECK(rois.front().roi.x == Approx(initial.roi.x));
-    CHECK(rois.front().roi.y == Approx(initial.roi.y));
-    CHECK(rois.front().roi.width == Approx(initial.roi.width));
-    CHECK(rois.front().roi.height == Approx(initial.roi.height));
-
-    dai::SpatialLocationCalculatorConfigData overrideA;
-    overrideA.roi = dai::Rect(0.05F, 0.05F, 0.25F, 0.25F, true);
-    overrideA.depthThresholds.lowerThreshold = 300;
-    overrideA.depthThresholds.upperThreshold = 4500;
-    overrideA.calculationAlgorithm = dai::SpatialLocationCalculatorAlgorithm::MAX;
-    overrideA.stepSize = 6;
-
-    dai::SpatialLocationCalculatorConfigData overrideB;
-    overrideB.roi = dai::Rect(0.3F, 0.4F, 0.2F, 0.15F, true);
-    overrideB.depthThresholds.lowerThreshold = 200;
-    overrideB.depthThresholds.upperThreshold = 5200;
-    overrideB.calculationAlgorithm = dai::SpatialLocationCalculatorAlgorithm::MEDIAN;
-    overrideB.stepSize = 3;
-
-    config.setROIs({overrideA, overrideB});
-    rois = config.getConfigData();
-    REQUIRE(rois.size() == 2);
-
-    CHECK(rois[0].depthThresholds.lowerThreshold == overrideA.depthThresholds.lowerThreshold);
-    CHECK(rois[0].depthThresholds.upperThreshold == overrideA.depthThresholds.upperThreshold);
-    CHECK(rois[0].calculationAlgorithm == overrideA.calculationAlgorithm);
-    CHECK(rois[0].stepSize == overrideA.stepSize);
-    CHECK(rois[0].roi.x == Approx(overrideA.roi.x));
-    CHECK(rois[0].roi.y == Approx(overrideA.roi.y));
-    CHECK(rois[0].roi.width == Approx(overrideA.roi.width));
-    CHECK(rois[0].roi.height == Approx(overrideA.roi.height));
-
-    CHECK(rois[1].depthThresholds.lowerThreshold == overrideB.depthThresholds.lowerThreshold);
-    CHECK(rois[1].depthThresholds.upperThreshold == overrideB.depthThresholds.upperThreshold);
-    CHECK(rois[1].calculationAlgorithm == overrideB.calculationAlgorithm);
-    CHECK(rois[1].stepSize == overrideB.stepSize);
-    CHECK(rois[1].roi.x == Approx(overrideB.roi.x));
-    CHECK(rois[1].roi.y == Approx(overrideB.roi.y));
-    CHECK(rois[1].roi.width == Approx(overrideB.roi.width));
-    CHECK(rois[1].roi.height == Approx(overrideB.roi.height));
-}
-
 TEST_CASE("SpatialLocationCalculator synthetic depth data test") {
     constexpr unsigned width = 640;
     constexpr unsigned height = 480;

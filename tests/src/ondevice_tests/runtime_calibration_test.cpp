@@ -1,8 +1,8 @@
 #include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <memory>
+#include <numeric>
 #include <stdexcept>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -130,91 +130,42 @@ struct StereoPairTestContext {
 
 }  // namespace
 
-TEST_CASE("Test runtime calibration") {
-    using namespace std;
-    using namespace std::chrono;
-    using namespace std::chrono_literals;
-
-    float epsilon = std::numeric_limits<float>::epsilon();
-
-    dai::Device device;
-
-    dai::CalibrationHandler calibHandler, calibHandlerReadBack;
-
-    dai::CameraBoardSocket cameraId = dai::CameraBoardSocket::CAM_B;
-    std::vector<std::vector<float>> intrinsics = {{1000.0f, 0.0f, 320.0f}, {0.0f, 1000.0f, 240.0f}, {0.0f, 0.0f, 1.0f}};
-    std::tuple<int, int> frameSize = {1280, 800};
-
-    calibHandler.setCameraIntrinsics(cameraId, intrinsics, frameSize);
-    device.setCalibration(calibHandler);
-
-    try {
-        calibHandlerReadBack = device.getCalibration();
-        auto readBackIntrinsics = calibHandlerReadBack.getCameraIntrinsics(cameraId);
-
-        for(size_t i = 0; i < intrinsics.size(); ++i) {
-            for(size_t j = 0; j < intrinsics[i].size(); ++j) {
-                REQUIRE(std::abs(intrinsics[i][j] - readBackIntrinsics[i][j]) < epsilon);
-            }
-        }
-
-    } catch(const std::exception& e) {
-        FAIL("Failed to read back intrinsics: " << e.what());
-    }
-
-    std::vector<float> distortionCoefficients;
-    for(size_t i = 0; i < 14; ++i) {
-        distortionCoefficients.push_back(i);
-    }
-
-    calibHandler.setDistortionCoefficients(cameraId, distortionCoefficients);
-    device.setCalibration(calibHandler);
-
-    try {
-        calibHandlerReadBack = device.getCalibration();
-        auto readBackDistortionCoefficients = calibHandlerReadBack.getDistortionCoefficients(cameraId);
-
-        REQUIRE(readBackDistortionCoefficients.size() == distortionCoefficients.size());
-        for(size_t i = 0; i < distortionCoefficients.size(); ++i) {
-            REQUIRE(std::abs(distortionCoefficients[i] - readBackDistortionCoefficients[i]) < epsilon);
-        }
-
-    } catch(const std::exception& e) {
-        FAIL("Failed to read back distortion coefficients: " << e.what());
-    }
-}
-
-TEST_CASE("Test device setCalibration before pipeline build") {
+TEST_CASE("Test device and pipeline setCalibration before pipeline build") {
+    const bool setOnPipeline = GENERATE(false, true);
+    CAPTURE(setOnPipeline);
     dai::Pipeline p;
     auto camQ = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A)->requestOutput({640, 480})->createOutputQueue();
     dai::CalibrationHandler calibHandler = p.getDefaultDevice()->getCalibration();
     calibHandler.validateCalibrationHandler();
+
+    {  // The intrinsics and the distortion of a new calibration come back as they were set
+        constexpr auto socket = dai::CameraBoardSocket::CAM_B;
+        std::vector<float> distortionCoefficients(14);
+        std::iota(distortionCoefficients.begin(), distortionCoefficients.end(), 0.0f);
+        dai::CalibrationHandler newCalibration;
+        newCalibration.setCameraIntrinsics(socket, makeIntrinsics(), 1280, 800);
+        newCalibration.setDistortionCoefficients(socket, distortionCoefficients);
+        p.getDefaultDevice()->setCalibration(newCalibration);
+
+        const auto readBack = p.getDefaultDevice()->getCalibration();
+        REQUIRE(readBack.getCameraIntrinsics(socket) == makeIntrinsics());
+        REQUIRE(readBack.getDistortionCoefficients(socket) == distortionCoefficients);
+    }
+
     calibHandler.setDeviceName("test_device_name");
-    p.getDefaultDevice()->setCalibration(calibHandler);
+    if(setOnPipeline) {
+        p.setCalibrationData(calibHandler);
+    } else {
+        p.getDefaultDevice()->setCalibration(calibHandler);
 
-    auto calibPreBuild = p.getDefaultDevice()->getCalibration();
-    REQUIRE(calibPreBuild.getEepromData().deviceName == "test_device_name");
+        auto calibPreBuild = p.getDefaultDevice()->getCalibration();
+        REQUIRE(calibPreBuild.getEepromData().deviceName == "test_device_name");
 
-    p.build();
+        p.build();
 
-    auto calibPostBuild = p.getDefaultDevice()->getCalibration();
-    REQUIRE(calibPostBuild.getEepromData().deviceName == "test_device_name");
-
-    p.start();
-
-    auto calibPostStart = p.getDefaultDevice()->getCalibration();
-    REQUIRE(calibPostStart.getEepromData().deviceName == "test_device_name");
-
-    p.stop();
-}
-
-TEST_CASE("Test pipeline setCalibration before pipeline build") {
-    dai::Pipeline p;
-    auto camQ = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A)->requestOutput({640, 480})->createOutputQueue();
-    dai::CalibrationHandler calibHandler = p.getDefaultDevice()->getCalibration();
-    calibHandler.validateCalibrationHandler();
-    calibHandler.setDeviceName("test_device_name");
-    p.setCalibrationData(calibHandler);
+        auto calibPostBuild = p.getDefaultDevice()->getCalibration();
+        REQUIRE(calibPostBuild.getEepromData().deviceName == "test_device_name");
+    }
 
     p.start();
 

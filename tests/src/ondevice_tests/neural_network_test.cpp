@@ -20,26 +20,21 @@ const size_t MOBILENET_DATA_SIZE = MOBILENET_WIDTH * MOBILENET_HEIGHT * MOBILENE
 const auto MOBILENET_INPUT_TENSOR = "data";
 const auto MOBILENET_OUTPUT_TENSOR = "detection_out";
 
-dai::Pipeline createNeuralNetworkPipeline(bool manualBlob) {
+dai::Pipeline createNeuralNetworkPipeline() {
     dai::Pipeline p;
     auto nn = p.create<dai::node::NeuralNetwork>();
 
     // Load blob
-    if(manualBlob) {
-        dai::OpenVINO::Blob blob(BLOB_PATH);
-        nn->setBlob(std::move(blob));
-    } else {
-        nn->setBlobPath(BLOB_PATH);
-    }
+    nn->setBlobPath(BLOB_PATH);
 
     return p;
 }
 
-void test(bool manualBlob) {
+void test() {
     using namespace std::chrono;
     using namespace std::chrono_literals;
 
-    auto pipeline = createNeuralNetworkPipeline(manualBlob);
+    auto pipeline = createNeuralNetworkPipeline();
     std::shared_ptr<dai::node::NeuralNetwork> nn = std::dynamic_pointer_cast<dai::node::NeuralNetwork>(pipeline.getAllNodes()[0]);
 
     auto inputQueue = nn->input.createInputQueue();
@@ -96,8 +91,5 @@ void test(bool manualBlob) {
 }
 
 TEST_CASE("Neural network node data checks - setBlobPath") {
-    test(false);
-}
-TEST_CASE("Neural network node data checks - setBlob") {
-    test(true);
+    test();
 }

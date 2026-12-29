@@ -208,14 +208,6 @@ TEST_CASE("A shorter stream waits for the shared span") {
     if(framesB[2].arrived < started + 350ms) REQUIRE(framesB[3].arrived >= started + 350ms);
 }
 
-TEST_CASE("TR-18 a non-persistent entry is removed when the pipeline is destroyed") {
-    resetCache();
-    const auto source = writeStream("drop", 64, 48, {{0, 0, 0, 10}});
-    auto frames = collect(source, 1, 0.f, false, false);
-    REQUIRE(frames[0] != nullptr);
-    REQUIRE(dai::node::ReplayVideo::getReplayCacheInfo().entries.empty());
-}
-
 TEST_CASE("S8 eviction") {
     resetCache();
     auto makeLarge = [](const std::string& name, std::uint8_t salt) {

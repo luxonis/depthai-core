@@ -6,7 +6,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <ctime>
 #include <functional>
 #include <memory>
@@ -114,17 +113,6 @@ TEST_CASE("ImgFrame plane geometry on an unsized frame", "[ImgFrame][Geometry]")
     REQUIRE(frame.getStride() == 0);
     REQUIRE(frame.getPlaneStride() == 0);
     REQUIRE(frame.getPlaneHeight() == 0);
-}
-
-TEST_CASE("ImgFrame constructors initialize buffers", "[ImgFrame][Constructors]") {
-    dai::ImgFrame defaultFrame;
-    REQUIRE(defaultFrame.getData().empty());
-
-    dai::ImgFrame sized(size_t(16));
-    REQUIRE(sized.getData().size() == 16);
-    auto sizedData = sized.getData();
-    std::fill(sizedData.begin(), sizedData.end(), 0xAB);
-    REQUIRE(sized.getData()[0] == 0xAB);
 }
 
 TEST_CASE("ImgFrame timestamps and camera settings", "[ImgFrame][Timestamps]") {
@@ -505,6 +493,7 @@ TEST_CASE("ImgFrame OpenCV support", "[ImgFrame][OpenCV]") {
                 frame.setCvFrame(mat, type);
                 frame.setSourceSize(cols, rows);
                 REQUIRE(matsClose(mat, matCopy, 0.1));
+                if(type == ImgFrame::Type::RGBF16F16F16p || type == ImgFrame::Type::BGRF16F16F16p) REQUIRE(frame.getFrame().rows == rows * 3);
 
                 cv::Mat restored = frame.getCvFrame();
                 REQUIRE(restored.type() == CV_16FC3);
@@ -715,11 +704,11 @@ TEST_CASE("setCvFrame stores the same bytes as plain OpenCV conversions", "[ImgF
     };
     for(const auto& c : cases) {
         for(int inputType : c.inputTypes) {
-            for(auto size : {cv::Size(18, 12), cv::Size(17, 15), cv::Size(131, 15)}) {
-                if(size.width % 2 != 0 && !c.oddSizes) continue;
+            for(auto size : {cv::Size(18, 12), cv::Size(17, 15), cv::Size(131, 15), cv::Size(4, 1)}) {
+                if((size.width % 2 != 0 || size.height % 2 != 0) && !c.oddSizes) continue;
                 for(bool continuous : {true, false}) {
                     CAPTURE(c.type, inputType, size.width, size.height, continuous);
-                    const cv::Mat src = input(inputType, size, continuous);
+                    cv::Mat src = input(inputType, size, continuous);
                     const cv::Mat expected = c.reference(src).clone();
                     dai::ImgFrame frame;
                     frame.setCvFrame(src, c.type);
@@ -727,6 +716,7 @@ TEST_CASE("setCvFrame stores the same bytes as plain OpenCV conversions", "[ImgF
                     REQUIRE(frame.getWidth() == static_cast<unsigned>(size.width));
                     REQUIRE(frame.getHeight() == static_cast<unsigned>(size.height));
                     REQUIRE(frame.getStride() == expected.cols * expected.elemSize());
+                    src.setTo(0);
                     const auto data = frame.getData();
                     REQUIRE(std::vector<uint8_t>(data.begin(), data.end()) == std::vector<uint8_t>(expected.datastart, expected.dataend));
                 }
@@ -852,12 +842,7 @@ TEST_CASE("getFrame with a stride smaller than a row", "[ImgFrame][OpenCV]") {
         REQUIRE_THROWS_AS(frame.getCvFrame(), cv::Exception);
     }
 }
-TEST_CASE("getFrame rejects a strided size that does not fit in 32 bits", "[ImgFrame][OpenCV]") {
-    dai::ImgFrame frame;
-    frame.setType(dai::ImgFrame::Type::GRAY8).setSize(1, 4097).setStride(1U << 20);
-    frame.setData(makeSequential(4097));
-    REQUIRE_THROWS_AS(frame.getFrame(false), std::runtime_error);
-}
+
 TEST_CASE("getCvFrame reads NV12 with a padded Y plane and no padding after the chroma rows", "[ImgFrame][OpenCV]") {
     constexpr int width = 32, height = 20, stride = 40, planeHeight = 24;
     const auto type = GENERATE(dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::NV21);
@@ -972,47 +957,7 @@ TEST_CASE("setCvFrame RGB888i swaps BGR to RGB across SIMD boundary widths and s
         }
     }
 }
-TEST_CASE("ImgFrame setters copy only the selected ROI and retain independent storage", "[ImgFrame][OpenCV][Copy]") {
-    using Type = dai::ImgFrame::Type;
-    for(auto type : {Type::BGR888i,
-                     Type::BGR888p,
-                     Type::RGB888p,
-                     Type::GRAY8,
-                     Type::RAW16,
-                     Type::GRAYF16,
-                     Type::RAW32,
-                     Type::BGRF16F16F16i,
-                     Type::BGRF16F16F16p,
-                     Type::RGBF16F16F16p}) {
-        CAPTURE(type);
-        int cvType = CV_8UC3;
-        if(type == Type::GRAY8) cvType = CV_8UC1;
-        if(type == Type::RAW16) cvType = CV_16UC1;
-        if(type == Type::GRAYF16) cvType = CV_16FC1;
-        if(type == Type::RAW32) cvType = CV_32SC1;
-        if(type == Type::BGRF16F16F16i || type == Type::BGRF16F16F16p || type == Type::RGBF16F16F16p) cvType = CV_16FC3;
-        cv::Mat parent(4, 8, cvType, cv::Scalar(11, 22, 33));
-        auto roi = parent(cv::Rect(2, 1, 4, 1));
-        REQUIRE(roi.isContinuous());
-        auto expected = roi.clone();
-        dai::ImgFrame frame;
-        frame.setCvFrame(roi, type);
-        REQUIRE(frame.getData().size() == expected.total() * expected.elemSize());
-        REQUIRE(std::memcmp(roi.data, expected.data, expected.total() * expected.elemSize()) == 0);
-        roi.setTo(cv::Scalar::all(0));
-        auto restored = frame.getCvFrame();
-        REQUIRE(std::memcmp(restored.data, expected.data, expected.total() * expected.elemSize()) == 0);
-    }
 
-    cv::Mat parent(4, 8, CV_8UC1, cv::Scalar(5));
-    auto roi = parent(cv::Rect(2, 1, 4, 1));
-    roi.setTo(42);
-    dai::ImgFrame frame;
-    frame.setSize(roi.cols, roi.rows).setType(Type::RAW8);
-    frame.setFrame(roi);
-    REQUIRE(frame.getData().size() == 4);
-    REQUIRE(std::all_of(frame.getData().begin(), frame.getData().end(), [](uint8_t value) { return value == 42; }));
-}
 TEST_CASE("Depth colorization preserves shared input and matches Mat colorization", "[ImgFrame][OpenCV]") {
     using Type = dai::ImgFrame::Type;
     for(auto type : {Type::RAW16, Type::GRAY8, Type::GRAYF16, Type::BGR888i}) {

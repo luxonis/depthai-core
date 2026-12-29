@@ -221,9 +221,6 @@ TEST_CASE("selectLocalIpAddress uses a link-local address only as a fallback", "
     REQUIRE(selectLocalIpAddress({"169.254.10.20", "169.254.1.2"}) == "169.254.10.20");
     REQUIRE(selectLocalIpAddress({"169.25.4.1"}) == "169.25.4.1");
     REQUIRE(selectLocalIpAddress({}) == "127.0.0.1");
-}
-
-TEST_CASE("getLocalIpAddress returns an IPv4 address", "[platform]") {
     REQUIRE(dai::platform::isIPv4Address(dai::platform::getLocalIpAddress()));
 }
 

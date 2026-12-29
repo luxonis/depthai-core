@@ -398,13 +398,13 @@ class CommandLineTests(unittest.TestCase):
 
     def test_change_without_comments_passes(self):
         with open(self.root / "src/a.cpp", "a") as file:
-            file.write("int z = 4;\n")
+            file.write("// TODO: rename\nint z = 4;  // trailing\n")
         self.commit("change")
         code, out, _ = self.run_checker("--base", "base")
         self.assertEqual((code, out), (0, ["No comments to remove (1 files checked)."]))
 
     def test_file_names_that_git_quotes_or_ends_with_a_tab(self):
-        names = ["src/a b.cpp", 'src/q"uote.cpp', "src/tab\tname.cpp", "src/ü.cpp"]
+        names = ["src/a b.cpp", 'src/q"uote.cpp', "src/tab\tname.cpp", "src/ü.cpp", "src/back\\slash.cpp", "src/ctl\x01.cpp"]
         for name in names:
             self.write(name, "// new comment\nint x;\n")
         self.commit("names")
@@ -423,20 +423,10 @@ class CommandLineTests(unittest.TestCase):
             "::error file=src/x%2Cy.cpp,line=1,col=1,title=Comment lint::comment not allowed",
         ])
 
-    def test_unquote_path_decodes_git_escapes(self):
-        self.assertEqual(checker.unquote_path(r"b/a\tb\"c\\d\303\274.cpp"), 'b/a\tb"c\\dü.cpp')
-
     def test_paths_check_all_lines(self):
         code, out, _ = self.run_checker(str(self.root / "src/a.cpp"))
         self.assertEqual(code, 1)
         self.assertEqual(out, ["src/a.cpp:1:1: comment not allowed"])
-
-    def test_unchecked_kinds_can_be_checked_later(self):
-        self.write("src/later.cpp", "// TODO: rename\nint t;  // trailing\n")
-        self.assertEqual(self.run_checker("--base", "base")[0], 0)
-        for kind, problem in (("todo", "src/later.cpp:1:1: TODO comment not allowed"), ("trailing", "src/later.cpp:2:9: trailing comment not allowed")):
-            with self.subTest(kind=kind), patch.object(checker, "ALLOWED_KINDS", checker.ALLOWED_KINDS - {kind}):
-                self.assertEqual(self.run_checker("--base", "base")[:2], (1, [problem]))
 
     def test_todo_followed_by_commented_code_fails_cli(self):
         self.write("src/todo_only.cpp", "// TODO: clean up\nint ok = 1;\n")

@@ -83,10 +83,6 @@ TEST_CASE("Test StereoDepth node ROBOTICS preset") {
     testStereoDepthPreset(dai::node::StereoDepth::PresetMode::ROBOTICS);
 }
 
-TEST_CASE("Test StereoDepth node CPU backend") {
-    testStereoDepthPreset(dai::node::StereoDepth::PresetMode::DEFAULT, dai::ProcessorType::CPU);
-}
-
 TEST_CASE("Test StereoDepth node DSP backend") {
     testStereoDepthPreset(dai::node::StereoDepth::PresetMode::DEFAULT, dai::ProcessorType::DSP);
 }

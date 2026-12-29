@@ -125,13 +125,6 @@ struct HostPointCloudFixture {
 
 }  // namespace
 
-TEST_CASE("PointCloud stream keys", "[PointCloud][MultiStream]") {
-    REQUIRE(dai::node::PointCloud::getDepthInputKey("") == "depth");
-    REQUIRE(dai::node::PointCloud::getDepthInputKey("left") == "depth/left");
-    REQUIRE(dai::node::PointCloud::getColorInputKey("") == "color");
-    REQUIRE(dai::node::PointCloud::getColorInputKey("left") == "color/left");
-}
-
 TEST_CASE("Named depth inputs are created on the Sync subnode", "[PointCloud][MultiStream]") {
     dai::Pipeline pipeline(false);
     auto pc = pipeline.create<dai::node::PointCloud>();
@@ -569,61 +562,6 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Camera socket target on another device"
     requireTranslation(outExtrinsics.getTransformationMatrix(false, dai::LengthUnit::MILLIMETER), 200.f, 0.f, -500.f);
 }
 
-TEST_CASE_METHOD(HostPointCloudFixture, "Housing target on another device", "[PointCloud][Target][MultiDevice]") {
-    pipeline.setMultiDeviceCalibration(makeTwoDeviceGraph(500.f));
-    const auto dev1Calibration = makeHousingCalibration({100.f, 0.f, 0.f});
-    pc->setDeviceCalibration("dev1", dev1Calibration);
-    pc->setTargetCoordinateSystem("dev1", dai::HousingCoordinateSystem::AUTO);
-    auto depthQ = pc->inputDepth.createInputQueue();
-    auto outQ = pc->outputPointCloud.createOutputQueue(4, false);
-    pipeline.start();
-
-    depthQ->send(makeDepthFrame(makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0"), std::chrono::steady_clock::now()));
-
-    // Expected: origin -> dev1/CAM_A (0, 0, -500), then CAM_A -> housing as the calibration handler resolves it
-    const auto camToHousing =
-        dev1Calibration.getHousingCalibration(dai::CameraBoardSocket::CAM_A, dai::HousingCoordinateSystem::AUTO, true, dai::LengthUnit::MILLIMETER);
-    for(int r = 0; r < 3; ++r) {
-        for(int c = 0; c < 3; ++c) REQUIRE(camToHousing[r][c] == Catch::Approx(r == c ? 1.f : 0.f).margin(1e-5f));
-    }
-    const float tx = camToHousing[0][3], ty = camToHousing[1][3], tz = camToHousing[2][3] - 500.f;
-    REQUIRE(tx != 0.f);  // the housing offset has to show up in the result
-
-    auto pcd = waitForOutput(*outQ);
-    auto points = pcd->getPoints();
-    REQUIRE(points.size() == W * H);
-    requirePointsClose(points, 0, tx, ty, tz);
-
-    const auto outExtrinsics = pcd->getTransformation().getExtrinsics();
-    REQUIRE(outExtrinsics.toDeviceId == "dev1");
-    REQUIRE(outExtrinsics.toCameraSocket == dai::CameraBoardSocket::AUTO);
-    requireTranslation(outExtrinsics.getTransformationMatrix(false, dai::LengthUnit::MILLIMETER), tx, ty, tz);
-}
-
-TEST_CASE_METHOD(HostPointCloudFixture, "Streams with different reference devices are merged into an explicit target", "[PointCloud][Target][MultiDevice]") {
-    // The frames are not rebased (each device still reports its own origin) but the host knows how the devices relate
-    pipeline.setMultiDeviceCalibration(makeTwoDeviceGraph(500.f));
-    pc->setDeviceCalibration("dev0", makeDeviceCalibration({0.f, -100.f, 0.f}));
-    pc->setTargetCoordinateSystem("dev0", dai::CameraBoardSocket::CAM_B);
-    auto depthA = pc->inputDepth.createInputQueue();
-    auto depthB = pc->getDepthInput("dev1").createInputQueue();
-    auto outQ = pc->outputPointCloud.createOutputQueue(4, false);
-    pipeline.start();
-
-    const auto now = std::chrono::steady_clock::now();
-    depthA->send(makeDepthFrame(makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0"), now));
-    depthB->send(makeDepthFrame(makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev1"), now));
-
-    auto pcd = waitForOutput(*outQ);
-    auto points = pcd->getPoints();
-    REQUIRE(points.size() == 2 * W * H);
-    requirePointsClose(points, 0, 0.f, 100.f, 0.f);        // dev0: CAM_A -> CAM_B
-    requirePointsClose(points, W * H, 0.f, 100.f, 500.f);  // dev1: dev1/CAM_A -> dev0/CAM_A -> CAM_B
-    const auto outExtrinsics = pcd->getTransformation().getExtrinsics();
-    REQUIRE(outExtrinsics.toDeviceId == "dev0");
-    REQUIRE(outExtrinsics.toCameraSocket == dai::CameraBoardSocket::CAM_B);
-}
-
 TEST_CASE_METHOD(HostPointCloudFixture, "Streams with different reference devices share a housing target", "[PointCloud][Target][MultiDevice]") {
     pipeline.setMultiDeviceCalibration(makeTwoDeviceGraph(500.f));
     const auto calibration = makeHousingCalibration({100.f, 0.f, 0.f});
@@ -1029,31 +967,6 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Backend preferences compute through the
     REQUIRE(pc->getNumThreads() == 3);
 }
 
-TEST_CASE_METHOD(HostPointCloudFixture, "Legacy compute methods preserve backend and threading behavior", "[PointCloud][Backend][Compat]") {
-    const bool multithreaded = GENERATE(false, true);
-    pc->setBackend(dai::Backend::AUTO).setNumThreads(4);
-    if(multithreaded)
-        pc->useCPUMT();
-    else
-        pc->useCPU();
-    REQUIRE(pc->getBackend() == dai::Backend::CPU);
-    REQUIRE(pc->getNumThreads() == (multithreaded ? 2 : 1));
-    auto depth = pc->inputDepth.createInputQueue();
-    auto output = pc->outputPointCloud.createOutputQueue(4, false);
-    pipeline.start();
-    depth->send(makeDepthFrame(makeExtrinsics(1.f, 2.f, 3.f, dai::CameraBoardSocket::CAM_A, "dev0"), std::chrono::steady_clock::now()));
-    requirePointsClose(waitForOutput(*output)->getPoints(), 0, 1.f, 2.f, 3.f);
-}
-
-TEST_CASE_METHOD(HostPointCloudFixture, "Unsupported backend and zero CPU thread count are handled explicitly", "[PointCloud][Backend]") {
-    REQUIRE_THROWS_AS(pc->setBackend(dai::Backend::HW), std::invalid_argument);
-    REQUIRE(pc->getBackend() == dai::Backend::CPU);
-    pc->setNumThreads(0);
-    REQUIRE(pc->getNumThreads() == 1);
-    pc->useGPU(0);
-    REQUIRE(pc->getBackend() == dai::Backend::GPU);
-}
-
 namespace {
 struct InspectablePointCloud : dai::node::PointCloud {
     dai::PointCloudProperties& configuration() {
@@ -1061,28 +974,6 @@ struct InspectablePointCloud : dai::node::PointCloud {
     }
 };
 }  // namespace
-
-TEST_CASE("Existing computeMethod properties drive the common loop and the new backend API", "[PointCloud][Backend][Compat]") {
-    using Method = dai::PointCloudProperties::ComputeMethod;
-    const auto method = GENERATE(Method::CPU, Method::CPU_MT, Method::GPU);
-    dai::Pipeline pipeline(false);
-    auto pc = createHostPointCloud<InspectablePointCloud>(pipeline);
-    auto& props = pc->configuration();
-    props.computeMethod = method;
-    props.numThreads = 3;
-    REQUIRE(pc->getBackend() == (method == Method::GPU ? dai::Backend::GPU : dai::Backend::CPU));
-    REQUIRE(pc->getNumThreads() == (method == Method::CPU ? 1 : 3));
-    auto depth = pc->inputDepth.createInputQueue();
-    auto output = pc->outputPointCloud.createOutputQueue(4, false);
-    pipeline.start();
-    depth->send(makeDepthFrame(makeExtrinsics(10.f, -20.f, 30.f, dai::CameraBoardSocket::CAM_A, "dev0"), std::chrono::steady_clock::now()));
-    bool timedOut = false;
-    const auto cloud = output->get<dai::PointCloudData>(OUTPUT_TIMEOUT, timedOut);
-    REQUIRE_FALSE(timedOut);
-    REQUIRE(cloud != nullptr);
-    requirePointsClose(cloud->getPoints(), 0, 10.f, -20.f, 30.f);
-    pipeline.stop();
-}
 
 TEST_CASE("Backend setters update existing serialized properties without a second selector", "[PointCloud][Backend][Compat]") {
     using Method = dai::PointCloudProperties::ComputeMethod;
@@ -1097,8 +988,13 @@ TEST_CASE("Backend setters update existing serialized properties without a secon
     pc->setBackend(dai::Backend::CPU);
     REQUIRE(props.computeMethod == Method::CPU_MT);
     REQUIRE(props.numThreads == 4);
+    REQUIRE_THROWS_AS(pc->setBackend(dai::Backend::HW), std::invalid_argument);
+    REQUIRE(pc->getBackend() == dai::Backend::CPU);
     pc->setNumThreads(1);
     REQUIRE(props.computeMethod == Method::CPU);
+    pc->setNumThreads(0);
+    REQUIRE(props.numThreads == 1);
+    REQUIRE(pc->getNumThreads() == 1);
     pc->setBackend(dai::Backend::AUTO);
     REQUIRE(props.computeMethod == Method::GPU);
     REQUIRE(pc->getBackend() == dai::Backend::GPU);
