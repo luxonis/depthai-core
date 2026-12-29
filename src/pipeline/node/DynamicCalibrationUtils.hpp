@@ -1,9 +1,9 @@
 #pragma once
 
-#include <DynamicCalibration.hpp>
 #include <array>
 #include <depthai/pipeline/DeviceNode.hpp>
 #include <depthai/pipeline/Subnode.hpp>
+#include <depthai/pipeline/datatype/DynamicCalibrationControl.hpp>
 #include <depthai/pipeline/datatype/DynamicCalibrationResults.hpp>
 #include <depthai/pipeline/node/Sync.hpp>
 #include <depthai/properties/DynamicCalibrationProperties.hpp>
@@ -11,6 +11,7 @@
 #include <functional>
 #include <optional>
 
+#include "DynamicCalibration.hpp"
 #include "utility/WorldConstraintsUtils.hpp"
 
 namespace dai {
