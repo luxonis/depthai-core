@@ -1733,9 +1733,9 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
                                     bpp,
                                     numChannels,
                                     (size_t)std::max(offsetX, 0.f),
-                                    (size_t)std::max((long)dstWidth - (long)dstContentWidth - (long)std::max(offsetX, 0.f), 0l),
+                                    (size_t)std::max((long)dstWidth - (long)appliedSrcWidth - (long)std::max(offsetX, 0.f), 0l),
                                     (size_t)std::max(offsetY, 0.f),
-                                    (size_t)std::max((long)dstHeight - (long)dstContentHeight - (long)std::max(offsetY, 0.f), 0l),
+                                    (size_t)std::max((long)dstHeight - (long)appliedSrcHeight - (long)std::max(offsetY, 0.f), 0l),
                                     background,
                                     *this->logger);
 
