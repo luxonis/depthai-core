@@ -191,7 +191,7 @@ void ImgDetections::transformToInternal(const ImgTransformation& target) {
     if(!sourceTransformation.has_value()) {
         throw std::runtime_error("Source transformation is not set, cannot transform detections.");
     }
-    ImgTransformation source = *sourceTransformation;
+    const ImgTransformation& source = *sourceTransformation;
     for(auto& detection : detections) {
         detection.transform(source, target);
     }

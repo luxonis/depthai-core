@@ -106,7 +106,7 @@ void Clusters::transformToInternal(const ImgTransformation& target) {
     if(!transformation.has_value()) {
         throw std::runtime_error("Source transformation is not set, cannot transform clusters.");
     }
-    ImgTransformation source = *transformation;
+    const ImgTransformation& source = *transformation;
     for(auto& cluster : clusters) {
         for(auto& point : cluster.points) {
             point = source.remapPointTo(target, point);

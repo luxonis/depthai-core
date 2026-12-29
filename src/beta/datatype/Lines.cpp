@@ -28,7 +28,7 @@ void Lines::transformToInternal(const ImgTransformation& target) {
     if(!transformation.has_value()) {
         throw std::runtime_error("Source transformation is not set, cannot transform lines.");
     }
-    ImgTransformation source = *transformation;
+    const ImgTransformation& source = *transformation;
     for(auto& line : lines) {
         line.startPoint = source.remapPointTo(target, line.startPoint);
         line.endPoint = source.remapPointTo(target, line.endPoint);
