@@ -55,7 +55,9 @@ golden::Result invert3(ip::Matrix3x3f m) {
 std::vector<double> matrix(int rows, int cols) {
     std::vector<double> m(static_cast<std::size_t>(rows * cols));
     for(int i = 0; i < rows; ++i)
-        for(int j = 0; j < cols; ++j) m[static_cast<std::size_t>(i * cols + j)] = ((i * 7 + j * 3) % 11 - 5) / 4.0 + (i == j ? 1.5 : 0.0);
+        for(int j = 0; j < cols; ++j)
+            m[static_cast<std::size_t>(i) * static_cast<std::size_t>(cols) + static_cast<std::size_t>(j)] =
+                ((i * 7 + j * 3) % 11 - 5) / 4.0 + (i == j ? 1.5 : 0.0);
     return m;
 }
 

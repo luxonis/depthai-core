@@ -106,7 +106,8 @@ inline bool pixelsWithin(const dai::ImgFrame& left, const dai::ImgFrame& right, 
             const int b = planesR[p].offset + row * planesR[p].stride;
             for(int col = 0; col < planesL[p].rowBytes; ++col) {
                 if(a + col >= static_cast<int>(dataL.size()) || b + col >= static_cast<int>(dataR.size())) return false;
-                if(std::abs(static_cast<int>(dataL[static_cast<std::size_t>(a + col)]) - static_cast<int>(dataR[static_cast<std::size_t>(b + col)]))
+                if(std::abs(static_cast<int>(dataL[static_cast<std::size_t>(a) + static_cast<std::size_t>(col)])
+                            - static_cast<int>(dataR[static_cast<std::size_t>(b) + static_cast<std::size_t>(col)]))
                    > tolerance)
                     return false;
             }
@@ -124,7 +125,7 @@ inline double meanY(const dai::ImgFrame& frame) {
     int count = 0;
     for(int row = 0; row < height; ++row) {
         for(int col = 0; col < width; ++col) {
-            const auto at = static_cast<std::size_t>(row * stride + col);
+            const auto at = static_cast<std::size_t>(row) * static_cast<std::size_t>(stride) + static_cast<std::size_t>(col);
             if(at >= data.size()) break;
             sum += data[at];
             ++count;

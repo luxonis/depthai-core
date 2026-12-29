@@ -480,7 +480,7 @@ bool planeBytesAre(const dai::ImgFrame& frame, std::uint8_t value, bool chroma) 
     const int offset = chroma ? (frame.fb.p2Offset > 0 ? static_cast<int>(frame.fb.p2Offset) : height * stride) : 0;
     for(int row = 0; row < rows; ++row) {
         for(int col = 0; col < width; ++col) {
-            const auto at = static_cast<std::size_t>(offset + row * stride + col);
+            const auto at = static_cast<std::size_t>(offset) + static_cast<std::size_t>(row) * static_cast<std::size_t>(stride) + static_cast<std::size_t>(col);
             if(at >= data.size() || data[at] != value) return false;
         }
     }
@@ -509,7 +509,7 @@ std::shared_ptr<dai::MessageQueue> addCamera(dai::Pipeline& pipeline,
 void checkMeta60(const std::vector<std::shared_ptr<dai::ImgFrame>>& frames) {
     REQUIRE(frames.size() == 60);
     for(int index = 0; index < 60; ++index) {
-        const auto expected = static_cast<std::int64_t>(1000 + 33 * index);
+        const auto expected = 1000 + 33 * static_cast<std::int64_t>(index);
         CHECK(frames[static_cast<std::size_t>(index)]->getSequenceNum() == index);
         CHECK(timestampMs(frames[static_cast<std::size_t>(index)]->getTimestamp()) == expected);
         CHECK(timestampMs(frames[static_cast<std::size_t>(index)]->getTimestampDevice()) == expected);
@@ -535,7 +535,7 @@ void checkExactB(const std::vector<std::shared_ptr<dai::ImgFrame>>& frames) {
         const auto& frame = *frames[static_cast<std::size_t>(index)];
         const auto packed = frameBytes(1920, 1080, index, dai::ImgFrame::Type::NV12, FrameFill::plainYuv(80, 128, 128));
         CHECK(frame.getSequenceNum() == index);
-        const auto ts = static_cast<std::int64_t>(1000 + 33 * index);
+        const auto ts = 1000 + 33 * static_cast<std::int64_t>(index);
         CHECK(timestampMs(frame.getTimestamp()) == ts);
         CHECK(timestampMs(frame.getTimestampDevice()) == ts);
         CHECK(pixelsEqual(frame, packed, 1920, 1080, dai::ImgFrame::Type::NV12));

@@ -502,7 +502,7 @@ void writeDecodedCache(ReplayRuntime& runtime,
             char name[32];
             std::snprintf(name, sizeof(name), "frame_%08d.dai", index);
             measured.frames[static_cast<std::size_t>(index)]->save(slot.path / name);
-            const auto done = static_cast<std::uint64_t>(index + 1);
+            const auto done = static_cast<std::uint64_t>(index) + 1;
             if(runtime.count < 10 || done == total || (index + 1) % std::max(runtime.count / 10, 1) == 0) {
                 logProgress(logger, "decode", hash, done, total);
             }

@@ -102,7 +102,7 @@ void writeNv12(const std::filesystem::path& path,
     frame.setTimestamp(stamp);
     frame.setTimestampDevice(stamp);
     std::vector<std::uint8_t> data(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 3 / 2, 128);
-    std::fill(data.begin(), data.begin() + static_cast<std::ptrdiff_t>(width * height), yValue);
+    std::fill(data.begin(), data.begin() + static_cast<std::ptrdiff_t>(width) * height, yValue);
     frame.setData(data);
     frame.setTransformation(transformation);
     frame.save(path);
