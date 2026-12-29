@@ -1103,7 +1103,7 @@ std::array<int32_t, 5> CameraSensor::toCamxRegion(const dai::CameraControl::Regi
     return {std::min<int32_t>(region.x, width), std::min<int32_t>(region.y, height), std::min(right, width), std::min(bottom, height), weight};
 }
 
-void CameraSensor::applyCameraControl(dai::CameraControl control) noexcept {
+void CameraSensor::applyCameraControl(dai::CameraControl control) {
     logger->trace("applyCameraControl() called");
     std::lock_guard lock(curSettingsNextLock);
     if(!curSettingsNextChanged) {

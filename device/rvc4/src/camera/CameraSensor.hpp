@@ -76,7 +76,7 @@ class CameraSensor : public camera3_callback_ops_t {
 
     void stop();  // Can only be called once; makes run() return
 
-    void applyCameraControl(dai::CameraControl control) noexcept;
+    void applyCameraControl(dai::CameraControl control);
     void* sensorErrorCbAdd(SensorErrorStateCallback cb);
     void sensorErrorCbRemove(void* opaqueHandle);
 

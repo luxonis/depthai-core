@@ -98,31 +98,29 @@ class CatchAllTests(unittest.TestCase):
             """
         self.assertEqual(found(source), [])
 
-    def test_destructors_noexcept_functions_and_main_pass(self):
+    def test_destructors_and_main_pass(self):
         source = """\
             Device::~Device() {
                 try { close(); } catch(...) {}
             }
+            int main() {
+                try { run(); } catch(...) { return 1; }
+            }
+            """
+        self.assertEqual(found(source), [])
+
+    def test_noexcept_functions_and_lambdas_are_checked(self):
+        source = """\
             void Device::close() noexcept {
                 try { stop(); } catch(...) {}
             }
-            int main() {
-                try { run(); } catch(...) { return 1; }
+            void Device::open() noexcept(false) {
+                try { start(); } catch(...) {}
             }
             void spawn() {
                 std::thread([]() noexcept {
                     try { run(); } catch(...) {}
                 }).join();
-            }
-            """
-        self.assertEqual(found(source), [])
-
-    def test_noexcept_false_and_plain_lambdas_are_checked(self):
-        source = """\
-            void Device::close() noexcept(false) {
-                try { stop(); } catch(...) {}
-            }
-            void spawn() {
                 auto job = []() {
                     try { run(); } catch(...) {}
                 };
@@ -130,7 +128,12 @@ class CatchAllTests(unittest.TestCase):
             """
         self.assertEqual(
             found(source),
-            [(2, "catch-all-without-rethrow", "Device::close"), (6, "catch-all-without-rethrow", "spawn")],
+            [
+                (2, "catch-all-without-rethrow", "Device::close"),
+                (5, "catch-all-without-rethrow", "Device::open"),
+                (9, "catch-all-without-rethrow", "spawn"),
+                (12, "catch-all-without-rethrow", "spawn"),
+            ],
         )
 
 
@@ -203,6 +206,17 @@ class CallbackUnderLockTests(unittest.TestCase):
             """
         self.assertEqual(found(source), [(7, "callback-under-lock", "Queue::push")])
 
+    def test_a_deferred_lock_is_held_only_after_lock(self):
+        source = """\
+            void Queue::push(T value) {
+                std::unique_lock<std::mutex> lock(guard, std::defer_lock);
+                callback(BLOCKED);
+                lock.lock();
+                callback(SUCCESS);
+            }
+            """
+        self.assertEqual(found(source), [(5, "callback-under-lock", "Queue::push")])
+
     def test_registration_types_and_deferred_lambdas_pass(self):
         source = """\
             void Device::reconnect() {
@@ -236,18 +250,30 @@ class ChangedLineTests(unittest.TestCase):
 
     def test_a_change_of_the_call_or_the_lock_line_reports_the_problem(self):
         for lines in ({4}, {2}):
-            problems, count = checker.find_problems(self.root, {"src/Queue.cpp": lines}, {})
+            problems, count, _ = checker.find_problems(self.root, {"src/Queue.cpp": lines}, {})
             self.assertEqual([(problem.line, problem.rule) for problem in problems], [(4, "callback-under-lock")])
             self.assertEqual(count, 1)
 
     def test_a_change_of_another_line_passes(self):
-        problems, _ = checker.find_problems(self.root, {"src/Queue.cpp": {3}}, {})
+        problems, _, _ = checker.find_problems(self.root, {"src/Queue.cpp": {3}}, {})
         self.assertEqual(problems, [])
 
     def test_exceptions_use_path_function_and_rule(self):
         exceptions = {"src/Queue.cpp|Queue::push|callback-under-lock": "the callback only counts the items"}
-        problems, _ = checker.find_problems(self.root, {"src/Queue.cpp": None}, exceptions)
+        problems, _, unused = checker.find_problems(self.root, {"src/Queue.cpp": None}, exceptions)
         self.assertEqual(problems, [])
+        self.assertEqual(unused, [])
+
+    def test_keys_that_match_no_problem_are_unused(self):
+        exceptions = {
+            "src/Queue.cpp|Queue::push|callback-under-lock": "the callback only counts the items",
+            "src/Queue.cpp|Queue::pop|callback-under-lock": "no such problem",
+            "src/Gone.cpp|Gone::run|catch-all-without-rethrow": "the file does not exist",
+            "src/Other.cpp|Other::run|catch-all-without-rethrow": "the file was not checked",
+        }
+        (self.root / "src/Other.cpp").write_text("void Other::run() {}\n")
+        _, _, unused = checker.find_problems(self.root, {"src/Queue.cpp": {3}}, exceptions)
+        self.assertEqual(unused, ["src/Gone.cpp|Gone::run|catch-all-without-rethrow", "src/Queue.cpp|Queue::pop|callback-under-lock"])
 
     def test_exceptions_need_a_reason(self):
         (self.root / "ci").mkdir()
@@ -312,6 +338,16 @@ class CommandLineTests(unittest.TestCase):
         code, out, _ = self.run_checker(str(self.root / "src"))
         self.assertEqual(code, 1)
         self.assertIn("src/a.cpp:2:18: catch-all-without-rethrow in a:", out)
+
+    def test_an_unused_key_fails_a_paths_run_and_warns_a_changed_lines_run(self):
+        self.write("src/a.cpp", "void a() {}\n")
+        self.write(checker.EXCEPTIONS, json.dumps({"src/a.cpp|a|catch-all-without-rethrow": "old reason"}))
+        code, _, err = self.run_checker(str(self.root / "src"))
+        self.assertEqual(code, 1)
+        self.assertIn("error: ci/design_exceptions.json: the key src/a.cpp|a|catch-all-without-rethrow matches no problem", err)
+        code, _, err = self.run_checker("--base", "base")
+        self.assertEqual(code, 0)
+        self.assertIn("warning: ci/design_exceptions.json: the key src/a.cpp|a|catch-all-without-rethrow matches no problem", err)
 
     def test_github_actions_gets_annotations(self):
         with patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):

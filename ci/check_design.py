@@ -31,6 +31,7 @@ TIME_NAME = re.compile(
 CALLBACK_NAME = re.compile(r"^(?=[a-z_])(cb|fn|func|functor|callback\w*|handler|listener|\w+Callback|\w+Handler|\w+Listener|\w+Fn)$")
 CALLBACK_REGISTRAR = re.compile(r"^(add|set|remove|register|unregister|clear|has|get|make|create|on)[A-Z_]")
 LOCK = re.compile(r"\b(lock_guard|unique_lock|scoped_lock|shared_lock)\b")
+DEFERRED = re.compile(r"\bdefer_lock\b")
 
 MESSAGES = {
     "time-as-number": (
@@ -41,7 +42,9 @@ MESSAGES = {
     "catch-all-without-rethrow": (
         "Catch the exception types that this code can handle. In a catch(...) block, rethrow with `throw;` after the cleanup, "
         "or keep the error with `std::current_exception()` and rethrow it on the caller's thread "
-        "(example: the start loop in PipelineImpl::start in src/pipeline/Pipeline.cpp)."
+        "(example: the start loop in PipelineImpl::start in src/pipeline/Pipeline.cpp). "
+        "Only destructors and main() can catch every exception without a rethrow. noexcept does not make it right: "
+        "an error outside the try then ends the process."
     ),
     "callback-under-lock": (
         "Call the callback after the lock is released: copy the callbacks while the lock is held, "
@@ -132,15 +135,12 @@ def allows_catch_all(definition):
     if definition is None:
         return True
     if definition.type == "lambda_expression":
-        body = definition.child_by_field_name("body")
-        head = definition.text[: body.start_byte - definition.start_byte].decode("utf-8", "replace")
-        return re.search(r"\bnoexcept\b(?!\s*\(\s*false\s*\))", head) is not None
+        return False
     declarator = function_declarator(definition)
     if declarator is None:
         return False
     name = text(declarator.child_by_field_name("declarator"))
-    noexcept = any(child.type == "noexcept" and re.sub(r"\s", "", text(child)) != "noexcept(false)" for child in declarator.children)
-    return noexcept or name == "main" or name.split("::")[-1].startswith("~")
+    return name == "main" or name.split("::")[-1].startswith("~")
 
 
 def catch_alls(root):
@@ -184,7 +184,8 @@ def held_lock(call, source):
                 if declares_lock(statement):
                     between = source[statement.end_byte:call.start_byte].decode("utf-8", "replace")
                     changes = re.findall(r"\.\s*(unlock|lock)\s*\(\s*\)", between)
-                    if not changes or changes[-1] == "lock":
+                    held = changes[-1] == "lock" if changes else not DEFERRED.search(text(statement))
+                    if held:
                         return statement
         child = scope
         scope = scope.parent
@@ -238,19 +239,32 @@ def problems_in(path, source):
 
 def find_problems(root, targets, exceptions):
     problems = []
-    count = 0
+    checked_paths = set()
+    used = set()
     for path, lines in sorted(targets.items()):
         file = root / path
         if not checked(path) or not file.is_file():
             continue
-        count += 1
+        checked_paths.add(path)
         for problem in problems_in(path, file.read_bytes()):
+            if problem.key in exceptions:
+                used.add(problem.key)
+                continue
             if lines is not None and not lines.intersection(problem.lines):
                 continue
-            if problem.key in exceptions:
-                continue
             problems.append(problem)
-    return sorted(problems, key=lambda problem: (problem.path, problem.line, problem.rule)), count
+    unused = sorted(
+        key for key in exceptions if key not in used and (key.split("|")[0] in checked_paths or not (root / key.split("|")[0]).is_file())
+    )
+    return sorted(problems, key=lambda problem: (problem.path, problem.line, problem.rule)), len(checked_paths), unused
+
+
+def in_paths(root, path, paths):
+    for listed in paths:
+        relative = Path(listed).resolve().relative_to(root.resolve()).as_posix()
+        if relative == "." or path == relative or path.startswith(relative + "/"):
+            return True
+    return False
 
 
 def load_exceptions(root):
@@ -287,8 +301,15 @@ def main(argv=None, root=ROOT):
     if args.paths and not targets:
         print(f"check_design: no files match: {' '.join(args.paths)}", file=sys.stderr)
         return 2
-    problems, count = find_problems(root, targets, exceptions)
+    problems, count, unused = find_problems(root, targets, exceptions)
+    if args.paths:
+        unused = [key for key in unused if in_paths(root, key.split("|")[0], args.paths)]
     annotate = os.environ.get("GITHUB_ACTIONS") == "true"
+    for key in unused:
+        message = f"{EXCEPTIONS}: the key {key} matches no problem. Remove it."
+        print(f"check_design: {'error' if args.paths else 'warning'}: {message}", file=sys.stderr)
+        if annotate:
+            print(f"::{'error' if args.paths else 'warning'} file={escape_property(EXCEPTIONS)},title=Design lint::{escape_data(message)}")
     for problem in problems:
         message = MESSAGES[problem.rule]
         print(f"{problem.path}:{problem.line}:{problem.column}: {problem.rule} in {problem.function}: {message}")
@@ -302,6 +323,8 @@ def main(argv=None, root=ROOT):
             + "\n".join(f'  "{problem.key}": "<reason>"' for problem in problems),
             file=sys.stderr,
         )
+        return 1
+    if args.paths and unused:
         return 1
     print(f"No design problems ({count} files checked).")
     return 0
