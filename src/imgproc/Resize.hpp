@@ -14,6 +14,10 @@ class ResizePlan {
     bool empty() const {
         return words.empty();
     }
+    bool sameConfig(const ResizePlan& other) const {
+        return !words.empty() && words.size() == other.words.size() && src == other.src && asked == other.asked && dst == other.dst && fx == other.fx
+               && fy == other.fy && elem == other.elem && channels == other.channels && interp == other.interp;
+    }
     Size dstSize() const {
         return dst;
     }

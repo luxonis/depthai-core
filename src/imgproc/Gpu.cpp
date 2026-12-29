@@ -3,6 +3,7 @@
 #include <dai_imgproc.h>
 
 #include <algorithm>
+#include <array>
 #include <stdexcept>
 #include <utility>
 
@@ -95,25 +96,78 @@ AffineTables::AffineTables(const Affine& m, Size dst)
     copy = Buffer::copyOf(tab.data(), tab.size() * sizeof(std::int32_t));
 }
 
-ResizeTables::ResizeTables(const ResizePlan& source) : plan(source), copy(Buffer::copyOf(plan.data(), plan.size() * sizeof(std::uint32_t))) {}
+ResizeTables::ResizeTables(const ResizePlan& source)
+    : plan(source), copy(plan.size() > 12 ? Buffer::copyOf(plan.data(), plan.size() * sizeof(std::uint32_t)) : Buffer()) {}
 
 DepthTable::DepthTable(const std::uint16_t* values)
     : table(values, values + depthTableSize), copy(Buffer::copyOf(table.data(), table.size() * sizeof(std::uint16_t))) {}
 
 bool planes(const PlaneJob* jobs, std::size_t count) {
     const auto onGpu = [&]() {
-        std::vector<std::int32_t> kinds(count);
-        std::vector<DaiImage> srcs(count), dsts(count), maps(2 * count);
-        std::vector<std::uint64_t> sb(count), db(count), mb(2 * count), aux(count), auxBufs(count);
-        std::vector<std::uint32_t> auxLens(count);
-        std::vector<double> values(4 * count);
+        constexpr std::size_t STACK = 4;
+        std::array<std::int32_t, STACK> kindsStack{};
+        std::array<DaiImage, STACK> srcsStack{}, dstsStack{};
+        std::array<DaiImage, 2 * STACK> mapsStack{};
+        std::array<std::uint64_t, STACK> sbStack{}, dbStack{}, auxStack{}, auxBufsStack{};
+        std::array<std::uint64_t, 2 * STACK> mbStack{};
+        std::array<std::uint32_t, STACK> auxLensStack{};
+        std::array<double, 4 * STACK> valuesStack{};
+        std::array<std::int32_t, 2 * STACK> offsetsStack{};
+
+        std::vector<std::int32_t> kindsVec, offsetsVec;
+        std::vector<DaiImage> srcsVec, dstsVec, mapsVec;
+        std::vector<std::uint64_t> sbVec, dbVec, mbVec, auxVec, auxBufsVec;
+        std::vector<std::uint32_t> auxLensVec;
+        std::vector<double> valuesVec;
+
+        std::int32_t* kinds = kindsStack.data();
+        DaiImage* srcs = srcsStack.data();
+        DaiImage* dsts = dstsStack.data();
+        DaiImage* maps = mapsStack.data();
+        std::uint64_t* sb = sbStack.data();
+        std::uint64_t* db = dbStack.data();
+        std::uint64_t* mb = mbStack.data();
+        std::uint64_t* aux = auxStack.data();
+        std::uint32_t* auxLens = auxLensStack.data();
+        std::uint64_t* auxBufs = auxBufsStack.data();
+        double* values = valuesStack.data();
+        std::int32_t* offsets = offsetsStack.data();
+
+        if(count > STACK) {
+            kindsVec.resize(count);
+            srcsVec.resize(count);
+            dstsVec.resize(count);
+            mapsVec.resize(2 * count);
+            sbVec.resize(count);
+            dbVec.resize(count);
+            mbVec.resize(2 * count);
+            auxVec.resize(count);
+            auxLensVec.resize(count);
+            auxBufsVec.resize(count);
+            valuesVec.resize(4 * count);
+            offsetsVec.resize(2 * count);
+            kinds = kindsVec.data();
+            srcs = srcsVec.data();
+            dsts = dstsVec.data();
+            maps = mapsVec.data();
+            sb = sbVec.data();
+            db = dbVec.data();
+            mb = mbVec.data();
+            aux = auxVec.data();
+            auxLens = auxLensVec.data();
+            auxBufs = auxBufsVec.data();
+            values = valuesVec.data();
+            offsets = offsetsVec.data();
+        }
         for(std::size_t i = 0; i < count; ++i) {
             const auto& j = jobs[i];
             srcs[i] = *j.src.abi();
             dsts[i] = *j.dst.abi();
             sb[i] = idOf(j.srcBuffer);
             db[i] = idOf(j.dstBuffer);
-            std::copy(j.value.begin(), j.value.end(), values.begin() + static_cast<std::ptrdiff_t>(4 * i));
+            std::copy(j.value.begin(), j.value.end(), values + 4 * i);
+            offsets[2 * i] = j.dstOffsetX;
+            offsets[2 * i + 1] = j.dstOffsetY;
             if(j.warp != nullptr) {
                 kinds[i] = 0;
                 aux[i] = reinterpret_cast<std::uintptr_t>(j.warp->values().data());
@@ -134,18 +188,7 @@ bool planes(const PlaneJob* jobs, std::size_t count) {
                 throw std::runtime_error("dai::imgproc::gpu::planes: a plane without warp, remap or resize");
             }
         }
-        return dai_gpu_planes(static_cast<std::int32_t>(count),
-                              kinds.data(),
-                              srcs.data(),
-                              sb.data(),
-                              dsts.data(),
-                              db.data(),
-                              maps.data(),
-                              mb.data(),
-                              aux.data(),
-                              auxLens.data(),
-                              auxBufs.data(),
-                              values.data());
+        return dai_gpu_planes(static_cast<std::int32_t>(count), kinds, srcs, sb, dsts, db, maps, mb, aux, auxLens, auxBufs, values, offsets);
     };
     if(count > 0 && onGpu() == 0) return true;
     for(std::size_t i = 0; i < count; ++i) {
@@ -153,7 +196,43 @@ bool planes(const PlaneJob* jobs, std::size_t count) {
         if(j.warp != nullptr) {
             remapLinear(j.src, j.dst, warpAffineMap(j.dst.size(), j.warp->affine()).view(), Border::Constant, j.value);
         } else if(j.resize != nullptr) {
-            resize(j.resize->resizePlan(), j.src, j.dst);
+            const auto& plan = j.resize->resizePlan();
+            const auto cw = plan.dstSize().width;
+            const auto ch = plan.dstSize().height;
+            const bool hasBorder = j.dstOffsetX != 0 || j.dstOffsetY != 0 || cw != j.dst.width() || ch != j.dst.height();
+            if(hasBorder) {
+                const auto roi = j.dst.roi({j.dstOffsetX, j.dstOffsetY, cw, ch});
+                const int w = j.dst.width();
+                const int h = j.dst.height();
+                const int cn = j.dst.channels();
+                const auto fillSpan = [&](int y, int x0, int x1) {
+                    if(x1 <= x0) return;
+                    if(j.dst.elem() == Elem::U16) {
+                        const auto v = static_cast<std::uint16_t>(std::clamp(j.value[0], 0.0, 65535.0));
+                        std::fill(j.dst.row<std::uint16_t>(y) + x0, j.dst.row<std::uint16_t>(y) + x1, v);
+                    } else {
+                        std::array<std::uint8_t, 4> px{};
+                        const int maxCn = std::min(cn, 4);
+                        for(int c = 0; c < maxCn; ++c) {
+                            const auto idx = static_cast<std::size_t>(c);
+                            px[idx] = static_cast<std::uint8_t>(std::clamp(j.value[idx], 0.0, 255.0));
+                        }
+                        auto* row = j.dst.row<std::uint8_t>(y);
+                        for(int x = x0; x < x1; ++x) {
+                            for(int c = 0; c < maxCn; ++c) row[x * cn + c] = px[static_cast<std::size_t>(c)];
+                        }
+                    }
+                };
+                for(int y = 0; y < j.dstOffsetY; ++y) fillSpan(y, 0, w);
+                for(int y = j.dstOffsetY; y < j.dstOffsetY + ch; ++y) {
+                    fillSpan(y, 0, j.dstOffsetX);
+                    fillSpan(y, j.dstOffsetX + cw, w);
+                }
+                for(int y = j.dstOffsetY + ch; y < h; ++y) fillSpan(y, 0, w);
+                resize(plan, j.src, roi);
+            } else {
+                resize(plan, j.src, j.dst);
+            }
         } else {
             remapLinear(j.src, j.dst, j.remap->view(), Border::Constant, j.value);
         }
