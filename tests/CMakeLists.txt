@@ -1083,6 +1083,7 @@ dai_add_test(depth_node_test src/ondevice_tests/pipeline/node/depth_node_test.cp
 dai_set_test_labels(depth_node_test ondevice rvc2_all rvc4 ci noreplayrvc2poe)
 
 # Rule tests of the depth nodes and the camera nodes (src/helpers/law_test.hpp)
+# The test beds switch pipeline debugging on for all tests. It adds nodes to each pipeline, and these tests compare the exact graph
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     foreach(name color_camera_law_test host_node_law_test isp_route_law_test)
         dai_add_test(${name} src/onhost_tests/laws/depth/${name}.cpp)
@@ -1099,7 +1100,7 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT)
         foreach(name camera_nodes_law_test depth_law_test)
             dai_add_test(${name} src/onhost_tests/laws/depth/${name}.cpp)
             dai_set_test_labels(${name} onhost ci)
-            set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "DEPTHAI_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/law_cache/${name}")
+            set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "DEPTHAI_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/law_cache/${name}" "DEPTHAI_PIPELINE_DEBUGGING=0")
             # The host and the camera take turns. On one CPU a call is up to 7 times faster in a virtual machine
             set_tests_properties(${name} PROPERTIES PROCESSOR_AFFINITY ON)
         endforeach()

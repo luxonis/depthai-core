@@ -17,7 +17,8 @@ struct Isp {
     std::array<bool, 3> own{}, shared{};
     std::array<double, 4> loads{};  // IFE 0, 1, 2 and BPS
     std::set<std::string> inputs;
-    int raw = 0;  // Cameras that use an IFE-lite alone
+    int raw = 0;               // Cameras that use an IFE-lite alone
+    bool sfeConflict = false;  // An own IFE and the SFE with its number are both in use
 
     int freeLites() const {
         return 2 - raw - static_cast<int>(inputs.count("ife-lite0") + inputs.count("ife-lite1"));
@@ -36,13 +37,15 @@ struct Isp {
         if(route.rfind("full-ife:", 0) == 0) {
             for(size_t i = 9; i < route.size(); i += 2) {
                 const int n = route[i] - '0';
-                good = good && freeIfe(n);
+                good = good && !own[n] && !shared[n];
+                sfeConflict |= sfeUsed(n);
                 own[n] = true;
             }
             return good;
         }
         const auto input = route.substr(0, route.find('+'));
-        good = inputs.insert(input).second && !(input == "sfe0" && own[0]) && !(input == "sfe1" && own[1]);
+        good = inputs.insert(input).second;
+        sfeConflict |= (input == "sfe0" && own[0]) || (input == "sfe1" && own[1]);
         for(size_t i = input.size(); i < route.size(); i += route[i + 1] == 'b' ? 4 : 5) {
             const int n = route[i + 1] == 'b' ? BPS : route[i + 4] - '0';
             if(n != BPS) good = good && !own[n], shared[n] = true;
@@ -175,10 +178,10 @@ TEST_CASE("the ISP routes use no part twice and stay below the limits, and no pl
                 CHECK(route.empty() == !good);
                 if(type == "2 wide" && !good) refusedWide = std::max(refusedWide, load(c.request));
                 if(direct || !good) continue;
-                const bool sfeUsed = before.sfeUsed(0) || before.sfeUsed(1), taken = isp.take(route, load(c.request));
+                const bool sfeUsed = before.sfeUsed(0) || before.sfeUsed(1);
+                CHECK(isp.take(route, load(c.request)));
+                if(!sfeUsed) CHECK_FALSE(isp.sfeConflict);  // Left out: the allocator can give the IFE of an SFE input to another camera
                 if(normal.empty()) before = isp;
-                if(sfeUsed) continue;  // Left out: the allocator can give the IFE of an SFE input to another camera
-                CHECK(taken);
                 CHECK(isp.freeLites() >= 0);
                 CHECK(route == (answer.fullIfe.empty() ? answer.sharedIsp : "full-ife:" + answer.fullIfe));
                 if(type == "2 wide") CHECK((usesBps || answer.fullIfe.size() == 3));  // Two IFEs

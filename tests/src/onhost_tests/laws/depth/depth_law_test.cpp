@@ -536,7 +536,9 @@ TEST_CASE("the size limits and the FPS limits of the depth table are exact") {
                 Request q;
                 q.left = q.right = {true, {}, false, {{size, 5.f}}};
                 Program program(board, q);
-                CAPTURE(size, program.refusal());
+                const auto text = program.refusal();
+                CAPTURE(size, text);
+                if(dw + dh == 0) CHECK(text == "");
                 CHECK((Pick{program.depth->getResolvedAlgorithm(), program.depth->getResolvedConfig()} == Pick{Alg::NEURAL, row.config}) == (dw + dh == 0));
             }
     }
@@ -648,6 +650,7 @@ TEST_CASE("a stereo preset of the user stays also above the verified limits, wit
                                     {Preset::FACE, 60.f, {640, 400}},
                                     {Preset::DEFAULT, 5.f, {1920, 1440}}}) {
         Program program(board, {Alg::STEREO, preset, fps, size});
+        program.depth->ThreadedNode::setLogLevel(dai::LogLevel::WARN);  // DEPTHAI_LEVEL can hide the warnings
         CHECK(program.refusal() == "");
         CHECK((program.depth->getResolvedConfig() == Depth::Config(preset)));
     }
