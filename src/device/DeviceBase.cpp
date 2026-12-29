@@ -1892,10 +1892,12 @@ std::optional<Version> DeviceBase::getBootloaderVersion() {
 
 std::string DeviceBase::getOSVersion() {
     std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
-    if(!pimpl->osVersion) {
-        pimpl->osVersion = getPlatform() == Platform::RVC4 ? pimpl->rpcCallChecked<std::string>("getOSVersion") : std::string{};
+    auto& osVersion = pimpl->osVersion;
+    if(!osVersion) {
+        auto version = getPlatform() == Platform::RVC4 ? pimpl->rpcCallChecked<std::string>("getOSVersion") : std::string{};
+        osVersion = std::move(version);
     }
-    return *pimpl->osVersion;
+    return *osVersion;
 }
 
 bool DeviceBase::isPipelineRunning() {

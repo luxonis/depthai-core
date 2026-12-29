@@ -1055,7 +1055,9 @@ void Depth::buildInternal() {
         case Algorithm::NEURAL_ASSISTED_STEREO: {
             DAI_CHECK_V(stereoPair.has_value(), "Depth: a stereo algorithm needs a stereo pair.");
             const auto nasModel = neuralModelFromConfig(resolved_.config, DEFAULT_NAS_NEURAL_MODEL);
-            const float maxFps = *nasModelMaxFps(nasModel);
+            const auto nasMaxFps = nasModelMaxFps(nasModel);
+            DAI_CHECK_V(nasMaxFps.has_value(), "Depth selected NAS model is not a NeuralDepth model.");
+            const float maxFps = *nasMaxFps;
             const auto [left, right] = findCamerasForPair(pipeline, *stereoPair, device);
             const auto inputs = gatherWiringInputs(device, *stereoPair, left, right, stereoOutputFps_, sizeOverride_);
             const bool explicitFps = stereoOutputFps_.has_value();
