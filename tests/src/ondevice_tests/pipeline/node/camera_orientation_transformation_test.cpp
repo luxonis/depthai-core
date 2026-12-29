@@ -34,7 +34,7 @@ std::map<std::pair<dai::CameraBoardSocket, bool>, dai::ImgTransformation> captur
                                                                                   std::optional<float> undistortAlpha = std::nullopt) {
     const auto start = std::chrono::steady_clock::now();
     auto rebooted = [&] {
-        const auto devices = dai::XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, true, 50);
+        const auto devices = dai::XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, true, std::chrono::milliseconds(50));
         return std::any_of(devices.begin(), devices.end(), [&](const auto& info) {
             return info.deviceId == deviceInfo.deviceId && (info.state == X_LINK_UNBOOTED || info.state == X_LINK_BOOTLOADER || info.state == X_LINK_GATE);
         });

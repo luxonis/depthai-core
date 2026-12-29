@@ -575,7 +575,7 @@ class CameraControl : public Buffer {
      * (subject to further limits imposed by anti-banding)
      * @param maxExposureTimeUs Maximum exposure time in microseconds
      */
-    CameraControl& setAutoExposureLimit(uint32_t maxExposureTimeUs);
+    [[deprecated("Use the std::chrono overload")]] CameraControl& setAutoExposureLimit(uint32_t maxExposureTimeUs);
 
     /**
      * Set a command to specify the maximum exposure time limit for auto-exposure. By default
@@ -611,7 +611,7 @@ class CameraControl : public Buffer {
      * @param exposureTimeUs Exposure time in microseconds
      * @param sensitivityIso Sensitivity as ISO value, usual range 100..1600
      */
-    CameraControl& setManualExposure(uint32_t exposureTimeUs, uint32_t sensitivityIso);
+    [[deprecated("Use the std::chrono overload")]] CameraControl& setManualExposure(uint32_t exposureTimeUs, uint32_t sensitivityIso);
 
     /**
      * Set a command to manually specify exposure

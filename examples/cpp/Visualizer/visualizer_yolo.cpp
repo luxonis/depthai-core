@@ -40,7 +40,7 @@ int main(int argc, char** argv) {
     remoteConnector.registerPipeline(pipeline);
     // Main loop
     while(isRunning && pipeline.isRunning()) {
-        int key = remoteConnector.waitKey(1);
+        int key = remoteConnector.waitKey(std::chrono::milliseconds(1));
         if(key == 'q') {
             std::cout << "Got 'q' key from the remote connection!" << std::endl;
             break;

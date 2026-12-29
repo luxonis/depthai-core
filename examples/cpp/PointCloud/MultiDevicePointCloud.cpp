@@ -185,7 +185,7 @@ int main(int argc, char** argv) {
         visualizerQueue->send(pcd);
         std::cout << "Points: " << pcd->getWidth() * pcd->getHeight() << ", color=" << pcd->isColor() << " X=[" << pcd->getMinX() << ", " << pcd->getMaxX()
                   << "] Y=[" << pcd->getMinY() << ", " << pcd->getMaxY() << "] Z=[" << pcd->getMinZ() << ", " << pcd->getMaxZ() << "] m" << std::endl;
-        if(remote.waitKey(1) == 'q') break;
+        if(remote.waitKey(std::chrono::milliseconds(1)) == 'q') break;
     }
 
     pipeline.stop();

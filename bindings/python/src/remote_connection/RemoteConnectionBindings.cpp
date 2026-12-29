@@ -7,6 +7,7 @@
 
 #include "depthai/pipeline/InputQueue.hpp"
 #include "depthai/remote_connection/RemoteConnection.hpp"
+#include "depthai/utility/CompilerWarnings.hpp"
 
 void RemoteConnectionBindings::bind(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -60,7 +61,16 @@ void RemoteConnectionBindings::bind(pybind11::module& m, void* pCallstack) {
             py::arg("serviceName"),
             py::arg("callback"),
             DOC(dai, RemoteConnection, registerBinaryService))
-        .def("waitKey", &RemoteConnection::waitKey, py::arg("delay"), py::call_guard<py::gil_scoped_release>(), DOC(dai, RemoteConnection, waitKey));
+        .def(
+            "waitKey",
+            [](RemoteConnection& r, int delay) {
+                DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
+                return r.waitKey(delay);
+                DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
+            },
+            py::arg("delay"),
+            py::call_guard<py::gil_scoped_release>(),
+            DOC(dai, RemoteConnection, waitKey));
 #else
     struct RemoteConnectionPlaceholder {
         RemoteConnectionPlaceholder(const std::string&, uint16_t, bool, uint16_t) {

@@ -245,7 +245,7 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
             timeoutMs = DEVICE_SEARCH_FIRST_TIMEOUT_MS;  // for the first iteraton, have a shorter timeout
             first = false;
         }
-        auto devices = XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, false, timeoutMs);
+        auto devices = XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, false, milliseconds(timeoutMs));
         for(auto searchState : {X_LINK_UNBOOTED, X_LINK_BOOTLOADER, X_LINK_FLASH_BOOTED, X_LINK_GATE, X_LINK_GATE_SETUP, X_LINK_BOOTED}) {
             for(const auto& device : devices) {
                 if(searchState == X_LINK_BOOTED && device.protocol != X_LINK_LOCAL_SHDMEM) {  // A booted USB/TCP device is in use; SHDMEM runs on the device
@@ -2002,7 +2002,11 @@ void DeviceBase::setSippDmaBufferSize(int sizeBytes) {
 }
 
 void DeviceBase::setXLinkRateLimit(int maxRateBytesPerSecond, int burstSize, int waitUs) {
-    pimpl->rpcCall("setXLinkRateLimit", maxRateBytesPerSecond, burstSize, waitUs);
+    setXLinkRateLimit(maxRateBytesPerSecond, burstSize, std::chrono::microseconds(waitUs));
+}
+
+void DeviceBase::setXLinkRateLimit(int maxRateBytesPerSecond, int burstSize, std::chrono::microseconds wait) {
+    pimpl->rpcCall("setXLinkRateLimit", maxRateBytesPerSecond, burstSize, static_cast<int>(wait.count()));
 }
 
 DeviceInfo DeviceBase::getDeviceInfo() const {

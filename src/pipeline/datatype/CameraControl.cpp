@@ -158,12 +158,12 @@ CameraControl& CameraControl::setAutoExposureCompensation(int compensation) {
     return *this;
 }
 CameraControl& CameraControl::setAutoExposureLimit(uint32_t maxExposureTimeUs) {
-    setCommand(CameraControl::Command::AE_TARGET_FPS_RANGE);
-    this->aeMaxExposureTimeUs = maxExposureTimeUs;
-    return *this;
+    return setAutoExposureLimit(std::chrono::microseconds(maxExposureTimeUs));
 }
 CameraControl& CameraControl::setAutoExposureLimit(std::chrono::microseconds maxExposureTime) {
-    return setAutoExposureLimit(maxExposureTime.count());
+    setCommand(CameraControl::Command::AE_TARGET_FPS_RANGE);
+    this->aeMaxExposureTimeUs = static_cast<uint32_t>(maxExposureTime.count());
+    return *this;
 }
 CameraControl& CameraControl::setAutoExposureMaxISO(uint32_t aeMaxISO) {
     setCommand(CameraControl::Command::AE_MAX_ISO);
@@ -176,15 +176,15 @@ CameraControl& CameraControl::setAntiBandingMode(AntiBandingMode mode) {
     return *this;
 }
 CameraControl& CameraControl::setManualExposure(uint32_t exposureTimeUs, uint32_t sensitivityIso) {
-    setCommand(Command::AE_MANUAL);
-    expManual.exposureTimeUs = exposureTimeUs;
-    expManual.sensitivityIso = sensitivityIso;
-    expManual.frameDurationUs = 0;  // TODO
-    return *this;
+    return setManualExposure(std::chrono::microseconds(exposureTimeUs), sensitivityIso);
 }
 
 CameraControl& CameraControl::setManualExposure(std::chrono::microseconds exposureTime, uint32_t sensitivityIso) {
-    return setManualExposure(exposureTime.count(), sensitivityIso);
+    setCommand(Command::AE_MANUAL);
+    expManual.exposureTimeUs = static_cast<uint32_t>(exposureTime.count());
+    expManual.sensitivityIso = sensitivityIso;
+    expManual.frameDurationUs = 0;  // TODO
+    return *this;
 }
 
 CameraControl& CameraControl::setAutoWhiteBalanceMode(AutoWhiteBalanceMode mode) {

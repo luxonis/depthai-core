@@ -109,7 +109,7 @@ void XLinkBindings::bind(pybind11::module& m, void* pCallstack) {
             "getAllConnectedDevices",
             [](XLinkDeviceState_t state, bool skipInvalidDevices, int timeoutMs) {
                 py::gil_scoped_release release;
-                return XLinkConnection::getAllConnectedDevices(state, skipInvalidDevices, timeoutMs);
+                return XLinkConnection::getAllConnectedDevices(state, skipInvalidDevices, std::chrono::milliseconds(timeoutMs));
             },
             py::arg("state") = X_LINK_ANY_STATE,
             py::arg("skipInvalidDevices") = true,

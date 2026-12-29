@@ -65,9 +65,22 @@ class XLinkConnection {
      * @param skipInvalidDevices whether or not to skip over devices that cannot be successfully communicated with
      * @returns Vector of connected device information
      */
-    static std::vector<DeviceInfo> getAllConnectedDevices(XLinkDeviceState_t state = X_LINK_ANY_STATE,
-                                                          bool skipInvalidDevices = true,
-                                                          int timeoutMs = XLINK_DEVICE_DEFAULT_SEARCH_TIMEOUT_MS);
+    [[deprecated("Use the std::chrono overload")]] static std::vector<DeviceInfo> getAllConnectedDevices(XLinkDeviceState_t state,
+                                                                                                         bool skipInvalidDevices,
+                                                                                                         int timeoutMs);
+
+    /**
+     * Returns information of all connected devices with given state
+     *
+     * @param state State which the devices should be in
+     * @param skipInvalidDevices whether or not to skip over devices that cannot be successfully communicated with
+     * @param timeout How long to search for devices
+     * @returns Vector of connected device information
+     */
+    static std::vector<DeviceInfo> getAllConnectedDevices(
+        XLinkDeviceState_t state = X_LINK_ANY_STATE,
+        bool skipInvalidDevices = true,
+        std::chrono::milliseconds timeout = std::chrono::milliseconds(XLINK_DEVICE_DEFAULT_SEARCH_TIMEOUT_MS));
 
     /**
      * Returns information of first device with given state

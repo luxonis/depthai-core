@@ -259,21 +259,25 @@ void bind_cameracontrol(pybind11::module& m, void* pCallstack) {
              &CameraControl::setAutoExposureCompensation,
              py::arg("compensation"),
              DOC(dai, CameraControl, setAutoExposureCompensation))
-        .def("setAutoExposureLimit",
-             py::overload_cast<uint32_t>(&CameraControl::setAutoExposureLimit),
-             py::arg("maxExposureTimeUs"),
-             DOC(dai, CameraControl, setAutoExposureLimit))
+        .def(
+            "setAutoExposureLimit",
+            [](CameraControl& c, uint32_t maxExposureTimeUs) -> CameraControl& { return c.setAutoExposureLimit(std::chrono::microseconds(maxExposureTimeUs)); },
+            py::arg("maxExposureTimeUs"),
+            DOC(dai, CameraControl, setAutoExposureLimit))
         .def("setAutoExposureLimit",
              py::overload_cast<std::chrono::microseconds>(&CameraControl::setAutoExposureLimit),
              py::arg("maxExposureTime"),
              DOC(dai, CameraControl, setAutoExposureLimit, 2))
         .def("setAutoExposureMaxISO", &CameraControl::setAutoExposureMaxISO, py::arg("aeMaxISO"), DOC(dai, CameraControl, setAutoExposureMaxISO))
         .def("setAntiBandingMode", &CameraControl::setAntiBandingMode, py::arg("mode"), DOC(dai, CameraControl, setAntiBandingMode))
-        .def("setManualExposure",
-             py::overload_cast<uint32_t, uint32_t>(&CameraControl::setManualExposure),
-             py::arg("exposureTimeUs"),
-             py::arg("sensitivityIso"),
-             DOC(dai, CameraControl, setManualExposure))
+        .def(
+            "setManualExposure",
+            [](CameraControl& c, uint32_t exposureTimeUs, uint32_t sensitivityIso) -> CameraControl& {
+                return c.setManualExposure(std::chrono::microseconds(exposureTimeUs), sensitivityIso);
+            },
+            py::arg("exposureTimeUs"),
+            py::arg("sensitivityIso"),
+            DOC(dai, CameraControl, setManualExposure))
         .def("setManualExposure",
              py::overload_cast<std::chrono::microseconds, uint32_t>(&CameraControl::setManualExposure),
              py::arg("exposureTime"),

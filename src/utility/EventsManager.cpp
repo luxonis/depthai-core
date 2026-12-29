@@ -974,6 +974,21 @@ bool EventsManager::validateEvent(const proto::event::Event& inputEvent) {
 }
 
 bool EventsManager::waitForPendingUploads(uint64_t timeoutMs) {
+    if(timeoutMs == 0) {
+        return waitForPendingUploads();
+    }
+    return waitForPendingUploads(std::chrono::milliseconds(timeoutMs));
+}
+
+bool EventsManager::waitForPendingUploads() {
+    return waitForPendingUploadsFor(std::nullopt);
+}
+
+bool EventsManager::waitForPendingUploads(std::chrono::milliseconds timeout) {
+    return waitForPendingUploadsFor(timeout);
+}
+
+bool EventsManager::waitForPendingUploadsFor(std::optional<std::chrono::milliseconds> timeout) {
     const bool uploadFinished = checkPendingUploadsFinished();
     {
         std::unique_lock<std::mutex> lock(pendingUploadsMutex);
@@ -982,10 +997,9 @@ bool EventsManager::waitForPendingUploads(uint64_t timeoutMs) {
             return true;
         }
         waitingForPendingUploads.store(true);
-        if(timeoutMs > 0) {
-            pendingUploadsCondition.wait_for(lock, std::chrono::milliseconds(timeoutMs), [this]() {
-                return pendingUploadsFinished.load() || !connectionEstablished.load() || stopUploadThread.load();
-            });
+        if(timeout.has_value()) {
+            pendingUploadsCondition.wait_for(
+                lock, *timeout, [this]() { return pendingUploadsFinished.load() || !connectionEstablished.load() || stopUploadThread.load(); });
         } else {
             pendingUploadsCondition.wait(lock, [this]() { return pendingUploadsFinished.load() || !connectionEstablished.load() || stopUploadThread.load(); });
         }
