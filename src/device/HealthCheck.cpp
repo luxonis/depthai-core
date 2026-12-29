@@ -456,6 +456,7 @@ void runDiagnosticPipeline(const std::shared_ptr<Device>& device,
                            HealthCheckMetrics& metrics,
                            const std::function<bool()>& shouldStop) {
     Pipeline pipeline(device);
+    pipeline.setAutoCalibrationMode(Pipeline::AutoCalibrationMode::OFF);
     std::vector<std::pair<CameraBoardSocket, std::shared_ptr<MessageQueue>>> cameraQueues;
     std::shared_ptr<MessageQueue> imuQueue;
 
@@ -588,6 +589,7 @@ void runDiagnosticPipeline(const std::shared_ptr<Device>& device,
 
 void measureBandwidth(const std::shared_ptr<Device>& device, HealthCheckMetrics& metrics, const std::function<bool()>& shouldStop) {
     Pipeline pipeline(device);
+    pipeline.setAutoCalibrationMode(Pipeline::AutoCalibrationMode::OFF);
 
     auto benchmarkOut = pipeline.create<node::BenchmarkOut>();
     benchmarkOut->setRunOnHost(false);

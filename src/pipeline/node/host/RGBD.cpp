@@ -17,6 +17,8 @@
 #include "depthai/pipeline/node/Camera.hpp"
 #include "depthai/pipeline/node/ImageAlign.hpp"
 #include "depthai/pipeline/node/Sync.hpp"
+#include "imgproc/Convert.hpp"
+#include "imgproc/Image.hpp"
 #include "utility/ErrorMacros.hpp"
 #include "utility/ImgFrameView.hpp"
 
@@ -320,13 +322,13 @@ void RGBD::initialize(const std::shared_ptr<MessageGroup>& frames) {
 
 void RGBD::run() {
     while(mainLoop()) {
+        std::shared_ptr<MessageGroup> group = nullptr;
+        {
+            auto blockEvent = this->inputBlockEvent();
+            group = inSync.get<MessageGroup>();
+        }
+        if(group == nullptr) continue;
         if(!pcl.getQueueConnections().empty() || !pcl.getConnections().empty() || !rgbd.getQueueConnections().empty() || !rgbd.getConnections().empty()) {
-            std::shared_ptr<MessageGroup> group = nullptr;
-            {
-                auto blockEvent = this->inputBlockEvent();
-                group = inSync.get<MessageGroup>();
-            }
-            if(group == nullptr) continue;
             if(!initialized) {
                 initialize(group);
             }
@@ -338,17 +340,13 @@ void RGBD::run() {
                     converted->setMetadata(*colorFrame);
                     converted->setType(ImgFrame::Type::RGB888i);
                     converted->setStride(colorFrame->getWidth() * 3);
+                    converted->fb.p1Offset = 0;
                     auto destination = converted->getFrame();
                     const auto source = utility::getCvFrameView(*colorFrame);
                     CV_Assert(source.channels() == 3);
-                    cv::Mat depthConverted;
-                    if(source.depth() != CV_8U) source.convertTo(depthConverted, CV_8UC3);
-                    const cv::Mat& bgr8 = depthConverted.empty() ? source : depthConverted;
-                    if(colorFrame->getType() == ImgFrame::Type::RGB161616) {
-                        bgr8.copyTo(destination);
-                    } else {
-                        cv::cvtColor(bgr8, destination, cv::COLOR_BGR2RGB);
-                    }
+                    imgproc::Image unaligned;
+                    const auto swap = colorFrame->getType() == ImgFrame::Type::RGB161616 ? imgproc::ChannelSwap::None : imgproc::ChannelSwap::Reverse;
+                    imgproc::convertScale(imgproc::alignedView(utility::constView(source), unaligned), utility::mutableView(destination), 1.0, 0.0, swap);
                     colorFrame = std::move(converted);
                 } catch(const std::exception& e) {
                     throw std::runtime_error("Color space conversion to RGB888i failed: " + std::string(e.what()));

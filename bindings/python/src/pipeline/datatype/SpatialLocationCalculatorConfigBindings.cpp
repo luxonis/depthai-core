@@ -1,13 +1,12 @@
+#include <pybind11/chrono.h>
+#include <pybind11/numpy.h>
+
 #include <memory>
 #include <unordered_map>
 
 #include "DatatypeBindings.hpp"
-#include "pipeline/CommonBindings.hpp"
-
 #include "depthai/pipeline/datatype/SpatialLocationCalculatorConfig.hpp"
-
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
+#include "pipeline/CommonBindings.hpp"
 
 void bind_spatiallocationcalculatorconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -18,8 +17,8 @@ void bind_spatiallocationcalculatorconfig(pybind11::module& m, void* pCallstack)
         m, "SpatialLocationCalculatorAlgorithm", DOC(dai, SpatialLocationCalculatorAlgorithm));
     py::class_<SpatialLocationCalculatorConfigData> spatialLocationCalculatorConfigData(
         m, "SpatialLocationCalculatorConfigData", DOC(dai, SpatialLocationCalculatorConfigData));
-    py::class_<SpatialLocationCalculatorConfig, Py<SpatialLocationCalculatorConfig>, Buffer, py::smart_holder>
-        spatialLocationCalculatorConfig(m, "SpatialLocationCalculatorConfig", DOC(dai, SpatialLocationCalculatorConfig));
+    py::class_<SpatialLocationCalculatorConfig, Py<SpatialLocationCalculatorConfig>, Buffer, py::smart_holder> spatialLocationCalculatorConfig(
+        m, "SpatialLocationCalculatorConfig", DOC(dai, SpatialLocationCalculatorConfig));
 
     Callstack* callstack = (Callstack*)pCallstack;
     auto cb = callstack->top();

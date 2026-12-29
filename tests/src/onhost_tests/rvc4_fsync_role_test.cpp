@@ -198,7 +198,8 @@ TEST_CASE("AUTO_DETECT on an unavailable pin runs ISOLATED with a warning", "[rv
 
     const RoleState failed{ExternalFrameSyncRole::AUTO_DETECT, ExternalFrameSyncRole::MASTER, PinUnavailable{PinProblem::ConnectorFailed}};
     CHECK(effectiveRole(failed) == ExternalFrameSyncRole::ISOLATED);
-    CHECK(autoWarning(failed) == "External frame sync is off for this session: the aux connector driver failed to start, see dmesg. On-board camera sync stays on.");
+    CHECK(autoWarning(failed)
+          == "External frame sync is off for this session: the aux connector driver failed to start, see dmesg. On-board camera sync stays on.");
     CHECK(setRoleError(failed) == std::nullopt);
     CHECK(strobeNeedsPinError(failed) == "External strobe needs the FSYNC pin: the aux connector driver failed to start, see dmesg.");
 }
@@ -286,7 +287,8 @@ TEST_CASE("The busy reason names the holder", "[rvc4][fsync_role]") {
 }
 
 TEST_CASE("The messages name the holder", "[rvc4][fsync_role]") {
-    const RoleState autoBusy{ExternalFrameSyncRole::AUTO_DETECT, ExternalFrameSyncRole::MASTER, PinUnavailable{PinProblem::Busy, "2", ProcessHolder{1234, "python3"}}};
+    const RoleState autoBusy{
+        ExternalFrameSyncRole::AUTO_DETECT, ExternalFrameSyncRole::MASTER, PinUnavailable{PinProblem::Busy, "2", ProcessHolder{1234, "python3"}}};
     CHECK(autoWarning(autoBusy)
           == "External frame sync is off for this session: connector pin 2 (FSYNC) is held by process 1234 (python3). On-board camera sync stays on. "
              "Set the external frame sync role to ISOLATED to leave the FSYNC pin free without this warning.");
@@ -296,6 +298,7 @@ TEST_CASE("The messages name the holder", "[rvc4][fsync_role]") {
           == "Cannot set external frame sync role SLAVE: connector pin M (FSYNC) is held by kernel driver fsync-stm. "
              "Free the pin and set the role again, or use ISOLATED.");
 
-    const RoleState masterBusy{ExternalFrameSyncRole::MASTER, ExternalFrameSyncRole::MASTER, PinUnavailable{PinProblem::Busy, "2", LineHolder{"aux-2", "gpioset"}}};
+    const RoleState masterBusy{
+        ExternalFrameSyncRole::MASTER, ExternalFrameSyncRole::MASTER, PinUnavailable{PinProblem::Busy, "2", LineHolder{"aux-2", "gpioset"}}};
     CHECK(strobeNeedsPinError(masterBusy) == "External strobe needs the FSYNC pin: connector pin 2 (FSYNC) is in use as GPIO line aux-2 by \"gpioset\".");
 }

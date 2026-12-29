@@ -23,7 +23,8 @@ void bind_videoencoder(pybind11::module& m, void* pCallstack) {
         .value("H264_HIGH", VideoEncoderProperties::Profile::H264_HIGH)
         .value("H264_MAIN", VideoEncoderProperties::Profile::H264_MAIN)
         .value("H265_MAIN", VideoEncoderProperties::Profile::H265_MAIN)
-        .value("MJPEG", VideoEncoderProperties::Profile::MJPEG);
+        .value("MJPEG", VideoEncoderProperties::Profile::MJPEG)
+        .value("JPEG_TURBO", VideoEncoderProperties::Profile::JPEG_TURBO);
 
     videoEncoderPropertiesProfileRateControlMode.value("CBR", VideoEncoderProperties::RateControlMode::CBR)
         .value("VBR", VideoEncoderProperties::RateControlMode::VBR);

@@ -434,7 +434,13 @@ class ImgFrame : public Buffer, public ProtoSerializable {
      *
      * Retrieves data as cv::Mat with specified width, height and type
      *
-     * @param copy If false only a reference to data is made, otherwise a copy
+     * Without a copy, the result shares ownership of the data, so it stays valid after the ImgFrame is destroyed.
+     * The bytes can still change:
+     * - A message goes to every connected queue without a copy, so a write through the result changes the frame of all receivers.
+     * - setData(const std::vector<std::uint8_t>&) writes into the same memory when the new data fits, so the result then shows the new bytes.
+     * - In a node on an RVC4 device, a frame pool can reuse the memory after the ImgFrame is released.
+     *
+     * @param copy If false only a reference to data is made, otherwise a copy. Python always copies; use getData() there for a view.
      * @returns cv::Mat with corresponding to ImgFrame parameters
      */
     cv::Mat getFrame(bool copy = false);

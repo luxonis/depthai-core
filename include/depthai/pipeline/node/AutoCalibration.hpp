@@ -131,7 +131,7 @@ class AutoCalibration : public DeviceNodeCRTP<DeviceNode, AutoCalibration, AutoC
 
     void runContinuousMode();
 
-    void runOnStartMode();
+    void runOnStartMode(std::shared_ptr<dai::CalibrationHandler> calibration);
 
     bool updateCalibrationProcess(std::shared_ptr<dai::CalibrationHandler> calibration);
 

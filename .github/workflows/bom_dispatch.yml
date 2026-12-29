@@ -29,10 +29,21 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             VERSION=$(cd bindings/python && python -c "import find_version as v; print(v.get_package_version())")
           else
-            VERSION=$(cd bindings/python && python -c "import find_version as v; print(v.get_package_dev_version('$GITHUB_SHA'))")
+            VERSION=$(cd bindings/python && python -c "import os, find_version as v; print(v.get_package_dev_version(os.environ['GITHUB_SHA']))")
           fi
+          WORKFLOW_INPUTS=$(jq -nc \
+            --arg depthai "$GITHUB_REF_NAME" \
+            --arg depthai_version_dependencies "$VERSION" \
+            '{
+              depthai: $depthai,
+              depthai_version_dependencies: $depthai_version_dependencies,
+              depthai_nodes: "latest",
+              luxonis_os: "latest",
+              test_experiments: "true"
+            }')
           echo "VERSION=$VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "workflow_inputs=$WORKFLOW_INPUTS" >> "$GITHUB_OUTPUT"
 
       - name: Dispatch action and get run ID
         uses: codex-/return-dispatch@v4.0.1
@@ -43,7 +54,7 @@ jobs:
           repo: "luxonis-bom"
           owner: "luxonis"
           workflow: "dispatch_main.yml"
-          workflow_inputs: '{"depthai": "${{ github.ref_name }}", "depthai_version_dependencies": "${{ steps.get_version.outputs.version }}", "depthai_nodes": "latest", "luxonis_os": "latest", "test_experiments": "true" }'
+          workflow_inputs: ${{ steps.get_version.outputs.workflow_inputs }}
 
       - name: Link the BOM run
         env:

@@ -33,7 +33,7 @@ class RerunNode(dai.node.ThreadedHostNode):
 
 
     def run(self):
-        rr.init("", spawn=True)
+        rr.init("depthai-vslam", spawn=True)
         rr.log("world", rr.ViewCoordinates.FLU)
         rr.log("world/ground", rr.Boxes3D(half_sizes=[3.0, 3.0, 0.00001])) 
         while self.mainLoop():
@@ -47,8 +47,8 @@ class RerunNode(dai.node.ThreadedHostNode):
             if poseData is not None:
                 trans = poseData.getTranslation()
                 quat = poseData.getQuaternion()
-                position = rr.datatypes.Vec3D([trans.x, trans.y, trans.z])
-                rr.log("world/camera", rr.Transform3D(translation=position, rotation=rr.datatypes.Quaternion(xyzw=[quat.qx, quat.qy, quat.qz, quat.qw])))
+                position = [trans.x, trans.y, trans.z]
+                rr.log("world/camera", rr.Transform3D(translation=position, rotation=rr.Quaternion(xyzw=[quat.qx, quat.qy, quat.qz, quat.qw])))
                 self.positions.append(position)
                 lineStrip = rr.components.LineStrip3D(self.positions)
                 rr.log("world/trajectory", rr.LineStrips3D(lineStrip))

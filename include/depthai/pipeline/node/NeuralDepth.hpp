@@ -3,10 +3,9 @@
 #include <depthai/pipeline/DeviceNode.hpp>
 #include <depthai/pipeline/Subnode.hpp>
 #include <depthai/pipeline/datatype/NeuralDepthConfig.hpp>
-#include <depthai/pipeline/node/MessageDemux.hpp>
+#include <depthai/pipeline/node/ImageManip.hpp>
 #include <depthai/pipeline/node/NeuralNetwork.hpp>
 #include <depthai/pipeline/node/Rectification.hpp>
-#include <depthai/pipeline/node/Sync.hpp>
 #include <depthai/properties/NeuralDepthProperties.hpp>
 namespace dai {
 namespace node {
@@ -39,21 +38,28 @@ class NeuralDepth : public DeviceNodeCRTP<DeviceNode, NeuralDepth, NeuralDepthPr
      */
     std::shared_ptr<NeuralDepthConfig> initialConfig = std::make_shared<NeuralDepthConfig>();
     std::shared_ptr<NeuralDepth> build(Output& left, Output& right, DeviceModelZoo model = DeviceModelZoo::NEURAL_DEPTH_480X300);
-    Subnode<Sync> sync{*this, "sync"};
-    Subnode<MessageDemux> messageDemux{*this, "messageDemux"};
+
+   private:
+    Subnode<ImageManip> leftToGray{*this, "leftToGray"};
+    Subnode<ImageManip> rightToGray{*this, "rightToGray"};
+
+   public:
+    /**
+     * Rectifies the pair. Its Sync subnode pairs the left and right frames by timestamp: set the sync threshold on rectification->sync.
+     */
     Subnode<Rectification> rectification{*this, "rectification"};
     Subnode<NeuralNetwork> neuralNetwork{*this, "neuralNetwork"};
 
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     /**
      * Input for left ImgFrame of left-right pair
      */
-    Input& left{sync->inputs["left"]};
+    Input& left{leftToGray->inputImage};
     /**
      * Input for right ImgFrame of left-right pair
      */
-    Input& right{sync->inputs["right"]};
+    Input& right{rightToGray->inputImage};
 
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     /**
      * Output for rectified left ImgFrame
      */
@@ -76,14 +82,9 @@ class NeuralDepth : public DeviceNodeCRTP<DeviceNode, NeuralDepth, NeuralDepthPr
     Input nnDataInput{*this, {"nnDataInput", DEFAULT_GROUP, true, 5, {{{DatatypeEnum::NNData, false}}}}};
 
     /**
-     * Input left frame internal, used to extract frame info
+     * Internal input for the rectified pair: a MessageGroup with the ImgFrames 'output1' (left) and 'output2' (right), used to extract frame info
      */
-    Input leftInternal{*this, {"leftFrameInternal", DEFAULT_GROUP, false, 1, {{{DatatypeEnum::ImgFrame, false}}}}};
-
-    /**
-     * Input right frame internal, used to extract frame info
-     */
-    Input rightInternal{*this, {"rightFrameInternal", DEFAULT_GROUP, false, 1, {{{DatatypeEnum::ImgFrame, false}}}}};
+    Input pairInternal{*this, {"pairInternal", DEFAULT_GROUP, false, 1, {{{DatatypeEnum::MessageGroup, false}}}}};
 
     /**
      * Output disparity ImgFrame

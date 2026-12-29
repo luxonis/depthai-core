@@ -5,9 +5,11 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -19,6 +21,7 @@
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/IMUData.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
+#include "depthai/utility/JoiningThread.hpp"
 #include "depthai/utility/LockingQueue.hpp"
 #include "pipeline/NodeTiming.hpp"
 #include "utilities/ClockOffset.hpp"
@@ -100,7 +103,7 @@ static void applyImuRotationToQuaternion(float& x, float& y, float& z, float& w)
 
 dai::Timestamp getTimestamp(uint64_t qtimerNs) {
     using namespace std::chrono;
-    const auto steadyDuration = duration_cast<steady_clock::duration>(nanoseconds(qtimerNs) + SteadyToQTimerOffset::instance().offset());
+    const auto steadyDuration = qtimerToSteady(nanoseconds(qtimerNs)).time_since_epoch();
     const auto secs = duration_cast<seconds>(steadyDuration);
 
     dai::Timestamp daiTimestamp;
@@ -109,20 +112,20 @@ dai::Timestamp getTimestamp(uint64_t qtimerNs) {
     return daiTimestamp;
 }
 
-dai::Timestamp getTimestampSystem(uint64_t nsSinceEpoch) {
+dai::Timestamp getTimestampSystem(uint64_t qtimerNs) {
     using namespace std::chrono;
-    auto systemTime = system_clock::time_point(nanoseconds(nsSinceEpoch));
+    const auto systemDuration = qtimerToSystem(nanoseconds(qtimerNs)).time_since_epoch();
+    const auto secs = duration_cast<seconds>(systemDuration);
+
     dai::Timestamp daiTimestamp;
-    daiTimestamp.sec = duration_cast<seconds>(systemTime.time_since_epoch()).count();
-    daiTimestamp.nsec = duration_cast<nanoseconds>(systemTime.time_since_epoch()).count() % 1000000000;
+    daiTimestamp.sec = secs.count();
+    daiTimestamp.nsec = duration_cast<nanoseconds>(systemDuration - secs).count();
     return daiTimestamp;
 }
 
 static dai::Timestamp getHostTimestamp(dai::Timestamp deviceTimestamp) {
     using namespace std::chrono;
-    auto offset = Timesync::getDefaultSynchronizedOffset();
-    auto tpTimestamp =
-        time_point<steady_clock, steady_clock::duration>{seconds(deviceTimestamp.sec + offset.tv_sec) + nanoseconds(deviceTimestamp.nsec + offset.tv_nsec)};
+    const auto tpTimestamp = steadyToHost(deviceTimestamp.get());
     dai::Timestamp hostTimestamp;
     hostTimestamp.sec = duration_cast<seconds>(tpTimestamp.time_since_epoch()).count();
     hostTimestamp.nsec = duration_cast<nanoseconds>(tpTimestamp.time_since_epoch()).count() % 1000000000;
@@ -560,7 +563,8 @@ void IMU::run() {
 
     int batchReportThreshold = properties.batchReportThreshold;
     int maxBatchReports = std::max(properties.batchReportThreshold, properties.maxBatchReports);
-    std::vector<std::thread> activeProducerThreads;
+    std::vector<JoiningThread> activeProducerThreads;
+    const std::unique_ptr<IMU, void (*)(IMU*)> stopProducersOnExit(this, [](IMU* imu) { imu->stop(); });
     auto imuDataOut = std::make_shared<dai::IMUData>();
     bool accelerometerEnabled = false;
     bool gyroscopeEnabled = false;
@@ -685,6 +689,7 @@ void IMU::run() {
     dai::IMUPacket lastEmittedPacket;
     bool packetEmitted = false;
     unsigned int sampleCnt = 0;
+    std::int64_t messageSequence = 0;
     while(mainLoop()) {
         auto tAbsoluteBeginning = steady_clock::now();
         if(mockInEnabled) {
@@ -730,6 +735,7 @@ void IMU::run() {
                     break;
                 }
                 setTimestampFromPackets(imuDataOut);
+                imuDataOut->setSequenceNum(messageSequence++);
                 auto tProcessed = steady_clock::now();
                 {
                     auto blockEvent = this->outputBlockEvent();
@@ -745,6 +751,7 @@ void IMU::run() {
                     break;
                 }
                 setTimestampFromPackets(imuDataOut);
+                imuDataOut->setSequenceNum(messageSequence++);
                 auto tProcessed = steady_clock::now();
                 bool sent = false;
                 {

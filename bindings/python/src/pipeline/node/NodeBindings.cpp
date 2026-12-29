@@ -1,6 +1,9 @@
 #include "NodeBindings.hpp"
 
 #include <memory>
+#include <stack>
+#include <thread>
+#include <unordered_map>
 
 #include "Common.hpp"
 #include "depthai/pipeline/DeviceNode.hpp"
@@ -14,14 +17,8 @@
 #include "depthai/pipeline/node/internal/XLinkInHost.hpp"
 #include "depthai/pipeline/node/internal/XLinkOut.hpp"
 #include "depthai/pipeline/node/internal/XLinkOutHost.hpp"
-#include "pipeline/ThreadedNodeImpl.hpp"
-
 #include "hedley/hedley.h"
-
-#include <stack>
-#include <thread>
-#include <unordered_map>
-
+#include "pipeline/ThreadedNodeImpl.hpp"
 #include "pybind11/stl_bind.h"
 
 thread_local std::stack<dai::Pipeline*> implicitPipelines;
@@ -369,10 +366,8 @@ void NodeBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readwrite("descendants", &Node::DatatypeHierarchy::descendants);
 
     py::class_<node::internal::XLinkIn, DeviceNode, py::smart_holder> pyXLinkIn(daiNodeInternalModule, "XLinkIn", DOC(dai, node, internal, XLinkIn));
-    py::class_<node::internal::XLinkOut, DeviceNode, py::smart_holder> pyXLinkOut(
-        daiNodeInternalModule, "XLinkOut", DOC(dai, node, internal, XLinkOut));
-    py::class_<node::internal::XLinkInHost, Node, py::smart_holder> pyXLinkInHost(
-        daiNodeInternalModule, "XLinkInHost", DOC(dai, node, internal, XLinkInHost));
+    py::class_<node::internal::XLinkOut, DeviceNode, py::smart_holder> pyXLinkOut(daiNodeInternalModule, "XLinkOut", DOC(dai, node, internal, XLinkOut));
+    py::class_<node::internal::XLinkInHost, Node, py::smart_holder> pyXLinkInHost(daiNodeInternalModule, "XLinkInHost", DOC(dai, node, internal, XLinkInHost));
     py::class_<node::internal::XLinkOutHost, Node, py::smart_holder> pyXLinkOutHost(
         daiNodeInternalModule, "XLinkOutHost", DOC(dai, node, internal, XLinkOutHost));
 

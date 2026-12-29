@@ -89,7 +89,7 @@ struct AutoCalibrationConfig : public Buffer {
     int validationSetSize = 5;
 
     /**
-     * @brief If true, saves successful calibration to non-volatile memory (EEPROM); otherwise, keeps in RAM only.
+     * @brief Save successful calibration to EEPROM when true. On RVC2, calibrations with distortion refinements are kept in RAM only.
      */
     bool flashCalibration = true;
 

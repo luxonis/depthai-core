@@ -7,6 +7,7 @@
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -65,6 +66,12 @@ class NNData : public Buffer, public ProtoSerializable {
     static constexpr int DATA_ALIGNMENT = 64;
     static uint16_t fp32_to_fp16(float);
     static float fp16_to_fp32(uint16_t);
+    static void fp16_to_fp32(const uint16_t* src, float* dst, size_t count);
+    template <typename T, typename D>
+    static void copyTensor(const uint8_t* base, size_t offset, D* dst, size_t count) {
+        const T* src = reinterpret_cast<const T*>(base) + offset / sizeof(T);
+        std::copy(src, src + count, dst);
+    }
 
    public:
     std::vector<TensorInfo> tensors;
@@ -398,46 +405,50 @@ class NNData : public Buffer, public ProtoSerializable {
         }
 
         xt::xarray<T, xt::layout_type::row_major> tensor(dims);
+        if(tensor.size() == 0) return tensor;
+        const auto bytes = data->getData();
+        const size_t elemBytes = it->getDataTypeSize();
+        const bool fits = it->offset <= bytes.size() && (elemBytes == 0 || tensor.size() <= (bytes.size() - it->offset) / elemBytes);
+        if(!fits) {
+            const bool overflow = elemBytes > 0 && tensor.size() > std::numeric_limits<size_t>::max() / elemBytes;
+            const std::string needed = overflow ? "more than " + std::to_string(bytes.size()) : std::to_string(tensor.size() * elemBytes);
+            throw std::runtime_error("Tensor " + name + " does not fit in the NNData buffer (needs " + needed + " bytes at offset " + std::to_string(it->offset)
+                                     + ", buffer has " + std::to_string(bytes.size()) + ")");
+        }
+        const uint8_t* base = bytes.data();
 
         switch(it->dataType) {
             case TensorInfo::DataType::U8F:
-                for(uint32_t i = 0; i < tensor.size(); i++) {
-                    tensor.data()[i] = data->getData().data()[it->offset + i];
-                }
+                copyTensor<uint8_t>(base, it->offset, tensor.data(), tensor.size());
                 break;
             case TensorInfo::DataType::I8:
-                for(uint32_t i = 0; i < tensor.size(); i++) {
-                    tensor.data()[i] = reinterpret_cast<int8_t*>(data->getData().data())[it->offset + i];
-                }
+                copyTensor<int8_t>(base, it->offset, tensor.data(), tensor.size());
                 break;
-            case TensorInfo::DataType::U16F: {
-                const size_t firstIndex = it->offset / sizeof(uint16_t);
-                for(uint32_t i = 0; i < tensor.size(); i++) {
-                    tensor.data()[i] = reinterpret_cast<uint16_t*>(data->getData().data())[firstIndex + i];
+            case TensorInfo::DataType::U16F:
+                copyTensor<uint16_t>(base, it->offset, tensor.data(), tensor.size());
+                break;
+            case TensorInfo::DataType::INT:
+                copyTensor<int32_t>(base, it->offset, tensor.data(), tensor.size());
+                break;
+            case TensorInfo::DataType::FP16: {
+                const uint16_t* src = reinterpret_cast<const uint16_t*>(base) + it->offset / sizeof(uint16_t);
+                if constexpr(std::is_same_v<T, float>) {
+                    fp16_to_fp32(src, tensor.data(), tensor.size());
+                } else {
+                    float chunk[4096];
+                    for(size_t i = 0; i < tensor.size(); i += 4096) {
+                        const size_t n = std::min<size_t>(4096, tensor.size() - i);
+                        fp16_to_fp32(src + i, chunk, n);
+                        std::copy(chunk, chunk + n, tensor.data() + i);
+                    }
                 }
                 break;
             }
-            case TensorInfo::DataType::INT: {
-                const size_t firstIndex = it->offset / sizeof(int32_t);
-                for(uint32_t i = 0; i < tensor.size(); i++) {
-                    tensor.data()[i] = reinterpret_cast<int32_t*>(data->getData().data())[firstIndex + i];
-                }
-                break;
-            }
-            case TensorInfo::DataType::FP16:
-                for(uint32_t i = 0; i < tensor.size(); i++) {
-                    tensor.data()[i] = fp16_to_fp32(reinterpret_cast<uint16_t*>(data->getData().data())[it->offset / sizeof(uint16_t) + i]);
-                }
-                break;
             case TensorInfo::DataType::FP32:
-                for(uint32_t i = 0; i < tensor.size(); i++) {
-                    tensor.data()[i] = reinterpret_cast<float_t*>(data->getData().data())[it->offset / sizeof(float_t) + i];
-                }
+                copyTensor<float_t>(base, it->offset, tensor.data(), tensor.size());
                 break;
             case TensorInfo::DataType::FP64:
-                for(uint32_t i = 0; i < tensor.size(); i++) {
-                    tensor.data()[i] = reinterpret_cast<double_t*>(data->getData().data())[it->offset / sizeof(double_t) + i];
-                }
+                copyTensor<double_t>(base, it->offset, tensor.data(), tensor.size());
                 break;
         }
         if(dequantize) {

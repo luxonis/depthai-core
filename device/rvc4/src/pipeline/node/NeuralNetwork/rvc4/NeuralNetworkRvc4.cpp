@@ -1,15 +1,14 @@
-#include <fp16/fp16.h>
-
-#include "../CreateUserBuffer.hpp"
-#include "../NeuralNetwork.hpp"
-
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <magic_enum/magic_enum.hpp>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -18,7 +17,9 @@
 #include <thread>
 #include <unordered_map>
 #include <variant>
+#include <vector>
 
+#include "../NeuralNetwork.hpp"
 #include "DlSystem/DlError.hpp"
 #include "DlSystem/IBufferAttributes.hpp"
 #include "DlSystem/IUserBuffer.hpp"
@@ -32,25 +33,25 @@
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
 #include "depthai/utility/VectorMemory.hpp"
+#include "imgproc/Convert.hpp"
+#include "imgproc/Tensor.hpp"
 #include "pipeline/NodeTiming.hpp"
 #include "spdlog/fmt/ostr.h"
 #include "utilities/fmtUtils.hpp"
 
 namespace {
 
+std::atomic<bool> ignoredStrideWarned{false};
 
 constexpr const size_t SEED_LEN = 64;
 
-uint8_t seed[SEED_LEN] = {
-    0x6c,0xcd,0x4f,0x27,0x67,0x97,0xed,0x20,0x4c,0xc9,0xa2,0x03,0xd4,0x0f,0xa9,0xd6,
-    0x7a,0xb4,0x4d,0xc7,0xda,0xaf,0xf4,0x65,0xec,0x8c,0xac,0x6e,0xe7,0xe5,0xcb,0xd8,
-    0x72,0xa1,0x55,0x4a,0xa8,0x31,0xf7,0x9b,0x3f,0x76,0x15,0xab,0x48,0x12,0xa6,0x25,
-    0x5d,0x04,0xa1,0xc2,0xba,0x35,0x59,0x1e,0xb1,0x13,0x76,0x10,0x80,0x62,0x42,0xd6
-};
+uint8_t seed[SEED_LEN] = {0x6c, 0xcd, 0x4f, 0x27, 0x67, 0x97, 0xed, 0x20, 0x4c, 0xc9, 0xa2, 0x03, 0xd4, 0x0f, 0xa9, 0xd6, 0x7a, 0xb4, 0x4d, 0xc7, 0xda, 0xaf,
+                          0xf4, 0x65, 0xec, 0x8c, 0xac, 0x6e, 0xe7, 0xe5, 0xcb, 0xd8, 0x72, 0xa1, 0x55, 0x4a, 0xa8, 0x31, 0xf7, 0x9b, 0x3f, 0x76, 0x15, 0xab,
+                          0x48, 0x12, 0xa6, 0x25, 0x5d, 0x04, 0xa1, 0xc2, 0xba, 0x35, 0x59, 0x1e, 0xb1, 0x13, 0x76, 0x10, 0x80, 0x62, 0x42, 0xd6};
 
 std::vector<uint8_t> xor_file_with_seed(const std::string& input_path) {
     std::ifstream in(input_path, std::ios::binary);
-    if (!in) {
+    if(!in) {
         throw std::runtime_error("Cannot open file: " + input_path);
     }
 
@@ -58,12 +59,12 @@ std::vector<uint8_t> xor_file_with_seed(const std::string& input_path) {
     std::streamsize size = in.tellg();
     in.seekg(0, std::ios::beg);
 
-    if (size < 0) {
+    if(size < 0) {
         throw std::runtime_error("Invalid file size");
     }
 
     std::vector<uint8_t> data(static_cast<size_t>(size));
-    if (!in.read(reinterpret_cast<char*>(data.data()), size)) {
+    if(!in.read(reinterpret_cast<char*>(data.data()), size)) {
         throw std::runtime_error("Failed to read file");
     }
 
@@ -74,7 +75,7 @@ std::vector<uint8_t> xor_file_with_seed(const std::string& input_path) {
     if(0) {
         std::string tmpPath = "/tmp/model.dlc";
         std::ofstream debug_out(tmpPath, std::ios::binary);
-        if (debug_out) {
+        if(debug_out) {
             debug_out.write(reinterpret_cast<const char*>(data.data()), data.size());
             std::cout << "[DEBUG] Wrote " << data.size() << " bytes to " << tmpPath << "\n";
         }
@@ -203,8 +204,7 @@ std::unordered_map<dai::DeviceModelZoo, std::vector<std::string>> const NeuralNe
      {"/etc/models/luxonis/LENS_UDO_2XL_input_600x960_output_600x960_v1_3_2410.dlc",
       "/etc/models/luxonis/LENS_2XL_input_600x960_output_600x960_v1.2.2410.dlc"}},
     {dai::DeviceModelZoo::NEURAL_DEPTH_864X540,
-     {"/etc/models/luxonis/LENS_UDO_XL_input_540x864_output_540x864_v1_3_2410.dlc",
-      "/etc/models/luxonis/LENS_XL_input_540x864_output_540x864_v1.2.2410.dlc"}},
+     {"/etc/models/luxonis/LENS_UDO_XL_input_540x864_output_540x864_v1_3_2410.dlc", "/etc/models/luxonis/LENS_XL_input_540x864_output_540x864_v1.2.2410.dlc"}},
     {dai::DeviceModelZoo::NEURAL_DEPTH_768X480,
      {"/etc/models/luxonis/LENS_UDO_L_input_480x768_output_480x768_v1_3_2410.dlc",
       "/etc/models/luxonis/LENS_L_input_480x768_output_480x768_v1.2.2410.dlc",
@@ -221,18 +221,14 @@ std::unordered_map<dai::DeviceModelZoo, std::vector<std::string>> const NeuralNe
      {"/etc/models/luxonis/LENS_UDO_N_input_240x384_output_240x384_v1_3_2410.dlc",
       "/etc/models/luxonis/LENS_N_input_240x384_output_240x384_v1.2.2410.dlc",
       "/etc/models/luxonis/SMv4_N_input_240x384_output_240x384_v9_snpe_2320.dlc"}},
-    {dai::DeviceModelZoo::NEURAL_DEPTH_288X180,
-     {"/etc/models/luxonis/LENS_XN_input_180x288_output_180x288_v1.2.2410.dlc"}},
-    {dai::DeviceModelZoo::NEURAL_DEPTH_192X120,
-     {"/etc/models/luxonis/LENS_2XN_input_120x192_output_120x192_v1.2.2410.dlc"}},
+    {dai::DeviceModelZoo::NEURAL_DEPTH_288X180, {"/etc/models/luxonis/LENS_XN_input_180x288_output_180x288_v1.2.2410.dlc"}},
+    {dai::DeviceModelZoo::NEURAL_DEPTH_192X120, {"/etc/models/luxonis/LENS_2XN_input_120x192_output_120x192_v1.2.2410.dlc"}},
     {dai::DeviceModelZoo::TOF_NEURAL_FUSION_672X804, {"TOF_NEURAL_FUSION_804x672_M.dlc"}},
 };
 
 std::string NeuralNetwork::resolveModelPath(dai::DeviceModelZoo modelType) {
     const auto& candidatePaths = NeuralNetwork::modelPaths.at(modelType);
-    const auto pathIt = std::find_if(candidatePaths.begin(), candidatePaths.end(), [](const auto& path) {
-        return isDeviceModelInstalled(path);
-    });
+    const auto pathIt = std::find_if(candidatePaths.begin(), candidatePaths.end(), [](const auto& path) { return isDeviceModelInstalled(path); });
 
     if(pathIt == candidatePaths.end()) {
         throw std::runtime_error("No model available for requested device model (DLC or required LENS UDO libraries missing).");
@@ -247,9 +243,7 @@ bool NeuralNetwork::isModelAvailable(dai::DeviceModelZoo modelType) {
         return false;
     }
 
-    return std::any_of(it->second.begin(), it->second.end(), [](const auto& path) {
-        return isDeviceModelInstalled(path);
-    });
+    return std::any_of(it->second.begin(), it->second.end(), [](const auto& path) { return isDeviceModelInstalled(path); });
 }
 
 void NeuralNetwork::logModelInfo(const std::unique_ptr<zdl::SNPE::SNPE>& model) {
@@ -276,6 +270,9 @@ void NeuralNetwork::logModelInfo(const std::unique_ptr<zdl::SNPE::SNPE>& model) 
         auto dims = bufferAttributes->getDims();
         for(size_t i = 0; i < dims.rank(); i++) {
             logger->info("            {}", static_cast<int>(dims[i]));
+        }
+        if(const auto* tfN = dynamic_cast<const zdl::DlSystem::UserBufferEncodingTfN*>(bufferAttributes->getEncoding())) {
+            logger->info("        Quantized: scale {}, zero point {}", tfN->getQuantizedStepSize(), tfN->getStepExactly0());
         }
     }
 
@@ -350,9 +347,8 @@ void NeuralNetwork::buildStage1() {
     if(properties.deviceModel.has_value()) {
         auto modelType = properties.deviceModel.value();
         selectedModelPath = NeuralNetwork::resolveModelPath(modelType);
-        auto decoded = xor_file_with_seed(selectedModelPath);
-
-        setModelData(decoded);
+        logger->info("Loading device model {} from {}", magic_enum::enum_name(modelType), selectedModelPath);
+        modelData = xor_file_with_seed(selectedModelPath);
     } else if(modelDataView == nullptr && !properties.modelUri.empty()) {
         modelData = moveResource(properties.modelUri);
     }
@@ -372,11 +368,7 @@ void NeuralNetwork::buildStage1() {
         UdoRuntime::get().registerArchivePackages(
             properties.udoPackages, properties.udoLibraryUris, [this](const std::string& uri) { return loadResource(uri); });
     }
-    if(modelDataView != nullptr) {
-        SNPEBackendBuild(modelDataView, modelDataViewSize);
-    } else {
-        SNPEBackendBuild(modelData.data(), modelData.size());
-    }
+    auto container = modelDataView != nullptr ? SNPEBackendBuild(modelDataView, modelDataViewSize) : SNPEBackendBuild(modelData.data(), modelData.size());
     // TODO: Expose all this, think a bit more on the defaults, etc
     int numInferenceThreads = getNumInferenceThreads();
     if(numInferenceThreads < 1) {
@@ -400,6 +392,7 @@ void NeuralNetwork::buildStage1() {
         models.push_back(std::move(model));
     }
 
+    container.reset();
     modelData.clear();
     modelData.shrink_to_fit();
     modelDataView = nullptr;
@@ -420,6 +413,15 @@ void NeuralNetwork::run() {
     SNPEBackendRun();
 }
 
+void NeuralNetwork::stop() {
+    ThreadedNode::stop();
+    {
+        std::lock_guard<std::mutex> lock(queueMtx);
+        threadsRunning = false;
+    }
+    taskDoneCondVar.notify_all();
+}
+
 void NeuralNetwork::threadedRun(int threadId) {
     ConversionBuffers conversionBuffers;
 
@@ -430,12 +432,49 @@ void NeuralNetwork::threadedRun(int threadId) {
         inputs = std::map<std::string, std::shared_ptr<dai::Buffer>>();  // Initialize the inputs to an empty map
     }
 
+    struct TaskQueueGuard {
+        std::mutex& mtx;
+        std::deque<uint32_t>& queue;
+        std::condition_variable& cv;
+        uint32_t id = 0;
+        bool active = false;
+
+        TaskQueueGuard(std::mutex& mtx, std::deque<uint32_t>& queue, std::condition_variable& cv) : mtx(mtx), queue(queue), cv(cv) {}
+        TaskQueueGuard(const TaskQueueGuard&) = delete;
+        TaskQueueGuard& operator=(const TaskQueueGuard&) = delete;
+
+        void push(uint32_t taskId) {
+            std::lock_guard<std::mutex> lock(mtx);
+            id = taskId;
+            queue.push_back(taskId);
+            active = true;
+        }
+
+        void remove() {
+            if(!active) return;
+            {
+                std::lock_guard<std::mutex> lock(mtx);
+                auto it = std::find(queue.begin(), queue.end(), id);
+                if(it != queue.end()) {
+                    queue.erase(it);
+                }
+                active = false;
+            }
+            cv.notify_all();
+        }
+
+        ~TaskQueueGuard() {
+            remove();
+        }
+    };
+
     while(isRunning() && threadsRunning) {
         auto tAbsoluteBeginning = std::chrono::steady_clock::now();
         this->pipelineEventDispatcher->endTrackedEvent(PipelineEvent::Type::LOOP, "_mainLoop", threadId);
         this->pipelineEventDispatcher->startTrackedEvent(PipelineEvent::Type::LOOP, "_mainLoop", threadId);
         bool skipInference = false;
         uint32_t taskId = 0;
+        TaskQueueGuard taskGuard{queueMtx, taskQueue, taskDoneCondVar};
         {
             std::lock_guard<std::mutex> uTaskMtx(commonTaskMtx);
             taskId = ++lastTaskId;  // Wrap-around is fine
@@ -452,10 +491,7 @@ void NeuralNetwork::threadedRun(int threadId) {
                 logger->error("Error while getting NN inputs.");
                 continue;
             }
-            {
-                std::lock_guard<std::mutex> l(queueMtx);
-                taskQueue.push(taskId);
-            }
+            taskGuard.push(taskId);
         }
         auto tGotInput = std::chrono::steady_clock::now();
         auto nnData = std::make_shared<dai::NNData>();
@@ -485,24 +521,27 @@ void NeuralNetwork::threadedRun(int threadId) {
 
         {
             std::unique_lock<std::mutex> uLock(queueMtx);
-            auto condition = [&]() { return !taskQueue.empty() && taskQueue.front() == taskId; };
+            auto condition = [&]() { return !threadsRunning || (!taskQueue.empty() && taskQueue.front() == taskId); };
 
             taskDoneCondVar.wait(uLock, condition);  // Outputs leave in input order: wait until this task is first in the queue
-
-            if(!skipInference) {
-                auto tBeforeSendOutputs = std::chrono::steady_clock::now();
-                {
-                    auto blockEvent = this->outputBlockEvent();
-                    sendOutputs(inputs, nnData);
-                }
-                auto tAfterSendOutputs = std::chrono::steady_clock::now();
-                logger->debug("Sending outputs took: {} ms",
-                              std::chrono::duration_cast<std::chrono::microseconds>(tAfterSendOutputs - tBeforeSendOutputs).count() / 1000.0);
-            }
-
-            taskQueue.pop();
-            taskDoneCondVar.notify_all();
         }
+
+        if(!threadsRunning) {
+            break;
+        }
+
+        if(!skipInference) {
+            auto tBeforeSendOutputs = std::chrono::steady_clock::now();
+            {
+                auto blockEvent = this->outputBlockEvent();
+                sendOutputs(inputs, nnData);
+            }
+            auto tAfterSendOutputs = std::chrono::steady_clock::now();
+            logger->debug("Sending outputs took: {} ms",
+                          std::chrono::duration_cast<std::chrono::microseconds>(tAfterSendOutputs - tBeforeSendOutputs).count() / 1000.0);
+        }
+
+        taskGuard.remove();
         auto tAbsoluteEnd = std::chrono::steady_clock::now();
         dai::gate::logTiming(logger, this->getName(), tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);
     }
@@ -566,6 +605,95 @@ static size_t calcSizeFromDims(const zdl::DlSystem::Dimension* dims, size_t rank
     return size;
 }
 
+static std::optional<dai::span<uint8_t>> getPackedRows(
+    ImgFrame& frame, size_t rowBytes, size_t height, std::vector<uint8_t>& packedBuffer, spdlog::logger& logger) {
+    const auto data = frame.getData();
+    const size_t stride = frame.getStride();
+    const size_t offset = frame.fb.p1Offset;
+
+    const bool alreadyPacked = stride == rowBytes && offset == 0;
+    if(alreadyPacked) {
+        return data;
+    }
+
+    const bool paddedRowsFitInData = stride >= rowBytes && offset + stride * (height - 1) + rowBytes <= data.size();
+    if(paddedRowsFitInData) {
+        packedBuffer.resize(rowBytes * height);
+        for(size_t row = 0; row < height; row++) {
+            std::memcpy(packedBuffer.data() + row * rowBytes, data.data() + offset + row * stride, rowBytes);
+        }
+        return dai::span<uint8_t>(packedBuffer);
+    }
+
+    const bool dataHoldsPackedRows = data.size() >= rowBytes * height;
+    if(dataHoldsPackedRows) {
+        if(!ignoredStrideWarned.exchange(true)) {
+            logger.warn("Input image stride {} or plane offset {} doesn't fit the image data of {} bytes. Ignoring them and reading packed rows of {} bytes.",
+                        stride,
+                        offset,
+                        data.size(),
+                        rowBytes);
+        }
+        return data;
+    }
+
+    logger.error("Input image stride {} or plane offset {} doesn't fit the image data of {} bytes (row {} bytes).", stride, offset, data.size(), rowBytes);
+    return std::nullopt;
+}
+
+static std::vector<size_t> packedStrides(const zdl::DlSystem::IBufferAttributes& attributes) {
+    const auto dims = attributes.getDims();
+    std::vector<size_t> strides(dims.rank());
+    size_t stride = attributes.getElementSize();
+    for(size_t i = dims.rank(); i-- > 0;) {
+        if(dims[i] == 0) {
+            throw std::runtime_error("Error while creating user buffer.");
+        }
+        strides[i] = stride;
+        stride *= dims[i];
+    }
+    return strides;
+}
+
+static void addUserBuffer(const std::string& name,
+                          dai::span<uint8_t> data,
+                          const zdl::DlSystem::IBufferAttributes& attributes,
+                          zdl::DlSystem::UserBufferMap& bufferMap,
+                          std::vector<std::unique_ptr<zdl::DlSystem::IUserBuffer>>& snpeUserBackedBuffers) {
+    const auto dims = attributes.getDims();
+    const size_t requiredSize = calcSizeFromDims(dims.getDimensions(), dims.rank(), attributes.getElementSize());
+    if(data.size_bytes() < requiredSize) {
+        throw std::runtime_error(
+            fmt::format("Buffer of tensor {} is smaller than the required size. Buffer size: {}, required size: {}", name, data.size_bytes(), requiredSize));
+    }
+    auto buffer =
+        zdl::SNPE::SNPEFactory::getUserBufferFactory().createUserBuffer(data.data(), requiredSize, packedStrides(attributes), attributes.getEncoding());
+    if(buffer == nullptr) {
+        throw std::runtime_error(fmt::format("Couldn't create the user buffer of tensor {}.", name));
+    }
+    bufferMap.add(name.c_str(), buffer.get());
+    snpeUserBackedBuffers.push_back(std::move(buffer));
+}
+
+static void convertBytes(dai::span<const uint8_t> src, imgproc::Elem elem, std::vector<uint8_t>& dst) {
+    constexpr int rowLength = 4096;
+    const size_t size = imgproc::elemSize(elem);
+    dst.resize(src.size() * size);
+    const size_t rows = src.size() / rowLength;
+    const size_t tail = src.size() % rowLength;
+    const auto convert = [&](size_t start, int width, int height) {
+        const size_t count = static_cast<size_t>(width) * static_cast<size_t>(height);
+        imgproc::convertScale(imgproc::ConstImageView::wrap(src.data() + start, count, width, height, width, imgproc::Elem::U8, 1),
+                              imgproc::ImageView::wrap(dst.data() + start * size, count * size, width, height, static_cast<int64_t>(width * size), elem, 1));
+    };
+    if(rows > 0) {
+        convert(0, rowLength, static_cast<int>(rows));
+    }
+    if(tail > 0) {
+        convert(rows * rowLength, static_cast<int>(tail), 1);
+    }
+}
+
 std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std::shared_ptr<ImgFrame>& input,
                                                                       std::vector<uint8_t>& conversionBuffer,
                                                                       const DlSystem::IBufferAttributes& bufferAtributes) {
@@ -596,6 +724,16 @@ std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std:
 
     auto elementType = snpeType->getElementType();
     using ElementType = DlSystem::UserBufferEncoding::ElementType_t;
+
+    std::vector<uint8_t> packedRowsToConvert;
+    auto& packedBuffer = elementType == ElementType::TF8 ? conversionBuffer : packedRowsToConvert;
+    const size_t rowBytes = static_cast<size_t>(width) * static_cast<size_t>(input->getBytesPerPixel());
+    const auto packedRows = getPackedRows(*input, rowBytes, height, packedBuffer, *logger);
+    if(!packedRows) {
+        return std::nullopt;
+    }
+    const auto dataSpan = *packedRows;
+
     switch(elementType) {
         case ElementType::TF8: {
             auto userBufferEncodingTf8 = dynamic_cast<const DlSystem::UserBufferEncodingTf8*>(snpeType);
@@ -606,12 +744,12 @@ std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std:
             auto stepExactly0 = userBufferEncodingTf8->getStepExactly0();
             auto quantizedStepSize = userBufferEncodingTf8->getQuantizedStepSize();
             bool stepExactly0CloseEnough = stepExactly0 <= 1;
-            bool quantizedStepSizeCloseEnough = (quantizedStepSize >= (253/255.0f)) && (quantizedStepSize <= (257/255.0f));
+            bool quantizedStepSizeCloseEnough = (quantizedStepSize >= (253 / 255.0f)) && (quantizedStepSize <= (257 / 255.0f));
             if(!stepExactly0CloseEnough || !quantizedStepSizeCloseEnough) {
                 logger->warn("Custom TF8 encoding is not yet supported. DAI expects stepExactly0 to be 0 and quantizedStepSize to be 1.");
                 logger->warn("stepExactly0: {}, quantizedStepSize: {}", stepExactly0, quantizedStepSize);
             }
-            return input->getData();
+            return dataSpan;
         }
         case ElementType::TF16: {
             auto userBufferEncodingTf16 = dynamic_cast<const DlSystem::UserBufferEncodingTfN*>(snpeType);
@@ -633,19 +771,16 @@ std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std:
                 logger->warn("stepExactly0: {}, quantizedStepSize: {}", stepExactly0, quantizedStepSize);
             }
 
-            const auto dataSpan = input->getData();
             const auto tBeforeConversion = std::chrono::steady_clock::now();
             conversionBuffer.resize(dataSpan.size() * sizeof(uint16_t));
-            auto* const conversionPtr = reinterpret_cast<uint16_t*>(conversionBuffer.data());  // SNPE takes native-endian TF16 words
-            if(stepExactly0 == 0 && quantizedStepSize == 255 / 65535.0f) {
-                for(size_t i = 0; i < dataSpan.size(); ++i) {
-                    conversionPtr[i] = static_cast<uint16_t>(dataSpan[i] * 257u);
-                }
-            } else {
-                for(size_t i = 0; i < dataSpan.size(); ++i) {
-                    conversionPtr[i] = static_cast<uint16_t>(std::round((static_cast<float>(dataSpan[i]) / quantizedStepSize) + stepExactly0));
-                }
-            }
+            imgproc::quantize(dataSpan.data(),
+                              dataSpan.size(),
+                              imgproc::Elem::U8,
+                              quantizedStepSize,
+                              static_cast<float>(stepExactly0),
+                              conversionBuffer.data(),
+                              conversionBuffer.size(),
+                              imgproc::Elem::U16);
             const auto tAfterConversion = std::chrono::steady_clock::now();
             logger->debug("Converting the image to uint16 took: {} ms",
                           std::chrono::duration_cast<std::chrono::microseconds>(tAfterConversion - tBeforeConversion).count() / 1000.0);
@@ -656,14 +791,8 @@ std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std:
                 logger->error("Only 1 byte per (sub)pixel is supported as the NN input");
                 return std::nullopt;
             }
-            auto dataSpan = input->getData();
             auto tBeforeConversion = std::chrono::steady_clock::now();
-            conversionBuffer.resize(dataSpan.size() * sizeof(uint16_t));
-            auto conversionPtr = reinterpret_cast<uint16_t*>(conversionBuffer.data());
-            auto numPixels = input->getData().size();
-            for(size_t i = 0; i < numPixels; i++) {
-                conversionPtr[i] = fp16_ieee_from_fp32_value(static_cast<float>(dataSpan[i]));
-            }
+            convertBytes(dataSpan, imgproc::Elem::F16, conversionBuffer);
             auto tAfterConversion = std::chrono::steady_clock::now();
             logger->debug("Converting the image to float16 took: {} ms",
                           std::chrono::duration_cast<std::chrono::microseconds>(tAfterConversion - tBeforeConversion).count() / 1000.0);
@@ -675,14 +804,8 @@ std::optional<dai::span<uint8_t>> NeuralNetwork::prepareImgFrameForNN(const std:
                 logger->error("Only 1 byte per (sub)pixel is supported as NN input");
                 return std::nullopt;
             }
-            auto dataSpan = input->getData();
             auto tBeforeConversion = std::chrono::steady_clock::now();
-            conversionBuffer.resize(dataSpan.size() * sizeof(float));
-            auto conversionPtr = reinterpret_cast<float*>(conversionBuffer.data());
-            auto numPixels = input->getData().size();
-            for(size_t i = 0; i < numPixels; i++) {
-                conversionPtr[i] = static_cast<float>(dataSpan[i]);
-            }
+            convertBytes(dataSpan, imgproc::Elem::F32, conversionBuffer);
             auto tAfterConversion = std::chrono::steady_clock::now();
             logger->debug("Converting the image to float took: {} ms",
                           std::chrono::duration_cast<std::chrono::microseconds>(tAfterConversion - tBeforeConversion).count() / 1000.0);
@@ -724,35 +847,73 @@ zdl::DlSystem::UserBufferMap NeuralNetwork::createInputBufferMap(const std::shar
         logger->error("Error while preparing the input buffer.");
         throw std::runtime_error("Error while preparing the input buffer.");
     }
-
-    auto requiredSize = calcSizeFromDims(bufferAttributes->getDims().getDimensions(), bufferAttributes->getDims().rank(), bufferAttributes->getElementSize());
-    if(inputBuffer->size_bytes() < requiredSize) {
-        logger->error("Input buffer size is smaller than the required size.");
-        logger->error("Input buffer size: {}, required size: {}", inputBuffer->size_bytes(), requiredSize);
-        throw std::runtime_error("Input buffer size is smaller than the required size.");
-    }
     if(input->getType() != ImgFrame::Type::BGR888i) {
         throw std::runtime_error("Only BGR888i input is supported when using ImgFrame as main input.");
     }
-    auto bufferShape = bufferAttributes->getDims();
-    auto bufferElementSize = bufferAttributes->getElementSize();
-    std::vector<size_t> strides(bufferShape.rank());
-    strides[strides.size() - 1] = bufferElementSize;
-    size_t stride = strides[strides.size() - 1];
+    addUserBuffer(inputName, *inputBuffer, *bufferAttributes, inputBufferMap, snpeUserBackedBuffers);
+    return inputBufferMap;
+}
 
-    for(size_t i = bufferShape.rank() - 1; i > 0; i--) {
-        if(bufferShape[i] == 0) {
-            throw std::runtime_error("Error while creating user buffer.");
-        }
-        stride *= bufferShape[i];
-        strides[i - 1] = stride;
+static bool needsQuantization(const dai::TensorInfo& tensorInfo, const zdl::DlSystem::IBufferAttributes& bufferAttributes) {
+    using SNPEType = zdl::DlSystem::UserBufferEncoding::ElementType_t;
+    using DAIType = dai::TensorInfo::DataType;
+    const auto elementType = bufferAttributes.getEncoding()->getElementType();
+    const bool quantizedInput = elementType == SNPEType::TF8 || elementType == SNPEType::TF16;
+    const bool floatTensor = tensorInfo.dataType == DAIType::FP16 || tensorInfo.dataType == DAIType::FP32;
+    return quantizedInput && floatTensor;
+}
+
+static std::vector<uint8_t>& namedConversionBuffer(NeuralNetwork::ConversionBuffers& conversionBuffers, const std::string& name) {
+    if(!std::holds_alternative<std::map<std::string, std::vector<uint8_t>>>(conversionBuffers)) {
+        conversionBuffers = std::map<std::string, std::vector<uint8_t>>();
+    }
+    return std::get<std::map<std::string, std::vector<uint8_t>>>(conversionBuffers)[name];
+}
+
+static dai::span<uint8_t> tensorBytes(dai::NNData& nnData, const dai::TensorInfo& tensorInfo) {
+    auto data = nnData.getData();
+    if(tensorInfo.offset > data.size()) {
+        throw std::runtime_error(
+            fmt::format("Tensor {} starts at offset {}, after the end of the message ({} bytes).", tensorInfo.name, tensorInfo.offset, data.size()));
+    }
+    return data.subspan(tensorInfo.offset);
+}
+
+static dai::span<uint8_t> quantizeToTfN(const std::string& name,
+                                        dai::span<const uint8_t> src,
+                                        dai::TensorInfo::DataType srcType,
+                                        const zdl::DlSystem::IBufferAttributes& attributes,
+                                        std::vector<uint8_t>& out) {
+    const auto* encoding = dynamic_cast<const zdl::DlSystem::UserBufferEncodingTfN*>(attributes.getEncoding());
+    if(encoding == nullptr) {
+        throw std::runtime_error(fmt::format("Couldn't read the quantization parameters of input {}.", name));
+    }
+    const float scale = encoding->getQuantizedStepSize();
+    const auto zeroPoint = static_cast<float>(encoding->getStepExactly0());
+    if(!std::isfinite(scale) || scale <= 0) {
+        throw std::runtime_error(fmt::format("The quantization scale of input {} must be finite and positive, it is {}.", name, scale));
     }
 
-    zdl::DlSystem::IUserBufferFactory& ubFactory = zdl::SNPE::SNPEFactory::getUserBufferFactory();
-    auto buffer = ubFactory.createUserBuffer(inputBuffer->data(), requiredSize, strides, bufferAttributes->getEncoding());
-    inputBufferMap.add(inputName, buffer.get());
-    snpeUserBackedBuffers.push_back(std::move(buffer));
-    return inputBufferMap;
+    const auto dims = attributes.getDims();
+    const size_t numElements = calcSizeFromDims(dims.getDimensions(), dims.rank(), 1);
+    const bool fp16 = srcType == dai::TensorInfo::DataType::FP16;
+    const size_t srcElementSize = fp16 ? sizeof(uint16_t) : sizeof(float);
+    if(src.size() < numElements * srcElementSize) {
+        throw std::runtime_error(fmt::format(
+            "Input {} has less data than the model input needs. Input size: {}, required size: {}", name, src.size(), numElements * srcElementSize));
+    }
+
+    const bool tf16 = encoding->getElementType() == zdl::DlSystem::UserBufferEncoding::ElementType_t::TF16;
+    out.resize(numElements * (tf16 ? sizeof(uint16_t) : sizeof(uint8_t)));
+    imgproc::quantize(src.data(),
+                      numElements * srcElementSize,
+                      fp16 ? imgproc::Elem::F16 : imgproc::Elem::F32,
+                      scale,
+                      zeroPoint,
+                      out.data(),
+                      out.size(),
+                      tf16 ? imgproc::Elem::U16 : imgproc::Elem::U8);
+    return out;
 }
 
 bool NeuralNetwork::validateTensorInfoWithSNPE(const dai::TensorInfo& tensorInfo, const zdl::DlSystem::IBufferAttributes& bufferAttributes) {
@@ -779,7 +940,7 @@ bool NeuralNetwork::validateTensorInfoWithSNPE(const dai::TensorInfo& tensorInfo
         case SNPEType::BOOL8:
         case SNPEType::UNSIGNED8BIT:
         case SNPEType::TF8: {
-            if(tensorInfo.dataType != DAIType::U8F && tensorInfo.dataType != DAIType::I8) {
+            if(tensorInfo.dataType != DAIType::U8F && tensorInfo.dataType != DAIType::I8 && !needsQuantization(tensorInfo, bufferAttributes)) {
                 logger->error("Tensor info type doesn't match the buffer attributes type.");
                 logger->error("Tensor info type: {}, buffer attributes type: {}", tensorInfo.dataType, DAIType::U8F);
                 return false;
@@ -811,7 +972,7 @@ bool NeuralNetwork::validateTensorInfoWithSNPE(const dai::TensorInfo& tensorInfo
             break;
         }
         case SNPEType::TF16: {
-            if(tensorInfo.dataType != DAIType::U16F) {
+            if(tensorInfo.dataType != DAIType::U16F && !needsQuantization(tensorInfo, bufferAttributes)) {
                 logger->error("Tensor info type doesn't match the buffer attributes type.");
                 logger->error("Tensor info type: {}, buffer attributes type: {}", tensorInfo.dataType, DAIType::U16F);
                 return false;
@@ -853,6 +1014,13 @@ zdl::DlSystem::UserBufferMap NeuralNetwork::createInputBufferMap(const std::shar
         if(!validateTensorInfoWithSNPE(tensorInfo, *bufferAttributes)) {
             throw std::runtime_error("Tensor info doesn't match the buffer attributes.");
         }
+        if(needsQuantization(tensorInfo, *bufferAttributes)) {
+            auto quantized = quantizeToTfN(
+                inputName, tensorBytes(*input, tensorInfo), tensorInfo.dataType, *bufferAttributes, namedConversionBuffer(conversionBuffers, inputName));
+            zdl::DlSystem::UserBufferMap inputBufferMap;
+            addUserBuffer(inputName, quantized, *bufferAttributes, inputBufferMap, snpeUserBackedBuffers);
+            return inputBufferMap;
+        }
         auto bufferCast = std::dynamic_pointer_cast<dai::Buffer>(input);
         return createInputBufferMap(bufferCast, conversionBuffers, model, snpeUserBackedBuffers);
     }
@@ -889,32 +1057,11 @@ zdl::DlSystem::UserBufferMap NeuralNetwork::createInputBufferMap(const std::shar
         if(!validateTensorInfoWithSNPE(*layer, *bufferAttributes)) {
             throw std::runtime_error("Tensor info doesn't match the buffer attributes.");
         }
-        dai::span<uint8_t> tensorData = {input->getData().data() + layer->offset, layer->getTensorSize()};
-        auto bufferShape = bufferAttributes->getDims();
-        auto bufferElementSize = bufferAttributes->getElementSize();
-        std::vector<size_t> strides(bufferShape.rank());
-        strides[strides.size() - 1] = bufferElementSize;
-        size_t stride = strides[strides.size() - 1];
-        for(size_t i = bufferShape.rank() - 1; i > 0; i--) {
-            if(bufferShape[i] == 0) {
-                throw std::runtime_error("Error while creating user buffer.");
-            }
-            stride *= bufferShape[i];
-            strides[i - 1] = stride;
+        auto tensorData = tensorBytes(*input, *layer);
+        if(needsQuantization(*layer, *bufferAttributes)) {
+            tensorData = quantizeToTfN(layerName, tensorData, layer->dataType, *bufferAttributes, namedConversionBuffer(conversionBuffers, layerName));
         }
-        auto requiredSize =
-            calcSizeFromDims(bufferAttributes->getDims().getDimensions(), bufferAttributes->getDims().rank(), bufferAttributes->getElementSize());
-
-        if(tensorData.size_bytes() < requiredSize) {
-            auto error = fmt::format(
-                "Input buffer size is smaller than the required size. Input buffer size: {}, required size: {}", tensorData.size_bytes(), requiredSize);
-            throw std::runtime_error(error);
-        }
-        zdl::DlSystem::IUserBufferFactory& ubFactory = zdl::SNPE::SNPEFactory::getUserBufferFactory();
-        auto buffer = ubFactory.createUserBuffer(tensorData.data(), requiredSize, strides, bufferAttributes->getEncoding());
-
-        inputBufferMap.add(layerName.c_str(), buffer.get());
-        snpeUserBackedBuffers.push_back(std::move(buffer));
+        addUserBuffer(layerName, tensorData, *bufferAttributes, inputBufferMap, snpeUserBackedBuffers);
     }
     return inputBufferMap;
 }
@@ -938,30 +1085,8 @@ zdl::DlSystem::UserBufferMap NeuralNetwork::createInputBufferMap(const std::shar
         throw std::runtime_error("Couldn't get the buffer attributes for input tensor.");
     }
     const auto& bufferAttributes = *bufferAttributesOp;
-    auto requiredSize = calcSizeFromDims(bufferAttributes->getDims().getDimensions(), bufferAttributes->getDims().rank(), bufferAttributes->getElementSize());
-    if(input->getData().size() < requiredSize) {
-        auto error =
-            fmt::format("Input buffer size is smaller than the required size. Input buffer size: {}, required size: {}", input->getData().size(), requiredSize);
-        throw std::runtime_error(error);
-    }
-    auto bufferShape = bufferAttributes->getDims();
-    auto bufferElementSize = bufferAttributes->getElementSize();
-    std::vector<size_t> strides(bufferShape.rank());
-    strides[strides.size() - 1] = bufferElementSize;
-    size_t stride = strides[strides.size() - 1];
-    for(size_t i = bufferShape.rank() - 1; i > 0; i--) {
-        if(bufferShape[i] == 0) {
-            throw std::runtime_error("Error while creating user buffer.");
-        }
-        stride *= bufferShape[i];
-        strides[i - 1] = stride;
-    }
-    zdl::DlSystem::IUserBufferFactory& ubFactory = zdl::SNPE::SNPEFactory::getUserBufferFactory();
-    auto buffer = ubFactory.createUserBuffer(input->getData().data(), requiredSize, strides, bufferAttributes->getEncoding());
-
     zdl::DlSystem::UserBufferMap inputBufferMap;
-    inputBufferMap.add(inputName, buffer.get());
-    snpeUserBackedBuffers.push_back(std::move(buffer));
+    addUserBuffer(inputName, input->getData(), *bufferAttributes, inputBufferMap, snpeUserBackedBuffers);
     return inputBufferMap;
 }
 
@@ -999,39 +1124,11 @@ zdl::DlSystem::UserBufferMap NeuralNetwork::createInputBufferMap(std::map<std::s
             auto imgFrame = std::dynamic_pointer_cast<dai::ImgFrame>(input);
             // Error checking
             // TODO - Validate the input
-            if(!std::holds_alternative<std::map<std::string, std::vector<uint8_t>>>(conversionBuffers)) {
-                conversionBuffers = std::map<std::string, std::vector<uint8_t>>();
-            }
-
-            auto& conversionBuffer = std::get<std::map<std::string, std::vector<uint8_t>>>(conversionBuffers);
-            auto inputBuffer = prepareImgFrameForNN(imgFrame, conversionBuffer[inputName], *bufferAttributes);
+            auto inputBuffer = prepareImgFrameForNN(imgFrame, namedConversionBuffer(conversionBuffers, inputName), *bufferAttributes);
             if(!inputBuffer) {
                 throw std::runtime_error("Error while preparing the input buffer.");
             }
-
-            auto requiredSize =
-                calcSizeFromDims(bufferAttributes->getDims().getDimensions(), bufferAttributes->getDims().rank(), bufferAttributes->getElementSize());
-            if(inputBuffer->size_bytes() < requiredSize) {
-                auto error = fmt::format(
-                    "Input buffer size is smaller than the required size. Input buffer size: {}, required size: {}", inputBuffer->size_bytes(), requiredSize);
-                throw std::runtime_error(error);
-            }
-            auto bufferShape = bufferAttributes->getDims();
-            auto bufferElementSize = bufferAttributes->getElementSize();
-            std::vector<size_t> strides(bufferShape.rank());
-            strides[strides.size() - 1] = bufferElementSize;
-            size_t stride = strides[strides.size() - 1];
-            for(size_t i = bufferShape.rank() - 1; i > 0; i--) {
-                if(bufferShape[i] == 0) {
-                    throw std::runtime_error("Error while creating user buffer.");
-                }
-                stride *= bufferShape[i];
-                strides[i - 1] = stride;
-            }
-            zdl::DlSystem::IUserBufferFactory& ubFactory = zdl::SNPE::SNPEFactory::getUserBufferFactory();
-            auto buffer = ubFactory.createUserBuffer(inputBuffer->data(), requiredSize, strides, bufferAttributes->getEncoding());
-            inputBufferMap.add(inputName.c_str(), buffer.get());
-            snpeUserBackedBuffers.push_back(std::move(buffer));
+            addUserBuffer(inputName, *inputBuffer, *bufferAttributes, inputBufferMap, snpeUserBackedBuffers);
         } else if(std::dynamic_pointer_cast<dai::NNData>(input)) {
             auto nnData = std::dynamic_pointer_cast<dai::NNData>(input);
             if(nnData->getAllLayerNames().size() != 1) {
@@ -1046,53 +1143,14 @@ zdl::DlSystem::UserBufferMap NeuralNetwork::createInputBufferMap(std::map<std::s
             if(!validateTensorInfoWithSNPE(tensorInfo, *bufferAttributes)) {
                 throw std::runtime_error("Tensor info doesn't match the buffer attributes.");
             }
-            auto bufferShape = bufferAttributes->getDims();
-            auto bufferElementSize = bufferAttributes->getElementSize();
-            std::vector<size_t> strides(bufferShape.rank());
-            strides[strides.size() - 1] = bufferElementSize;
-            size_t stride = strides[strides.size() - 1];
-            for(size_t i = bufferShape.rank() - 1; i > 0; i--) {
-                if(bufferShape[i] == 0) {
-                    throw std::runtime_error("Error while creating user buffer.");
-                }
-                stride *= bufferShape[i];
-                strides[i - 1] = stride;
+            auto tensorData = nnData->getData();
+            if(needsQuantization(tensorInfo, *bufferAttributes)) {
+                tensorData = quantizeToTfN(
+                    inputName, tensorBytes(*nnData, tensorInfo), tensorInfo.dataType, *bufferAttributes, namedConversionBuffer(conversionBuffers, inputName));
             }
-            auto requiredSize =
-                calcSizeFromDims(bufferAttributes->getDims().getDimensions(), bufferAttributes->getDims().rank(), bufferAttributes->getElementSize());
-            if(nnData->getData().size() < requiredSize) {
-                auto error = fmt::format(
-                    "Input buffer size is smaller than the required size. Input buffer size: {}, required size: {}", nnData->getData().size(), requiredSize);
-                throw std::runtime_error(error);
-            }
-            zdl::DlSystem::IUserBufferFactory& ubFactory = zdl::SNPE::SNPEFactory::getUserBufferFactory();
-            auto buffer = ubFactory.createUserBuffer(nnData->getData().data(), requiredSize, strides, bufferAttributes->getEncoding());
-            inputBufferMap.add(inputName.c_str(), buffer.get());
-            snpeUserBackedBuffers.push_back(std::move(buffer));
+            addUserBuffer(inputName, tensorData, *bufferAttributes, inputBufferMap, snpeUserBackedBuffers);
         } else {
-            auto bufferShape = bufferAttributes->getDims();
-            auto bufferElementSize = bufferAttributes->getElementSize();
-            std::vector<size_t> strides(bufferShape.rank());
-            strides[strides.size() - 1] = bufferElementSize;
-            size_t stride = strides[strides.size() - 1];
-            for(size_t i = bufferShape.rank() - 1; i > 0; i--) {
-                if(bufferShape[i] == 0) {
-                    throw std::runtime_error("Error while creating user buffer.");
-                }
-                stride *= bufferShape[i];
-                strides[i - 1] = stride;
-            }
-            auto requiredSize =
-                calcSizeFromDims(bufferAttributes->getDims().getDimensions(), bufferAttributes->getDims().rank(), bufferAttributes->getElementSize());
-            if(input->getData().size() < requiredSize) {
-                auto error = fmt::format(
-                    "Input buffer size is smaller than the required size. Input buffer size: {}, required size: {}", input->getData().size(), requiredSize);
-                throw std::runtime_error(error);
-            }
-            zdl::DlSystem::IUserBufferFactory& ubFactory = zdl::SNPE::SNPEFactory::getUserBufferFactory();
-            auto buffer = ubFactory.createUserBuffer(input->getData().data(), requiredSize, strides, bufferAttributes->getEncoding());
-            inputBufferMap.add(inputName.c_str(), buffer.get());
-            snpeUserBackedBuffers.push_back(std::move(buffer));
+            addUserBuffer(inputName, input->getData(), *bufferAttributes, inputBufferMap, snpeUserBackedBuffers);
         }
     }
     return inputBufferMap;
@@ -1137,24 +1195,14 @@ std::optional<dai::TensorInfo::DataType> snpeToDaiDatatype(DlSystem::UserBufferE
 
 void fillOutTensorInfoFromSNPE(const DlSystem::IBufferAttributes& bufferAttributes, TensorInfo& tensorInfo) {
     auto bufferShape = bufferAttributes.getDims();
-    auto bufferElementSize = bufferAttributes.getElementSize();
-    std::vector<unsigned> strides(bufferShape.rank());
+    const auto strides = packedStrides(bufferAttributes);
     std::vector<unsigned> dimensions(bufferShape.rank());
-    strides[strides.size() - 1] = bufferElementSize;
-    size_t stride = strides[strides.size() - 1];
-    for(size_t i = bufferShape.rank() - 1; i > 0; i--) {
-        if(bufferShape[i] == 0) {
-            throw std::runtime_error("Error while creating user buffer.");
-        }
-        stride *= bufferShape[i];
-        strides[i - 1] = stride;
-    }
     for(size_t i = 0; i < bufferShape.rank(); i++) {
         dimensions[i] = bufferShape[i];
     }
 
     tensorInfo.dims = dimensions;
-    tensorInfo.strides = strides;
+    tensorInfo.strides = std::vector<unsigned>(strides.begin(), strides.end());
     if(tensorInfo.dims.size() == 4) {
         tensorInfo.order = dai::TensorInfo::StorageOrder::NHWC;
     } else if(tensorInfo.dims.size() == 3) {
@@ -1219,34 +1267,7 @@ zdl::DlSystem::UserBufferMap NeuralNetwork::createOutputBufferMap(std::shared_pt
         }
         const auto& bufferAttributes = *bufferAttributesOpt;
         fillOutTensorInfoFromSNPE(*bufferAttributes, tensorInfo);
-        auto allocatedSpan = nnData->emplaceTensor(tensorInfo);
-        auto requiredSize =
-            calcSizeFromDims(bufferAttributes->getDims().getDimensions(), bufferAttributes->getDims().rank(), bufferAttributes->getElementSize());
-        if(allocatedSpan.size_bytes() < requiredSize) {
-            logger->error("Allocated span size is smaller than the required size.");
-            logger->error("Allocated span size: {}, required size: {}", allocatedSpan.size_bytes(), requiredSize);
-            continue;
-        }
-        zdl::DlSystem::IUserBufferFactory& ubFactory = zdl::SNPE::SNPEFactory::getUserBufferFactory();
-        auto bufferShape = bufferAttributes->getDims();
-        auto bufferElementSize = bufferAttributes->getElementSize();
-        std::vector<size_t> strides(bufferShape.rank());
-        strides[strides.size() - 1] = bufferElementSize;
-        size_t stride = strides[strides.size() - 1];
-        for(size_t i = bufferShape.rank() - 1; i > 0; i--) {
-            if(bufferShape[i] == 0) {
-                throw std::runtime_error("Error while creating user buffer.");
-            }
-            stride *= bufferShape[i];
-            strides[i - 1] = stride;
-        }
-        auto userBuffer = ubFactory.createUserBuffer(allocatedSpan.data(), allocatedSpan.size_bytes(), strides, bufferAttributes->getEncoding());
-        if(userBuffer == nullptr) {
-            logger->error("Couldn't create the user buffer for output tensor {}", outputName);
-            continue;
-        }
-        outputBufferMap.add(outputName, userBuffer.get());
-        snpeUserBackedBuffers.push_back(std::move(userBuffer));
+        addUserBuffer(outputName, nnData->emplaceTensor(tensorInfo), *bufferAttributes, outputBufferMap, snpeUserBackedBuffers);
     }
     return outputBufferMap;
 }
@@ -1255,11 +1276,9 @@ void NeuralNetwork::sendOutputs(InputVariant& inputs, std::shared_ptr<dai::NNDat
     if(std::holds_alternative<std::shared_ptr<dai::Buffer>>(inputs)) {
         auto inputBuffer = std::get<std::shared_ptr<dai::Buffer>>(inputs);
         nnData->setBufferMetadataFrom(inputBuffer);
-        if(std::dynamic_pointer_cast<dai::ImgFrame>(inputBuffer)) {
-            auto imgInput = std::dynamic_pointer_cast<dai::ImgFrame>(inputBuffer);
+        if(auto imgInput = std::dynamic_pointer_cast<dai::ImgFrame>(inputBuffer)) {
             nnData->transformation = imgInput->transformation;
-        } else {
-            auto nnInput = std::dynamic_pointer_cast<dai::NNData>(inputBuffer);
+        } else if(auto nnInput = std::dynamic_pointer_cast<dai::NNData>(inputBuffer)) {
             nnData->transformation = nnInput->transformation;
         }
         passthrough.send(inputBuffer);
@@ -1354,7 +1373,7 @@ bool NeuralNetwork::getInputs(InputVariant& inputVariant) {
     return true;
 }
 
-void NeuralNetwork::SNPEBackendBuild(const uint8_t* modelData, std::size_t modelDataSize) {
+std::unique_ptr<zdl::DlContainer::IDlContainer> NeuralNetwork::SNPEBackendBuild(const uint8_t* modelData, std::size_t modelDataSize) {
     logger->debug("Building SNPE backend");
     logger->info("SNPE version is {}", zdl::SNPE::SNPEFactory::getLibraryVersion().toString());
     try {
@@ -1362,7 +1381,7 @@ void NeuralNetwork::SNPEBackendBuild(const uint8_t* modelData, std::size_t model
 
         logger->info("Using the xml interface to get the model");
 
-        container = zdl::DlContainer::IDlContainer::open(modelData, modelDataSize);
+        auto container = zdl::DlContainer::IDlContainer::open(modelData, modelDataSize);
         if(!container) {
             logger->error("Could not load the container!");
             throw std::runtime_error("ERROR: Could not load the container!");
@@ -1399,6 +1418,7 @@ void NeuralNetwork::SNPEBackendBuild(const uint8_t* modelData, std::size_t model
                 logger->debug("Invalid execution priority hint setting. Defaulting to normal");
             }
         }
+        return container;
     } catch(const std::exception& ex) {
         logger->info("Crash exception: {}", ex.what());
         throw;
@@ -1407,37 +1427,56 @@ void NeuralNetwork::SNPEBackendBuild(const uint8_t* modelData, std::size_t model
 
 void NeuralNetwork::SNPEBackendRun() {
     logger->debug("Running SNPE backend");
-    try {
-        std::vector<std::thread> runningThreads;
-
-        int numThreads = getNumInferenceThreads();
-        if(numThreads == 0) {
-            numThreads = 1;
-        }
-        auto runAndCatchExceptions = [this](int threadId) {
-            try {
-                this->threadedRun(threadId);
-            } catch(const dai::MessageQueue::QueueException& e) {
-                logger->info("Queue closed - {}", e.what());
-                this->threadsRunning = false;
-            } catch(const std::exception& e) {
-                logger->error("Node threw exception {}", e.what());
-                this->threadsRunning = false;
-            }
-        };
-
-        for(int i = 0; i < numThreads; i++) {
-            std::thread runningThread(runAndCatchExceptions, i);
-            runningThreads.push_back(std::move(runningThread));
-        }
-        for(auto& thread : runningThreads) {
-            thread.join();
-        }
-
-    } catch(const std::exception& ex) {
-        logger->info("Crash exception: {}", ex.what());
-        abort();
+    int numThreads = getNumInferenceThreads();
+    if(numThreads < 1) {
+        numThreads = 1;
     }
+    if(numThreads > static_cast<int>(models.size())) {
+        numThreads = static_cast<int>(models.size());
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(queueMtx);
+        threadsRunning = isRunning();
+        taskQueue.clear();
+    }
+
+    std::vector<std::thread> runningThreads;
+    runningThreads.reserve(static_cast<size_t>(numThreads));
+    auto joinAll = [&]() {
+        for(auto& thread : runningThreads) {
+            if(thread.joinable()) {
+                thread.join();
+            }
+        }
+    };
+
+    auto runAndCatchExceptions = [this](int threadId) {
+        try {
+            this->threadedRun(threadId);
+        } catch(const dai::MessageQueue::QueueException& e) {
+            logger->info("Queue closed - {}", e.what());
+            this->stop();
+        } catch(const std::exception& e) {
+            logger->error("Node threw exception {}", e.what());
+            this->stop();
+            this->stopPipeline();
+        }
+    };
+
+    try {
+        for(int i = 0; i < numThreads; i++) {
+            runningThreads.emplace_back(runAndCatchExceptions, i);
+        }
+    } catch(const std::exception& ex) {
+        logger->error("Failed to start SNPE inference threads: {}", ex.what());
+        this->stop();
+        this->stopPipeline();
+        joinAll();
+        throw;
+    }
+
+    joinAll();
 }
 
 void NeuralNetwork::getModel(std::filesystem::path& modelPath) {

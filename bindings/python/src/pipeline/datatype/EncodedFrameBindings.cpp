@@ -1,3 +1,6 @@
+#include <pybind11/chrono.h>
+#include <pybind11/numpy.h>
+
 #include <memory>
 #include <unordered_map>
 
@@ -5,16 +8,10 @@
 #include "depthai/pipeline/datatype/EncodedFrame.hpp"
 #include "pipeline/CommonBindings.hpp"
 
-#include "depthai/pipeline/datatype/EncodedFrame.hpp"
-
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
 void bind_encodedframe(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    py::class_<EncodedFrame, Py<EncodedFrame>, Buffer, ProtoSerializable, py::smart_holder> encodedFrame(
-        m, "EncodedFrame", DOC(dai, EncodedFrame));
+    py::class_<EncodedFrame, Py<EncodedFrame>, Buffer, ProtoSerializable, py::smart_holder> encodedFrame(m, "EncodedFrame", DOC(dai, EncodedFrame));
     py::enum_<EncodedFrame::Profile> encodedFrameProfile(encodedFrame, "Profile");
     py::enum_<EncodedFrame::FrameType> encodedFrameType(encodedFrame, "FrameType", DOC(dai, EncodedFrame, FrameType));
 

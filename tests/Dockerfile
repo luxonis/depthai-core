@@ -22,6 +22,7 @@ ENV VCPKG_BINARY_SOURCES="clear;files,/opt/vcpkg-bincache,readwrite"
 ENV CCACHE_DIR=/opt/ccache
 ENV CCACHE_MAXSIZE=10G
 ENV CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,pch_defines,time_macros
+ENV DEPTHAI_RUST_CACHE_DIR=/opt/rust-cache
 
 # Update and install all required packages in one go
 RUN apt-get update && \
@@ -106,8 +107,9 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 ENV PATH="/workspace/venv/bin:$PATH"
 
 RUN --mount=type=cache,target=/opt/vcpkg-downloads \
-    curl -fL --retry 5 --retry-delay 2 \
-      https://mirrors.kernel.org/gnu/gperf/gperf-3.1.tar.gz \
+    echo "855ebce5ff36753238a44f14c95be7afdc3990b085960345ca2caf1a2db884f7db74d406ce9eec2f4a52abb8a063d4ed000a36b317c9a353ef4e25e2cca9a3f4  /opt/vcpkg-downloads/gperf-3.1.tar.gz" | sha512sum -c --status || \
+    curl -fL --retry 5 --retry-delay 2 --retry-all-errors \
+      https://www.mirrorservice.org/sites/ftp.gnu.org/gnu/gperf/gperf-3.1.tar.gz \
       -o /opt/vcpkg-downloads/gperf-3.1.tar.gz
 
 COPY --from=rvc4-fwp / /rvc4-fwp/
@@ -116,7 +118,8 @@ ARG DEPTHAI_DEVICE_RVC4_FWP_PATH=""
 RUN --mount=type=cache,target=/opt/vcpkg-downloads \
     --mount=type=cache,target=/opt/vcpkg-bincache \
     --mount=type=cache,target=/opt/ccache \
-    if [ "$FLAVOR" != "vanilla" ] && [ "$FLAVOR" != "tsan" ]; then \
+    --mount=type=cache,target=/opt/rust-cache \
+    if [ "$FLAVOR" != "vanilla" ]; then \
         export CMAKE_TOOLCHAIN_FILE=/workspace/cmake/toolchain/${FLAVOR}.cmake && \
         echo "Using toolchain: $CMAKE_TOOLCHAIN_FILE"; \
     else \
@@ -146,6 +149,7 @@ RUN --mount=type=cache,target=/opt/vcpkg-downloads \
 RUN --mount=type=cache,target=/opt/vcpkg-downloads \
     --mount=type=cache,target=/opt/vcpkg-bincache \
     --mount=type=cache,target=/opt/ccache \
+    --mount=type=cache,target=/opt/rust-cache \
     --mount=type=cache,target=/root/.cache/pip \
     ccache --zero-stats && \
     cmake --build build --parallel $PARALLEL_JOBS --config Release && \

@@ -20,10 +20,6 @@
 #include "properties/Properties.hpp"
 #include "utility/ErrorMacros.hpp"
 
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-    #include <opencv2/imgproc.hpp>
-#endif
-
 namespace dai {
 namespace node {
 
@@ -124,10 +120,10 @@ void SegmentationParser::setConfig(const dai::NNArchiveVersionedConfig& config) 
 void SegmentationParser::setConfig(const dai::nn_archive::v1::Head& head) {
     DAI_CHECK_V(head.parser == "SegmentationParser", "The provided head is not a SegmentationParser head.");
 
-    if(!head.outputs.has_value() || head.outputs->empty()) {
+    if(!head.outputs || head.outputs->empty()) {
         properties.networkOutputName = "";
     } else {
-        std::vector<std::string> networkOutputs = *head.outputs;
+        const std::vector<std::string>& networkOutputs = *head.outputs;
         DAI_CHECK_V(networkOutputs.size() <= 1, "SegmentationParser supports only a single output.");
         properties.networkOutputName = networkOutputs[0];
     }
@@ -225,6 +221,7 @@ void SegmentationParser::run() {
         inConfig = initialConfig;
     }
     DAI_CHECK_V(inConfig, "SegmentationParser config is not initialized.");
+    bool warnedBackgroundClass = false;
 
     while(mainLoop()) {
         auto tAbsoluteBeginning = steady_clock::now();
@@ -251,20 +248,28 @@ void SegmentationParser::run() {
         DAI_CHECK_V(tensorInfo.has_value(), "Tensor info for output layer is null.");
         validateTensor(tensorInfo);
 
-        if(properties.backgroundClass && tensorInfo->getChannels() <= 1) {
-            logger->warn("backgroundClass is set to true, but the output tensor has {} channel. Ignoring backgroundClass setting.", tensorInfo->getChannels());
-            properties.backgroundClass = false;
+        bool backgroundClass = properties.backgroundClass;
+        if(backgroundClass && tensorInfo->getChannels() <= 1) {
+            if(!warnedBackgroundClass) {
+                logger->warn("backgroundClass is set to true, but the output tensor has {} channel. Ignoring backgroundClass setting.",
+                             tensorInfo->getChannels());
+                warnedBackgroundClass = true;
+            }
+            backgroundClass = false;
         }
+
+        auto effectiveConfig = *inConfig;
+        DAI_CHECK_V(effectiveConfig.stepSize > 0, "SegmentationParser: stepSize must be greater than 0.");
 
         auto outMask = std::make_shared<dai::SegmentationMask>();
         if(!classesInSingleLayer) {
-            if(tensorInfo->getChannels() == 1 && !properties.backgroundClass && inConfig->getConfidenceThreshold() == -1.0f) {
-                inConfig->setConfidenceThreshold(0.0f);
+            if(tensorInfo->getChannels() == 1 && !backgroundClass && effectiveConfig.getConfidenceThreshold() == -1.0f) {
+                effectiveConfig.setConfidenceThreshold(0.0f);
             }
-            utilities::SegmentationParserUtils::computeSegmentationMask(*outMask, *sharedNNData, *tensorInfo, *inConfig, properties.backgroundClass, logger);
+            utilities::SegmentationParserUtils::computeSegmentationMask(*outMask, *sharedNNData, *tensorInfo, effectiveConfig, backgroundClass, logger);
         } else {  // Data is INT in shape N x H x W with N = 1
             DAI_CHECK_V(tensorInfo->dataType == dai::TensorInfo::DataType::INT, "When classes_in_one_layer is true, only INT data type is supported.");
-            utilities::SegmentationParserUtils::copySingleLayerMaskData(*outMask, *sharedNNData, *tensorInfo, *inConfig, logger);
+            utilities::SegmentationParserUtils::copySingleLayerMaskData(*outMask, *sharedNNData, *tensorInfo, effectiveConfig, logger);
         }
 
         auto tBeforeSend = steady_clock::now();
@@ -273,9 +278,9 @@ void SegmentationParser::run() {
         }
         outMask->setBufferMetadataFrom(sharedNNData);
         outMask->transformation = sharedNNData->transformation;
-        const float invStep = 1.0f / static_cast<float>(inConfig->stepSize);
         auto& maskTransformation = outMask->transformation;
         if(maskTransformation.has_value()) {
+            const float invStep = 1.0f / static_cast<float>(effectiveConfig.stepSize);
             maskTransformation->addScale(invStep, invStep);
             maskTransformation->setSize(outMask->getWidth(), outMask->getHeight());
         }

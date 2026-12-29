@@ -11,6 +11,7 @@
 #include <string>
 #include <tuple>
 #include <unordered_set>
+#include <utility>
 
 #include "depthai/common/CameraInfo.hpp"
 #include "depthai/common/DepthUnit.hpp"
@@ -21,7 +22,9 @@
 #include "device/CalibrationHandler.hpp"
 #include "nlohmann/json.hpp"
 #include "spdlog/spdlog.h"
+#include "utility/DistortionRefinementUtils.hpp"
 #include "utility/Logging.hpp"
+#include "utility/Platform.hpp"
 
 namespace dai {
 
@@ -133,6 +136,15 @@ CalibrationHandler::ExtrinsicGraphValidationResult CalibrationHandler::validateE
 }
 
 void CalibrationHandler::validateCalibrationHandler(bool throwOnError) const {
+    for(const auto& [socket, refinement] : eepromData.distortionRefinements) {
+        try {
+            utility::validateDistortionRefinement(refinement);
+        } catch(const std::invalid_argument& e) {
+            const auto message = "Invalid distortion refinement of " + toString(socket) + ": " + e.what();
+            if(throwOnError) throw std::runtime_error(message);
+            std::cout << "Warning: " << message << std::endl;
+        }
+    }
     auto result = validateExtrinsicGraph();
 
     if(result.error == ExtrinsicGraphError::None) return;
@@ -171,6 +183,15 @@ CalibrationHandler::CalibrationHandler(std::filesystem::path eepromDataPath, std
         throw std::runtime_error("Calibration data file not found or corrupted");
     }
     nlohmann::json jsonData = nlohmann::json::parse(jsonStream);
+    if(!jsonData.is_object()) {
+        throw std::runtime_error("File " + platform::pathToUtf8String(eepromDataPath) + " must contain a JSON object with calibration data");
+    }
+    const nlohmann::json knownFields = EepromData{};
+    auto knownItems = knownFields.items();
+    if(std::none_of(knownItems.begin(), knownItems.end(), [&](const auto& field) { return jsonData.contains(field.key()); })) {
+        throw std::runtime_error("File " + platform::pathToUtf8String(eepromDataPath)
+                                 + " is valid JSON but not calibration data: it has none of the calibration fields");
+    }
     eepromData = jsonData;
     if(validateCalibration.value_or(false)) {
         validateCalibrationHandler();
@@ -808,15 +829,33 @@ dai::ImuCalibrationParams CalibrationHandler::getImuParameters() const {
     return params;
 }
 
+void CalibrationHandler::setDistortionRefinement(CameraBoardSocket cameraId, const DistortionRefinement& refinement) {
+    utility::validateDistortionRefinement(refinement);
+    eepromData.distortionRefinements[cameraId] = refinement;
+}
+
+std::optional<DistortionRefinement> CalibrationHandler::getDistortionRefinement(CameraBoardSocket cameraId) const {
+    const auto it = eepromData.distortionRefinements.find(cameraId);
+    if(it == eepromData.distortionRefinements.end()) return std::nullopt;
+    return it->second;
+}
+
+void CalibrationHandler::clearDistortionRefinement(CameraBoardSocket cameraId) {
+    eepromData.distortionRefinements.erase(cameraId);
+}
+
 bool CalibrationHandler::eepromToJsonFile(std::filesystem::path destPath) const {
-    nlohmann::json j = eepromData;
     std::ofstream ob(destPath);
-    ob << std::setw(4) << j << std::endl;
+    ob << std::setw(4) << eepromToJson() << std::endl;
     return true;
 }
 
 nlohmann::json CalibrationHandler::eepromToJson() const {
-    return eepromData;
+    nlohmann::json data = eepromData;
+    if(eepromData.distortionRefinements.empty()) {
+        data.erase("distortionRefinements");
+    }
+    return data;
 }
 
 std::vector<std::vector<float>> CalibrationHandler::computeExtrinsicMatrix(CameraBoardSocket srcCamera,
@@ -966,6 +1005,16 @@ void CalibrationHandler::setProductName(const std::string& productName) {
     eepromData.version = 7;
 }
 
+namespace {
+void clearStaleDistortionRefinement(EepromData& eepromData, CameraBoardSocket cameraId, const char* changedField) {
+    if(eepromData.distortionRefinements.erase(cameraId) > 0) {
+        logger::warn("Clearing distortion refinement for {} because its {} changed; refit the refinement against the new OpenCV model",
+                     toString(cameraId),
+                     changedField);
+    }
+}
+}  // namespace
+
 void CalibrationHandler::setCameraIntrinsics(CameraBoardSocket cameraId, const std::vector<std::vector<float>>& intrinsics, int width, int height) {
     if(!isValidIntrinsicsMatrix(intrinsics)) {
         throw std::runtime_error("Invalid Intrinsic Matrix entered: " + nlohmann::json(intrinsics).dump());
@@ -974,18 +1023,17 @@ void CalibrationHandler::setCameraIntrinsics(CameraBoardSocket cameraId, const s
         throw std::runtime_error("Invalid calibration resolution entered!!");
     }
 
-    if(eepromData.cameraData.find(cameraId) == eepromData.cameraData.end()) {
-        dai::CameraInfo camera_info;
-        camera_info.height = height;
-        camera_info.width = width;
-        camera_info.intrinsicMatrix = intrinsics;
-        eepromData.cameraData.emplace(cameraId, camera_info);
-    } else {
-        eepromData.cameraData.at(cameraId).height = height;
-        eepromData.cameraData.at(cameraId).width = width;
-        eepromData.cameraData.at(cameraId).intrinsicMatrix = intrinsics;
+    const auto it = eepromData.cameraData.find(cameraId);
+    const bool changed = it == eepromData.cameraData.end() || it->second.width != static_cast<uint16_t>(width)
+                         || it->second.height != static_cast<uint16_t>(height) || it->second.intrinsicMatrix != intrinsics;
+    if(changed) {
+        clearStaleDistortionRefinement(eepromData, cameraId, "camera intrinsics");
     }
-    return;
+
+    auto& camera = eepromData.cameraData[cameraId];
+    camera.height = static_cast<uint16_t>(height);
+    camera.width = static_cast<uint16_t>(width);
+    camera.intrinsicMatrix = intrinsics;
 }
 
 void CalibrationHandler::setCameraIntrinsics(CameraBoardSocket cameraId, const std::vector<std::vector<float>>& intrinsics, Size2f frameSize) {
@@ -1004,26 +1052,26 @@ void CalibrationHandler::setCameraIntrinsics(CameraBoardSocket cameraId,
 }
 
 void CalibrationHandler::setDistortionCoefficients(CameraBoardSocket cameraId, std::vector<float> distortionCoefficients) {
-    const size_t num = 14;
+    constexpr size_t num = 14;
 
     if(distortionCoefficients.size() > num) {
         throw std::runtime_error("Too many distortion coefficients! Max is 14.");
     }
 
-    if(num != 14) {
-        while(distortionCoefficients.size() != num) {
-            distortionCoefficients.push_back(0.0f);  // The device struct is a static PoD of 14 coefficients
-        }
+    distortionCoefficients.resize(num, 0.0f);  // The device struct is a static PoD of 14 coefficients
+    const auto it = eepromData.cameraData.find(cameraId);
+    bool changed = true;
+    if(it != eepromData.cameraData.end()) {
+        const auto& stored = it->second.distortionCoeff;
+        const auto [storedMismatch, incomingMismatch] =
+            std::mismatch(stored.cbegin(), stored.cend(), distortionCoefficients.cbegin(), distortionCoefficients.cend());
+        changed = storedMismatch != stored.cend()
+                  || std::any_of(incomingMismatch, distortionCoefficients.cend(), [](float coefficient) { return coefficient != 0.0f; });
     }
-
-    if(eepromData.cameraData.find(cameraId) == eepromData.cameraData.end()) {
-        dai::CameraInfo camera_info;
-        camera_info.distortionCoeff = distortionCoefficients;
-        eepromData.cameraData.emplace(cameraId, camera_info);
-    } else {
-        eepromData.cameraData.at(cameraId).distortionCoeff = distortionCoefficients;
+    if(changed) {
+        clearStaleDistortionRefinement(eepromData, cameraId, "distortion coefficients");
     }
-    return;
+    eepromData.cameraData[cameraId].distortionCoeff = std::move(distortionCoefficients);
 }
 
 void CalibrationHandler::setFov(CameraBoardSocket cameraId, float hfov) {
@@ -1049,12 +1097,17 @@ void CalibrationHandler::setLensPosition(CameraBoardSocket cameraId, uint8_t len
 }
 
 void CalibrationHandler::setCameraType(CameraBoardSocket cameraId, CameraModel cameraModel) {
-    if(eepromData.cameraData.find(cameraId) == eepromData.cameraData.end()) {
+    const auto it = eepromData.cameraData.find(cameraId);
+    const bool changed = it == eepromData.cameraData.end() || it->second.cameraType != cameraModel;
+    if(changed) {
+        clearStaleDistortionRefinement(eepromData, cameraId, "camera model");
+    }
+    if(it == eepromData.cameraData.end()) {
         dai::CameraInfo camera_info;
         camera_info.cameraType = cameraModel;
         eepromData.cameraData.emplace(cameraId, camera_info);
     } else {
-        eepromData.cameraData.at(cameraId).cameraType = cameraModel;
+        it->second.cameraType = cameraModel;
     }
     return;
 }

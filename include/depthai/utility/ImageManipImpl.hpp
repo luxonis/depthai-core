@@ -10,18 +10,15 @@
 #include <chrono>
 #include <cmath>
 #include <sstream>
+#include <tuple>
 
+#include "depthai/common/DistortionRefinement.hpp"
 #include "depthai/common/RotatedRect.hpp"
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/properties/ImageManipProperties.hpp"
 #include "depthai/utility/OffsetMemory.hpp"
 #include "depthai/utility/matrixOps.hpp"
-
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-    #include <opencv2/core/base.hpp>
-    #include <opencv2/core/types.hpp>
-#endif
 
 #ifndef DEPTHAI_STRIDE_ALIGNMENT
     #define DEPTHAI_STRIDE_ALIGNMENT 128
@@ -41,7 +38,6 @@
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     #define DEPTHAI_IMAGEMANIPV2_OPENCV 1
-    #include <opencv2/opencv.hpp>
 #endif
 #ifdef DEPTHAI_HAVE_FASTCV_SUPPORT
     #include <fastcv/fastcv.h>
@@ -255,6 +251,10 @@ struct FrameSpecs {
     uint32_t p1Stride;
     uint32_t p2Stride;
     uint32_t p3Stride;
+    bool operator==(const FrameSpecs& other) const {
+        return std::tie(width, height, p1Offset, p2Offset, p3Offset, p1Stride, p2Stride, p3Stride)
+               == std::tie(other.width, other.height, other.p1Offset, other.p2Offset, other.p3Offset, other.p1Stride, other.p2Stride, other.p3Stride);
+    }
 };
 
 struct UndistortInput {
@@ -268,10 +268,14 @@ struct UndistortInput {
 
 class Undistort {
    public:
-    enum class BuildStatus { ONE_SHOT, TWO_SHOT, NOT_USED, NOT_BUILT, ERROR };
+    enum class BuildStatus { ONE_SHOT, TWO_SHOT, ONE_SHOT_REUSED, TWO_SHOT_REUSED, NOT_USED, ERROR };
 
-    Undistort(std::shared_ptr<spdlog::async_logger> logger) : logger(std::move(logger)) {}
+    Undistort(std::shared_ptr<spdlog::async_logger> logger, std::shared_ptr<const DistortionRefinement> refinement = nullptr)
+        : refinement(std::move(refinement)), logger(std::move(logger)) {}
     virtual ~Undistort() = default;
+
+    /// Applied on top of the OpenCV distortion, if set
+    const std::shared_ptr<const DistortionRefinement> refinement;
 
     virtual BuildStatus build(std::array<float, 9> cameraMatrix,
                               std::array<float, 9> newCameraMatrix,
@@ -298,12 +302,9 @@ class Undistort {
     std::array<float, 9> newCameraMatrix{};
 };
 
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
 class UndistortOpenCvImpl : public Undistort {
-    cv::Mat undistortMap1;
-    cv::Mat undistortMap2;
-    cv::Mat undistortMap1Half;
-    cv::Mat undistortMap2Half;
+    struct Maps;
+    std::shared_ptr<Maps> maps;
 
     using Undistort::Undistort;
 
@@ -328,7 +329,6 @@ class UndistortOpenCvImpl : public Undistort {
                       uint32_t dstHeight) override;
     void undistort(const UndistortInput& srcI, const UndistortInput& dstI, uint32_t planeIndex) override;
 };
-#endif
 
 class Warp {
    protected:
@@ -345,6 +345,7 @@ class Warp {
     bool enableUndistort = false;
     bool undistortOneShot = false;
     std::optional<float> alphaScaling;
+    std::shared_ptr<const DistortionRefinement> refinement;
 
     ImgFrame::Type type;
     FrameSpecs srcSpecs;
@@ -359,7 +360,7 @@ class Warp {
     Warp(std::shared_ptr<spdlog::async_logger> logger) : logger(logger) {}
     virtual ~Warp() = default;
 
-    virtual void init(ImageManipProperties&) {}
+    virtual void init(const ImageManipProperties&) {}
     virtual void build(const FrameSpecs srcFrameSpecs,
                        const FrameSpecs dstFrameSpecs,
                        const ImgFrame::Type type,
@@ -389,20 +390,19 @@ class WarpH : public Warp {
     std::shared_ptr<ImageManipBuffer<uint32_t>> fastCvBorder;
     std::shared_ptr<ImageManipMemory> auxFrame;
 
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     std::unique_ptr<UndistortOpenCvImpl> undistortImpl;
-#else
-    std::unique_ptr<uint32_t> dummyUndistortImpl;
-#endif
 
-    void transform(const std::shared_ptr<OffsetMemory>& srcData,
-                   const std::shared_ptr<OffsetMemory>& dstData,
+    struct MapCache;
+    std::shared_ptr<MapCache> mapCache;
+
+    void transform(const std::vector<std::shared_ptr<OffsetMemory>>& srcPlanes,
+                   const std::vector<std::shared_ptr<OffsetMemory>>& dstPlanes,
                    const size_t srcWidth,
                    const size_t srcHeight,
-                   const size_t srcStride,
+                   const std::vector<size_t>& srcStrides,
                    const size_t dstWidth,
                    const size_t dstHeight,
-                   const size_t dstStride,
+                   const std::vector<size_t>& dstStrides,
                    const uint16_t numChannels,
                    const uint16_t bpp,
                    const std::array<std::array<float, 3>, 3>& matrix,
@@ -472,8 +472,6 @@ class ImageManipOperations {
     static constexpr uint8_t MODE_COLORMAP = 1 << 1;
     static constexpr uint8_t MODE_WARP = 1 << 2;
 
-    ImageManipProperties properties;
-
     uint8_t mode = 0;
     std::string prevConfig;
 
@@ -496,6 +494,7 @@ class ImageManipOperations {
 
     std::shared_ptr<spdlog::async_logger> logger;
 
+    FrameSpecs inSpecs{};
     FrameSpecs srcSpecs;
 
     ColorChangeBackend preprocCc;
@@ -503,7 +502,7 @@ class ImageManipOperations {
     ColorChangeBackend clrChange;
 
    public:
-    ImageManipOperations(ImageManipProperties props, std::shared_ptr<spdlog::async_logger> logger = nullptr) : properties(props), logger(logger) {
+    ImageManipOperations(const ImageManipProperties& props, std::shared_ptr<spdlog::async_logger> logger = nullptr) : logger(logger) {
         preprocCc.setLogger(logger);
         warpEngine.setLogger(logger);
         clrChange.setLogger(logger);
@@ -543,6 +542,10 @@ class ImageManipOperations {
     std::optional<float> getUndistortAlpha() const {
         return warpEngine.alphaScaling;
     }
+    /// Used by the next buildUndistort()
+    void setDistortionRefinement(std::shared_ptr<const DistortionRefinement> refinement) {
+        warpEngine.refinement = std::move(refinement);
+    }
 
     std::string toString() const;
 };
@@ -572,6 +575,9 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args);
 bool colorConvertToNV12(const ColorChangeArgs& args);
 bool colorConvertToYUV420p(const ColorChangeArgs& args);
 bool colorConvertToGRAY8(const ColorChangeArgs& args);
+
+/// GRAY8 to RGB888i with the colours of cv::applyColorMap (JET; TURBO for TURBO and STEREO_TURBO)
+void applyColormapRgb(const uint8_t* src, size_t srcStride, uint8_t* dst, size_t dstStride, size_t width, size_t height, Colormap colormap);
 
 std::tuple<float, float, float, float> getOuterRect(const std::vector<std::array<float, 2>>& points);
 dai::RotatedRect getOuterRotatedRect(const std::vector<std::array<float, 2>>& points);
@@ -748,22 +754,34 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
         else
             outType = inFrameType;
     }
-    if(newCfgStr == prevConfig && outType == outputFrameType && srcFrameSpecs.width == srcSpecs.width && srcFrameSpecs.height == srcSpecs.height
-       && inFrameType == inType)
-        return *this;
+    if(newCfgStr == prevConfig && outType == outputFrameType && srcFrameSpecs == inSpecs && inFrameType == inType) return *this;
     prevConfig = newCfgStr;
-    outputOps.clear();
+    inSpecs = srcFrameSpecs;
 
     if(srcFrameSpecs.width <= 1 || srcFrameSpecs.height <= 1) {
         throw std::runtime_error("Input image is one dimensional");
     }
 
-    if(newBase.hasWarp(srcFrameSpecs.width, srcFrameSpecs.height)) mode = mode | MODE_WARP;
-    if(newBase.colormap != Colormap::NONE && isSingleChannelu8(inFrameType)) mode = mode | MODE_COLORMAP;
-    if(outType != inFrameType) mode = mode | MODE_CONVERT;
+    mode = 0;
+    outputOps.clear();
+    convertInput = false;
+    srcCorners.clear();
+    matrix = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    matrixInv = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    if(newBase.hasWarp(srcFrameSpecs.width, srcFrameSpecs.height)) mode |= MODE_WARP;
+    if(newBase.colormap != Colormap::NONE && isSingleChannelu8(inFrameType)) mode |= MODE_COLORMAP;
+    if(outType != inFrameType) mode |= MODE_CONVERT;
 
     assert(inFrameType != ImgFrame::Type::NONE);
     base = newBase;
+    if(!(mode & MODE_WARP)) {
+        base.outputWidth = srcFrameSpecs.width;
+        base.outputHeight = srcFrameSpecs.height;
+        if((mode & MODE_COLORMAP) && (outType == ImgFrame::Type::NV12 || outType == ImgFrame::Type::YUV420p)) {  // An even size, as after a warp
+            base.outputWidth -= base.outputWidth % 2;
+            base.outputHeight -= base.outputHeight % 2;
+        }
+    }
     outputFrameType = outType;
     inType = inFrameType;
     type = inType;
@@ -797,7 +815,6 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
     const uint32_t inputWidth = srcSpecs.width;
     const uint32_t inputHeight = srcSpecs.height;
     assert(inputWidth > 0 && inputHeight > 0);
-    matrix = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
 
     if(mode & MODE_WARP) {
         auto [matrix, imageCorners, _srcCorners] = getFullTransform<Container>(base, inputWidth, inputHeight, type, outputFrameType, outputOps);
@@ -827,15 +844,12 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
 
         warpEngine.build(srcSpecs, getOutputFrameSpecs(type), type, matrix, srcCorners);
         warpEngine.setBackgroundColor(base.backgroundR, base.backgroundG, base.backgroundB);
-        clrChange.build(getOutputFrameSpecs(type), getOutputFrameSpecs(outputFrameType), type, outputFrameType);
-    } else {
-        base.outputWidth = inputWidth;
-        base.outputHeight = inputHeight;
     }
+    const auto drawnType = mode & MODE_COLORMAP ? VALID_TYPE_COLOR : type;
+    if(mode != MODE_CONVERT) clrChange.build(getOutputFrameSpecs(drawnType), getOutputFrameSpecs(outputFrameType), drawnType, outputFrameType);
     size_t newConvertedSize = getAlignedOutputFrameSize(type, inputWidth, inputHeight);
     size_t newColormapSize = getAlignedOutputFrameSize(type, base.outputWidth, base.outputHeight);
-    size_t newWarpedSize =
-        getAlignedOutputFrameSize(isSingleChannelu8(type) && base.colormap != Colormap::NONE ? VALID_TYPE_COLOR : type, base.outputWidth, base.outputHeight);
+    size_t newWarpedSize = getAlignedOutputFrameSize(drawnType, base.outputWidth, base.outputHeight);
 
     if(!convertedFrame || convertedFrame->getOffsetSize() < newConvertedSize) convertedFrame = std::make_shared<ImageManipData>(newConvertedSize);
     if(!colormapFrame || colormapFrame->getOffsetSize() < newColormapSize) colormapFrame = std::make_shared<ImageManipData>(newColormapSize);
@@ -870,7 +884,6 @@ bool ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::appl
         return true;
     }
 
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     if(convertInput || mode == MODE_CONVERT) preprocCc.apply(src, mode == MODE_CONVERT ? dst : convertedFrame);
     if(mode != MODE_CONVERT) {
         if(mode & MODE_WARP) {
@@ -879,34 +892,17 @@ bool ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::appl
         }
         if(mode & MODE_COLORMAP) {
             uint8_t* colormapDst = outputFrameType == VALID_TYPE_COLOR ? dst->getOffsetData().data() : warpedFrame->getOffsetData().data();
-            size_t colormapDstStride = outputFrameType == VALID_TYPE_COLOR ? getOutputStride() : ALIGN_UP(base.outputWidth, DEPTHAI_STRIDE_ALIGNMENT);
+            size_t colormapDstStride = getOutputFrameSpecs(VALID_TYPE_COLOR).p1Stride;
             uint8_t* colormapSrc = mode & MODE_WARP ? colormapFrame->getOffsetData().data()
                                                     : (convertInput ? convertedFrame->getOffsetData().data() : src->getOffsetData().data());
             size_t colormapSrcStride = !(mode & MODE_WARP) && !convertInput ? srcSpecs.p1Stride : ALIGN_UP(base.outputWidth, DEPTHAI_STRIDE_ALIGNMENT);
-            cv::Mat gray(base.outputHeight, base.outputWidth, CV_8UC1, colormapSrc, colormapSrcStride);
-            cv::Mat color(base.outputHeight, base.outputWidth, CV_8UC3, colormapDst, colormapDstStride);
-            cv::ColormapTypes cvColormap = cv::COLORMAP_JET;
-            switch(base.colormap) {  // TODO(asahtik): set correct stereo colormaps
-                case Colormap::TURBO:
-                case Colormap::STEREO_TURBO:
-                    cvColormap = cv::COLORMAP_TURBO;
-                    break;
-                case Colormap::STEREO_JET:
-                case Colormap::JET:
-                case Colormap::NONE:
-                    break;
-            }
-            cv::applyColorMap(gray, color, cvColormap);
-            cv::cvtColor(color, color, cv::COLOR_BGR2RGB);  // applyColorMap writes BGR, VALID_TYPE_COLOR is RGB888i
+            applyColormapRgb(colormapSrc, colormapSrcStride, colormapDst, colormapDstStride, base.outputWidth, base.outputHeight, base.colormap);
         }
-        if(type != outputFrameType && !(isSingleChannelu8(type) && base.colormap != Colormap::NONE && outputFrameType == VALID_TYPE_COLOR)) {
+        if((mode & MODE_COLORMAP ? VALID_TYPE_COLOR : type) != outputFrameType) {
             clrChange.apply(warpedFrame, dst);
         }
     }
     return true;  // TODO(asahtik): Handle failed transformation
-#else
-    return false;
-#endif
 }
 
 template <typename ImageManipData, typename ColorChangeBackend, typename WarpBackend>

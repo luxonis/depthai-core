@@ -8,19 +8,18 @@ if(UNIX)
 endif()
 
 set(PYBIND11_TEST_FILES
-    "test.py"
     "api_binding_coverage_test.py"
-    # TODO: validate api_binding_device_test.py on RVC2/RVC4 in HIL before enabling.
     "queue_gil_test.py"
+    "log_callback_test.py"
     "xlink_exceptions_test.cpp"
     "xlink_protocol_test.py"
     "chrono_operator_lookup_test.cpp"
     "utf8_support_test.py"
+    "distortion_refinement_test.py"
     "dai_path_conversion_test.py"
     "nn_archive_gil_test.py"
     "nn_archive_head_test.py"
     "nn_archive_runtime_dependencies_test.py"
-    "test_registration_test.py"
     "nndata_tensor_test.py"
     "nndata_dtype_test.py"
     "buffer_lifetime_test.py"
@@ -32,15 +31,14 @@ set(PYBIND11_TEST_FILES
     "remote_connection_gil_test.py"
     "messsage_queue_test.py"
     "imgframe_test.py"
-    "image_manip_config_test.py"
     "inherited_messages_test.py"
-    "dynamic_calibration_test.py"
-    "auto_calibration_config_test.py"
     "host_node_threads_test.py"
+    "fork_safety_test.py"
     "pipeline_create_device_arg_test.py"
     "compiler_warning_bindings_roundtrip_test.py"
     "stitching_test.py"
     "img_detections_filter_test.py"
+    "sync_config_test.py"
     "filter_params_test.py"
     "neural_network_model_test.cpp"
     "node_holder_test.cpp"
@@ -66,7 +64,7 @@ endif()
 string(REPLACE ".cpp" ".py" PYBIND11_PYTEST_FILES "${PYBIND11_TEST_FILES}")
 
 # Create the binding library at the end
-pybind11_add_module(${TARGET_TEST_MODULE} THIN_LTO ${TARGET_TEST_MODULE}.cpp ${PYBIND11_TEST_FILES})
+pybind11_add_module(${TARGET_TEST_MODULE} THIN_LTO ${DEPTHAI_PYTHON_STABLE_ABI_ARG} ${TARGET_TEST_MODULE}.cpp ${PYBIND11_TEST_FILES})
 target_compile_definitions(${TARGET_TEST_MODULE} PRIVATE
     "DEPTHAI_PYTHON_GIL_FREE=$<BOOL:${DEPTHAI_PYTHON_GIL_FREE}>")
 

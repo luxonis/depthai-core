@@ -19,9 +19,9 @@ void bind_gpustereo(pybind11::module& m, void* pCallstack) {
     properties.def_readwrite("initialConfig", &GPUStereoProperties::initialConfig, DOC(dai, GPUStereoProperties, initialConfig));
 
     node.def_property_readonly(
-            "left", [](const GPUStereo& n) { return &n.sync->inputs["left"]; }, py::return_value_policy::reference_internal, DOC(dai, node, GPUStereo, left))
+            "left", [](const GPUStereo& n) { return &n.left; }, py::return_value_policy::reference_internal, DOC(dai, node, GPUStereo, left))
         .def_property_readonly(
-            "right", [](const GPUStereo& n) { return &n.sync->inputs["right"]; }, py::return_value_policy::reference_internal, DOC(dai, node, GPUStereo, right))
+            "right", [](const GPUStereo& n) { return &n.right; }, py::return_value_policy::reference_internal, DOC(dai, node, GPUStereo, right))
         .def_readonly("initialConfig", &GPUStereo::initialConfig, DOC(dai, node, GPUStereo, initialConfig))
         .def("setRectification", &GPUStereo::setRectification, py::arg("enable"), DOC(dai, node, GPUStereo, setRectification))
         .def_readonly("disparity", &GPUStereo::disparity, DOC(dai, node, GPUStereo, disparity))

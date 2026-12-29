@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <sstream>
 #include <stdexcept>
 
@@ -107,21 +108,26 @@ std::string getIPv4AddressAsString(std::uint32_t binary) {
 }
 
 bool isIPv4Address(const std::string& address) {
-    if(address.empty()) {
-        return false;
+    int parts = 0;
+    size_t i = 0;
+    while(true) {
+        const size_t start = i;
+        int value = 0;
+        while(i < address.size() && i - start < 4 && std::isdigit(static_cast<unsigned char>(address[i])) != 0) {
+            value = value * 10 + (address[i++] - '0');
+        }
+        const size_t digits = i - start;
+        if(digits == 0 || digits > 3 || (digits > 1 && address[start] == '0') || value > 255) {
+            return false;
+        }
+        if(++parts == 4) {
+            return i == address.size();
+        }
+        if(i == address.size() || address[i] != '.') {
+            return false;
+        }
+        ++i;
     }
-
-    uint32_t binary = 0;
-#if defined(_WIN32) || defined(__USE_W32_SOCKETS)
-    #if(_WIN32_WINNT <= 0x0501)
-    binary = inet_addr(address.c_str());  // XP has only inet_addr; it accepts leading zeros
-    return binary != INADDR_NONE;
-    #else
-    return inet_pton(AF_INET, address.c_str(), &binary) == 1;  // for Vista or higher
-    #endif
-#else
-    return inet_pton(AF_INET, address.c_str(), &binary) == 1;
-#endif
 }
 
 std::string selectLocalIpAddress(const std::vector<std::string>& candidates) {
@@ -308,12 +314,12 @@ void setThreadName(JoiningThread& thread, const std::string& name) {
 
 std::filesystem::path getTempPath() {
 #if defined(_WIN32) || defined(__USE_W32_SOCKETS)
-    auto basePath = std::filesystem::temp_directory_path() / L"depthai_XXXXXX";
-    auto baseStr = basePath.wstring();
-    if(_wmktemp_s(baseStr.data(), baseStr.size() + 1) != 0 || !std::filesystem::create_directories(baseStr)) {
-        throw std::runtime_error("Failed to create a unique temporary directory");
-    }
-    return std::filesystem::path(baseStr);
+    std::random_device random;  // Not _wmktemp_s: it has only 26 names for each thread
+    std::filesystem::path path;
+    do {
+        path = std::filesystem::temp_directory_path() / ("depthai_" + std::to_string(random()));
+    } while(!std::filesystem::create_directory(path));
+    return path;
 #else
     char tmpTemplate[] = "/tmp/depthai_XXXXXX";
     char* tmpName = mkdtemp(tmpTemplate);  // mkdtemp creates the directory automatically

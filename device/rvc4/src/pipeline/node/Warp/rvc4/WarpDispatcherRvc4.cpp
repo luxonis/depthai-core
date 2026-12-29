@@ -1,5 +1,7 @@
 #include "pipeline/node/Warp/rvc4/WarpDispatcherRvc4.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <utility>
 
@@ -32,7 +34,7 @@ void WarpDispatcher::RunAsync(const std::shared_ptr<const dai::ImgFrame>& inputF
 
     std::shared_ptr<dai::AcceleratorMemory> output = dai::AcceleratorMemory::convert(outputFrame->data);
     outputFrame->data = output;
-    std::shared_ptr<dai::AcceleratorMemory> input = dai::AcceleratorMemory::convert(inputFrame->data, dai_device_warp_min_in_bytes(handle.get()));
+    std::shared_ptr<dai::AcceleratorMemory> input = dai::AcceleratorMemory::convert(inputFrame->data, getMinInImgSize());
 
     const dai_device_image inImage = dai::device::toDeviceImage(*inputFrame, *input);
     const dai_device_image outImage = dai::device::toDeviceImage(*outputFrame, *output);
@@ -74,25 +76,22 @@ uint32_t WarpDispatcher::getMinOutImgSize() const {
     return dai_device_warp_min_out_bytes(handle.get());
 }
 
+uint32_t WarpDispatcher::getMinInImgSize() const {
+    return dai_device_warp_min_in_bytes(handle.get());
+}
+
 void WarpDispatcher::SetWarpMesh(std::vector<double>& rawGridX, std::vector<double>& rawGridY, size_t inputIndex) {
     DAI_CHECK_DEVICE(UNIT, dai_device_warp_set_mesh(handle.get(), rawGridX.data(), rawGridY.data(), rawGridX.size(), inputIndex));
 }
 
-void WarpDispatcher::SetWarpMesh(cv::Mat mesh_x, cv::Mat mesh_y, size_t inputIndex) {
+void WarpDispatcher::SetWarpMesh(const dai::imgproc::ConstImageView& mesh_x, const dai::imgproc::ConstImageView& mesh_y, size_t inputIndex) {
     std::vector<double> rawGridX, rawGridY;
 
-    if(mesh_x.type() == CV_32FC1 && mesh_y.type() == CV_32FC1) {
-        for(int i = 0; i < mesh_x.rows; i++) {
-            for(int j = 0; j < mesh_x.cols; j++) {
-                rawGridX.push_back(mesh_x.at<float>(i, j));
-                rawGridY.push_back(mesh_y.at<float>(i, j));
-            }
-        }
-    } else if(mesh_x.type() == CV_64FC1 && mesh_y.type() == CV_64FC1) {
-        for(int i = 0; i < mesh_x.rows; i++) {
-            for(int j = 0; j < mesh_x.cols; j++) {
-                rawGridX.push_back(mesh_x.at<double>(i, j));
-                rawGridY.push_back(mesh_y.at<double>(i, j));
+    if(mesh_x.elem() == dai::imgproc::Elem::F32 && mesh_y.elem() == dai::imgproc::Elem::F32) {
+        for(int i = 0; i < mesh_x.height(); i++) {
+            for(int j = 0; j < mesh_x.width(); j++) {
+                rawGridX.push_back(mesh_x.row<float>(i)[j]);
+                rawGridY.push_back(mesh_y.row<float>(i)[j]);
             }
         }
     } else {
@@ -102,9 +101,52 @@ void WarpDispatcher::SetWarpMesh(cv::Mat mesh_x, cv::Mat mesh_y, size_t inputInd
     SetWarpMesh(rawGridX, rawGridY, inputIndex);
 }
 
-void WarpDispatcher::ParseMeshResourceData(std::vector<uint8_t>& data, int width, int height, std::vector<double>& rawGridX, std::vector<double>& rawGridY) {
+void WarpDispatcher::SetWarpMeshFromMaps(const dai::imgproc::ConstImageView& mapX,
+                                         const dai::imgproc::ConstImageView& mapY,
+                                         uint32_t width,
+                                         uint32_t height,
+                                         uint32_t step,
+                                         float meshPointOffsetFromPixelCenter,
+                                         size_t inputIndex) {
+    if(mapX.elem() != dai::imgproc::Elem::F32 || mapY.elem() != dai::imgproc::Elem::F32 || mapX.size() != mapY.size() || mapX.width() < 2 || mapX.height() < 2
+       || step == 0) {
+        throw std::invalid_argument("Warp mesh requires two float maps of one size and a mesh step");
+    }
+    struct Position {
+        int first;       // The map sample before the position, so that first + 1 is a sample too
+        float fraction;  // From first to the position; outside 0..1 where the map is extrapolated
+    };
+    const auto position = [meshPointOffsetFromPixelCenter](uint32_t point, int samples) {
+        const float at = static_cast<float>(point) - meshPointOffsetFromPixelCenter;
+        const int first = std::clamp(static_cast<int>(std::floor(at)), 0, samples - 2);
+        return Position{first, at - static_cast<float>(first)};
+    };
+    std::vector<double> gridX, gridY;
+    const auto meshSize = static_cast<size_t>(width / step + 1) * (height / step + 1);
+    gridX.reserve(meshSize);
+    gridY.reserve(meshSize);
+    for(uint32_t y = 0; y <= height; y += step) {
+        const auto row = position(y, mapX.height());
+        for(uint32_t x = 0; x <= width; x += step) {
+            const auto col = position(x, mapX.width());
+            const auto sample = [&](const dai::imgproc::ConstImageView& map) {
+                const float top = (1 - col.fraction) * map.row<float>(row.first)[col.first] + col.fraction * map.row<float>(row.first)[col.first + 1];
+                const float bottom =
+                    (1 - col.fraction) * map.row<float>(row.first + 1)[col.first] + col.fraction * map.row<float>(row.first + 1)[col.first + 1];
+                return (1 - row.fraction) * top + row.fraction * bottom + meshPointOffsetFromPixelCenter;
+            };
+            gridX.push_back(sample(mapX));
+            gridY.push_back(sample(mapY));
+        }
+    }
+    SetWarpMesh(gridX, gridY, inputIndex);
+}
+
+void WarpDispatcher::ParseMeshResourceData(
+    std::vector<uint8_t>& data, int width, int height, std::vector<double>& rawGridX, std::vector<double>& rawGridY, bool alignedRows) {
     constexpr auto ALIGNMENT = 16;
-    size_t meshStride = ((size_t)((sizeof(float) * 2 * width)) + (ALIGNMENT - 1)) & ~(ALIGNMENT - 1);
+    const size_t packedStride = sizeof(float) * 2 * width;
+    const size_t meshStride = alignedRows ? (packedStride + (ALIGNMENT - 1)) & ~(ALIGNMENT - 1) : packedStride;
 
     for(int i = 0; i < height; i++) {
         for(int j = 0; j < width; j++) {

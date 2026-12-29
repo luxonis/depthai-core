@@ -7,10 +7,6 @@
 #include <string>
 #include <vector>
 
-#include "pybind11_common.hpp"
-
-#include "depthai/build/version.hpp"
-
 #include "CalibrationHandlerBindings.hpp"
 #include "CrashDumpBindings.hpp"
 #include "DatatypeBindings.hpp"
@@ -24,6 +20,7 @@
 #include "capabilities/CapabilityRangeBindings.hpp"
 #include "capabilities/ImgFrameCapabilityBindings.hpp"
 #include "common/ModelTypeBindings.hpp"
+#include "depthai/build/version.hpp"
 #include "depthai/depthai.hpp"
 #include "log/LogBindings.hpp"
 #include "modelzoo/ZooBindings.hpp"
@@ -32,6 +29,7 @@
 #include "pipeline/AssetManagerBindings.hpp"
 #include "pipeline/CommonBindings.hpp"
 #include "pipeline/FilterParamsBindings.hpp"
+#include "pybind11_common.hpp"
 #ifdef DEPTHAI_HAVE_BETA
 void bind_beta_multidevicecalibrationhandler(pybind11::module& m, void* pCallstack);
 #endif  // DEPTHAI_HAVE_BETA

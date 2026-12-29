@@ -3,9 +3,8 @@
 #include <vector>
 
 #include "DatatypeBindings.hpp"
-#include "pipeline/CommonBindings.hpp"
-
 #include "depthai/pipeline/datatype/GateControl.hpp"
+#include "pipeline/CommonBindings.hpp"
 
 void bind_gate_control(pybind11::module& m, void* pCallstack) {
     using namespace dai;

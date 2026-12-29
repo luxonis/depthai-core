@@ -26,6 +26,7 @@
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImgDetections.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/pipeline/datatype/SegmentationMask.hpp"
 #include "depthai/pipeline/datatype/SpatialImgDetections.hpp"
 #include "depthai/pipeline/datatype/Tracklets.hpp"
 #include "depthai/pipeline/node/ObjectTracker.hpp"
@@ -450,22 +451,10 @@ TEST_CASE("ImgDetections segmentation mask operations", "[ImgDetections][Segment
         REQUIRE(byIndex.cols == mask.cols);
         REQUIRE(byIndex.type() == CV_8UC1);
 
-        int expectedMatches = 0;
-        for(int r = 0; r < rows; ++r) {
-            for(int c = 0; c < cols; ++c) {
-                if(mask.at<uint8_t>(r, c) == targetIndex) {
-                    ++expectedMatches;
-                }
-            }
-        }
-        REQUIRE(cv::countNonZero(byIndex) == expectedMatches);
-        if(expectedMatches > 0) {
-            double minVal = 0.0;
-            double maxVal = 0.0;
-            cv::minMaxLoc(byIndex, &minVal, &maxVal);
-            REQUIRE(minVal == 0.0);
-            REQUIRE(maxVal == 255.0);
-        }
+        const int expectedMatches = cv::countNonZero(mask == targetIndex);
+        REQUIRE(expectedMatches > 0);
+        REQUIRE(cv::countNonZero((byIndex == 0) != (mask == targetIndex)) == 0);
+        REQUIRE(cv::countNonZero(byIndex == 255) == rows * cols - expectedMatches);
 
         detections.detections.clear();
         detections.detections.resize(3);
@@ -500,9 +489,55 @@ TEST_CASE("ImgDetections segmentation mask operations", "[ImgDetections][Segment
         cv::Mat allBackground;
         cv::compare(missingClass, 255, allBackground, cv::CmpTypes::CMP_EQ);
         REQUIRE(cv::countNonZero(allBackground) == missingClass.rows * missingClass.cols);
+
+        cv::Mat backgroundMask(rows, cols, CV_8UC1, cv::Scalar(255));
+        backgroundMask.at<uint8_t>(0, 0) = 0;
+        detections.setCvSegmentationMask(backgroundMask);
+        detections.detections.assign(300, ImgDetection{});
+        detections.detections[0].label = 5;
+        detections.detections[255].label = 5;
+        std::optional<cv::Mat> optManyDetections = detections.getCvSegmentationMaskByClass(5);
+        REQUIRE(optManyDetections.has_value());
+        REQUIRE(cv::countNonZero(*optManyDetections == 0) == 1);
     }
 #endif
 }
+
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+TEST_CASE("SegmentationMask contours and bounding boxes of one index", "[SegmentationMask][Segmentation]") {
+    constexpr std::size_t width = 12;
+    constexpr std::size_t height = 10;
+    std::vector<uint8_t> data(width * height, 255);
+    for(std::size_t y = 3; y <= 7; ++y) {
+        for(std::size_t x = 2; x <= 6; ++x) data[y * width + x] = 3;
+    }
+    const auto mask = std::make_shared<dai::SegmentationMask>(data, width, height);
+
+    const auto contours = mask->getContour(3);
+    REQUIRE(contours.size() == 1);
+    std::vector<std::pair<float, float>> corners;
+    for(const auto& p : contours[0]) corners.emplace_back(p.x, p.y);
+    std::sort(corners.begin(), corners.end());
+    CHECK(corners == std::vector<std::pair<float, float>>{{2.f, 3.f}, {2.f, 7.f}, {6.f, 3.f}, {6.f, 7.f}});
+    CHECK(mask->getContour(9).empty());
+
+    const auto upright = mask->getBoundingBoxes(3, false);
+    REQUIRE(upright.size() == 1);
+    CHECK(upright[0].center.x == Catch::Approx(4.5f / width));
+    CHECK(upright[0].center.y == Catch::Approx(5.5f / height));
+    CHECK(upright[0].size.width == Catch::Approx(5.f / width));
+    CHECK(upright[0].size.height == Catch::Approx(5.f / height));
+
+    const auto rotated = mask->getBoundingBoxes(3, true);
+    REQUIRE(rotated.size() == 1);
+    CHECK(rotated[0].center.x == Catch::Approx(4.f / width));
+    CHECK(rotated[0].center.y == Catch::Approx(5.f / height));
+    CHECK(rotated[0].size.width == Catch::Approx(4.f / width));
+    CHECK(rotated[0].size.height == Catch::Approx(4.f / height));
+
+    CHECK(dai::SegmentationMask().getContour(3).empty());
+}
+#endif
 
 TEST_CASE("Transformed detection coordinates enclose the physical rotated box", "[ImgDetections][Transformations]") {
     const auto size = GENERATE(std::make_pair(800U, 500U), std::make_pair(500U, 800U));
