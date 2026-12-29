@@ -13,6 +13,17 @@ endfunction()
 function(add_default_flags target)
     cmake_parse_arguments(ADF "LEAN" "" "" ${ARGN})
     if ("${CMAKE_CXX_COMPILER_ID}" MATCHES "^(AppleClang|Clang|GNU)$")
+        # The project is C++17. A newer Clang only warns about a C++20 feature (for example a lambda that captures
+        # a structured binding), but the older Apple Clang of the macOS release builds stops with an error.
+        add_flag(${target} -Werror=c++20-extensions)
+        if(DEPTHAI_WERROR)
+            target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Werror>)
+            # GCC finds these two after inlining, mostly in standard library code, and the results change when
+            # the unity batches change. They stay warnings.
+            add_flag(${target} -Wno-error=null-dereference)
+            add_flag(${target} -Wno-error=maybe-uninitialized)
+        endif()
+
         if(NOT ADF_LEAN)
             # enable those flags
             add_flag(${target} -Wall)
