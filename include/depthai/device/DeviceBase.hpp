@@ -698,7 +698,7 @@ class DeviceBase {
     /**
      * Removes a callback
      *
-     * A callback can remove itself. A call that runs on another thread at the same time can still end after this function returns.
+     * When a call of the callback runs on another thread, this function waits until that call ends. A callback can remove itself.
      *
      * @param callbackId Id of callback to be removed
      * @returns True if callback was removed, false otherwise
@@ -1451,10 +1451,6 @@ class DeviceBase {
     mutable std::mutex deviceInfoMtx;  // Guards deviceInfo: written by the constructor and the monitor thread, read by any thread
     DeviceInfo deviceInfo;
     std::optional<Version> bootloaderVersion;
-
-    int uniqueCallbackId = 0;
-    std::mutex logCallbackMapMtx;
-    std::unordered_map<int, std::shared_ptr<const std::function<void(LogMessage)>>> logCallbackMap;
 
     std::mutex crashdumpCallbackMtx;
     std::function<void(std::shared_ptr<CrashDump>)> crashdumpCallback;

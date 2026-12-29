@@ -1,3 +1,4 @@
+#include <atomic>
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <future>
@@ -5,6 +6,7 @@
 #include <vector>
 
 #include "depthai/utility/LockingQueue.hpp"
+#include "utility/CallbackRegistry.hpp"
 
 TEST_CASE("LockingQueue - callbacks can use the queue", "[LockingQueue][callback]") {
     dai::LockingQueue<int> queue(2, true);
@@ -49,4 +51,44 @@ TEST_CASE("LockingQueue - a waiting reader gets the item while the push callback
 
     REQUIRE(readerGotItemDuringCallback);
     REQUIRE(poppedValue.get() == 7);
+}
+
+TEST_CASE("CallbackRegistry - a callback can remove itself", "[CallbackRegistry][callback]") {
+    dai::utility::CallbackRegistry<int> registry;
+    int calls = 0;
+    bool removed = false;
+    int id = -1;
+    id = registry.add([&](int) {
+        calls++;
+        removed = registry.remove(id);
+    });
+
+    registry.forEach([](const std::function<void(int)>& callback) { callback(1); });
+    registry.forEach([](const std::function<void(int)>& callback) { callback(2); });
+
+    REQUIRE(removed);
+    REQUIRE(calls == 1);
+    REQUIRE(registry.empty());
+}
+
+TEST_CASE("CallbackRegistry - remove waits for a call on another thread", "[CallbackRegistry][callback]") {
+    dai::utility::CallbackRegistry<int> registry;
+    std::promise<void> started;
+    std::promise<void> release;
+    auto released = release.get_future().share();
+    std::atomic<bool> finished{false};
+    int id = registry.add([&](int) {
+        started.set_value();
+        released.wait();
+        finished = true;
+    });
+
+    std::thread caller([&]() { registry.forEach([](const std::function<void(int)>& callback) { callback(1); }); });
+    started.get_future().wait();
+    auto removed = std::async(std::launch::async, [&]() { return registry.remove(id); });
+    REQUIRE(removed.wait_for(std::chrono::milliseconds(200)) == std::future_status::timeout);
+    release.set_value();
+    REQUIRE(removed.get());
+    REQUIRE(finished);
+    caller.join();
 }
