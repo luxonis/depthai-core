@@ -169,11 +169,11 @@ class ImageManipMemory : public OffsetMemory {
 
    public:
     ImageManipMemory() = default;
-    ImageManipMemory(size_t size) {
+    explicit ImageManipMemory(size_t size) {
         _data = std::make_shared<std::vector<uint8_t>>(size);
         _span = span(*_data);
     }
-    ImageManipMemory(span<uint8_t> data) : _span(data) {}
+    explicit ImageManipMemory(span<uint8_t> data) : _span(data) {}
     span<uint8_t> getData() override {
         return _span;
     }
@@ -226,7 +226,7 @@ class ImageManipBuffer {
 
    public:
     ImageManipBuffer() = default;
-    ImageManipBuffer(size_t size) : _data(size) {}
+    explicit ImageManipBuffer(size_t size) : _data(size) {}
     T* data() {
         return _data.data();
     }
