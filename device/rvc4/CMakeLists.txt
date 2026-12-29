@@ -664,16 +664,6 @@ target_include_directories(depthai-device-core
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/src/pipeline/node/GPUStereo/gpu_stereo>"
 )
 
-# Add clang format after specifying include directories
-option(DEPTHAI_DEVICE_KB_CLANG_FORMAT "Enable clang-format target" ON)
-
-if(DEPTHAI_DEVICE_KB_CLANG_FORMAT)
-    # HEADER DIRECTORIES
-    set(header_dirs "${CMAKE_CURRENT_LIST_DIR}/include")
-    include(ClangFormat)
-    target_clangformat_setup(depthai-device-core "${header_dirs}")
-endif()
-
 # Force Colored output when using Ninja
 # Global option - affects all targets
 option(FORCE_COLORED_OUTPUT "Always produce ANSI-colored output (GNU/Clang only)" OFF)
