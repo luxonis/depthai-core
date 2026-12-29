@@ -552,13 +552,15 @@ void DetectionParser::run() {
         auto tAfterMessageBeginning = steady_clock::now();
         dai::NNData& inputData = *sharedInputData;
 
-        if(!inputData.transformation.has_value()) {
+        const auto& transformation = inputData.transformation;
+        if(transformation.has_value()) {
+            if(!imgSizesSet) {
+                std::tie(imgWidth, imgHeight) = transformation->getSize();
+                imgSizesSet = true;
+            }
+        } else if(!imgSizesSet || properties.parser.nnFamily != DetectionNetworkType::MOBILENET) {
             logger->warn("No image size provided for detection parser. Skipping processing and sending empty detections.");
             continue;
-        }
-        if(!imgSizesSet) {
-            std::tie(imgWidth, imgHeight) = inputData.transformation->getSize();
-            imgSizesSet = true;
         }
 
         switch(properties.parser.nnFamily) {
