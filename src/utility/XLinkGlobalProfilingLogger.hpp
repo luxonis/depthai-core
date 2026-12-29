@@ -27,8 +27,6 @@ class XLinkGlobalProfilingLogger {
     void operator=(XLinkGlobalProfilingLogger const&) = delete;
 
     void enable(bool enable);
-    void setRate(float hz);
-    float getRate();
 };
 
 }  // namespace dai

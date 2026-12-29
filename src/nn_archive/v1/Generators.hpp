@@ -21,16 +21,12 @@ namespace dai {
 namespace nn_archive {
 namespace v1 {
 void from_json(const json& j, PreprocessingBlock& x);
-void to_json(json& j, const PreprocessingBlock& x);
 
 void from_json(const json& j, Input& x);
-void to_json(json& j, const Input& x);
 
 void from_json(const json& j, MetadataClass& x);
-void to_json(json& j, const MetadataClass& x);
 
 void from_json(const json& j, Output& x);
-void to_json(json& j, const Output& x);
 
 void from_json(const json& j, RuntimeImplementation& x);
 void to_json(json& j, const RuntimeImplementation& x);
@@ -42,16 +38,12 @@ void from_json(const json& j, RuntimeDependencies& x);
 void to_json(json& j, const RuntimeDependencies& x);
 
 void from_json(const json& j, Model& x);
-void to_json(json& j, const Model& x);
 
 void from_json(const json& j, Config& x);
-void to_json(json& j, const Config& x);
 
 void from_json(const json& j, DataType& x);
-void to_json(json& j, const DataType& x);
 
 void from_json(const json& j, InputType& x);
-void to_json(json& j, const InputType& x);
 
 inline void from_json(const json& j, PreprocessingBlock& x) {
     x.daiType = get_stack_optional<std::string>(j, "dai_type");
@@ -65,16 +57,6 @@ inline void from_json(const json& j, PreprocessingBlock& x) {
     }
 }
 
-inline void to_json(json& j, const PreprocessingBlock& x) {
-    j = json::object();
-    j["dai_type"] = x.daiType;
-    j["interleaved_to_planar"] = x.interleavedToPlanar;
-    j["mean"] = x.mean;
-    j["reverse_channels"] = x.reverseChannels;
-    j["scale"] = x.scale;
-    j["resize_mode"] = x.resizeMode;
-}
-
 inline void from_json(const json& j, Input& x) {
     x.dtype = j.at("dtype").get<DataType>();
     x.inputType = j.at("input_type").get<InputType>();
@@ -84,27 +66,10 @@ inline void from_json(const json& j, Input& x) {
     x.shape = j.at("shape").get<std::vector<int64_t>>();
 }
 
-inline void to_json(json& j, const Input& x) {
-    j = json::object();
-    j["dtype"] = x.dtype;
-    j["input_type"] = x.inputType;
-    j["layout"] = x.layout;
-    j["name"] = x.name;
-    j["preprocessing"] = x.preprocessing;
-    j["shape"] = x.shape;
-}
-
 inline void from_json(const json& j, MetadataClass& x) {
     x.name = j.at("name").get<std::string>();
     x.path = j.at("path").get<std::string>();
     x.precision = get_stack_optional<DataType>(j, "precision");
-}
-
-inline void to_json(json& j, const MetadataClass& x) {
-    j = json::object();
-    j["name"] = x.name;
-    j["path"] = x.path;
-    j["precision"] = x.precision;
 }
 
 inline void from_json(const json& j, Output& x) {
@@ -112,14 +77,6 @@ inline void from_json(const json& j, Output& x) {
     x.layout = get_stack_optional<std::string>(j, "layout");
     x.name = j.at("name").get<std::string>();
     x.shape = get_stack_optional<std::vector<int64_t>>(j, "shape");
-}
-
-inline void to_json(json& j, const Output& x) {
-    j = json::object();
-    j["dtype"] = x.dtype;
-    j["layout"] = x.layout;
-    j["name"] = x.name;
-    j["shape"] = x.shape;
 }
 
 namespace detail {
@@ -187,24 +144,9 @@ inline void from_json(const json& j, Model& x) {
     x.runtimeDependencies = get_stack_optional<RuntimeDependencies>(j, "runtime_dependencies");
 }
 
-inline void to_json(json& j, const Model& x) {
-    j = json::object();
-    j["heads"] = x.heads;
-    j["inputs"] = x.inputs;
-    j["metadata"] = x.metadata;
-    j["outputs"] = x.outputs;
-    if(x.runtimeDependencies) j["runtime_dependencies"] = *x.runtimeDependencies;
-}
-
 inline void from_json(const json& j, Config& x) {
     x.configVersion = get_stack_optional<std::string>(j, "config_version");
     x.model = j.at("model").get<Model>();
-}
-
-inline void to_json(json& j, const Config& x) {
-    j = json::object();
-    j["config_version"] = x.configVersion;
-    j["model"] = x.model;
 }
 
 inline void from_json(const json& j, DataType& x) {
@@ -243,58 +185,6 @@ inline void from_json(const json& j, DataType& x) {
     }
 }
 
-inline void to_json(json& j, const DataType& x) {
-    switch(x) {
-        case DataType::BOOLEAN:
-            j = "boolean";
-            break;
-        case DataType::FLOAT16:
-            j = "float16";
-            break;
-        case DataType::FLOAT32:
-            j = "float32";
-            break;
-        case DataType::FLOAT64:
-            j = "float64";
-            break;
-        case DataType::INT16:
-            j = "int16";
-            break;
-        case DataType::INT32:
-            j = "int32";
-            break;
-        case DataType::INT4:
-            j = "int4";
-            break;
-        case DataType::INT64:
-            j = "int64";
-            break;
-        case DataType::INT8:
-            j = "int8";
-            break;
-        case DataType::STRING:
-            j = "string";
-            break;
-        case DataType::UINT16:
-            j = "uint16";
-            break;
-        case DataType::UINT32:
-            j = "uint32";
-            break;
-        case DataType::UINT4:
-            j = "uint4";
-            break;
-        case DataType::UINT64:
-            j = "uint64";
-            break;
-        case DataType::UINT8:
-            j = "uint8";
-            break;
-        default:
-            throw std::runtime_error("Unexpected value in enumeration \"[object Object]\": " + std::to_string(static_cast<int>(x)));
-    }
-}
-
 inline void from_json(const json& j, InputType& x) {
     if(j == "image")
         x = InputType::IMAGE;
@@ -302,19 +192,6 @@ inline void from_json(const json& j, InputType& x) {
         x = InputType::RAW;
     else {
         throw std::runtime_error("Input JSON does not conform to schema!");
-    }
-}
-
-inline void to_json(json& j, const InputType& x) {
-    switch(x) {
-        case InputType::IMAGE:
-            j = "image";
-            break;
-        case InputType::RAW:
-            j = "raw";
-            break;
-        default:
-            throw std::runtime_error("Unexpected value in enumeration \"[object Object]\": " + std::to_string(static_cast<int>(x)));
     }
 }
 }  // namespace v1

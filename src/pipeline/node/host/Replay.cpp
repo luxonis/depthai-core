@@ -672,11 +672,6 @@ void ReplayVideo::releaseAfterStop() {
     runtime.reset();
 }
 
-void ReplayVideo::invalidatePrepare() {
-    prepared = false;
-    runtime.reset();
-}
-
 bool ReplayVideo::isSupportedOutFrameType(ImgFrame::Type type) {
     return replay::isReplayOutType(type);
 }
@@ -1129,11 +1124,6 @@ void ReplayMetadataOnly::releaseAfterStop() {
     if(runtime == nullptr) return;
     releaseRuntime(*runtime, pimpl->logger);
     rearmPipelineStop = false;
-    prepared = false;
-    runtime.reset();
-}
-
-void ReplayMetadataOnly::invalidatePrepare() {
     prepared = false;
     runtime.reset();
 }

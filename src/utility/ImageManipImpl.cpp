@@ -37,10 +37,6 @@ overloaded(Ts...) -> overloaded<Ts...>;
 inline bool floatEq(float a, float b) {
     return fabsf(a - b) <= 1e-6f;
 }
-inline bool isSingleChannel(const dai::ImgFrame::Type type) {
-    return type == dai::ImgFrame::Type::GRAY8 || type == dai::ImgFrame::Type::RAW8 || type == dai::ImgFrame::Type::RAW16 || type == dai::ImgFrame::Type::GRAYF16
-           || type == dai::ImgFrame::Type::RAW32;
-}
 
 #ifndef RVC2_FW
 namespace {
