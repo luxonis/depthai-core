@@ -738,6 +738,154 @@ class RepoHygieneGitTests(unittest.TestCase):
         self.assertIn("[test-copy-paste-clone]", out[0])
         self.assertIn("new_clone_test.cpp", out[0])
 
+    def test_cmake_bracket_comments_unconditional_replace_variables_and_removed_registration(self):
+        self.write(
+            "bindings/python/tests/CMakeLists.txt",
+            'set(EXTRA_TEST "var_registered_test.py")\n'
+            'set(PYBIND11_TEST_FILES "removed_test.py" "cleared_test.py")\n'
+            'set(PYBIND11_TEST_FILES "removed_test.py")\n'
+            'list(APPEND PYBIND11_TEST_FILES ${EXTRA_TEST})\n'
+            'if(DEPTHAI_BUILD_BETA)\n'
+            '    set(PYBIND11_TEST_FILES "beta_only_test.py")\n'
+            'endif()\n'
+            '#[[set(PYBIND11_TEST_FILES "bracket_commented_test.py")]]\n'
+            '#[=[\n'
+            'list(APPEND PYBIND11_TEST_FILES "multiline_bracket_test.py")\n'
+            ']=]\n',
+        )
+        self.write("bindings/python/tests/var_registered_test.py", "def test_ok():\n    assert 1 == 1\n")
+        self.write("bindings/python/tests/beta_only_test.py", "def test_beta():\n    assert 2 == 2\n")
+        self.write("bindings/python/tests/removed_test.py", "def test_removed():\n    assert 3 == 3\n")
+        self.write("bindings/python/tests/cleared_test.py", "def test_cleared():\n    assert 4 == 4\n")
+        self.write("bindings/python/tests/bracket_commented_test.py", "def test_bracket():\n    assert 5 == 5\n")
+        self.write("bindings/python/tests/multiline_bracket_test.py", "def test_mbracket():\n    assert 6 == 6\n")
+        self.commit("test cmake bracket comments, overwrite, and vars")
+
+        code, out, _ = self.run_checker("--base", "base")
+        self.assertEqual(code, 1)
+        flagged = {line.split(":", 1)[0] for line in out if "[pytest-registration]" in line}
+        self.assertEqual(
+            flagged,
+            {
+                "bindings/python/tests/cleared_test.py",
+                "bindings/python/tests/bracket_commented_test.py",
+                "bindings/python/tests/multiline_bracket_test.py",
+            },
+        )
+
+        self.git("tag", "before_unreg")
+        self.write(
+            "bindings/python/tests/CMakeLists.txt",
+            'set(EXTRA_TEST "var_registered_test.py")\n'
+            'set(PYBIND11_TEST_FILES)\n'
+            'list(APPEND PYBIND11_TEST_FILES ${EXTRA_TEST})\n'
+            'if(DEPTHAI_BUILD_BETA)\n'
+            '    set(PYBIND11_TEST_FILES "beta_only_test.py")\n'
+            'endif()\n',
+        )
+        self.commit("remove removed_test.py from cmake without touching python file")
+        code, out, _ = self.run_checker("--base", "before_unreg")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out), 1)
+        self.assertIn("[pytest-registration]", out[0])
+        self.assertIn("removed_test.py", out[0])
+
+    def test_cpp_raw_strings_multiline_tautologies_and_all_sleep_spellings(self):
+        self.write(
+            "tests/src/onhost_tests/raw_and_sleep_test.cpp",
+            'const char* fixture = R"fixture(\n'
+            'REQUIRE(true)\n'
+            'sleep_for(100)\n'
+            'sleep(1)\n'
+            ')fixture";\n'
+            'void test_fn(int x) {\n'
+            '    REQUIRE(\n'
+            '        true\n'
+            '    );\n'
+            '    sleep(1);\n'
+            '    nanosleep(nullptr, nullptr);\n'
+            '    Sleep(100);\n'
+            '}\n',
+        )
+        self.write(
+            "tests/CMakeLists.txt",
+            BASE_CMAKE
+            + "\ndai_add_test(raw_and_sleep_test src/onhost_tests/raw_and_sleep_test.cpp)\n"
+            + "dai_set_test_labels(raw_and_sleep_test onhost ci)\n",
+        )
+        self.commit("add raw string, multiline tautology, and sleep spellings")
+        code, out, _ = self.run_checker("--base", "base")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out), 4, out)
+        self.assertTrue(any("raw_and_sleep_test.cpp:7:" in line and "[test-tautology]" in line for line in out))
+        sleep_lines = sorted(int(line.split(":")[1]) for line in out if "[test-host-sleep]" in line)
+        self.assertEqual(sleep_lines, [10, 11, 12])
+
+    def test_python_sleep_aliases_multiline_spans_and_hash_inside_strings_for_clones(self):
+        self.write(
+            "bindings/python/tests/CMakeLists.txt",
+            'set(PYBIND11_TEST_FILES\n'
+            '    "aliases_test.py"\n'
+            '    "hash_alpha_test.py"\n'
+            '    "hash_beta_test.py"\n'
+            ')\n',
+        )
+        self.write(
+            "bindings/python/tests/aliases_test.py",
+            "import time as t\n"
+            "from time import sleep\n"
+            "from time import sleep as snooze\n"
+            "def test_existing(actual):\n"
+            "    assert (\n"
+            "        actual\n"
+            "    )\n"
+            "    t.sleep(\n"
+            "        0.1\n"
+            "    )\n"
+            "    sleep(0.1)\n"
+            "    snooze(0.1)\n",
+        )
+        alpha_body = "".join(
+            f'    assert compute_component_value({i}, "pipeline_node_descriptor") == "component#alpha_{i}"\n'
+            for i in range(24)
+        )
+        beta_body = "".join(
+            f'    assert compute_component_value({i}, "pipeline_node_descriptor") == "component#beta_{i}"\n'
+            for i in range(24)
+        )
+        self.write("bindings/python/tests/hash_alpha_test.py", f"def test_alpha():\n{alpha_body}")
+        self.write("bindings/python/tests/hash_beta_test.py", f"def test_beta():\n{beta_body}")
+        self.commit("seed python alias and hash-string tests")
+        self.git("tag", "before_py_edits")
+
+        code, out, _ = self.run_checker("--base", "base")
+        self.assertEqual(code, 1)
+        sleep_lines = sorted(int(line.split(":")[1]) for line in out if "[test-host-sleep]" in line)
+        self.assertEqual(sleep_lines, [8, 11, 12])
+        self.assertFalse(any("[test-copy-paste-clone]" in line for line in out), out)
+
+        self.write(
+            "bindings/python/tests/aliases_test.py",
+            "import time as t\n"
+            "from time import sleep\n"
+            "from time import sleep as snooze\n"
+            "def test_existing(actual):\n"
+            "    assert (\n"
+            "        True\n"
+            "    )\n"
+            "    t.sleep(\n"
+            "        0.2\n"
+            "    )\n"
+            "    sleep(0.1)\n"
+            "    snooze(0.1)\n",
+        )
+        self.commit("edit inner lines of multiline assert and sleep")
+        code, out, _ = self.run_checker("--base", "before_py_edits")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out), 2, out)
+        self.assertTrue(any("aliases_test.py:5:" in line and "[test-tautology]" in line for line in out))
+        self.assertTrue(any("aliases_test.py:8:" in line and "[test-host-sleep]" in line for line in out))
+
 
 if __name__ == "__main__":
     unittest.main()
