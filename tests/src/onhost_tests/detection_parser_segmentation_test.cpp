@@ -52,7 +52,7 @@ TEST_CASE("Segmentation mask keeps instance values unique past 255 detections", 
     std::vector<DetectionCandidate> candidates;
     for(int i = 0; i < numDetections; ++i) {
         const int row = i / width;
-        const float x = float(i % width), y = float(row);
+        const float x = static_cast<float>(i % width), y = static_cast<float>(row);
         candidates.push_back(box(x, y, x + 1, y + 1));
     }
 

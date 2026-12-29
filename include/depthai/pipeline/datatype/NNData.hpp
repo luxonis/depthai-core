@@ -349,7 +349,8 @@ class NNData : public Buffer, public ProtoSerializable {
                 }
             } else if(dataType == dai::TensorInfo::DataType::U16F) {
                 for(size_t i = 0; i < tensorSize; ++i, ++value) {
-                    *(uint16_t*)(&vecData->data()[2 * i + offset]) = (uint16_t)*value;  // NOLINT(bugprone-signed-char-misuse): numeric int8
+                    *reinterpret_cast<uint16_t*>(&vecData->data()[2 * i + offset]) =
+                        static_cast<uint16_t>(*value);  // NOLINT(bugprone-signed-char-misuse): numeric int8
                 }
             } else if(dataType == dai::TensorInfo::DataType::FP16) {
                 for(size_t i = 0; i < tensorSize; ++i, ++value) {
@@ -361,7 +362,8 @@ class NNData : public Buffer, public ProtoSerializable {
                 }
             } else if(dataType == dai::TensorInfo::DataType::INT) {
                 for(size_t i = 0; i < tensorSize; ++i, ++value) {
-                    *(int32_t*)(&vecData->data()[4 * i + offset]) = (int32_t)*value;  // NOLINT(bugprone-signed-char-misuse): numeric int8
+                    *reinterpret_cast<int32_t*>(&vecData->data()[4 * i + offset]) =
+                        static_cast<int32_t>(*value);  // NOLINT(bugprone-signed-char-misuse): numeric int8
                 }
             } else if(dataType == dai::TensorInfo::DataType::U8F) {
                 for(size_t i = 0; i < tensorSize; ++i, ++value) {
