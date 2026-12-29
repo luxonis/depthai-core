@@ -117,10 +117,10 @@ static cv::Mat palette(int map) {
 }
 TEST_CASE("clusters are drawn as points, each cluster in its own colour of the OpenCV rainbow") {
     const auto rainbow = palette(cv::COLORMAP_RAINBOW);
-    std::set<ColorOf> free;
+    std::set<ColorOf> all, used;
     for(int i = 0; i < 256; ++i) {
         const auto& bgr = rainbow.at<cv::Vec3b>(i);  // depthai-nodes gives the BGR colour of OpenCV as RGB
-        free.insert({bgr[0] / 255.f, bgr[1] / 255.f, bgr[2] / 255.f, 1});
+        all.insert({bgr[0] / 255.f, bgr[1] / 255.f, bgr[2] / 255.f, 1});
     }
     Rand r(1);
     const int n = GENERATE(0, 1, 2, 7, 127, 128, 255);
@@ -130,10 +130,17 @@ TEST_CASE("clusters are drawn as points, each cluster in its own colour of the O
     CHECK(std::get<std::shared_ptr<dai::ImgAnnotations>>(m.getVisualizationMessage())->getTimestampDevice() == m.getTimestampDevice());
     const auto a = drawing(m).points;
     REQUIRE(a.size() == size_t(n));
+    size_t exact = 0;
     for(int i = 0; i < n; ++i) {
         check(a[i], Points::POINTS, at[i]);
-        CHECK(free.erase(color(a[i].outlineColor)) == 1);
+        const auto got = color(a[i].outlineColor);
+        CHECK(used.insert(got).second);
+        CHECK(std::any_of(all.begin(), all.end(), [&](const ColorOf& c) {
+            return std::equal(c.begin(), c.end(), got.begin(), [](float x, float y) { return std::abs(x - y) < 1.5f / 255; });
+        }));
+        exact += all.count(got);
     }
+    CHECK(exact * 10 >= used.size() * 9);  // Some values are a half before they are rounded: there a CPU with FMA can give the next step
     m.clusters.resize(256);
     CHECK_THROWS_AS(m.getVisualizationMessage(), std::runtime_error);
 }
