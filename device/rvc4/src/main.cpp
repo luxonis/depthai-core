@@ -716,6 +716,8 @@ int main(int argc, char** args) {
     std::thread systemLogThread;
     std::atomic<bool> isLowMemoryCheckRunning{true};
     std::thread lowMemoryCheckThread;
+    std::mutex lowMemoryCheckMutex;
+    std::condition_variable lowMemoryCheckCv;
     using namespace std::chrono;
     std::atomic<float> loggingRateHz{1.0f};
     std::mutex loggingRateHzMtx;
@@ -1328,10 +1330,10 @@ int main(int argc, char** args) {
             loggingRateHzCv.notify_all();
         });
         rpcHandle(*mainRpc, "getSystemInformationLoggingRate", [&loggingRateHz]() { return loggingRateHz.load(); });
-        lowMemoryCheckThread = std::thread([&isLowMemoryCheckRunning]() {
+        lowMemoryCheckThread = std::thread([&isLowMemoryCheckRunning, &lowMemoryCheckMutex, &lowMemoryCheckCv]() {
             const auto systemLogger = pipelineBuilder.getSystemLogger();
             Measurements measurements(systemLogger);
-            const auto LOW_DDR_MEMORY_CHECK_PERIOD = std::chrono::duration<float>(1.0f / 30.0f);
+            constexpr auto LOW_DDR_MEMORY_CHECK_PERIOD = std::chrono::seconds(1);
             constexpr auto LOW_DDR_MEMORY_WARNING_PERIOD = std::chrono::seconds(60);
             constexpr int64_t LOW_DDR_FREE_MEMORY_THRESHOLD_PERCENT = 5;
             auto lastLowMemoryWarning = std::chrono::steady_clock::now() - LOW_DDR_MEMORY_WARNING_PERIOD;
@@ -1348,7 +1350,8 @@ int main(int argc, char** args) {
                                        ddr.remaining * 100.0f / ddr.total);
                     lastLowMemoryWarning = now;
                 }
-                std::this_thread::sleep_for(LOW_DDR_MEMORY_CHECK_PERIOD);
+                std::unique_lock<std::mutex> lock(lowMemoryCheckMutex);
+                lowMemoryCheckCv.wait_for(lock, LOW_DDR_MEMORY_CHECK_PERIOD, [&isLowMemoryCheckRunning]() { return !isLowMemoryCheckRunning; });
             }
         });
         systemLogThread = std::thread([&isSystemLogRunning, &loggingRateHz, &loggingRateHzMtx, &loggingRateHzCv, &systemLogSleepCv, &systemLogSleepMutex]() {
@@ -1456,6 +1459,10 @@ int main(int argc, char** args) {
     {
         std::lock_guard<std::mutex> lock(loggingRateHzMtx);  // Notify under the lock, so the predicate wait cannot miss the stop
         loggingRateHzCv.notify_all();
+    }
+    {
+        std::lock_guard<std::mutex> lock(lowMemoryCheckMutex);
+        lowMemoryCheckCv.notify_all();
     }
     systemLogSleepCv.notify_all();
     if(systemLogThread.joinable()) systemLogThread.join();
