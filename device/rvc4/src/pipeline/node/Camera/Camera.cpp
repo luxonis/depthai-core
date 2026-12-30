@@ -800,9 +800,6 @@ std::shared_ptr<dai::ImgFrame> Camera::makeFrame(CameraSensor::FrameCallbackArgs
 
     if(interleaved) {
         throw std::runtime_error("Interleaved mode not supported yet");
-        // // TODO switch to ImageManip instead, with a CSC only path, and profile
-        // frame->data = std::make_shared<VpuDataMemory>(size);
-        // toPlanar(frame->data->getData(), data->getData().data(), width, height);
     } else {
         frame->data = args.data;
     }
@@ -1347,8 +1344,6 @@ void Camera::buildStage2() {
 
     DAI_CHECK_IN(sensorConfig);
     setupResizers(*sensorConfig);
-
-    // validateSettings(); // TODO(jakgra) reenable if needed
 }
 
 void Camera::buildStage3() {
@@ -1412,43 +1407,6 @@ void Camera::sensorErrorCbRemove(void* opaqueHandle) {
     if(cameraSensor) {
         cameraSensor->sensorErrorCbRemove(opaqueHandle);
     }
-}
-
-void Camera::validateSettings() {
-    /*
-      auto sensorConfig = getSensorConfig();
-      // TODO(Jakob) - this is not robust, we should rather pass the limitations over from lower stack
-      if(sensorConfig.size.width == 8000 || sensorConfig.size.height == 6000) {
-          // A few limitations apply when a camera is running at 8k
-          // 1. Only one additional camera can be run at the same time
-          // 2. Only one output can be connected at a time, even if it's the raw output
-
-          // Use only warnings, since this might get fixed with an OS update in the future
-
-          // Check if there are any other cameras running
-          if(camerasInThePipeline.size() > 2) {
-              logger->warn(
-                  "When running a camera at 8000x6000 resolution, only one additional camera can be run at the same time, while {} are currently running. Please
-      " "consider running the camera at a lower resolution.", camerasInThePipeline.size());
-          }
-
-          auto numOutputs = numRaw + dynamicOutputs.size();
-          if(numOutputs > 1) {
-              logger->warn(
-                  "When running a camera at 8000x6000 resolution, only one output can be connected at a time. Consider running the camera at a lower resolution
-      " "or only using one output.");
-          }
-      }
-
-      if(numRaw) {
-          if(dynamicOutputs.size() > 1) {
-              logger->warn(
-                  "When running a camera with raw output, only one additional output can be connected at a time, while {} are currently connected. Please "
-                  "consider running the camera with only one output.",
-                  dynamicOutputs.size());
-          }
-      }
-      */
 }
 
 void Camera::setToFExposure(uint32_t exposureTimeUs, uint32_t sensitivityIso) {

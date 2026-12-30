@@ -301,14 +301,11 @@ void StereoDepth::_ThreadWarp() {
             tWarpAllocationEnd = steady_clock::now();
             tStartWarp = tWarpAllocationEnd;
 
-            if(0) {
-            } else {
-                warp.RunAsync(leftInAccel, rectifiedLeftFrame, 0);
-                warp.Wait();
+            warp.RunAsync(leftInAccel, rectifiedLeftFrame, 0);
+            warp.Wait();
 
-                warp.RunAsync(rightInAccel, rectifiedRightFrame, 1);
-                warp.Wait();
-            }
+            warp.RunAsync(rightInAccel, rectifiedRightFrame, 1);
+            warp.Wait();
 
             auto rectifiedLeftTransformation = rectifiedLeftFrame->transformation;
             auto rectifiedRightTransformation = rectifiedRightFrame->transformation;
@@ -1714,7 +1711,6 @@ void StereoDepth::run() {
 
     enableRectification = properties.enableRectification;
     // TODO(jakgra) check why the accelerator unwarp triggers ASAN
-    // enableRectification = false;
 
     lazyLoad = true;
 

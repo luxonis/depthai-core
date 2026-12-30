@@ -345,16 +345,12 @@ void PipelineBuilder::build(const PipelineSchema& schema, Pipeline& pipeline) {
 
         auto output = outNode->getOutputRef(conn.node1OutputGroup, conn.node1Output);
         if(output == nullptr) {
-            // TODO(themarpe) - error message
-            // fmt::format("Node '{}' didn't initialize input '{}'"}};
             throw std::runtime_error(
                 fmt::format("No output with name: '{}', group: '{}' found on node '{}'.", conn.node1Output, conn.node1OutputGroup, outNode->getName()));
         }
 
         auto input = inNode->getInputRef(conn.node2InputGroup, conn.node2Input);
         if(input == nullptr) {
-            // TODO(themarpe) - error message
-            // fmt::format("Node '{}' didn't initialize input '{}'"}};
             throw std::runtime_error(
                 fmt::format("No input with name: '{}', group: '{}' found on node '{}'.", conn.node2Input, conn.node2InputGroup, inNode->getName()));
         }
