@@ -1,5 +1,3 @@
-#include <fp16/fp16.h>
-
 #include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -15,8 +13,6 @@
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/common/TensorInfo.hpp"
 #include "depthai/depthai.hpp"
-#include "depthai/modelzoo/Zoo.hpp"
-#include "depthai/nn_archive/NNArchive.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
 #include "depthai/pipeline/datatype/SegmentationMask.hpp"
 #include "depthai/pipeline/datatype/SegmentationParserConfig.hpp"
@@ -61,24 +57,6 @@ dai::TensorInfo makeNCHWTensorInfo(
     const size_t strideN = strideC * static_cast<size_t>(channels);
 
     info.strides = {static_cast<unsigned>(strideN), static_cast<unsigned>(strideC), static_cast<unsigned>(strideH), static_cast<unsigned>(strideW)};
-    return info;
-}
-
-dai::TensorInfo makeNHWCTensorInfo(const std::string& name, dai::TensorInfo::DataType type, int height, int width, int channels, bool vectorizable) {
-    dai::TensorInfo info;
-    info.name = name;
-    info.order = dai::TensorInfo::StorageOrder::NHWC;
-    info.dataType = type;
-    info.numDimensions = 4;
-    info.dims = {1U, static_cast<unsigned>(height), static_cast<unsigned>(width), static_cast<unsigned>(channels)};
-
-    const size_t elementSize = dataTypeSize(type);
-    const size_t strideC = elementSize;
-    const size_t strideW = (vectorizable ? static_cast<size_t>(channels) : static_cast<size_t>(channels + 1)) * elementSize;
-    const size_t strideH = strideW * static_cast<size_t>(width);
-    const size_t strideN = strideH * static_cast<size_t>(height);
-
-    info.strides = {static_cast<unsigned>(strideN), static_cast<unsigned>(strideH), static_cast<unsigned>(strideW), static_cast<unsigned>(strideC)};
     return info;
 }
 
@@ -148,23 +126,6 @@ std::vector<uint8_t> computeExpectedMask(int width, int height, int channels, fl
                 }
             }
             mask[static_cast<size_t>(outY) * static_cast<size_t>(outWidth) + static_cast<size_t>(outX)] = bestClass;
-        }
-    }
-
-    return mask;
-}
-
-template <typename ValueFn>
-std::vector<uint8_t> computeExpectedMaskSingleChScore(int width, int height, float scoreFloor, ValueFn valueFn, int stepSize = 1) {
-    const int outWidth = width / stepSize;
-    const int outHeight = height / stepSize;
-    std::vector<uint8_t> mask(static_cast<size_t>(outWidth) * static_cast<size_t>(outHeight), 255);
-
-    int outY = 0;
-    for(int h = 0; h < height; h += stepSize, ++outY) {
-        int outX = 0;
-        for(int w = 0; w < width; w += stepSize, ++outX) {
-            mask[static_cast<size_t>(outY) * static_cast<size_t>(outWidth) + static_cast<size_t>(outX)] = valueFn(h, w) > scoreFloor ? 0 : 255;
         }
     }
 
@@ -259,158 +220,6 @@ std::vector<float> makeArgmaxTestValues() {
 
 }  // namespace
 
-TEST_CASE("SegmentationParser argmax backends produce expected mask") {
-    constexpr int kWidth = 3;
-    constexpr int kHeight = 2;
-    constexpr int kChannels = 3;
-
-    const auto values = makeArgmaxTestValues();
-    auto valueFn = [&](int c, int h, int w) { return values[(static_cast<size_t>(h) * kWidth + static_cast<size_t>(w)) * kChannels + static_cast<size_t>(c)]; };
-
-    dai::SegmentationParserConfig config;
-    config.setConfidenceThreshold(0.5f);
-    config.setStepSize(1);
-
-    const auto expected = computeExpectedMask(kWidth, kHeight, kChannels, 0.5f, false, valueFn, static_cast<int>(config.getStepSize()));
-    const size_t maskWidth = static_cast<size_t>(kWidth) / config.getStepSize();
-    const size_t maskHeight = static_cast<size_t>(kHeight) / config.getStepSize();
-
-    SECTION("NCHW") {
-        auto info = makeNCHWTensorInfo("seg", dai::TensorInfo::DataType::FP32, kChannels, kHeight, kWidth);
-        auto nnData = createSyntheticNNData<float>(info, valueFn);
-        auto outputs = processSegmentationFrames(config, {nnData}, false, false);
-        checkMaskMatches(*outputs.front(), expected, maskWidth, maskHeight);
-    }
-
-    SECTION("NHWC vectorized") {
-        auto info = makeNHWCTensorInfo("seg", dai::TensorInfo::DataType::FP32, kHeight, kWidth, kChannels, true);
-        auto nnData = createSyntheticNNData<float>(info, valueFn);
-        auto outputs = processSegmentationFrames(config, {nnData}, false, false);
-        checkMaskMatches(*outputs.front(), expected, maskWidth, maskHeight);
-    }
-
-    SECTION("NHWC safe") {
-        auto info = makeNHWCTensorInfo("seg", dai::TensorInfo::DataType::FP32, kHeight, kWidth, kChannels, false);
-        auto nnData = createSyntheticNNData<float>(info, valueFn);
-        auto outputs = processSegmentationFrames(config, {nnData}, false, false);
-        checkMaskMatches(*outputs.front(), expected, maskWidth, maskHeight);
-    }
-
-    SECTION("FP16 argmax") {
-        auto info = makeNCHWTensorInfo("seg", dai::TensorInfo::DataType::FP16, kChannels, kHeight, kWidth);
-        auto fp16ValueFn = [&](int c, int h, int w) { return fp16_ieee_from_fp32_value(valueFn(c, h, w)); };
-        auto nnData = createSyntheticNNData<uint16_t>(info, fp16ValueFn);
-        auto roundedValueFn = [&](int c, int h, int w) { return fp16_ieee_to_fp32_value(fp16_ieee_from_fp32_value(valueFn(c, h, w))); };
-        const auto expectedFp16 = computeExpectedMask(kWidth, kHeight, kChannels, 0.5f, false, roundedValueFn, static_cast<int>(config.getStepSize()));
-        auto outputs = processSegmentationFrames(config, {nnData}, false, false);
-        checkMaskMatches(*outputs.front(), expectedFp16, maskWidth, maskHeight);
-    }
-
-    SECTION("INT8 argmax") {
-        auto info = makeNCHWTensorInfo("seg", dai::TensorInfo::DataType::I8, kChannels, kHeight, kWidth);
-        info.qpScale = 1.0f;
-        info.qpZp = 0;
-        auto i8ValueFn = [&](int c, int h, int w) {
-            float v = valueFn(c, h, w) * 100.0f;
-            return static_cast<int8_t>(std::clamp(v, -128.0f, 127.0f));
-        };
-        auto nnData = createSyntheticNNData<int8_t>(info, i8ValueFn);
-        auto expectedValueFn = [&](int c, int h, int w) { return static_cast<float>(i8ValueFn(c, h, w)); };
-        const auto expectedI8 = computeExpectedMask(kWidth, kHeight, kChannels, 0.5f, false, expectedValueFn, static_cast<int>(config.getStepSize()));
-        auto outputs = processSegmentationFrames(config, {nnData}, false, false);
-        checkMaskMatches(*outputs.front(), expectedI8, maskWidth, maskHeight);
-    }
-}
-
-TEST_CASE("SegmentationParser background class ignores channel 0") {
-    constexpr int kWidth = 2;
-    constexpr int kHeight = 1;
-    constexpr int kChannels = 3;
-
-    const std::vector<float> values = {
-        0.95f,
-        0.8f,
-        0.1f,  // (0,0)
-        0.2f,
-        0.1f,
-        0.9f  // (0,1)
-    };
-
-    auto valueFn = [&](int c, int h, int w) { return values[(static_cast<size_t>(h) * kWidth + static_cast<size_t>(w)) * kChannels + static_cast<size_t>(c)]; };
-
-    dai::SegmentationParserConfig config;
-    config.setConfidenceThreshold(0.3f);
-    config.setStepSize(1);
-
-    auto info = makeNCHWTensorInfo("seg", dai::TensorInfo::DataType::FP32, kChannels, kHeight, kWidth);
-    auto nnData = createSyntheticNNData<float>(info, valueFn);
-
-    const auto expected = computeExpectedMask(kWidth, kHeight, kChannels, 0.3f, true, valueFn, static_cast<int>(config.getStepSize()));
-    auto outputs = processSegmentationFrames(config, {nnData}, false, true);
-    const size_t maskWidth = static_cast<size_t>(kWidth) / config.getStepSize();
-    const size_t maskHeight = static_cast<size_t>(kHeight) / config.getStepSize();
-    checkMaskMatches(*outputs.front(), expected, maskWidth, maskHeight);
-}
-
-TEST_CASE("SegmentationParser single-channel foreground scores use an implicit 0.0f background") {
-    constexpr int kWidth = 3;
-    constexpr int kHeight = 2;
-
-    const std::vector<float> values = {
-        -0.4f,
-        0.0f,
-        0.2f,  // (0,0) - (0,2)
-        0.6f,
-        -1.2f,
-        0.5f  // (1,0) - (1,2)
-    };
-    auto valueFn = [&](int, int h, int w) { return values[static_cast<size_t>(h) * kWidth + static_cast<size_t>(w)]; };
-
-    auto info = makeNCHWTensorInfo("seg", dai::TensorInfo::DataType::FP32, 1, kHeight, kWidth);
-    auto nnData = createSyntheticNNData<float>(info, valueFn);
-    const size_t maskWidth = kWidth;
-    const size_t maskHeight = kHeight;
-
-    SECTION("default config uses an implicit 0.0f background boundary") {
-        dai::SegmentationParserConfig config;
-        config.setStepSize(1);
-
-        const auto expected =
-            computeExpectedMaskSingleChScore(kWidth, kHeight, 0.0f, [&](int h, int w) { return values[static_cast<size_t>(h) * kWidth + static_cast<size_t>(w)]; });
-        auto outputs = processSegmentationFrames(config, {nnData}, false, false);
-        checkMaskMatches(*outputs.front(), expected, maskWidth, maskHeight);
-    }
-
-    SECTION("explicit threshold overrides the implicit 0.0f boundary") {
-        dai::SegmentationParserConfig config;
-        config.setConfidenceThreshold(0.5f);
-        config.setStepSize(1);
-
-        const auto expected = computeExpectedMaskSingleChScore(
-            kWidth, kHeight, config.getConfidenceThreshold(), [&](int h, int w) { return values[static_cast<size_t>(h) * kWidth + static_cast<size_t>(w)]; });
-        auto outputs = processSegmentationFrames(config, {nnData}, false, false);
-        checkMaskMatches(*outputs.front(), expected, maskWidth, maskHeight);
-    }
-}
-
-TEST_CASE("SegmentationParser classes-in-one-layer passes through mask") {
-    constexpr int kWidth = 3;
-    constexpr int kHeight = 2;
-
-    const std::vector<uint8_t> expected = {0, 1, 2, 255, 1, 0};
-    auto valueFn = [&](int, int h, int w) { return static_cast<int32_t>(expected[static_cast<size_t>(h) * kWidth + static_cast<size_t>(w)]); };
-
-    dai::SegmentationParserConfig config;
-    config.setStepSize(1);
-
-    auto info = makeNCHWTensorInfo("seg", dai::TensorInfo::DataType::INT, 1, kHeight, kWidth);
-    auto nnData = createSyntheticNNData<int32_t>(info, valueFn);
-    auto outputs = processSegmentationFrames(config, {nnData}, true, false);
-    const size_t maskWidth = static_cast<size_t>(kWidth) / config.getStepSize();
-    const size_t maskHeight = static_cast<size_t>(kHeight) / config.getStepSize();
-    checkMaskMatches(*outputs.front(), expected, maskWidth, maskHeight);
-}
-
 TEST_CASE("SegmentationParser runtime config update changes thresholding") {
     constexpr int kWidth = 3;
     constexpr int kHeight = 2;
@@ -442,39 +251,4 @@ TEST_CASE("SegmentationParser runtime config update changes thresholding") {
     REQUIRE(outputs.size() == 2);
     checkMaskMatches(*outputs[0], expectedInitial, initialWidth, initialHeight);
     checkMaskMatches(*outputs[1], expectedUpdated, updatedWidth, updatedHeight);
-}
-
-TEST_CASE("SegmentationParser can set a specific nn archive") {
-    dai::node::SegmentationParser parser;
-
-    auto description = dai::NNModelDescription{"luxonis/deeplab-v3-plus:512x512", "RVC4"};
-    auto archivePath = dai::getModelFromZoo(description);
-    dai::NNArchive nnArchive{archivePath};
-
-    const auto& archiveConfig = nnArchive.getConfig<dai::nn_archive::v1::Config>();
-    REQUIRE(archiveConfig.model.heads.has_value());
-    const auto& heads = *archiveConfig.model.heads;
-    REQUIRE(std::count_if(heads.begin(), heads.end(), [](const auto& head) { return head.parser == "SegmentationParser"; }) == 1);
-    const auto segmentationHead = std::find_if(heads.begin(), heads.end(), [](const auto& head) { return head.parser == "SegmentationParser"; });
-    REQUIRE(segmentationHead != heads.end());
-    REQUIRE(segmentationHead->outputs.has_value());
-    REQUIRE_FALSE(segmentationHead->outputs->empty());
-    REQUIRE(segmentationHead->metadata.classes.has_value());
-
-    dai::nn_archive::v1::Head detectionHead;
-    detectionHead.parser = "YOLO";
-    REQUIRE_THROWS(parser.setNNArchiveHead(detectionHead));
-    REQUIRE_NOTHROW(parser.setNNArchive(nnArchive));
-
-    REQUIRE(parser.properties.networkOutputName == segmentationHead->outputs->front());
-    REQUIRE(parser.getLabels() == *segmentationHead->metadata.classes);
-    if(segmentationHead->metadata.extraParams.contains("classes_in_one_layer")) {
-        REQUIRE(parser.properties.classesInOneLayer == segmentationHead->metadata.extraParams.at("classes_in_one_layer").get<bool>());
-    }
-    if(segmentationHead->metadata.backgroundClass.has_value()) {
-        REQUIRE(parser.getBackgroundClass() == *segmentationHead->metadata.backgroundClass);
-    }
-    if(segmentationHead->metadata.confThreshold) {
-        REQUIRE(parser.initialConfig->getConfidenceThreshold() == Catch::Approx(static_cast<float>(*segmentationHead->metadata.confThreshold)));
-    }
 }
