@@ -19,8 +19,6 @@ class SegmentationParser : public node::SegmentationParser {
     bool runOnHost() const override {
         return true;
     }
-
-    std::shared_ptr<SegmentationParserConfig> inConfig;
 };
 
 }  // namespace gate

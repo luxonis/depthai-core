@@ -135,10 +135,6 @@ const uint8_t* tofVD55H1::getIntensityPtr() const {
     return output().intensity;
 }
 
-size_t tofVD55H1::getFloatPlaneSizeBytes() const {
-    return output().float_plane_size;
-}
-
 uint32_t tofVD55H1::getDepthWidth() const {
     return output().depth_width;
 }

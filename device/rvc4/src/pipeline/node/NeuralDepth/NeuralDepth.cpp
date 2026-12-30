@@ -2,12 +2,8 @@
 
 #include <algorithm>
 #include <chrono>
-#include <fstream>
-#include <iostream>
 #include <memory>
-#include <sstream>
 #include <stdexcept>
-#include <unordered_map>
 
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/MessageGroup.hpp"

@@ -432,15 +432,6 @@ void Timesync::add_timesync_observation(int64_t offset_ns, uint64_t rtt_ns, uint
             high_rtt_count = 0;
         }
     }
-
-    // TODO(themarpe) - if needed or logging
-    // // Publish timesync status
-    // auto timesync_status = mavros_msgs::msg::TimesyncStatus();
-    // timesync_status.header.stamp = node->now();
-    // timesync_status.remote_timestamp_ns = remote_time_ns;
-    // timesync_status.observed_offset_ns = offset_ns;
-    // timesync_status.estimated_offset_ns = time_offset;
-    // timesync_status.round_trip_time_ms = static_cast<float>(rtt_ns / 1000000.0);
 }
 
 void Timesync::add_sample(int64_t offset_ns) {  // See https://en.wikipedia.org/wiki/Exponential_smoothing#Double_exponential_smoothing

@@ -7,12 +7,6 @@
 namespace dai {
 namespace gate {
 
-#ifdef ENALBE_DEBUG
-    #define DEBUG(...) fprintf(stderr, ##__VA_ARGS__)
-#else
-    #define DEBUG(...)
-#endif
-
 FpsRegulator::FpsRegulator(float inputFps, float outputFps, Node::Output* output, Convert convert, std::shared_ptr<spdlog::async_logger> logger)
     : inputFps(inputFps), outputFps(outputFps), output(output), convert(std::move(convert)), logger(logger) {}
 

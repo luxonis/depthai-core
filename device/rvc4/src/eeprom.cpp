@@ -930,7 +930,6 @@ eeprom_status eeprom_load_config(dai::EepromData& board_data_config, eeprom_area
             camera.extrinsics.toCameraSocket = (dai::CameraBoardSocket)cam_data.extrinsics.to_camera_socket;
             camera.specHfovDeg = cam_data.measured_fov_deg;
             camera.cameraType = (dai::CameraModel)cam_data.camera_type;
-            int8_t to_cam_id = cam_data.extrinsics.to_camera_socket;
 
             camera.distortionCoeff = copyPackedFloats(cam_data.distortion_coeff, TOTAL_DISTORTION_PARAMETERS);
             board_data_config.cameraData[static_cast<dai::CameraBoardSocket>(cam_data.camera_id)] = camera;

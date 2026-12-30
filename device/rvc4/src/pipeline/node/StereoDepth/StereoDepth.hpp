@@ -47,16 +47,9 @@ class StereoDepth : public dai::node::StereoDepth {
     std::vector<std::shared_ptr<dai::ImgFrame> > outRightPyrFrames;
     std::shared_ptr<StereoDepthConfig> latestConfig;
 
-    bool customInputPixelDescriptors;
-
     bool disparityConnected;
     bool depthConnected;
-    bool syncedLeftConnected;
-    bool syncedRightConnected;
-    bool rectifiedLeftConnected;
-    bool rectifiedRightConnected;
 
-    bool outConfigConnected;
     bool debugDispLrCheckIt1Connected;
     bool debugDispLrCheckIt2Connected;
     bool debugExtDispLrCheckIt1Connected;
@@ -80,12 +73,10 @@ class StereoDepth : public dai::node::StereoDepth {
     uint32_t outFrameHeight;
 
     void _ThreadWarp();
-    void _ThreadDescriptor();
     void _ThreadStereo();
     void _ThreadPostProcessing();
 
     void initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, const std::shared_ptr<const dai::ImgFrame>& rightIn);
-    void setFixedNumerator(dai::ImgTransformation& alignedTransformation, dai::ImgTransformation& nonAlignedTransformation);
     struct RectifiedModel {
         detail::Matrix3x3f rotation{};    // rectified extrinsic rotation
         detail::Matrix3x3f intrinsics{};  // rectified intrinsics
@@ -94,7 +85,7 @@ class StereoDepth : public dai::node::StereoDepth {
 
     std::vector<double> leftRawGridX, leftRawGridY;
     std::vector<double> rightRawGridX, rightRawGridY;
-    int stepWidth, stepHeight, meshWidth, meshHeight, meshElemSize, meshSize, meshStride, meshStrideElems;
+    int stepWidth, stepHeight, meshWidth, meshHeight, meshSize;
 
     struct PerformanceMetrics {
         std::chrono::time_point<std::chrono::steady_clock> tStartSync, tEndSync;
@@ -119,17 +110,11 @@ class StereoDepth : public dai::node::StereoDepth {
 
         PerformanceMetrics performanceMetrics;
     };
-    struct DescriptorOut {
-        WarpOut warpPassthrough;
-        std::shared_ptr<dai::ImgFrame> stereoDescriptorFrameLeft;
-        std::shared_ptr<dai::ImgFrame> stereoDescriptorFrameRight;
-    };
 
     struct StereoOut {
         WarpOut warpPassthrough;
         std::shared_ptr<dai::ImgFrame> disparityFrame;
         std::shared_ptr<dai::ImgFrame> confidenceFrame;
-        std::shared_ptr<dai::ImgFrame> depthFrame;
 
         std::shared_ptr<StereoDepthConfig> stereoConfig;
         bool newConfig = false;
@@ -138,7 +123,6 @@ class StereoDepth : public dai::node::StereoDepth {
     };
 
     dai::LockingQueue<WarpOut> warpOut;
-    dai::LockingQueue<DescriptorOut> descriptorOut;
     dai::LockingQueue<StereoOut> stereoOut;
 
     void combineDispMaps(std::shared_ptr<dai::ImgFrame>& disparityFrame, std::shared_ptr<dai::ImgFrame>& disparityFrameDs, uint16_t maxDisp);
@@ -148,7 +132,6 @@ class StereoDepth : public dai::node::StereoDepth {
     std::pair<float, int> depthTableKey{0.f, 0};
 
     std::shared_ptr<detail::FrameMap> reverseMap;
-    bool rectifiedTransformValid = false;
     std::optional<RectifiedModel> rectifiedLeftModel, rectifiedRightModel;
     float fixedNumerator = 0;
     bool extendedMode = false;

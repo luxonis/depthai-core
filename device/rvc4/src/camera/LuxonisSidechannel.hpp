@@ -40,8 +40,6 @@ class LuxonisSidechannel {
         return instance.get();
     }
 
-    bool isV1();
-
     LuxonisSidechannel(void* camxDlopenHandle);
 
     ~LuxonisSidechannel();
@@ -53,10 +51,6 @@ class LuxonisSidechannel {
         initializeFifo();
         std::cout << "Sending message type: " << data.type << "\n" << std::flush;
         writeToPipe(&data, sizeof(data));
-    }
-
-    std::optional<lux_sc_version_result_t> const& getProtocolVersion() {
-        return protocolVersion;
     }
 
     void handleExposureUpdate(const lux_sc_exposure_update_t& msg);

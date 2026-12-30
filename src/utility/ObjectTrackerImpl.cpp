@@ -24,11 +24,6 @@ namespace impl {
         (b) = _temp_index;       \
     }
 
-#define ASSERT(cond)
-#define PRINTF(fmt, ...)
-#define PRINT_COST_ARRAY(a, n)
-#define PRINT_INDEX_ARRAY(a, n)
-
 typedef signed int int_t;
 typedef unsigned int uint_t;
 typedef float cost_t;
@@ -575,21 +570,10 @@ std::vector<Eigen::RowVectorXf> OCSTracker::State::ClassState::update(const std:
     Eigen::Matrix<float, 1, Eigen::Dynamic> confs = dets.col(4);
     Eigen::Matrix<float, 1, Eigen::Dynamic> clss = dets.col(5);
     Eigen::MatrixXf output_results = dets;
-    auto inds_low = confs.array() > 0.1;
-    auto inds_high = confs.array() < det_thresh;
-    auto inds_second = inds_low && inds_high;
-    Eigen::Matrix<float, Eigen::Dynamic, 7> dets_second(0, 7);
-    Eigen::Matrix<float, Eigen::Dynamic, 4> dets_second_spatial(0, 4);
     Eigen::Matrix<bool, 1, Eigen::Dynamic> remain_inds = (confs.array() > det_thresh);
     Eigen::Matrix<float, Eigen::Dynamic, 7> dets_first(0, 7);
     Eigen::Matrix<float, Eigen::Dynamic, 4> dets_first_spatial(0, 4);
     for(int i = 0; i < output_results.rows(); i++) {
-        if(true == inds_second(i)) {
-            dets_second.conservativeResize(dets_second.rows() + 1, Eigen::NoChange);
-            dets_second.row(dets_second.rows() - 1) = output_results.row(i);
-            dets_second_spatial.conservativeResize(dets_second_spatial.rows() + 1, Eigen::NoChange);
-            dets_second_spatial.row(dets_second_spatial.rows() - 1) = dets_spatial.row(i);
-        }
         if(true == remain_inds(i)) {
             dets_first.conservativeResize(dets_first.rows() + 1, Eigen::NoChange);
             dets_first.row(dets_first.rows() - 1) = output_results.row(i);
@@ -692,64 +676,6 @@ std::vector<Eigen::RowVectorXf> OCSTracker::State::ClassState::update(const std:
             }
         }
     };
-
-    if(true == use_byte && dets_second.rows() > 0 && unmatched_trks.size() > 0) {
-        Eigen::MatrixXf u_trks(unmatched_trks.size(), trks.cols());
-        Eigen::MatrixXf u_trks_spatial(unmatched_trks.size(), trks_spatial.cols());
-        int index_for_u_trks = 0;
-        for(auto i : unmatched_trks) {
-            u_trks.row(index_for_u_trks) = trks.row(i);
-            u_trks_spatial.row(index_for_u_trks) = trks_spatial.row(i);
-            index_for_u_trks++;
-        }
-        Eigen::MatrixXf iou_left = asso_func(dets_second, u_trks);
-        Eigen::MatrixXf rematch_scores = iou_left;
-        apply_soft_spatial_rematch_score(rematch_scores, dets_second_spatial, u_trks_spatial);
-        if(iou_left.maxCoeff() > iou_threshold) {
-            std::vector<std::vector<float>> iou_matrix(iou_left.rows(), std::vector<float>(iou_left.cols()));
-            for(int i = 0; i < iou_left.rows(); i++) {
-                for(int j = 0; j < iou_left.cols(); j++) {
-                    iou_matrix[i][j] = -rematch_scores(i, j);
-                }
-            }
-            std::vector<int> rowsol, colsol;
-            execLapjv(iou_matrix, rowsol, colsol, true, 0.01, true);
-            std::vector<std::vector<int>> matched_indices;
-            for(uint32_t i = 0; i < rowsol.size(); i++) {
-                if(rowsol.at(i) >= 0) {
-                    matched_indices.push_back({colsol.at(rowsol.at(i)), rowsol.at(i)});
-                }
-            }
-
-            std::vector<int> to_remove_trk_indices;
-            for(auto m : matched_indices) {
-                int det_ind = m[0];
-                int trk_ind = unmatched_trks[m[1]];
-                if(iou_left(m[0], m[1]) < iou_threshold) continue;
-
-                Eigen::Matrix<float, 5, 1> tmp_box;
-                tmp_box = dets_second.block<1, 5>(det_ind, 0);
-                uint32_t index = dets_second(det_ind, 6);
-                trackers[trk_ind].update(&tmp_box, dets_second(det_ind, 5), &spatialData[index]);
-                tracklets[trk_ind].update(Rect(tmp_box(0), tmp_box(1), tmp_box(2) - tmp_box(0), tmp_box(3) - tmp_box(1)), spatialData[index]);
-                tracklets[trk_ind].srcImgDetection = detections[index].source;
-                sync_tracklet_motion(trk_ind);
-                if(tracklets[trk_ind].status == Tracklet::TrackingStatus::LOST) {
-                    tracklets[trk_ind].updateStatus(Tracklet::TrackingStatus::TRACKED);
-                } else if(tracklets[trk_ind].status == Tracklet::TrackingStatus::NEW && tracklets[trk_ind].age >= min_hits) {
-                    tracklets[trk_ind].updateStatus(Tracklet::TrackingStatus::TRACKED);
-                }
-                to_remove_trk_indices.push_back(trk_ind);
-            }
-            std::vector<int> tmp_res1(unmatched_trks.size());
-            sort(unmatched_trks.begin(), unmatched_trks.end());
-            sort(to_remove_trk_indices.begin(), to_remove_trk_indices.end());
-            auto end1 =
-                set_difference(unmatched_trks.begin(), unmatched_trks.end(), to_remove_trk_indices.begin(), to_remove_trk_indices.end(), tmp_res1.begin());
-            tmp_res1.resize(end1 - tmp_res1.begin());
-            unmatched_trks = tmp_res1;
-        }
-    }
 
     if(unmatched_dets.size() > 0 && unmatched_trks.size() > 0) {
         std::vector<int> rematch_trks;
@@ -1393,11 +1319,8 @@ int_t _ccrrt_dense(const uint_t n, cost_t* cost[], int_t* free_rows, int_t* x, i
                 v[j] = c;
                 y[j] = i;
             }
-            PRINTF("i=%d, j=%d, c[i,j]=%f, v[j]=%f y[j]=%d\n", i, j, c, v[j], y[j]);
         }
     }
-    PRINT_COST_ARRAY(v, n);
-    PRINT_INDEX_ARRAY(y, n);
     std::vector<boolean> unique(n, 1);
     {
         int_t j = n;
@@ -1428,7 +1351,6 @@ int_t _ccrrt_dense(const uint_t n, cost_t* cost[], int_t* free_rows, int_t* x, i
                     min = c;
                 }
             }
-            PRINTF("v[%d] = %f - %f\n", j, v[j], min);
             v[j] -= min;
         }
     }
@@ -1439,10 +1361,6 @@ int_t _carr_dense(const uint_t n, cost_t* cost[], const uint_t n_free_rows, int_
     uint_t current = 0;
     int_t new_free_rows = 0;
     uint_t rr_cnt = 0;
-    PRINT_INDEX_ARRAY(x, n);
-    PRINT_INDEX_ARRAY(y, n);
-    PRINT_COST_ARRAY(v, n);
-    PRINT_INDEX_ARRAY(free_rows, n_free_rows);
     while(current < n_free_rows) {
         int_t i0;
         int_t j1, j2;
@@ -1450,14 +1368,12 @@ int_t _carr_dense(const uint_t n, cost_t* cost[], const uint_t n_free_rows, int_
         boolean v1_lowers;
 
         rr_cnt++;
-        PRINTF("current = %d rr_cnt = %d\n", current, rr_cnt);
         const int_t free_i = free_rows[current++];
         j1 = 0;
         v1 = cost[free_i][0] - v[0];
         j2 = -1;
         v2 = LARGE;
         for(uint_t j = 1; j < n; j++) {
-            PRINTF("%d = %f %d = %f\n", j1, v1, j2, v2);
             const cost_t c = cost[free_i][j] - v[j];
             if(c < v2) {
                 if(c >= v1) {
@@ -1474,7 +1390,6 @@ int_t _carr_dense(const uint_t n, cost_t* cost[], const uint_t n_free_rows, int_
         i0 = y[j1];
         v1_new = v[j1] - (v2 - v1);
         v1_lowers = v1_new < v[j1];
-        PRINTF("%d %d 1=%d,%f 2=%d,%f v1'=%f(%d,%g) \n", free_i, i0, j1, v1, j2, v2, v1_new, v1_lowers, v[j1] - v1_new);
         if(rr_cnt < current * n) {
             if(v1_lowers) {
                 v[j1] = v1_new;
@@ -1490,7 +1405,6 @@ int_t _carr_dense(const uint_t n, cost_t* cost[], const uint_t n_free_rows, int_
                 }
             }
         } else {
-            PRINTF("rr_cnt=%d >= %d (current=%d * n=%d)\n", rr_cnt, current * n, current, n);
             if(i0 >= 0) {
                 free_rows[new_free_rows++] = i0;
             }
@@ -1530,7 +1444,6 @@ int_t _scan_dense(const uint_t n, cost_t* cost[], uint_t* plo, uint_t* phi, cost
         const int_t i = y[j];
         const cost_t mind = d[j];
         h = cost[i][j] - v[j] - mind;
-        PRINTF("i=%d j=%d h=%f\n", i, j, h);
         // For all columns in TODO
         for(uint_t k = hi; k < n; k++) {
             j = cols[k];
@@ -1565,14 +1478,10 @@ int_t find_path_dense(const uint_t n, cost_t* cost[], const int_t start_i, int_t
         pred[i] = start_i;
         d[i] = cost[start_i][i] - v[i];
     }
-    PRINT_COST_ARRAY(d.data(), n);
     while(final_j == -1) {
         if(lo == hi) {
-            PRINTF("%d..%d -> find\n", lo, hi);
             n_ready = lo;
             hi = _find_dense(n, lo, d.data(), cols.data());
-            PRINTF("check %d..%d\n", lo, hi);
-            PRINT_INDEX_ARRAY(cols.data(), n);
             for(uint_t k = lo; k < hi; k++) {
                 const int_t j = cols[k];
                 if(y[j] < 0) {
@@ -1581,16 +1490,10 @@ int_t find_path_dense(const uint_t n, cost_t* cost[], const int_t start_i, int_t
             }
         }
         if(final_j == -1) {
-            PRINTF("%d..%d -> scan\n", lo, hi);
             final_j = _scan_dense(n, cost, &lo, &hi, d.data(), cols.data(), pred, y, v);
-            PRINT_COST_ARRAY(d.data(), n);
-            PRINT_INDEX_ARRAY(cols.data(), n);
-            PRINT_INDEX_ARRAY(pred, n);
         }
     }
 
-    PRINTF("found final_j=%d\n", final_j);
-    PRINT_INDEX_ARRAY(cols.data(), n);
     {
         const cost_t mind = d[cols[lo]];
         for(uint_t k = 0; k < n_ready; k++) {
@@ -1607,24 +1510,12 @@ int_t _ca_dense(const uint_t n, cost_t* cost[], const uint_t n_free_rows, int_t*
 
     for(int_t* pfree_i = free_rows; pfree_i < free_rows + n_free_rows; pfree_i++) {
         int_t i = -1, j;
-        uint_t k = 0;
 
-        PRINTF("looking at free_i=%d\n", *pfree_i);
         j = find_path_dense(n, cost, *pfree_i, y, v, pred.data());
-        ASSERT(j >= 0);
-        ASSERT(j < n);
         while(i != *pfree_i) {
-            PRINTF("augment %d\n", j);
-            PRINT_INDEX_ARRAY(pred.data(), n);
             i = pred[j];
-            PRINTF("y[%d]=%d -> %d\n", j, y[j], i);
             y[j] = i;
-            PRINT_INDEX_ARRAY(x, n);
             SWAP_INDICES(j, x[i]);
-            k++;
-            if(k >= n) {
-                ASSERT(FALSE);
-            }
         }
     }
     return 0;

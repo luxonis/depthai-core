@@ -6,19 +6,12 @@
 #include <errno.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdint>
 #include <filesystem>
-#include <iostream>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
-#include <thread>
-#include <unordered_map>
-#include <fcntl.h>
-#include <sys/ioctl.h>
-#include <unistd.h>
 
 #include <spdlog/fmt/fmt.h>
 #include <spdlog/spdlog.h>
@@ -517,13 +510,6 @@ void FsyncController::setExternalStrobeExposureMasterCamera(CameraBoardSocket so
         .cameraId = ret
     };
     DAI_INFO("Setting external strobe exposure master camera to socket {}, camera id {}", toString(socket), ret);
-}
-
-std::optional<CameraBoardSocket> FsyncController::getLedExposureMasterCamera() {
-    if (!m_ledExposureMasterCamera.has_value()) {
-        return std::nullopt;
-    }
-    return m_ledExposureMasterCamera->socket;
 }
 
 std::optional<CameraBoardSocket> FsyncController::getExternalStrobeExposureMasterCamera() {

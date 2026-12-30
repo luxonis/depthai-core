@@ -83,13 +83,6 @@ EXCLUDED_SUBMODULE_PATHS = {
 
 NOT_LISTED_PATHS: dict[str, str] = {}
 
-PRIVATE_MODULE_NOT_LISTED_PATHS = {  # fwp_sbom.UNLISTED_SOURCES has the same classification
-    "depthmapwrapper-vd55h1": "depthmapwrapper-lib was received from ST with the VD55H1 IPP library; its "
-    "sources are marked 'Copyright Qualcomm Technologies, Inc. Confidential and Proprietary' and have no "
-    "open-source license (the IPP library itself is under ST SLA0106). Its third-party parts glog and "
-    "vd55h1-ipp-adreno are listed separately.",
-}
-
 
 def parse_args() -> argparse.Namespace:
     repo_root = Path(__file__).resolve().parents[1]
@@ -106,13 +99,6 @@ def parse_args() -> argparse.Namespace:
         help="Path to the depthai-device repository root.",
     )
     parser.add_argument(
-        "--manifest-root",
-        type=Path,
-        default=None,
-        help="Directory of the vcpkg.json manifest (default: the repository root; the depthai-core root when "
-        "the firmware is built as device/rvc4 of the depthai-core repository).",
-    )
-    parser.add_argument(
         "--triplet",
         default="rvc4",
         help="vcpkg target triplet to collect.",
@@ -121,7 +107,7 @@ def parse_args() -> argparse.Namespace:
         "--vcpkg-root",
         type=Path,
         default=repo_root / "vcpkg",
-        help="Path to the vcpkg checkout to use for vcpkg list/license-report.",
+        help="Path to the vcpkg checkout to use for vcpkg list.",
     )
     parser.add_argument(
         "--install-root",
@@ -141,16 +127,6 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=repo_root / "third_party_licenses.json",
         help="Path to the generated JSON output.",
-    )
-    parser.add_argument(
-        "--install",
-        action="store_true",
-        help="Run 'vcpkg install' before collecting licenses.",
-    )
-    parser.add_argument(
-        "--skip-license-report",
-        action="store_true",
-        help="Skip invoking 'vcpkg license-report'.",
     )
     return parser.parse_args()
 
@@ -187,26 +163,6 @@ def normalize_license_field(value: Any) -> str | None:
     return normalized
 
 
-def slugify_package_name(value: str) -> str:
-    return value.strip().lower().replace("_", "-")
-
-
-def repo_relative_path(repo_root: Path, path: Path) -> str:
-    return str(path.resolve().relative_to(repo_root.resolve()))
-
-
-def install_relative_path(install_root: Path, path: Path) -> str:
-    return str(path.resolve().relative_to(install_root.resolve()))
-
-
-def path_is_relative_to(path: Path, base: Path) -> bool:
-    try:
-        path.resolve().relative_to(base.resolve())
-    except ValueError:
-        return False
-    return True
-
-
 def find_private_module_root(repo_root: Path, override: Path | None = None) -> Path | None:
     """The checkout of the private module: --private-module-root, then $DEPTHAI_DEVICE_RVC4_VENDOR_SOURCE_DIR (in the build
     container /depthai-device-rvc4-vendor). No other place: a build with the prebuilt vendor archive has no private-module
@@ -222,25 +178,6 @@ def find_private_module_root(repo_root: Path, override: Path | None = None) -> P
 def load_builtin_baseline(manifest_root: Path) -> str | None:
     manifest = load_json(manifest_root / "vcpkg.json")
     return normalize_optional(manifest.get("builtin-baseline"))
-
-
-def run_vcpkg_install(
-    vcpkg_executable: Path,
-    repo_root: Path,
-    install_root: Path,
-    triplet: str,
-) -> None:
-    install_root.mkdir(parents=True, exist_ok=True)
-    run(
-        [
-            str(vcpkg_executable),
-            "install",
-            f"--x-manifest-root={repo_root}",
-            f"--x-install-root={install_root}",
-            f"--triplet={triplet}",
-        ],
-        cwd=repo_root,
-    )
 
 
 def run_vcpkg_list(
@@ -273,33 +210,6 @@ def run_vcpkg_list(
             }
         )
     return packages
-
-
-def run_vcpkg_license_report(vcpkg_executable: Path, install_root: Path) -> dict[str, Any]:
-    cmd = [
-        str(vcpkg_executable),
-        "license-report",
-        f"--x-install-root={install_root}",
-    ]
-    try:
-        result = run(cmd, capture_output=True)
-    except subprocess.CalledProcessError as error:
-        stderr = error.stderr.strip() if error.stderr else ""
-        if "invalid command: license-report" in stderr:
-            reason = "vcpkg command 'license-report' is not available in this checkout"
-            stderr = "error: invalid command: license-report"
-        else:
-            reason = f"command failed with exit code {error.returncode}"
-        return {
-            "available": False,
-            "reason": reason,
-            "stdout": error.stdout.strip() if error.stdout else None,
-            "stderr": stderr or None,
-        }
-    return {
-        "available": True,
-        "stdout": result.stdout.strip(),
-    }
 
 
 def find_package(packages: list[dict[str, Any]], spdx_id: str) -> dict[str, Any] | None:
@@ -510,19 +420,7 @@ def find_vcpkg_buildtree_notice(vcpkg_root: Path, package: str) -> Path | None:
     return None
 
 
-def notice_path_for_output(repo_root: Path, install_root: Path, notice_path: Path | None) -> str | None:
-    if not notice_path:
-        return None
-    if path_is_relative_to(notice_path, install_root):
-        return install_relative_path(install_root, notice_path)
-    if path_is_relative_to(notice_path, repo_root):
-        return repo_relative_path(repo_root, notice_path)
-    return str(notice_path)
-
-
 def build_package_entry(
-    repo_root: Path,
-    install_root: Path,
     vcpkg_root: Path,
     triplet: str,
     share_dir: Path,
@@ -546,17 +444,11 @@ def build_package_entry(
     license_concluded = normalize_license_field(raw_license_concluded)
     license_declared = normalize_license_field(raw_license_declared)
     notice_text = read_notice_text(notice_path)
-    notice_license_hint = detect_license_from_notice(notice_text)
     license_expression = (
         VCPKG_LICENSE_OVERRIDES.get(share_dir.name)
         or license_concluded
         or license_declared
-        or notice_license_hint
-    )
-    inferred_license_expression = license_expression
-    spdx_license_unresolved = any(
-        value == "LicenseRef-vcpkg-null"
-        for value in (raw_license_concluded, raw_license_declared)
+        or detect_license_from_notice(notice_text)
     )
 
     return {
@@ -565,27 +457,13 @@ def build_package_entry(
         "source_root": "vcpkg",
         "source_path": f"{triplet}/share/{share_dir.name}",
         "source_url": normalize_optional(port_package.get("downloadLocation")),
-        "triplet": triplet,
         "version": normalize_optional(port_package.get("versionInfo")),
         "binary_version": normalize_optional(binary_package.get("versionInfo")),
         "homepage": normalize_optional(port_package.get("homepage")),
         "description": normalize_optional(port_package.get("description")),
         "license_expression": license_expression,
-        "license_concluded": license_concluded,
-        "license_declared": license_declared,
-        "spdx_license_unresolved": spdx_license_unresolved,
-        "raw_license_concluded": raw_license_concluded,
-        "raw_license_declared": raw_license_declared,
-        "inferred_license_expression": inferred_license_expression,
         "resource_download_locations": collect_download_locations(packages),
-        "spdx_document_namespace": normalize_optional(
-            spdx_document.get("documentNamespace")
-        ),
-        "spdx_path": install_relative_path(install_root, spdx_path) if spdx_path.is_file() else None,
-        "notice_path": notice_path_for_output(repo_root, install_root, notice_path if notice_path.is_file() else None),
-        "notice_license_hint": notice_license_hint,
         "notice_text": notice_text,
-        "submodule_name": None,
     }
 
 
@@ -609,13 +487,9 @@ def build_vendored_entry(
             if not matches or not matches[0].is_file():
                 raise FileNotFoundError(f"Notice file {name} of {metadata['package']} does not exist in {source_path}")
             notice_paths.append(matches[0])
-        notice_path = notice_paths[0]
         notice_text = "\n\n".join(read_notice_file(path).rstrip() for path in notice_paths) + "\n"
     else:
-        notice_path = find_notice_file(source_path)
-        notice_text = read_notice_text(notice_path)
-    notice_license_hint = detect_license_from_notice(notice_text)
-    license_expression = metadata.get("license_expression")
+        notice_text = read_notice_text(find_notice_file(source_path))
     version = None
     if metadata.get("version_file"):
         version_file, pattern = metadata["version_file"]
@@ -629,12 +503,6 @@ def build_vendored_entry(
     if url and base_name and not url.startswith("https://github.com/"):  # Publish only public upstream URLs
         url = None
 
-    def output_path(path: Path | None) -> str | None:
-        if not path:
-            return None
-        relative = path.resolve().relative_to(base_root.resolve())
-        return str(relative) if base_name is None else f"{base_name}/{relative}"
-
     return {
         "package": metadata["package"],
         "supplier": metadata.get("supplier"),
@@ -643,33 +511,18 @@ def build_vendored_entry(
         "source_root": base_name or "repo",
         "source_path": dependency_path,
         "source_url": normalize_optional(url),
-        "triplet": None,
         "version": version,
         "binary_version": normalize_optional(submodule.get("revision") if submodule else None),
         "homepage": normalize_optional(url),
         "description": metadata.get("description"),
-        "license_expression": license_expression,
-        "license_concluded": license_expression,
-        "license_declared": None,
-        "spdx_license_unresolved": license_expression is None
-        or license_expression.startswith("LicenseRef-"),
-        "raw_license_concluded": None,
-        "raw_license_declared": None,
-        "inferred_license_expression": notice_license_hint or license_expression,
-        "resource_download_locations": [],
-        "spdx_document_namespace": None,
-        "spdx_path": None,
-        "notice_path": output_path(notice_path),
-        "notice_license_hint": notice_license_hint,
+        "license_expression": metadata.get("license_expression"),
         "notice_text": notice_text,
-        "submodule_name": submodule.get("logical_name") if submodule else None,
     }
 
 
 def main() -> int:
     args = parse_args()
     repo_root = args.repo_root.resolve()
-    manifest_root = (args.manifest_root or args.repo_root).resolve()
     triplet = args.triplet
     install_root = args.install_root.resolve()
     vcpkg_root = args.vcpkg_root.resolve()
@@ -677,9 +530,6 @@ def main() -> int:
 
     if not vcpkg_executable.is_file():
         raise FileNotFoundError(f"vcpkg executable does not exist: {vcpkg_executable}")
-
-    if args.install:
-        run_vcpkg_install(vcpkg_executable, manifest_root, install_root, triplet)
 
     gaps = find_third_party_gaps(repo_root)
     if gaps:
@@ -707,7 +557,7 @@ def main() -> int:
         if not spdx_path.is_file() and not notice_path.is_file():
             continue
         package_entries.append(
-            build_package_entry(repo_root, install_root, vcpkg_root, triplet, share_dir)
+            build_package_entry(vcpkg_root, triplet, share_dir)
         )
 
     private_root = find_private_module_root(repo_root, args.private_module_root)
@@ -750,82 +600,15 @@ def main() -> int:
 
     package_entries.sort(key=lambda entry: (entry["source_type"], entry["package"]))
 
-    if args.skip_license_report:
-        license_report = {
-            "available": False,
-            "reason": "skipped by flag",
-            "stdout": None,
-        }
-    else:
-        license_report = run_vcpkg_license_report(vcpkg_executable, install_root)
-
-    vcpkg_entry_names = {
-        entry["package"] for entry in package_entries if entry["source_type"] == "vcpkg"
-    }
-    missing_from_share = sorted(listed_vcpkg_names - vcpkg_entry_names)
-
     payload = {
-        "schema_version": 3,
-        "generator": {
-            "name": "generate_third_party_licenses.py",
-            "ecosystem": "vcpkg+vendored",
-        },
         "profile": {
-            "name": "depthai-device-rvc4",
-            "triplet": triplet,
-            "manifest_features": [],
-            "notes": [
-                "Uses the depthai-device RVC4 manifest and existing build_docker_arm64_rvc4 vcpkg install tree by default.",
-                "depthai-core (the repository that contains this firmware tree) and its dependencies are intentionally excluded because depthai-core is handled by its own compliance flow.",
-                "Every git submodule and every directory in external/ is either listed as a vendored dependency "
-                "or excluded with a reason (find_third_party_gaps).",
-                f"Third-party parts of the private {PRIVATE_MODULE_NAME} module (outside this repository) are "
-                "listed from PRIVATE_MODULE_VENDORED_DEPENDENCIES when that checkout is found.",
-            ],
             "private_module": {
                 "name": PRIVATE_MODULE_NAME,
                 "path": str(private_root) if private_root else None,
-                "found": private_root is not None,
-                "not_listed": PRIVATE_MODULE_NOT_LISTED_PATHS,
             },
         },
         "vcpkg": {
-            "tool_root": repo_relative_path(repo_root, vcpkg_root)
-            if path_is_relative_to(vcpkg_root, repo_root)
-            else str(vcpkg_root),
-            "install_root": repo_relative_path(repo_root, install_root)
-            if path_is_relative_to(install_root, repo_root)
-            else str(install_root),
-            "registry_builtin_baseline": load_builtin_baseline(manifest_root),
-            "license_report": license_report,
-        },
-        "summary": {
-            "package_count": len(package_entries),
-            "packages_with_spdx": sum(1 for entry in package_entries if entry["spdx_path"]),
-            "packages_with_notice": sum(
-                1 for entry in package_entries if entry["notice_path"]
-            ),
-            "packages_with_license_expression": sum(
-                1 for entry in package_entries if entry["license_expression"]
-            ),
-            "packages_with_inferred_license_expression": sum(
-                1 for entry in package_entries if entry["inferred_license_expression"]
-            ),
-            "packages_with_notice_license_hint": sum(
-                1 for entry in package_entries if entry["notice_license_hint"]
-            ),
-            "packages_with_unresolved_spdx_license": sum(
-                1 for entry in package_entries if entry["spdx_license_unresolved"]
-            ),
-            "vcpkg_package_count": sum(
-                1 for entry in package_entries if entry["source_type"] == "vcpkg"
-            ),
-            "vendored_package_count": sum(
-                1 for entry in package_entries if entry["source_type"] == "vendored"
-            ),
-            "vcpkg_list_count": len(vcpkg_list_packages),
-            "vcpkg_list_missing_from_share_count": len(missing_from_share),
-            "vcpkg_list_missing_from_share": missing_from_share,
+            "registry_builtin_baseline": load_builtin_baseline(repo_root),
         },
         "packages": package_entries,
     }

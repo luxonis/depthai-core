@@ -35,18 +35,6 @@ bool HalUtil::getMetaFloat(const camera_metadata_t* meta, uint32_t tag, float& v
     return false;
 }
 
-bool HalUtil::getMetaU8(const camera_metadata_t* meta, uint32_t tag, uint8_t& value) {
-    DAI_CHECK_IN(meta);
-    camera_metadata_ro_entry_t entry;
-    auto suc = find_camera_metadata_ro_entry(meta, tag, &entry);
-    if(suc == 0) {
-        // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-type-union-access)
-        value = entry.data.u8[0];
-        return true;
-    }
-    return false;
-}
-
 bool HalUtil::getMetaInt64(const camera_metadata_t* meta, uint32_t tag, int64_t& value) {
     DAI_CHECK_IN(meta);
     camera_metadata_ro_entry_t entry;

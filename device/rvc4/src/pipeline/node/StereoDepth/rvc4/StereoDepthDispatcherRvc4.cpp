@@ -82,10 +82,6 @@ int StereoDepthDispatcher::Wait() {
     return -dai::device::returnDriverStatus(status, UNIT, "dai_device_stereo_wait");  // Returns the negated accelerator driver status (0 = done)
 }
 
-uint32_t StereoDepthDispatcher::Open() {
-    return dai::device::returnDriverStatus(dai_device_stereo_open(handle.get()), UNIT, "dai_device_stereo_open");
-}
-
 uint32_t StereoDepthDispatcher::Init(StereoInit& init) {
     dai_device_stereo_init_params params{};
     params.conf_output_enable = toFlag(init.bConfOutputEnable);
@@ -148,8 +144,4 @@ uint32_t StereoDepthDispatcher::getMinDisparityImgSize() const {
 
 uint32_t StereoDepthDispatcher::getMinConfImgSize() const {
     return dai_device_stereo_min_confidence_bytes(handle.get());
-}
-
-uint32_t StereoDepthDispatcher::getMinSlicImgSize() const {
-    return dai_device_stereo_min_slic_bytes(handle.get());
 }

@@ -97,34 +97,6 @@ void Measurements::readStatsCpu(std::vector<cpuData>& entries, cpuData& total) {
     }
 }
 
-void Measurements::printCpuStats(const std::vector<cpuData>& entries1, const std::vector<cpuData>& entries2) {
-    const size_t numEntries = entries1.size();
-
-    for(size_t i = 0; i < numEntries; ++i) {
-        const cpuData& e1 = entries1[i];
-        const cpuData& e2 = entries2[i];
-
-        std::cout.width(3);
-        std::cout << e1.cpu << "] ";
-
-        const float activeTime = static_cast<float>(getCpuActiveTime(e2) - getCpuActiveTime(e1));
-        const float idleTime = static_cast<float>(getCpuIdleTime(e2) - getCpuIdleTime(e1));
-        const float totalTime = activeTime + idleTime;
-
-        std::cout << "active: ";
-        std::cout.setf(std::ios::fixed, std::ios::floatfield);
-        std::cout.width(6);
-        std::cout.precision(2);
-        std::cout << (100.f * activeTime / totalTime) << "%";
-
-        std::cout << " - idle: ";
-        std::cout.setf(std::ios::fixed, std::ios::floatfield);
-        std::cout.width(6);
-        std::cout.precision(2);
-        std::cout << (100.f * idleTime / totalTime) << "%" << std::endl;
-    }
-}
-
 dai::MemoryInfo Measurements::getMemoryInfo() {
     dai::MemoryInfo memoryInfo;
     const std::string meminfoFileName("/proc/meminfo");

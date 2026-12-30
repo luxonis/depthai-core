@@ -21,7 +21,6 @@ class Measurements {
     void readStatsCpu(std::vector<cpuData>& entries, cpuData& data);
     float getAvgCpuLoad(const cpuData& entry1, const cpuData& entry2);
     float getProcessAvgCpuLoad(const cpuData& totalStart, const cpuData& totalEnd);
-    void printCpuStats(const std::vector<cpuData>& entries1, const std::vector<cpuData>& entries2);
     dai::MemoryInfo getMemoryInfo();
     int64_t getProcessMemoryInfo();
     dai::ChipTemperatureRVC4 getChipTemperature();
