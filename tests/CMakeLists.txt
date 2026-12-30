@@ -1084,7 +1084,7 @@ dai_set_test_labels(depth_node_test ondevice rvc2_all rvc4 ci noreplayrvc2poe)
 
 # Rule tests of the depth nodes and the camera nodes (src/helpers/law_test.hpp)
 # The test beds switch pipeline debugging on for all tests. It adds nodes to each pipeline, and these tests compare the exact graph
-if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_MERGED_TARGET)  # Some of these nodes need OpenCV in depthai::core
     foreach(name color_camera_law_test host_node_law_test isp_route_law_test)
         dai_add_test(${name} src/onhost_tests/laws/depth/${name}.cpp)
         dai_set_test_labels(${name} onhost ci)
