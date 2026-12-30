@@ -50,10 +50,18 @@ inline float dist(dai::Point3f a, dai::Point3f b) {
 inline float dist(dai::Point2f a, dai::Point2f b) {
     return std::hypot(a.x - b.x, a.y - b.y);
 }
+inline double largest(std::initializer_list<double> errors) {  // A NaN is the result. std::max can ignore it
+    double m = 0;
+    for(const double e : errors) {
+        if(std::isnan(e)) return e;
+        m = std::max(m, e);
+    }
+    return m;
+}
 template <size_t N>
-float maxDiff(const std::array<std::array<float, N>, N>& a, const std::array<std::array<float, N>, N>& b) {
-    float m = 0;
-    for(size_t i = 0; i < N * N; ++i) m = std::max(m, std::abs(a[i / N][i % N] - b[i / N][i % N]));
+double maxDiff(const std::array<std::array<float, N>, N>& a, const std::array<std::array<float, N>, N>& b) {
+    double m = 0;
+    for(size_t i = 0; i < N * N; ++i) m = largest({m, std::abs(a[i / N][i % N] - b[i / N][i % N])});
     return m;
 }
 

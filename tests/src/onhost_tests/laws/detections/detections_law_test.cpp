@@ -19,7 +19,7 @@ std::vector<T> copies(const T& message) {  // The same message after each format
     return v;
 }
 static double difference(const std::array<float, 4>& bounds, const Outer& o, double w = 1, double h = 1) {
-    return std::max({std::abs(bounds[0] * w - o.x0), std::abs(bounds[1] * h - o.y0), std::abs(bounds[2] * w - o.x1), std::abs(bounds[3] * h - o.y1)});
+    return largest({std::abs(bounds[0] * w - o.x0), std::abs(bounds[1] * h - o.y0), std::abs(bounds[2] * w - o.x1), std::abs(bounds[3] * h - o.y1)});
 }
 
 template <class D>

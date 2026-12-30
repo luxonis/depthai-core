@@ -294,10 +294,10 @@ TEST_CASE("boxes with equal scores, with a score on the limit and outside of the
         for(const auto& d : out->detections) {  // Boxes with equal scores have no order
             const auto same = [&](const Box& b) {
                 const auto cut = [](float x, int size) { return std::clamp<double>(x, 0, size); };
-                const double error = std::max({std::abs(d.xmin * W - cut(b.x, W)),
-                                               std::abs(d.ymin * H - cut(b.y, H)),
-                                               std::abs(d.xmax * W - cut(b.x + b.w, W)),
-                                               std::abs(d.ymax * H - cut(b.y + b.h, H))});
+                const double error = largest({std::abs(d.xmin * W - cut(b.x, W)),
+                                              std::abs(d.ymin * H - cut(b.y, H)),
+                                              std::abs(d.xmax * W - cut(b.x + b.w, W)),
+                                              std::abs(d.ymax * H - cut(b.y + b.h, H))});
                 // Not more than 8 roundings of numbers up to 1 (score) and up to 400 px (a code up to 200 with a stride of 8 px)
                 return static_cast<int>(d.label) == b.label && std::abs(d.confidence - b.score) < 8 * FLT_EPSILON && error < 8 * 400 * FLT_EPSILON;
             };

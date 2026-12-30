@@ -721,7 +721,7 @@ if(DEPTHAI_XTENSOR_SUPPORT)
 endif()
 
 # Rule tests of the detections, their parsers and the tracker (src/helpers/law_test.hpp)
-if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_MERGED_TARGET)  # Some of these nodes need OpenCV in depthai::core
     foreach(name detection_archive_law_test detections_filter_law_test object_tracker_law_test segmentation_parser_law_test spatial_location_law_test)
         dai_add_test(${name} src/onhost_tests/laws/detections/${name}.cpp)
         dai_set_test_labels(${name} onhost ci)
@@ -739,7 +739,7 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT)
             dai_set_test_labels(${name} onhost ci)
         endforeach()
     endif()
-    if(DEPTHAI_XTENSOR_SUPPORT AND DEPTHAI_MERGED_TARGET)  # The parser makes masks only when OpenCV is merged into depthai::core
+    if(DEPTHAI_XTENSOR_SUPPORT)
         dai_add_test(detection_parser_law_test src/onhost_tests/laws/detections/detection_parser_law_test.cpp)
         dai_set_test_labels(detection_parser_law_test onhost ci)
     endif()

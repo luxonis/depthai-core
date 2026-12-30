@@ -229,10 +229,10 @@ TEST_CASE("the depth of a box and of its keypoints is the statistic of exactly t
             const Outer roi = outer(
                 Mat::eye(), box.center.x * s.view.w, box.center.y * s.view.h, box.size.width * s.view.w * scale, box.size.height * s.view.h * scale, box.angle);
             const auto& m = d.boundingBoxMapping;
-            CHECK(std::max({std::abs(m.roi.x * s.view.w - roi.x0),
-                            std::abs(m.roi.y * s.view.h - roi.y0),
-                            std::abs((m.roi.x + m.roi.width) * s.view.w - roi.x1),
-                            std::abs((m.roi.y + m.roi.height) * s.view.h - roi.y1)})
+            CHECK(largest({std::abs(m.roi.x * s.view.w - roi.x0),
+                           std::abs(m.roi.y * s.view.h - roi.y0),
+                           std::abs((m.roi.x + m.roi.width) * s.view.w - roi.x1),
+                           std::abs((m.roi.y + m.roi.height) * s.view.h - roi.y1)})
                   < 1e-3);
             CHECK(std::pair<int, int>(m.depthThresholds.lowerThreshold, m.depthThresholds.upperThreshold) == s.config.getDepthThresholds());
             CHECK(m.calculationAlgorithm == s.config.getCalculationAlgorithm());
