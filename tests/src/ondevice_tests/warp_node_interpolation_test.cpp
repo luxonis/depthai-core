@@ -58,3 +58,24 @@ TEST_CASE("RVC4 Warp rejects nearest-neighbor interpolation at start", "[warp]")
     warp->out.createOutputQueue();
     REQUIRE_THROWS_WITH(pipeline.start(), Catch::Matchers::ContainsSubstring("NEAREST_NEIGHBOR (2) is not supported on RVC4"));
 }
+
+TEST_CASE("RVC4 Warp keeps a resized GRAY8 camera output running", "[warp]") {
+    auto [found, info] = dai::Device::getAnyAvailableDevice();
+    REQUIRE(found);
+    if(info.platform != X_LINK_RVC4) SKIP("RVC4-only test");
+    dai::Pipeline pipeline(std::make_shared<dai::Device>(info));
+    auto camera = pipeline.create<dai::node::Camera>()->build();
+    auto warp = pipeline.create<dai::node::Warp>();
+    warp->setOutputSize(640, 480);
+    warp->setMaxOutputFrameSize(640 * 480);
+    warp->setWarpMesh(std::vector<std::pair<float, float>>{{0, 0}, {639, 0}, {0, 479}, {639, 479}}, 2, 2);
+    camera->requestOutput({640, 480}, dai::ImgFrame::Type::GRAY8)->link(warp->inputImage);
+    auto output = warp->out.createOutputQueue();
+    pipeline.start();
+    constexpr int moreFramesThanTheCameraPool = 30;
+    for(int i = 0; i < moreFramesThanTheCameraPool; ++i) {
+        bool timedOut = false;
+        REQUIRE(output->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut) != nullptr);
+        REQUIRE_FALSE(timedOut);
+    }
+}

@@ -702,3 +702,21 @@ TEST_CASE("RVC4 FeatureTracker accepts runtime config updates while motionEstima
     pipeline.stop();
     pipeline.wait();
 }
+
+TEST_CASE("RVC4 FeatureTracker keeps a resized GRAY8 camera output running", "[feature_tracker][rvc4]") {
+    Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != Platform::RVC4) {
+        SKIP("RVC4-only FeatureTracker test");
+    }
+    auto camera = pipeline.create<node::Camera>()->build();
+    auto featureTracker = pipeline.create<node::FeatureTracker>();
+    camera->requestOutput({640, 480}, ImgFrame::Type::GRAY8)->link(featureTracker->inputImage);
+    auto passthrough = featureTracker->passthroughInputImage.createOutputQueue();
+    pipeline.start();
+    constexpr int moreFramesThanTheCameraPool = 30;
+    for(int i = 0; i < moreFramesThanTheCameraPool; ++i) {
+        bool timedOut = false;
+        REQUIRE(passthrough->get<ImgFrame>(std::chrono::seconds(5), timedOut) != nullptr);
+        REQUIRE_FALSE(timedOut);
+    }
+}
