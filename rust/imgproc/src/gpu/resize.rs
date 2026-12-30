@@ -41,26 +41,6 @@ pub fn enqueue_resize(
     bval: u32,
 ) -> Result {
     let (p, kernel, tile) = check_resize(s, d, words, ox, oy)?;
-    enqueue_resize_checked(c, ch, s, sbuf, d, dbuf, words, pbuf, ox, oy, bval, p, kernel, tile)
-}
-
-#[allow(clippy::too_many_arguments, reason = "one view and one handle per image")]
-pub fn enqueue_resize_checked(
-    c: &mut Ctx,
-    ch: &mut Chain,
-    s: &DaiImage,
-    sbuf: u64,
-    d: &DaiImage,
-    dbuf: u64,
-    words: &[u32],
-    pbuf: u64,
-    ox: i32,
-    oy: i32,
-    bval: u32,
-    p: PlanRef<'_>,
-    kernel: &'static str,
-    tile: [usize; 2],
-) -> Result {
     let sb = ch.bind(c, s, sbuf, Dir::Read)?;
     let db = ch.bind(c, d, dbuf, Dir::Write)?;
     let grid = [(d.width as usize).div_ceil(tile[0]), (d.height as usize).div_ceil(tile[1])];
