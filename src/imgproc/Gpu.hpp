@@ -1,6 +1,5 @@
 #pragma once
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -112,7 +111,7 @@ class ResizeTables {
     ResizeTables() = default;
     explicit ResizeTables(const ResizePlan& source);
     bool fits(const ResizePlan& other) const {
-        return !plan.empty() && plan.size() == other.size() && std::equal(other.data(), other.data() + other.size(), plan.data());
+        return plan.sameConfig(other);
     }
     const ResizePlan& resizePlan() const {
         return plan;
@@ -144,6 +143,8 @@ struct PlaneJob {
     ImageView dst;
     const Buffer* dstBuffer = nullptr;
     BorderValue value{};
+    int dstOffsetX = 0;
+    int dstOffsetY = 0;
     const AffineTables* warp = nullptr;
     const MapCopy* remap = nullptr;
     const ResizeTables* resize = nullptr;

@@ -3,6 +3,7 @@
 #include <dai_imgproc.h>
 
 #include <algorithm>
+#include <array>
 #include <stdexcept>
 #include <utility>
 
@@ -102,7 +103,7 @@ DepthTable::DepthTable(const std::uint16_t* values)
 
 bool planes(const PlaneJob* jobs, std::size_t count) {
     const auto onGpu = [&]() {
-        std::vector<std::int32_t> kinds(count);
+        std::vector<std::int32_t> kinds(count), offsets(2 * count);
         std::vector<DaiImage> srcs(count), dsts(count), maps(2 * count);
         std::vector<std::uint64_t> sb(count), db(count), mb(2 * count), aux(count), auxBufs(count);
         std::vector<std::uint32_t> auxLens(count);
@@ -114,6 +115,8 @@ bool planes(const PlaneJob* jobs, std::size_t count) {
             sb[i] = idOf(j.srcBuffer);
             db[i] = idOf(j.dstBuffer);
             std::copy(j.value.begin(), j.value.end(), values.begin() + static_cast<std::ptrdiff_t>(4 * i));
+            offsets[2 * i] = j.dstOffsetX;
+            offsets[2 * i + 1] = j.dstOffsetY;
             if(j.warp != nullptr) {
                 kinds[i] = 0;
                 aux[i] = reinterpret_cast<std::uintptr_t>(j.warp->values().data());
@@ -145,7 +148,8 @@ bool planes(const PlaneJob* jobs, std::size_t count) {
                               aux.data(),
                               auxLens.data(),
                               auxBufs.data(),
-                              values.data());
+                              values.data(),
+                              offsets.data());
     };
     if(count > 0 && onGpu() == 0) return true;
     for(std::size_t i = 0; i < count; ++i) {
@@ -153,7 +157,11 @@ bool planes(const PlaneJob* jobs, std::size_t count) {
         if(j.warp != nullptr) {
             remapLinear(j.src, j.dst, warpAffineMap(j.dst.size(), j.warp->affine()).view(), Border::Constant, j.value);
         } else if(j.resize != nullptr) {
-            resize(j.resize->resizePlan(), j.src, j.dst);
+            const auto& plan = j.resize->resizePlan();
+            if(j.dstOffsetX != 0 || j.dstOffsetY != 0 || plan.dstSize().width != j.dst.width() || plan.dstSize().height != j.dst.height()) {
+                setTo(j.dst, j.value);
+            }
+            resize(plan, j.src, j.dst.roi({j.dstOffsetX, j.dstOffsetY, plan.dstSize().width, plan.dstSize().height}));
         } else {
             remapLinear(j.src, j.dst, j.remap->view(), Border::Constant, j.value);
         }
