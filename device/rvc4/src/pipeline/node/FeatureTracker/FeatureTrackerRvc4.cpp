@@ -13,15 +13,6 @@
 namespace dai {
 namespace gate {
 
-namespace {
-
-std::shared_ptr<ImgFrame> copyThatHoldsInput(const std::shared_ptr<ImgFrame>& input) {
-    auto inputAndCopy = std::make_shared<std::pair<std::shared_ptr<ImgFrame>, ImgFrame>>(input, *input);
-    return std::shared_ptr<ImgFrame>(inputAndCopy, &inputAndCopy->second);
-}
-
-}  // namespace
-
 void FeatureTracker::run() {
     logger->info("{} running on {}.", this->getName(), runOnHost() ? "host" : "device");
 
@@ -70,12 +61,10 @@ void FeatureTracker::run() {
             inImagePreviousFrame = inImageCurrentFrame;
         }
 
-        std::shared_ptr<ImgFrame> input;
         {
             auto blockEvent = this->inputBlockEvent();
-            input = inputImage.get<ImgFrame>();
+            inImageCurrentFrame = inputImage.get<ImgFrame>();
         }
-        inImageCurrentFrame = copyThatHoldsInput(input);
 
         const auto width = inImageCurrentFrame->getWidth();
         const auto height = inImageCurrentFrame->getHeight();
@@ -238,7 +227,7 @@ void FeatureTracker::run() {
         {
             auto blockEvent = this->outputBlockEvent();
             outputFeatures.send(outFeatures);
-            passthroughInputImage.send(input);
+            passthroughInputImage.send(inImageCurrentFrame);
         }
         auto tAbsoluteEnd = steady_clock::now();
         dai::gate::logTiming(logger, this->getName(), tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);

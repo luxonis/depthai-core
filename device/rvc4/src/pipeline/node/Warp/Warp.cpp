@@ -38,11 +38,19 @@ void Warp::run() {
 
     while(mainLoop()) {
         auto tAbsoluteBeginning = steady_clock::now();
+        microseconds wastedTime = 0ms;
 
         logger->info("Waiting for image.");
 
         inImage = inputImage.get<ImgFrame>();
         auto tGotInput = steady_clock::now();
+        {
+            auto t1 = steady_clock::now();
+            inImage->data = AcceleratorMemory::convert(inImage->data);
+            auto t2 = steady_clock::now();
+            wastedTime += duration_cast<microseconds>(t2 - t1);
+            logger->info("Input image convert time: {}us", duration_cast<microseconds>(t2 - t1).count());
+        }
 
         if(!initialized) {
             initialized = true;
