@@ -197,8 +197,14 @@ class ImgDetections : public ImgDetectionsT<ImgDetection>, public ProtoSerializa
 
     using Base = ImgDetectionsT<dai::ImgDetection>;
     using Base::Base;
+    using Base::detections;
     using Base::segmentationMaskHeight;
     using Base::segmentationMaskWidth;
+    using Base::sequenceNum;
+    using Base::ts;
+    using Base::tsDevice;
+    using Base::tsSystem;
+    using Transformable::transformation;
 
     void serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& datatype) const override;
     DatatypeEnum getDatatype() const override {

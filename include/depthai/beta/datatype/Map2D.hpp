@@ -34,6 +34,12 @@ class Map2D : public Buffer, public TransformableCRTP<Map2D> {
     size_t height = 0;
 
    public:
+    using Buffer::sequenceNum;
+    using Buffer::ts;
+    using Buffer::tsDevice;
+    using Buffer::tsSystem;
+    using Transformable::transformation;
+
     friend class TransformableCRTP<Map2D>;
 
     /**

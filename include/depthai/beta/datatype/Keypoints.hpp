@@ -29,6 +29,12 @@ class Keypoints : public Buffer, public TransformableCRTP<Keypoints> {
     void transformToInternal(const ImgTransformation& target) override;
 
    public:
+    using Buffer::sequenceNum;
+    using Buffer::ts;
+    using Buffer::tsDevice;
+    using Buffer::tsSystem;
+    using Transformable::transformation;
+
     friend class TransformableCRTP<Keypoints>;
 
     /**
