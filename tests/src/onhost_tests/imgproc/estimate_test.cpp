@@ -64,7 +64,8 @@ Scene boundaryScene(const Params& p) {
         for(int k = 0; k < count; ++k) {
             ip::KeyPoint kp;
             kp.x = static_cast<float>(10 + 9 * (k % cols) + (i > 0 && k >= count - shifted ? 3 : 0));
-            kp.y = static_cast<float>(10 + 9 * (k / cols));
+            const int row = k / cols;
+            kp.y = static_cast<float>(10 + 9 * row);
             f.keypoints.push_back(kp);
         }
     }

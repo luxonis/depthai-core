@@ -6,21 +6,17 @@
 #include <chrono>
 #include <cstring>
 #include <fstream>
-#include <iostream>
 #include <thread>
 #include <vector>
 
 #include "depthai/utility/Initialization.hpp"
 #include "utility/Environment.hpp"
 #include "utility/Platform.hpp"
-#include "utility/spdlog-fmt.hpp"
 #include "xlink/XLinkTimeouts.hpp"
 extern "C" {
 #include <XLink/XLinkLog.h>
 }
 
-#include "spdlog/details/os.h"
-#include "spdlog/fmt/chrono.h"
 #include "spdlog/spdlog.h"
 #include "utility/Logging.hpp"
 

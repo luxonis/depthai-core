@@ -106,7 +106,7 @@ void HRNetParser::setConfig(const dai::nn_archive::v1::Head& head) {
     DAI_CHECK_V(head.parser == NAME, "The provided head is not an HRNetParser head, got '{}'.", head.parser);
 
     const std::size_t numOutputs = head.outputs.has_value() ? head.outputs->size() : 0;
-    DAI_CHECK_V(numOutputs == 1, "Only one output layer supported for HRNetParser, got {} layers.", numOutputs);
+    DAI_CHECK_V(head.outputs.has_value() && numOutputs == 1, "Only one output layer supported for HRNetParser, got {} layers.", numOutputs);
     setOutputLayerName(head.outputs->front());
 
     const auto& extraParams = head.metadata.extraParams;
@@ -215,8 +215,9 @@ void HRNetParser::run() {
 
         auto message = utilities::KeypointsUtils::createKeypointsMessage(
             hrnetKeypoints.coordinates, std::move(hrnetKeypoints.scores), configSnapshot.scoreThreshold, properties.labelNames, properties.edges);
-        if(nnData->transformation.has_value()) {
-            message->setTransformation(*nnData->transformation);
+        const auto& transformation = nnData->transformation;
+        if(transformation.has_value()) {
+            message->setTransformation(*transformation);
         }
         message->setBufferMetadataFrom(nnData);
 

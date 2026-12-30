@@ -92,7 +92,7 @@ class SpatialVisualizer : public dai::NodeCRTP<dai::node::HostNode, SpatialVisua
 
         std::string label;
         try {
-            label = labelMap[detection.label];
+            label = labelMap.at(detection.label);
         } catch(...) {
             label = std::to_string(detection.label);
         }
@@ -207,7 +207,7 @@ int main(int argc, char** argv) {
         spatialDetectionNetwork->build(camRgb, depthSource, modelDesc);
 
         // Set label map
-        visualizer->labelMap = spatialDetectionNetwork->getClasses().value();
+        visualizer->labelMap = spatialDetectionNetwork->getClasses().value_or(std::vector<std::string>{});
         spatialDetectionNetwork->spatialLocationCalculator->initialConfig->setSegmentationPassthrough(false);
 
         // Linking

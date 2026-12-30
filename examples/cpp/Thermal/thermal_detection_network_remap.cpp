@@ -19,13 +19,14 @@ void displayFrame(const std::string& name,
 
     cvFrame = frame->getCvFrame();
 
-    if(!imgDetections || !imgDetections->transformation.has_value()) {
+    const auto transformation = imgDetections ? imgDetections->getTransformation() : std::nullopt;
+    if(!transformation.has_value()) {
         // std::cout << "No detections or transformation data for " << name << std::endl;
         cv::imshow(name, cvFrame);
         return;
     }
 
-    const auto& sourceTransform = *(imgDetections->transformation);
+    const auto& sourceTransform = *transformation;
     const auto& targetTransform = frame->transformation;
 
     for(const auto& detection : imgDetections->detections) {

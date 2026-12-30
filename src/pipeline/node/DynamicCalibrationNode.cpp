@@ -27,7 +27,6 @@
 #include <string>
 #include <thread>
 #include <tuple>
-#include <utility/ErrorMacros.hpp>
 #include <vector>
 
 #include "depthai/common/CameraBoardSocket.hpp"
@@ -35,7 +34,6 @@
 #include "depthai/pipeline/datatype/DynamicCalibrationControl.hpp"
 #include "depthai/pipeline/datatype/DynamicCalibrationResults.hpp"
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
-#include "depthai/utility/CompilerWarnings.hpp"
 #include "depthai/utility/matrixOps.hpp"
 #include "depthai/utility/spimpl.h"
 #include "pipeline/node/DynamicCalibrationTransforms.hpp"
@@ -516,12 +514,6 @@ std::shared_ptr<dcl::CameraCalibrationHandle> DclUtils::convertDaiCalibrationToD
                                           matrix::extractTranslationVector(baseToSocketTransform),
                                           distortionModelOverride,
                                           refinement);
-}
-
-void DclUtils::setHousingToDai(CalibrationHandler& calibHandler, const std::vector<std::vector<float>>& transformHousingToHousingOrigin) {
-    auto translationHousingToHousingOrigin = matrix::extractTranslationVector(transformHousingToHousingOrigin);
-    calibHandler.setHousingToHousingOriginExtrinsics(
-        matrix::extractRotationMatrix(transformHousingToHousingOrigin), translationHousingToHousingOrigin, LengthUnit::METER);
 }
 
 dcl::PerformanceMode DclUtils::daiPerformanceModeToDclPerformanceMode(const dai::DynamicCalibrationControl::PerformanceMode mode) {
@@ -1521,7 +1513,9 @@ DynamicCalibration::ErrorCode DynamicCalibration::initializePipeline() {
 }
 
 DynamicCalibration::ErrorCode DynamicCalibration::initializeAuxiliarySensors(const EepromData& eepromData) {
-    const auto& constraints = *properties.worldConstraints;
+    const auto& worldConstraints = properties.worldConstraints;
+    DAI_CHECK(worldConstraints.has_value(), "DynamicCalibration: world constraints are not set.");
+    const auto& constraints = *worldConstraints;
     try {  // Throw, not log: an idle node would leave every loadImage / result read waiting forever
         constraints.validate();
     } catch(const std::exception& ex) {

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 
-import time
 import depthai as dai
 
 # Describe the model I want to download - two options: in program or from yaml file

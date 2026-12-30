@@ -16,7 +16,6 @@ if device.getPlatform() == dai.Platform.RVC2:
 with dai.Pipeline(device) as pipeline:
     cameraNode = pipeline.create(dai.node.Camera).build(sensorFps=fps)
     detectionNetwork = pipeline.create(dai.node.DetectionNetwork).build(cameraNode, dai.NNModelDescription(model_name))
-    labelMap = detectionNetwork.getClasses()
 
     qRgb = detectionNetwork.passthrough.createOutputQueue()
     qDet = detectionNetwork.out.createOutputQueue()
@@ -115,5 +114,4 @@ with dai.Pipeline(device) as pipeline:
         if frame is not None:
             displayFrame("rgb", frame)
         if cv2.waitKey(1) == ord("q"):
-            pipeline.stop()
             break

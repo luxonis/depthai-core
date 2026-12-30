@@ -578,28 +578,31 @@ std::tuple<std::shared_ptr<PipelineState>, bool> makeOutputState(
             if(nodeConfig == currentConfig->nodes.end()) {
                 it = outState->nodeStates.erase(it);
             } else {
-                if(nodeConfig->inputs.has_value()) {
+                const auto& configInputs = nodeConfig->inputs;
+                if(configInputs.has_value()) {
                     auto inputStates = it->second.inputStates;
                     it->second.inputStates.clear();
-                    for(const auto& inputName : *nodeConfig->inputs) {
+                    for(const auto& inputName : *configInputs) {
                         if(inputStates.find(inputName) != inputStates.end()) {
                             it->second.inputStates[inputName] = inputStates[inputName];
                         }
                     }
                 }
-                if(nodeConfig->outputs.has_value()) {
+                const auto& configOutputs = nodeConfig->outputs;
+                if(configOutputs.has_value()) {
                     auto outputStates = it->second.outputStates;
                     it->second.outputStates.clear();
-                    for(const auto& outputName : *nodeConfig->outputs) {
+                    for(const auto& outputName : *configOutputs) {
                         if(outputStates.find(outputName) != outputStates.end()) {
                             it->second.outputStates[outputName] = outputStates[outputName];
                         }
                     }
                 }
-                if(nodeConfig->others.has_value()) {
+                const auto& configOthers = nodeConfig->others;
+                if(configOthers.has_value()) {
                     auto otherTimings = it->second.otherTimings;
                     it->second.otherTimings.clear();
-                    for(const auto& otherName : *nodeConfig->others) {
+                    for(const auto& otherName : *configOthers) {
                         if(otherTimings.find(otherName) != otherTimings.end()) {
                             it->second.otherTimings[otherName] = otherTimings[otherName];
                         }

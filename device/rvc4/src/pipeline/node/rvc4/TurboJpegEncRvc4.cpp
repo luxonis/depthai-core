@@ -54,7 +54,7 @@ void jpegErrorExit(j_common_ptr cinfo) {
 
 void jpegIgnoreMessage(j_common_ptr) {}
 
-void initVectorDestination(j_compress_ptr cinfo) {
+void initVectorDestination(j_compress_ptr cinfo) noexcept {
     auto* dest = reinterpret_cast<VectorDestinationMgr*>(cinfo->dest);
     bool oom = false;
     try {
@@ -71,7 +71,7 @@ void initVectorDestination(j_compress_ptr cinfo) {
     dest->pub.free_in_buffer = dest->output->size();
 }
 
-boolean emptyVectorOutputBuffer(j_compress_ptr cinfo) {
+boolean emptyVectorOutputBuffer(j_compress_ptr cinfo) noexcept {
     auto* dest = reinterpret_cast<VectorDestinationMgr*>(cinfo->dest);
     const std::size_t oldSize = dest->output->size();
     const std::size_t growth = oldSize > 0U ? oldSize : dest->initialCapacity;

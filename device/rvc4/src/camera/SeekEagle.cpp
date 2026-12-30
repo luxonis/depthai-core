@@ -1422,7 +1422,7 @@ void queueConfig(State& s, dai::ThermalConfig config) {  // under s.m
     overlay(merged, config);
     merged.get_to(*s.pendingConfig);
 }
-void onFrame(void* camera, void* cameraFrame, void* user) {
+void onFrame(void* camera, void* cameraFrame, void* user) noexcept {
     AsEagle e(static_cast<int>(reinterpret_cast<intptr_t>(user)));
     auto& s = st();
     std::optional<dai::ThermalConfig> config;
@@ -1447,7 +1447,7 @@ void onFrame(void* camera, void* cameraFrame, void* user) {
     if(fsc) std::thread(runFsc, tEagle, camera, *fsc).detach();
     std::lock_guard<std::mutex> p(s.publishMtx);
     if(!s.cb) return;
-    const auto publish = [&](std::vector<uint8_t>&& out, size_t w, size_t h, const char* format, const char* output) {
+    const auto publish = [&](std::vector<uint8_t>&& out, size_t w, size_t h, const char* format, const char* output) noexcept {
         const int size = static_cast<int>(out.size());
         const size_t rowBytes = std::strcmp(format, "NV12") == 0 ? w : w * 2;
         std::string error;

@@ -2,15 +2,11 @@
 
 import cv2
 import depthai as dai
-import numpy as np
 
 # Create pipeline
 with dai.Pipeline() as pipeline:
     # Define source and output
     cam = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
-    cam_q_in = cam.inputControl.createInputQueue()
-
-    cam_input_q = cam.inputControl.createInputQueue()
     # In some cases (IMX586), this requires an 8k screen to be able to see the full resolution at once
     stream_highest_res = cam.requestFullResolutionOutput(useHighestResolution=True)
 
@@ -38,7 +34,6 @@ with dai.Pipeline() as pipeline:
     q_trigger = script.inputs["trigger"].createInputQueue()
 
     # Connect to device and start pipeline
-    ctrl = dai.CameraControl()
     pipeline.start()
     print("To capture an image, press 'c'")
     while pipeline.isRunning():

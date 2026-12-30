@@ -70,7 +70,7 @@ class V4l2EncRvc4 {
     void cleanupLocked() noexcept;
     void pollLoop();
     bool drainOutput();
-    bool drainCapture(std::vector<std::uint8_t>& pendingCodecConfig, std::vector<std::uint8_t>& combinedBuf);
+    bool drainCapture(std::vector<std::uint8_t>& pendingCodecConfig, std::vector<std::uint8_t>& combinedBuf) noexcept;
     PendingMeta popPendingMeta(std::uint64_t ptsUs);
     void signalWake() noexcept;
     void setError(std::string msg);

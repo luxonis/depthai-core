@@ -76,7 +76,7 @@ TEST_CASE("Message parsing retains transferred payload storage", "[copy]") {
     std::memcpy(packet.data + pixels.size(), metadata.data(), metadata.size());
     auto* packetStorage = packet.data;
     auto moved = dai::StreamMessageParser::parseMessage(std::move(packet));
-    REQUIRE(packet.data == nullptr);
+    REQUIRE(packet.data == nullptr);  // NOLINT(bugprone-use-after-move): the test checks that parseMessage() empties the packet
     REQUIRE(moved->data->getData().data() == packetStorage);
     REQUIRE(moved->data->getSize() == pixels.size());
     REQUIRE(std::equal(pixels.begin(), pixels.end(), moved->data->getData().begin()));
@@ -192,7 +192,7 @@ TEST_CASE("StreamPacketDesc move semantics deallocate overwritten data and reset
     dai::StreamPacketDesc first = makePacket(42, 0xAA);
     uint8_t* firstPtr = first.data;
     dai::StreamPacketDesc moved(std::move(first));
-    REQUIRE(first.data == nullptr);
+    REQUIRE(first.data == nullptr);  // NOLINT(bugprone-use-after-move): the test checks the moved-from state
     REQUIRE(first.length == 0);
     REQUIRE(first.fd == -1);
     REQUIRE(moved.data == firstPtr);
@@ -201,7 +201,7 @@ TEST_CASE("StreamPacketDesc move semantics deallocate overwritten data and reset
 
     dai::StreamPacketDesc target = makePacket(99, 0xBB);
     target = std::move(moved);
-    REQUIRE(moved.data == nullptr);
+    REQUIRE(moved.data == nullptr);  // NOLINT(bugprone-use-after-move): the test checks the moved-from state
     REQUIRE(moved.length == 0);
     REQUIRE(moved.fd == -1);
     REQUIRE(target.data == firstPtr);

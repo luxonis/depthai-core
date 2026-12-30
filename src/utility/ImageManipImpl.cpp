@@ -18,9 +18,9 @@
 #endif
 
 #if defined(WIN32) || defined(_WIN32)
-    #define _RESTRICT
+    #define DEPTHAI_RESTRICT
 #else
-    #define _RESTRICT __restrict__
+    #define DEPTHAI_RESTRICT __restrict__
 #endif
 
 constexpr size_t MAX_AUTO_WIDTH = 4000;
@@ -36,10 +36,6 @@ overloaded(Ts...) -> overloaded<Ts...>;
 
 inline bool floatEq(float a, float b) {
     return fabsf(a - b) <= 1e-6f;
-}
-inline bool isSingleChannel(const dai::ImgFrame::Type type) {
-    return type == dai::ImgFrame::Type::GRAY8 || type == dai::ImgFrame::Type::RAW8 || type == dai::ImgFrame::Type::RAW16 || type == dai::ImgFrame::Type::GRAYF16
-           || type == dai::ImgFrame::Type::RAW32;
 }
 
 #ifndef RVC2_FW
@@ -2529,7 +2525,7 @@ void ColorChangeH::build(const FrameSpecs srcFrameSpecs, const FrameSpecs dstFra
     dstSpecs = dstFrameSpecs;
     #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
     size_t newAuxFrameSize = ALIGN_UP(srcSpecs.height, DEPTHAI_HEIGHT_ALIGNMENT) * ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
-    if(!ccAuxFrame || ccAuxFrame->getOffsetSize() < newAuxFrameSize) ccAuxFrame = std::make_shared<_ImageManipMemory>(newAuxFrameSize);
+    if(!ccAuxFrame || ccAuxFrame->getOffsetSize() < newAuxFrameSize) ccAuxFrame = std::make_shared<ImageManipMemory>(newAuxFrameSize);
     #endif
 }
 
@@ -2731,7 +2727,7 @@ void WarpH::buildUndistort(bool enable,
         if(this->enableUndistort && !this->undistortOneShot) {
             auto frameSize = getAlignedOutputFrameSize(type, srcWidth, srcHeight);
             if(!auxFrame || auxFrame->getOffsetSize() < frameSize) {
-                auxFrame = std::make_shared<_ImageManipMemory>(frameSize);
+                auxFrame = std::make_shared<ImageManipMemory>(frameSize);
             }
         }
     } else {

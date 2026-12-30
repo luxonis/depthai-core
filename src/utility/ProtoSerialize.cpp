@@ -20,6 +20,7 @@
 #include "pipeline/datatype/RGBDData.hpp"
 #include "pipeline/datatype/SegmentationMask.hpp"
 
+// NOLINTBEGIN(bugprone-macro-parentheses): daiMsg is a type name, and C++ does not allow a type name in parentheses here
 #ifndef DEPTHAI_PROTO_IMPL
     #define DEPTHAI_PROTO_IMPL(daiMsg, protoMsg)                                             \
         template <>                                                                          \
@@ -45,6 +46,7 @@
             setProtoMessage(obj, &protoMessage);                                             \
         }
 #endif
+// NOLINTEND(bugprone-macro-parentheses)
 
 namespace dai {
 namespace utility {

@@ -16,13 +16,13 @@ void printCoverage(const std::shared_ptr<dai::CoverageData>& coverage) {
 
 void printCalibrationResult(const std::shared_ptr<dai::DynamicCalibrationResult>& result) {
     std::cout << "Dynamic calibration status: " << result->info << '\n';
-    if(!result->calibrationData) return;
+    const auto& calibrationData = result->calibrationData;
+    if(!calibrationData) return;
 
-    const auto& calibrationData = *result->calibrationData;
-    const auto& q = calibrationData.calibrationDifference;
+    const auto& q = calibrationData->calibrationDifference;
 
     std::cout << "Successfully calibrated\n";
-    std::cout << "Data confidence: " << std::fixed << std::setprecision(3) << calibrationData.dataConfidence << '\n';
+    std::cout << "Data confidence: " << std::fixed << std::setprecision(3) << calibrationData->dataConfidence << '\n';
 
     const float rotDiff =
         std::sqrt(q.rotationChange[0] * q.rotationChange[0] + q.rotationChange[1] * q.rotationChange[1] + q.rotationChange[2] * q.rotationChange[2]);
@@ -87,8 +87,8 @@ int main() {
 
         if(auto calibration = calibrationQueue->tryGet<dai::DynamicCalibrationResult>()) {
             printCalibrationResult(calibration);
-            if(calibration->calibrationData) {
-                inputControl->send(DCC::applyCalibration(calibration->calibrationData->newCalibration));
+            if(const auto& calibrationData = calibration->calibrationData) {
+                inputControl->send(DCC::applyCalibration(calibrationData->newCalibration));
             }
             const bool invalidTranslation = calibration->info == "A multisensor pairwise recalibration changed the translation direction by 15 degrees or more";
             if(calibration->calibrationData || invalidTranslation) {
