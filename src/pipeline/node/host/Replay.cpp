@@ -1,12 +1,10 @@
 #include "depthai/pipeline/node/host/Replay.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <exception>
 #include <fstream>
 #include <functional>
@@ -502,7 +500,7 @@ void writeDecodedCache(ReplayRuntime& runtime,
             char name[32];
             std::snprintf(name, sizeof(name), "frame_%08d.dai", index);
             measured.frames[static_cast<std::size_t>(index)]->save(slot.path / name);
-            const auto done = static_cast<std::uint64_t>(index + 1);
+            const auto done = static_cast<std::uint64_t>(index) + 1;
             if(runtime.count < 10 || done == total || (index + 1) % std::max(runtime.count / 10, 1) == 0) {
                 logProgress(logger, "decode", hash, done, total);
             }
@@ -668,11 +666,6 @@ void ReplayVideo::releaseAfterStop() {
     if(runtime == nullptr) return;
     releaseRuntime(*runtime, pimpl->logger);
     rearmPipelineStop = false;
-    prepared = false;
-    runtime.reset();
-}
-
-void ReplayVideo::invalidatePrepare() {
     prepared = false;
     runtime.reset();
 }
@@ -1129,11 +1122,6 @@ void ReplayMetadataOnly::releaseAfterStop() {
     if(runtime == nullptr) return;
     releaseRuntime(*runtime, pimpl->logger);
     rearmPipelineStop = false;
-    prepared = false;
-    runtime.reset();
-}
-
-void ReplayMetadataOnly::invalidatePrepare() {
     prepared = false;
     runtime.reset();
 }

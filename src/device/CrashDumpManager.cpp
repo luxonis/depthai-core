@@ -4,7 +4,6 @@
 
 #include "depthai/build/version.hpp"
 #include "depthai/device/DeviceGate.hpp"
-#include "utility/Environment.hpp"
 #include "utility/Logging.hpp"
 #include "utility/Platform.hpp"
 

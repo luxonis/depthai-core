@@ -1,7 +1,6 @@
 #pragma once
 
 #include <chrono>
-#include <unordered_map>
 #include <vector>
 
 #include "depthai/common/ImgTransformations.hpp"

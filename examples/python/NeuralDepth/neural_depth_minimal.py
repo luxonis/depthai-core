@@ -26,7 +26,6 @@ with dai.Pipeline() as pipeline:
 
         key = cv2.waitKey(1)
         if key == ord('q'):
-            pipeline.stop()
             break
 
         if cv2.waitKey(1) == ord('q'):

@@ -42,10 +42,6 @@ bool checkReadPermissions(const std::filesystem::path& path);
 
 std::filesystem::path joinPaths(const std::filesystem::path& path1, const std::filesystem::path& path2);
 
-std::filesystem::path getDirFromPath(const std::filesystem::path& path);
-
-std::vector<std::string> getFilenamesInDirectory(const std::filesystem::path& path);
-
 std::string pathToUtf8String(const std::filesystem::path& path);  // path::string() is not UTF-8 on Windows (active code page)
 
 std::string lowercase(std::string value);

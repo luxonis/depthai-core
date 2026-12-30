@@ -122,7 +122,7 @@ void MLSDParser::setConfig(const dai::nn_archive::v1::Head& head) {
     DAI_CHECK_V(head.parser == NAME, "The provided head is not an MLSDParser head, got '{}'.", head.parser);
 
     const std::size_t numOutputs = head.outputs.has_value() ? head.outputs->size() : 0;
-    DAI_CHECK_V(numOutputs == 2, "Only two output layers are supported for MLSDParser, got {} layers.", numOutputs);
+    DAI_CHECK_V(head.outputs.has_value() && numOutputs == 2, "Only two output layers are supported for MLSDParser, got {} layers.", numOutputs);
     for(const auto& layer : *head.outputs) {
         if(layer.find("tpMap") != std::string::npos) {
             setOutputLayerTPMap(layer);
@@ -262,8 +262,9 @@ void MLSDParser::run() {
                                                               properties.inputSize.second);
 
         auto message = utilities::MLSDUtils::createLinesMessage(decoded);  // Lines are ordered by descending confidence score
-        if(nnData->transformation.has_value()) {
-            message->setTransformation(*nnData->transformation);
+        const auto& transformation = nnData->transformation;
+        if(transformation.has_value()) {
+            message->setTransformation(*transformation);
         }
         message->setBufferMetadataFrom(nnData);
 

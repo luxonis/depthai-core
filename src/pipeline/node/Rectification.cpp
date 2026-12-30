@@ -393,8 +393,9 @@ void Rectification::run() {
         const bool mapsChanged = !maps || latestEepromId != eepromId || !previousInput1Transformation.isEqualTransformation(input1Frame->transformation)
                                  || !previousInput2Transformation.isEqualTransformation(input2Frame->transformation);
         if(mapsChanged) {
-            maps =
+            auto newMaps =
                 computeMaps(*input1Frame, *input2Frame, size1, size2, properties, refine ? readRefinements(*input1Frame, *input2Frame) : Refinements{}, logger);
+            maps = std::move(newMaps);
             eepromId = latestEepromId;
             previousInput1Transformation = input1Frame->transformation;
             previousInput2Transformation = input2Frame->transformation;

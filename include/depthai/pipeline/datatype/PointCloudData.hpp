@@ -1,6 +1,5 @@
 #pragma once
 
-#include <unordered_map>
 #include <vector>
 
 #include "depthai/common/ImgTransformations.hpp"
@@ -41,17 +40,8 @@ class PointCloudData : public Buffer, public ProtoSerializable, public Transform
 
    public:
     friend class TransformableCRTP<PointCloudData>;
-    using Buffer::getSequenceNum;
-    using Buffer::getTimestamp;
-    using Buffer::getTimestampDevice;
-    using Buffer::getTimestampSystem;
-    using Buffer::sequenceNum;
-    using Buffer::ts;
-    using Buffer::tsDevice;
-    using Buffer::tsSystem;
     using Transformable::getTransformation;
     using Transformable::setTransformation;
-    using Transformable::transformation;
 
     /**
      * Construct PointCloudData message.

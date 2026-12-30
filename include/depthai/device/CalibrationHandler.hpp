@@ -808,10 +808,6 @@ class CalibrationHandler {
                                                                         CameraBoardSocket& originSocket,
                                                                         LengthUnit unit = LengthUnit::CENTIMETER) const;
 
-    void setHousingToHousingOriginExtrinsics(std::vector<std::vector<float>> rotationMatrix,
-                                             std::vector<float> translation,
-                                             LengthUnit unit = LengthUnit::CENTIMETER);
-
     DEPTHAI_SERIALIZE_DECL(CalibrationHandler, eepromData);
     void scaleTranslationInPlace(std::vector<std::vector<float>>& mat, LengthUnit unit) const;
     void validateIntrinsicsMatrix(CameraBoardSocket cameraId) const;

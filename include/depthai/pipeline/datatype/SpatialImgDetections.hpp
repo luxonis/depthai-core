@@ -1,7 +1,5 @@
 #pragma once
 
-#include <chrono>
-#include <unordered_map>
 #include <vector>
 
 #include "depthai/common/DepthUnit.hpp"
@@ -203,14 +201,8 @@ class SpatialImgDetections : public ImgDetectionsT<SpatialImgDetection>, public 
     ~SpatialImgDetections() override;
     using Base = ImgDetectionsT<SpatialImgDetection>;
     using Base::Base;
-    using Base::detections;
     using Base::segmentationMaskHeight;
     using Base::segmentationMaskWidth;
-    using Base::sequenceNum;
-    using Base::ts;
-    using Base::tsDevice;
-    using Base::tsSystem;
-    using Transformable::transformation;
 
     /**
      * Length unit used by all imgDetections' `spatialCoordinates` in this list.

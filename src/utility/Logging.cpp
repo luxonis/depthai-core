@@ -54,38 +54,16 @@ spdlog::level::level_enum logLevelToSpdlogLevel(LogLevel level, spdlog::level::l
     }
 }
 
-namespace {
-thread_local const void* runningLogCallback = nullptr;
-}  // namespace
-
 int LogCallbackSink::addCallback(Callback callback) {
-    auto entry = std::make_shared<Entry>();
-    entry->callback = std::move(callback);
-    std::unique_lock<std::mutex> l(mtx);
-    int id = nextId++;
-    callbacks.emplace(id, std::move(entry));
-    callbackCount = callbacks.size();
-    return id;
+    return callbacks.add(std::move(callback));
 }
 
 bool LogCallbackSink::removeCallback(int id) {
-    std::shared_ptr<Entry> entry;
-    std::unique_lock<std::mutex> l(mtx);
-    auto it = callbacks.find(id);
-    if(it == callbacks.end()) return false;
-    entry = it->second;
-    callbacks.erase(it);
-    callbackCount = callbacks.size();
-    entry->removed = true;
-    int callsOnThisThread = runningLogCallback == entry.get() ? 1 : 0;
-    callEnded.wait(l, [&]() { return entry->calls == callsOnThisThread; });
-    return true;
+    return callbacks.remove(id);
 }
 
 void LogCallbackSink::resetInForkChild() {
-    new(&mtx) std::mutex();
-    new(&callEnded) std::condition_variable();
-    for(auto& kv : callbacks) kv.second->calls = 0;
+    callbacks.resetInForkChild();
 }
 
 #if defined(__unix__) || defined(__APPLE__)
@@ -96,35 +74,13 @@ void LogCallbackSink::resetInForkChild() {
 #endif
 
 void LogCallbackSink::log(const spdlog::details::log_msg& msg) {
-    if(runningLogCallback) return;
-    if(callbackCount == 0) return;
-
-    std::vector<std::shared_ptr<Entry>> snapshot;
-    {
-        std::unique_lock<std::mutex> l(mtx);
-        if(callbacks.empty()) return;
-        snapshot.reserve(callbacks.size());
-        for(const auto& kv : callbacks) snapshot.push_back(kv.second);
-    }
-
-    for(const auto& entry : snapshot) {
-        {
-            std::unique_lock<std::mutex> l(mtx);
-            if(entry->removed) continue;
-            entry->calls++;
-        }
-        runningLogCallback = entry.get();
+    if(decltype(callbacks)::callingOnThisThread()) return;
+    callbacks.forEach([&](const Callback& callback) {
         try {
-            if(entry->callback) entry->callback(msg);
+            callback(msg);
         } catch(...) {
         }
-        runningLogCallback = nullptr;
-        {
-            std::unique_lock<std::mutex> l(mtx);
-            entry->calls--;
-        }
-        callEnded.notify_all();
-    }
+    });
 }
 
 Logging::Logging() : logger("depthai", {callbackSink, std::make_shared<spdlog::sinks::stdout_color_sink_mt>()}) {

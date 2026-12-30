@@ -14,10 +14,8 @@
 #include <XLink/XLinkPublicDefines.h>
 
 #include <algorithm>
-#include <cassert>
 #include <cctype>
 #include <cmath>
-#include <cstdlib>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -30,7 +28,6 @@
 
 #include "depthai/pipeline/NodeConnectionSchema.hpp"
 #include "depthai/pipeline/node/IMU.hpp"
-#include "depthai/pipeline/node/ImageManip.hpp"
 #include "depthai/pipeline/node/StereoDepth.hpp"
 #include "depthai/pipeline/node/host/Record.hpp"
 #include "depthai/pipeline/node/internal/PipelineEventAggregation.hpp"
@@ -44,7 +41,6 @@
 #include "pipeline/node/host/ReplayPrepare.hpp"
 #include "properties/GlobalProperties.hpp"
 #include "spdlog/fmt/fmt.h"
-#include "utility/Compression.hpp"
 #include "utility/DistortionRefinementUtils.hpp"
 #include "utility/Environment.hpp"
 #include "utility/ErrorMacros.hpp"
@@ -1711,13 +1707,6 @@ void PipelineImpl::start() {
     std::lock_guard<std::mutex> lock(stateMtx);
     // TODO(themarpe) - add mutex and set running up ahead
 
-    // TODO(Morato) - add back in when more nodes are tested
-    // for(const auto& node : getAllNodes()) {
-    //     if (node->needsBuild()) {
-    //         throw std::runtime_error(fmt::format("Node '{}' was not built", node->getName()));
-    //     }
-    // }
-
     for(const auto& node : getAllNodes()) {
         if(auto* threaded = dynamic_cast<ThreadedNode*>(node.get())) threaded->pimpl->useProcessLogPool();  // build stages log too
     }
@@ -2147,7 +2136,7 @@ void PipelineImpl::wait() {
 void PipelineImpl::stopAsync() {
     std::lock_guard<std::mutex> lock(asyncStopMtx);  // Owns no pipeline reference: wait(), start() and the destructor join this thread
     if(!asyncStopThread.joinable()) {
-        asyncStopThread = std::thread([this]() {
+        asyncStopThread = std::thread([this]() noexcept {
             try {
                 stop();
             } catch(const std::exception& ex) {
@@ -2557,8 +2546,9 @@ void PipelineImpl::stop() {
         }
     }
     std::vector<std::thread> closeThreads;
+    closeThreads.reserve(devicesToClose.size());
     for(const auto& device : devicesToClose) {
-        closeThreads.emplace_back([device]() {
+        closeThreads.emplace_back([device]() noexcept {
             try {  // An exception that escapes a std::thread terminates the process
                 device->close();
             } catch(const std::exception& ex) {

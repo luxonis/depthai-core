@@ -227,7 +227,7 @@ TEST_CASE("Rectification alpha scaling reaches device meshes and output intrinsi
         cv::minMaxLoc(mapX, &minX, &maxX);
         cv::minMaxLoc(mapY, &minY, &maxY);
         const cv::Rect inner(2, 2, size.width - 4, size.height - 4);  // The hardware warps blend the border pixels
-        const int black = cv::countNonZero(image(inner) < background / 2);
+        const int black = cv::countNonZero(image(inner) < background / 2.0);
         borderPixels += black;
         CAPTURE(minX, maxX, minY, maxY, black);
         if(alpha == 0) {

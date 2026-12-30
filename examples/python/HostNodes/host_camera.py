@@ -39,5 +39,4 @@ with dai.Pipeline(createImplicitDevice=False) as p:
         cv2.imshow("HostCamera", image.getCvFrame())
         key = cv2.waitKey(1)
         if key == ord('q'):
-            p.stop()
             break

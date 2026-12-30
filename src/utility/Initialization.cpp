@@ -17,7 +17,6 @@
 #include "spdlog/cfg/helpers.h"
 #include "spdlog/details/os.h"
 #include "spdlog/spdlog.h"
-#include "utility/Logging.hpp"
 #include "utility/XLinkGlobalProfilingLogger.hpp"
 extern "C" {
 #include "XLink/XLinkLog.h"

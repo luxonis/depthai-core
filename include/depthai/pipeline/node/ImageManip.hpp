@@ -3,7 +3,6 @@
 #include <depthai/pipeline/DeviceNode.hpp>
 #include <depthai/pipeline/datatype/ImageManipConfig.hpp>
 #include <depthai/properties/ImageManipProperties.hpp>
-#include <functional>
 
 namespace dai {
 namespace node {

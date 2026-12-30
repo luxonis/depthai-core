@@ -225,7 +225,7 @@ void VideoEncoder::sendEncodedMemory(const ImgFrame& frameMeta, std::shared_ptr<
     this->pipelineEventDispatcher->endTrackedEvent(PipelineEvent::Type::LOOP, "_mainLoop", frameMeta.getSequenceNum());
 }
 
-void VideoEncoder::notifyJpegData(JpegJob* job, uint32_t encodedSize) {
+void VideoEncoder::notifyJpegData(JpegJob* job, uint32_t encodedSize) noexcept {
     DAI_LOG_TIME_START(notifyJpegData);
     std::unique_ptr<JpegJob> ownedJob(job);
     if(!ownedJob) {

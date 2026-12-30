@@ -245,6 +245,7 @@ void SegmentationParser::run() {
 
         std::string networkOutputName = checkTensorName(*sharedNNData, preferredTensorName, logger);
         auto tensorInfo = sharedNNData->getTensorInfo(networkOutputName);
+        DAI_CHECK_V(tensorInfo.has_value(), "Tensor info for output layer is null.");
         validateTensor(tensorInfo);
 
         bool backgroundClass = properties.backgroundClass;
@@ -277,10 +278,11 @@ void SegmentationParser::run() {
         }
         outMask->setBufferMetadataFrom(sharedNNData);
         outMask->transformation = sharedNNData->transformation;
-        if(outMask->transformation) {
+        auto& maskTransformation = outMask->transformation;
+        if(maskTransformation.has_value()) {
             const float invStep = 1.0f / static_cast<float>(effectiveConfig.stepSize);
-            outMask->transformation->addScale(invStep, invStep);
-            outMask->transformation->setSize(outMask->getWidth(), outMask->getHeight());
+            maskTransformation->addScale(invStep, invStep);
+            maskTransformation->setSize(outMask->getWidth(), outMask->getHeight());
         }
 
         {

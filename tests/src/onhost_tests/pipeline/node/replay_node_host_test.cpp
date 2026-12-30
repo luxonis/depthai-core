@@ -181,7 +181,7 @@ void checkUvNear(const dai::ImgFrame& frame, int value, int tolerance) {
     const int uv = frame.fb.p2Offset > 0 ? static_cast<int>(frame.fb.p2Offset) : stride * height;
     for(int row = 0; row < height / 2; ++row) {
         for(int col = 0; col < width; ++col) {
-            const auto at = static_cast<std::size_t>(uv + row * stride + col);
+            const auto at = static_cast<std::size_t>(uv) + static_cast<std::size_t>(row) * static_cast<std::size_t>(stride) + static_cast<std::size_t>(col);
             REQUIRE(at < data.size());
             CHECK(std::abs(static_cast<int>(data[at]) - value) <= tolerance);
         }
