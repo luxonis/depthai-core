@@ -40,16 +40,10 @@
 
 namespace {
 
-constexpr int CACHE_LINE_SIZE = 64;
 constexpr long ALIGN_UP(long S, long a) {
     return ((((S) + (a)-1)) & ~((a)-1));
 };
 
-static constexpr const int STEREO_HW_CFG_OUT_RM_THR_MIN = 0;
-static constexpr const int STEREO_HW_CFG_OUT_RM_THR_MAX = 49;
-static constexpr const int STEREO_HW_CFG_OUT_CS_THR_MIN = 32;
-static constexpr const int STEREO_HW_CFG_OUT_CS_THR_MAX = 255;
-static constexpr const int STEREO_HW_CFG_OUT_DIFF_THR_MIN = 1;
 static constexpr float CAM_A_PROXIMITY_SWITCH_RATIO = 0.8f;
 
 dai::detail::Matrix3x3f matrix3x3(const std::vector<std::vector<float>>& orig) {
@@ -252,11 +246,6 @@ void StereoDepth::_ThreadWarp() {
         auto syncRuntime = duration_cast<microseconds>(tEndSync - tStartSync).count() / 1000.f;
         logger->debug("Stereo frame sync took {} ms", syncRuntime);
 
-        auto syncedTs = leftIn->ts;
-        if(alignedSocket == rightSocket) {
-            syncedTs = rightIn->ts;
-        }
-
         auto tWarpAllocationStart = steady_clock::now();
         auto tWarpMemConvertStart = tWarpAllocationStart;
 
@@ -301,14 +290,11 @@ void StereoDepth::_ThreadWarp() {
             tWarpAllocationEnd = steady_clock::now();
             tStartWarp = tWarpAllocationEnd;
 
-            if(0) {
-            } else {
-                warp.RunAsync(leftInAccel, rectifiedLeftFrame, 0);
-                warp.Wait();
+            warp.RunAsync(leftInAccel, rectifiedLeftFrame, 0);
+            warp.Wait();
 
-                warp.RunAsync(rightInAccel, rectifiedRightFrame, 1);
-                warp.Wait();
-            }
+            warp.RunAsync(rightInAccel, rectifiedRightFrame, 1);
+            warp.Wait();
 
             auto rectifiedLeftTransformation = rectifiedLeftFrame->transformation;
             auto rectifiedRightTransformation = rectifiedRightFrame->transformation;
@@ -1358,13 +1344,11 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
     }
 
     bool isVertical = false;
-    int baselineIdx = isVertical ? 1 : 0;
 
     if(isCalib) {
         try {
             auto T = calib.getCameraTranslationVector(leftSocket, rightSocket, true);
             isVertical = std::abs(T[1]) > std::abs(T[0]);
-            baselineIdx = std::abs(T[1]) > std::abs(T[0]);
         } catch(const std::exception& ex) {
         }
     }
@@ -1389,10 +1373,7 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
     stepHeight = properties.mesh.stepHeight;
     meshWidth = outFrameWidth / stepWidth + 1;
     meshHeight = outFrameHeight / stepHeight + 1;
-    meshElemSize = sizeof(MeshPoint);
     meshSize = properties.mesh.expectedSize(outFrameWidth, outFrameHeight);
-    meshStride = ALIGN_UP(meshWidth * meshElemSize, 16);  // HW constraints, not applied to host data
-    meshStrideElems = meshStride / meshElemSize;
 
     bool userMeshRectification = !!properties.mesh.meshSize;
 
@@ -1409,12 +1390,8 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
     const auto requestedAlignment = resolveEffectiveAlignment(properties.initialConfig.algorithmControl.depthAlign, autoAlignment);
 
     alignedSocket = leftSocket;
-    dai::ImgTransformation alignedTransformation = leftIn->transformation;
-    dai::ImgTransformation nonAlignedTransformation = rightIn->transformation;
     if(usesRightPrimaryAlignment(requestedAlignment)) {
         alignedSocket = rightSocket;
-        alignedTransformation = rightIn->transformation;
-        nonAlignedTransformation = leftIn->transformation;
     }
 
     float baseline = 0.075;
@@ -1683,13 +1660,8 @@ void StereoDepth::run() {
 
     disparityConnected = disparity.getConnections().size();
     depthConnected = depth.getConnections().size();
-    syncedLeftConnected = syncedLeft.getConnections().size();
-    syncedRightConnected = syncedRight.getConnections().size();
-    rectifiedLeftConnected = rectifiedLeft.getConnections().size();
-    rectifiedRightConnected = rectifiedRight.getConnections().size();
     confidenceMapConnected = confidenceMap.getConnections().size();
 
-    outConfigConnected = outConfig.getConnections().size();
     debugDispLrCheckIt1Connected = debugDispLrCheckIt1.getConnections().size();
     debugDispLrCheckIt2Connected = debugDispLrCheckIt2.getConnections().size();
     debugExtDispLrCheckIt1Connected = debugExtDispLrCheckIt1.getConnections().size();
@@ -1714,7 +1686,6 @@ void StereoDepth::run() {
 
     enableRectification = properties.enableRectification;
     // TODO(jakgra) check why the accelerator unwarp triggers ASAN
-    // enableRectification = false;
 
     lazyLoad = true;
 
@@ -1752,8 +1723,6 @@ void StereoDepth::run() {
                             input->getWidth()));
         }
     }
-
-    uint32_t inputBpp = 1;
 
     _leftIn = leftIn;
     _rightIn = rightIn;
@@ -1847,8 +1816,6 @@ void StereoDepth::run() {
 
     warpOut.setMaxSize(queueSize);
     warpOut.setBlocking(blocking);
-    descriptorOut.setMaxSize(queueSize);
-    descriptorOut.setBlocking(blocking);
     stereoOut.setMaxSize(queueSize);
     stereoOut.setBlocking(blocking);
 
@@ -1862,7 +1829,6 @@ void StereoDepth::run() {
         }
         this->threadsRunning = false;
         this->warpOut.destruct();
-        this->descriptorOut.destruct();
         this->stereoOut.destruct();
     };
 

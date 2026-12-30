@@ -41,6 +41,12 @@ class Predictions : public Buffer, public TransformableCRTP<Predictions> {
     void transformToInternal(const ImgTransformation& target) override;
 
    public:
+    using Buffer::sequenceNum;
+    using Buffer::ts;
+    using Buffer::tsDevice;
+    using Buffer::tsSystem;
+    using Transformable::transformation;
+
     friend class TransformableCRTP<Predictions>;
 
     /**

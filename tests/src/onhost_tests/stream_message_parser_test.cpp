@@ -13,6 +13,7 @@
 
 // TODO(themarpe) - fuzz me instead
 
+#ifndef DEPTHAI_HAVE_BETA
 constexpr auto MARKER_SIZE = 16;
 
 TEST_CASE("Promoted ImgDetectionsFilterConfig parses without beta dispatch") {
@@ -28,22 +29,6 @@ TEST_CASE("Promoted ImgDetectionsFilterConfig parses without beta dispatch") {
     REQUIRE(dai::StreamMessageParser::serializeMetadata(restored) == metadata);
 }
 
-TEST_CASE("Incorrect message bad size") {
-    dai::ImgFrame frm;
-    auto ser = dai::StreamMessageParser::serializeMetadata(frm);
-
-    // wreak havoc on serialized data
-    ser[ser.size() - 1 - MARKER_SIZE] = 100;
-
-    streamPacketDesc_t packet{};
-    packet.data = ser.data();
-    packet.length = ser.size();
-    packet.fd = -1;
-
-    REQUIRE_THROWS(dai::StreamMessageParser::parseMessage(&packet));
-}
-
-#ifndef DEPTHAI_HAVE_BETA
 TEST_CASE("Beta parser Config has a clear error when beta support is disabled") {
     dai::Buffer buffer;
     auto serialized = dai::StreamMessageParser::serializeMetadata(buffer);

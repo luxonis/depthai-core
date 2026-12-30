@@ -547,6 +547,37 @@ dai_set_test_labels(pipeline_stop_full_queue_test onhost ci)
 dai_add_test(pipeline_schema_running_test src/onhost_tests/pipeline/pipeline_schema_running_test.cpp)
 dai_set_test_labels(pipeline_schema_running_test onhost ci)
 
+# Rule tests of the message queues and the pipeline (src/helpers/law_test.hpp)
+# The test beds switch pipeline debugging on for all tests. It adds nodes to each pipeline, and these tests compare the exact graph
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    foreach(name device_info_law_test initial_config_thread_law_test message_group_law_test message_queue_law_test pipeline_assets_law_test
+                 pipeline_graph_law_test pipeline_life_cycle_law_test stream_packet_law_test)
+        if(NOT name STREQUAL "stream_packet_law_test" OR DEPTHAI_BUILD_BETA)  # It knows all message types
+            dai_add_test(${name} src/onhost_tests/laws/pipeline/${name}.cpp)
+            dai_set_test_labels(${name} onhost ci)
+            set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "DEPTHAI_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/law_cache/${name}" "DEPTHAI_PIPELINE_DEBUGGING=0")
+        endif()
+    endforeach()
+    if(DEPTHAI_BUILD_BETA)  # As for stream_message_parser_test
+        target_include_directories(stream_packet_law_test PRIVATE "$<TARGET_PROPERTY:XLink,INCLUDE_DIRECTORIES>")
+        target_link_libraries(stream_packet_law_test PRIVATE XLink)
+    endif()
+endif()
+# The same with a fake camera (src/helpers/fake_camera.hpp)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_ENABLE_PROTOBUF AND DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
+    foreach(name pipeline_auto_calibration_law_test pipeline_camera_life_law_test pipeline_camera_loss_law_test pipeline_device_law_test
+                 pipeline_environment_law_test pipeline_recordings_law_test)
+        if(NOT name STREQUAL "pipeline_recordings_law_test" OR DEPTHAI_MERGED_TARGET)  # depthai::core copies recordings only when OpenCV is merged into it
+            dai_add_test(${name} src/onhost_tests/laws/pipeline/${name}.cpp)
+            dai_set_test_labels(${name} onhost ci)
+            set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "DEPTHAI_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/law_cache/${name}" "DEPTHAI_PIPELINE_DEBUGGING=0")
+        endif()
+    endforeach()
+    if(DEPTHAI_ENABLE_BACKWARD)
+        target_compile_definitions(pipeline_environment_law_test PRIVATE DEPTHAI_ENABLE_BACKWARD)
+    endif()
+endif()
+
 # StreamMessageParser tests
 dai_add_test(stream_message_parser_test src/onhost_tests/stream_message_parser_test.cpp)
 # The allocator test uses XLink's private headers, including platform compatibility headers.
@@ -720,9 +751,30 @@ if(DEPTHAI_XTENSOR_SUPPORT)
     dai_set_test_labels(nndata_strides_device_test ondevice rvc2_all rvc4 ci)
 endif()
 
-#ImgDetections tests
-dai_add_test(imgdetections_test src/onhost_tests/pipeline/datatype/imgdetections_test.cpp)
-dai_set_test_labels(imgdetections_test onhost ci)
+# Rule tests of the detections, their parsers and the tracker (src/helpers/law_test.hpp)
+if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_MERGED_TARGET)  # Some of these nodes need OpenCV in depthai::core
+    foreach(name detection_archive_law_test detections_filter_law_test object_tracker_law_test segmentation_parser_law_test spatial_location_law_test)
+        dai_add_test(${name} src/onhost_tests/laws/detections/${name}.cpp)
+        dai_set_test_labels(${name} onhost ci)
+    endforeach()
+    if(DEPTHAI_FETCH_ARTIFACTS)
+        target_compile_definitions(detection_archive_law_test PRIVATE
+            BLOB_ARCHIVE_PATH="${yolo_blob_nnarchive_path}"
+            SUPERBLOB_ARCHIVE_PATH="${yolo_superblob_nnarchive_path}"
+            ONNX_ARCHIVE_PATH="${yolo_onnx_nnarchive_path}"
+        )
+    endif()
+    if(DEPTHAI_ENABLE_PROTOBUF)
+        foreach(name detections_law_test segmentation_mask_law_test)
+            dai_add_test(${name} src/onhost_tests/laws/detections/${name}.cpp)
+            dai_set_test_labels(${name} onhost ci)
+        endforeach()
+    endif()
+    if(DEPTHAI_XTENSOR_SUPPORT)
+        dai_add_test(detection_parser_law_test src/onhost_tests/laws/detections/detection_parser_law_test.cpp)
+        dai_set_test_labels(detection_parser_law_test onhost ci)
+    endif()
+endif()
 
 #ImgFrame tests
 dai_add_test(imgframe_test src/onhost_tests/pipeline/datatype/imgframe_test.cpp)
@@ -981,10 +1033,6 @@ endif()
 dai_add_test(spatial_location_calculator_test src/ondevice_tests/pipeline/node/spatial_location_calculator_test.cpp)
 dai_set_test_labels(spatial_location_calculator_test ondevice rvc2_all rvc4 ci)
 
-# Pipeline test
-dai_add_test(pipeline_test src/ondevice_tests/pipeline_test.cpp)
-dai_set_test_labels(pipeline_test ondevice rvc2_all ci)
-
 # Pipeline debugging tests
 dai_add_test(pipeline_debugging_rvc4_test src/ondevice_tests/pipeline_debugging_rvc4_test.cpp)
 dai_set_test_labels(pipeline_debugging_rvc4_test rvc4 ci)
@@ -1046,10 +1094,6 @@ set_tests_properties(pointcloud_stop_test PROPERTIES FAIL_REGULAR_EXPRESSION "No
 # RGBD test
 dai_add_test(rgbd_test src/ondevice_tests/rgbd_test.cpp)
 dai_set_test_labels(rgbd_test ondevice rvc2_all rvc4 ci noreplayrvc2poe)
-
-# Input/Output naming test
-dai_add_test(input_output_naming_test src/ondevice_tests/input_output_naming_test.cpp)
-dai_set_test_labels(input_output_naming_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)
 
 # Production network config test
 dai_add_test(production_network_config_test src/ondevice_tests/production_network_config_test.cpp)
@@ -1141,17 +1185,6 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_MERGED_TARGET)  # Some of these nodes
             set_tests_properties(${name} PROPERTIES PROCESSOR_AFFINITY ON)
         endforeach()
     endif()
-endif()
-
-# Detection network test
-if(DEPTHAI_FETCH_ARTIFACTS)
-    dai_add_test(detection_network_test src/ondevice_tests/pipeline/node/detection_network_test.cpp)
-    target_compile_definitions(detection_network_test PRIVATE
-        BLOB_ARCHIVE_PATH="${yolo_blob_nnarchive_path}"
-        SUPERBLOB_ARCHIVE_PATH="${yolo_superblob_nnarchive_path}"
-        ONNX_ARCHIVE_PATH="${yolo_onnx_nnarchive_path}"
-    )
-    dai_set_test_labels(detection_network_test ondevice rvc2_all ci)
 endif()
 
 # Synthetic DetectionParser runtime tests do not require model downloads.
@@ -1437,11 +1470,6 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT)
 
     dai_add_test(record_video_host_test src/onhost_tests/pipeline/node/record_video_test.cpp)
     dai_set_test_labels(record_video_host_test onhost ci)
-endif()
-if(DEPTHAI_FETCH_ARTIFACTS)
-    dai_add_test(object_tracker_test src/ondevice_tests/pipeline/node/object_tracker_test.cpp)
-    dai_set_test_labels(object_tracker_test ondevice rvc2 rvc4 ci)
-    target_compile_definitions(object_tracker_test PRIVATE VIDEO_PATH="${construction_vest}")
 endif()
 
 # Record & Replay tests

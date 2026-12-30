@@ -30,8 +30,6 @@ namespace dai
         std::vector<uint8_t> accumulatorFrame;  // Hold the last frame received for the current profile
         std::vector<uint8_t> historyFrame;      // represents the history over the last 8 frames, 1 bit per frame
 
-        bool measureTime = false;
-
     };
 
 }

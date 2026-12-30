@@ -20,6 +20,8 @@ struct Plane<'a> {
     d: DaiImage,
     dbuf: u64,
     bval: u32,
+    ox: i32,
+    oy: i32,
     op: Op<'a>,
 }
 
@@ -50,7 +52,7 @@ fn check(p: &Plane) -> Result {
     match &p.op {
         Op::Warp { tables, .. } => check_warp(&p.s, &p.d, tables).map(|_| ()),
         Op::Remap { xy, fr, .. } => check_remap(&p.s, &p.d, xy, fr).map(|_| ()),
-        Op::Resize { plan, .. } => check_resize(&p.s, &p.d, plan).map(|_| ()),
+        Op::Resize { plan, .. } => check_resize(&p.s, &p.d, plan, p.ox, p.oy).map(|_| ()),
     }
 }
 
@@ -58,7 +60,7 @@ fn enqueue(c: &mut Ctx, ch: &mut Chain, p: &Plane) -> Result {
     match &p.op {
         Op::Warp { tables, tbuf } => enqueue_warp(c, ch, &p.s, p.sbuf, &p.d, p.dbuf, tables, *tbuf, p.bval),
         Op::Remap { xy, xybuf, fr, frbuf } => enqueue_remap(c, ch, &p.s, p.sbuf, &p.d, p.dbuf, xy, *xybuf, fr, *frbuf, p.bval),
-        Op::Resize { plan, pbuf } => enqueue_resize(c, ch, &p.s, p.sbuf, &p.d, p.dbuf, plan, *pbuf),
+        Op::Resize { plan, pbuf } => enqueue_resize(c, ch, &p.s, p.sbuf, &p.d, p.dbuf, plan, *pbuf, p.ox, p.oy, p.bval),
     }
 }
 
@@ -74,7 +76,7 @@ export! {
 
     fn dai_gpu_planes(count: i32, kinds: *const i32, srcs: *const DaiImage, src_bufs: *const u64, dsts: *const DaiImage, dst_bufs: *const u64,
                       maps: *const DaiImage, map_bufs: *const u64, aux: *const u64, aux_lens: *const u32, aux_bufs: *const u64,
-                      values: *const f64) {
+                      values: *const f64, dst_offsets: *const i32) {
         if count < 1 {
             return Err(Error::Arg);
         }
@@ -88,8 +90,8 @@ export! {
             };
             let s = at(srcs, i)?;
             let bval = border_value(s.elem, [at(values, 4 * i)?, at(values, 4 * i + 1)?, at(values, 4 * i + 2)?, at(values, 4 * i + 3)?]);
-            let plane = Plane { s, sbuf: handle_at(src_bufs, i), d: at(dsts, i)?, dbuf: handle_at(dst_bufs, i), bval, op };
-            planes.push(plane);
+            let (ox, oy) = if dst_offsets.is_null() { (0, 0) } else { (at(dst_offsets, 2 * i)?, at(dst_offsets, 2 * i + 1)?) };
+            planes.push(Plane { s, sbuf: handle_at(src_bufs, i), d: at(dsts, i)?, dbuf: handle_at(dst_bufs, i), bval, ox, oy, op });
         }
         gpu_call(|c| {
             planes.iter().try_for_each(check)?;

@@ -16,7 +16,6 @@ bool ispRouteHasDedicatedFullIfe(int32_t route);
 
 struct IspSensorRequest {
     int socket{-1};
-    std::string socketName;
     uint32_t width{0};
     uint32_t height{0};
     float fps{0.0f};
