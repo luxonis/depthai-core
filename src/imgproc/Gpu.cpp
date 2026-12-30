@@ -104,68 +104,18 @@ DepthTable::DepthTable(const std::uint16_t* values)
 
 bool planes(const PlaneJob* jobs, std::size_t count) {
     const auto onGpu = [&]() {
-        constexpr std::size_t STACK = 4;
-        std::array<std::int32_t, STACK> kindsStack{};
-        std::array<DaiImage, STACK> srcsStack{}, dstsStack{};
-        std::array<DaiImage, 2 * STACK> mapsStack{};
-        std::array<std::uint64_t, STACK> sbStack{}, dbStack{}, auxStack{}, auxBufsStack{};
-        std::array<std::uint64_t, 2 * STACK> mbStack{};
-        std::array<std::uint32_t, STACK> auxLensStack{};
-        std::array<double, 4 * STACK> valuesStack{};
-        std::array<std::int32_t, 2 * STACK> offsetsStack{};
-
-        std::vector<std::int32_t> kindsVec, offsetsVec;
-        std::vector<DaiImage> srcsVec, dstsVec, mapsVec;
-        std::vector<std::uint64_t> sbVec, dbVec, mbVec, auxVec, auxBufsVec;
-        std::vector<std::uint32_t> auxLensVec;
-        std::vector<double> valuesVec;
-
-        std::int32_t* kinds = kindsStack.data();
-        DaiImage* srcs = srcsStack.data();
-        DaiImage* dsts = dstsStack.data();
-        DaiImage* maps = mapsStack.data();
-        std::uint64_t* sb = sbStack.data();
-        std::uint64_t* db = dbStack.data();
-        std::uint64_t* mb = mbStack.data();
-        std::uint64_t* aux = auxStack.data();
-        std::uint32_t* auxLens = auxLensStack.data();
-        std::uint64_t* auxBufs = auxBufsStack.data();
-        double* values = valuesStack.data();
-        std::int32_t* offsets = offsetsStack.data();
-
-        if(count > STACK) {
-            kindsVec.resize(count);
-            srcsVec.resize(count);
-            dstsVec.resize(count);
-            mapsVec.resize(2 * count);
-            sbVec.resize(count);
-            dbVec.resize(count);
-            mbVec.resize(2 * count);
-            auxVec.resize(count);
-            auxLensVec.resize(count);
-            auxBufsVec.resize(count);
-            valuesVec.resize(4 * count);
-            offsetsVec.resize(2 * count);
-            kinds = kindsVec.data();
-            srcs = srcsVec.data();
-            dsts = dstsVec.data();
-            maps = mapsVec.data();
-            sb = sbVec.data();
-            db = dbVec.data();
-            mb = mbVec.data();
-            aux = auxVec.data();
-            auxLens = auxLensVec.data();
-            auxBufs = auxBufsVec.data();
-            values = valuesVec.data();
-            offsets = offsetsVec.data();
-        }
+        std::vector<std::int32_t> kinds(count), offsets(2 * count);
+        std::vector<DaiImage> srcs(count), dsts(count), maps(2 * count);
+        std::vector<std::uint64_t> sb(count), db(count), mb(2 * count), aux(count), auxBufs(count);
+        std::vector<std::uint32_t> auxLens(count);
+        std::vector<double> values(4 * count);
         for(std::size_t i = 0; i < count; ++i) {
             const auto& j = jobs[i];
             srcs[i] = *j.src.abi();
             dsts[i] = *j.dst.abi();
             sb[i] = idOf(j.srcBuffer);
             db[i] = idOf(j.dstBuffer);
-            std::copy(j.value.begin(), j.value.end(), values + 4 * i);
+            std::copy(j.value.begin(), j.value.end(), values.begin() + static_cast<std::ptrdiff_t>(4 * i));
             offsets[2 * i] = j.dstOffsetX;
             offsets[2 * i + 1] = j.dstOffsetY;
             if(j.warp != nullptr) {
@@ -188,7 +138,19 @@ bool planes(const PlaneJob* jobs, std::size_t count) {
                 throw std::runtime_error("dai::imgproc::gpu::planes: a plane without warp, remap or resize");
             }
         }
-        return dai_gpu_planes(static_cast<std::int32_t>(count), kinds, srcs, sb, dsts, db, maps, mb, aux, auxLens, auxBufs, values, offsets);
+        return dai_gpu_planes(static_cast<std::int32_t>(count),
+                              kinds.data(),
+                              srcs.data(),
+                              sb.data(),
+                              dsts.data(),
+                              db.data(),
+                              maps.data(),
+                              mb.data(),
+                              aux.data(),
+                              auxLens.data(),
+                              auxBufs.data(),
+                              values.data(),
+                              offsets.data());
     };
     if(count > 0 && onGpu() == 0) return true;
     for(std::size_t i = 0; i < count; ++i) {
