@@ -192,12 +192,12 @@ TEST_CASE("MapOutputParser gives back the map that was written, or the map scale
     const auto got = out->getMap();
     REQUIRE(got.size() == map.size());
     const auto [lo, hi] = std::minmax_element(map.begin(), map.end());
-    float error = 0;
+    double error = 0;
     for(size_t i = 0; i < map.size(); ++i)
-        error = std::max(
-            error,
-            std::abs(got[i] - (scale && !constant ? static_cast<float>((static_cast<double>(map[i]) - *lo) / (static_cast<double>(*hi) - *lo)) : map[i])));
-    CHECK(error <= (scale ? 4 * 6e-8f : 0));  // Two differences, the division and the rounding of the expected value
+        error = largest(
+            {error,
+             std::abs(got[i] - (scale && !constant ? static_cast<float>((static_cast<double>(map[i]) - *lo) / (static_cast<double>(*hi) - *lo)) : map[i]))});
+    CHECK(error <= (scale ? 4 * 6e-8 : 0));  // Two differences, the division and the rounding of the expected value
 }
 
 TEST_CASE("ImageOutputParser gives back the picture that was written, in BGR order") {

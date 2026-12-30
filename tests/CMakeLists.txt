@@ -1073,7 +1073,7 @@ if(DEPTHAI_BUILD_BETA)
 endif()
 
 # Rule tests of the beta parsers (src/helpers/law_test.hpp)
-if(DEPTHAI_BUILD_BETA AND DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_XTENSOR_SUPPORT)
+if(DEPTHAI_BUILD_BETA AND DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_MERGED_TARGET AND DEPTHAI_XTENSOR_SUPPORT)  # Some parsers need OpenCV in depthai::core
     foreach(name beta_boxes_law_test beta_dense_law_test beta_masks_law_test beta_messages_law_test beta_points_law_test beta_runtime_config_law_test
                  beta_settings_law_test beta_xfeat_law_test)
         dai_add_test(${name} src/onhost_tests/laws/beta_parsers/${name}.cpp)
