@@ -212,15 +212,16 @@ TEST_CASE("an object that changes its class keeps its ID, unless the tracker wor
     Tracker track;
     track.node->setTrackingPerClass(perClass);
     track.start();
-    std::set<int> ids;
+    std::vector<int> ids;  // Of the track that has the detection of the picture. A lost track keeps its last detection
     for(int label : {3, 3, 5, 5}) {
         auto message = std::make_shared<dai::ImgDetections>();
         message->transformation = view.t;
         message->detections = {detection(0, 300, label)};
         for(const auto& t : track(view, message))
-            if(t.label == label) ids.insert(t.id);
+            if(t.srcImgDetection.label == message->detections[0].label) ids.push_back(t.id);
     }
-    CHECK(ids.size() == (perClass ? 2 : 1));
+    REQUIRE(ids.size() == 4);  // One track in each picture
+    CHECK((ids[0] == ids[1] && ids[2] == ids[3] && (ids[1] == ids[2]) == !perClass));
 }
 TEST_CASE("the tracker follows at most the permitted number of objects, also after a removal") {
     const View view(900, 700);
