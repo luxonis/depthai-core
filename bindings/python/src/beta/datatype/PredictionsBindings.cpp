@@ -1,9 +1,5 @@
-#include <pybind11/chrono.h>
-#include <pybind11/stl.h>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/Predictions.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_beta_predictions(pybind11::module& m, void* pCallstack) {
     using namespace dai;

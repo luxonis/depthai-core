@@ -1,18 +1,11 @@
-#include <pybind11/stl.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/datatype/DynamicCalibrationResults.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_dynamic_calibration_results(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
     using namespace pybind11::literals;
-    namespace py = pybind11;
 
     py::class_<CoverageData, Py<CoverageData>, Buffer, py::smart_holder> coverageData(m, "CoverageData");
     py::class_<CoverageData::MarkerCoverage>(coverageData, "MarkerCoverage", DOC(dai, CoverageData, MarkerCoverage))

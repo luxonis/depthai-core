@@ -1,10 +1,6 @@
 #include "DeviceBindings.hpp"
 
 #include <hedley/hedley.h>
-#include <pybind11/chrono.h>
-#include <pybind11/detail/common.h>
-#include <pybind11/numpy.h>
-#include <pybind11/pytypes.h>
 #include <pybind11/stl_bind.h>
 
 #include <filesystem>
@@ -17,7 +13,6 @@
 #include "depthai/utility/CompilerWarnings.hpp"
 #include "depthai/utility/ReplayCache.hpp"
 #include "depthai/xlink/XLinkConnection.hpp"
-#include "pybind11_json/pybind11_json.hpp"
 
 PYBIND11_MAKE_OPAQUE(std::unordered_map<std::int8_t, dai::BoardConfig::GPIO>);
 PYBIND11_MAKE_OPAQUE(std::unordered_map<std::int8_t, dai::BoardConfig::UART>);

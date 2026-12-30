@@ -1,15 +1,10 @@
-#include <pybind11/cast.h>
-
 #include <memory>
 
 #include "Common.hpp"
-#include "NodeBindings.hpp"
 #include "depthai/capabilities/ImgFrameCapability.hpp"
 #include "depthai/modelzoo/Zoo.hpp"
 #include "depthai/pipeline/DeviceNodeGroup.hpp"
-#include "depthai/pipeline/Node.hpp"
 #include "depthai/pipeline/NodeGroup.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/DetectionNetwork.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
 void bind_detectionnetwork(pybind11::module& m, void* pCallstack) {

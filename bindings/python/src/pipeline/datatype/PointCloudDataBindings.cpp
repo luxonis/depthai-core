@@ -1,15 +1,8 @@
 #include <cstddef>
 #include <cstring>
-#include <memory>
-#include <unordered_map>
 
 #include "DatatypeBindings.hpp"
-#include "pipeline/CommonBindings.hpp"
-
 #include "depthai/pipeline/datatype/PointCloudData.hpp"
-
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
 
 void bind_pointclouddata(pybind11::module& m, void* pCallstack) {
     using namespace dai;

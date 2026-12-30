@@ -1,8 +1,4 @@
-#include <pybind11/chrono.h>
-#include <pybind11/stl.h>
-
 #include "Common.hpp"
-#include "NodeBindings.hpp"
 #include "depthai/pipeline/node/Stitching.hpp"
 
 void bind_stitching(pybind11::module& m, void* pCallstack) {

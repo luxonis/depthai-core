@@ -1,11 +1,4 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-#include <pybind11/pybind11.h>
-#include <pybind11/pytypes.h>
-#include <pybind11/stl.h>
-
 #include <cstring>
-#include <memory>
 
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"

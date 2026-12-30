@@ -3,7 +3,6 @@
 #include <utility>
 
 #include "Common.hpp"
-#include "NodeBindings.hpp"
 #include "depthai/pipeline/DeviceNodeGroup.hpp"
 #include "depthai/pipeline/node/Depth.hpp"
 
