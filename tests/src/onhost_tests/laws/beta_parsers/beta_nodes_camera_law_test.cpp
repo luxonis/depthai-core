@@ -22,6 +22,7 @@ struct Hub {  // The model zoo: the model S is the file S
         });
         listener = std::async(std::launch::async, [this] { return server.listen_after_bind(); });
         server.wait_until_ready();
+        for(const auto* name : {"DEPTHAI_ZOO_CACHE_PATH", "DEPTHAI_ZOO_INTERNET_CHECK"}) unsetenv(name);  // They are stronger than the settings below
         dai::modelzoo::setHealthEndpoint(url + "/health");
         dai::modelzoo::setDownloadEndpoint(url + "/download");
         dai::modelzoo::setDefaultCachePath(folder / "cache");

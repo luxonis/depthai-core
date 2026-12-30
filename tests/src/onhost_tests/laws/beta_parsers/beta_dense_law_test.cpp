@@ -134,7 +134,11 @@ TEST_CASE("ClassificationSequenceParser gives back the text that was written ste
     const Json metadata{{"is_softmax", softmax}, {"ignored_indexes", ignored}, {"remove_duplicates", removeDuplicates}, {"concatenate_classes", concatenate}};
     const int shape = r.integer(0, classes.size() > 1 ? 2 : 1);  // {1, C, 1} is one tensor of C steps for the parser
     const auto out = parseSequence(classes, scores, metadata, alphabet, shape, softmax ? r.real(.991, 1.009) : 1);
-    checkSequence(out, expected, softmax ? 6e-8 : SOFTMAX_EPS, irregularSpace);  // The score of a word after a leading or a double space is not checked
+    const double eps = softmax ? 6e-8 : SOFTMAX_EPS;
+    checkSequence(out, expected, eps, irregularSpace);
+    // The parser also counts the score of a leading or a double space to a word. Such a mean is wrong, but not outside of the scores
+    const auto [lowest, highest] = std::minmax_element(scores.begin(), scores.end());
+    for(const double score : out.scores) CHECK((score >= *lowest - eps && score <= *highest + eps));
 }
 TEST_CASE("a class that is certain has the score 1 and the others have 0") {
     Host<dai::beta::Classifications, node::ClassificationParser> host({{"classes", {"a", "b", "c"}}, {"is_softmax", true}}, {"scores"});
