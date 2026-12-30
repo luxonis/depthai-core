@@ -3,6 +3,7 @@
 #include <catch2/catch_all.hpp>
 #include <cstdlib>
 #include <limits>
+#include <memory>
 #include <sstream>
 #include <string>
 
@@ -171,6 +172,24 @@ void runSystemLoggerTest(bool requireMetrics) {
 
 TEST_CASE("Test SystemLogger Node") {
     runSystemLoggerTest(false);
+}
+
+TEST_CASE("SystemLogger measures the CPU time of an idle RVC4 firmware process in short periods") {
+    auto [found, info] = dai::Device::getAnyAvailableDevice();
+    REQUIRE(found);
+    if(info.platform != X_LINK_RVC4) SKIP("Only RVC4 reports the CPU usage of the firmware process");
+    dai::Pipeline p(std::make_shared<dai::Device>(info));
+    auto logger = p.create<dai::node::SystemLogger>();
+    logger->setRate(50.0f);
+    auto loggerQueue = logger->out.createOutputQueue();
+
+    p.start();
+    for(int i = 0; i < 50; i++) {
+        CAPTURE(i);
+        auto sysInfo = loggerQueue->get<dai::SystemInformationRVC4>();
+        REQUIRE(sysInfo != nullptr);
+        REQUIRE(sysInfo->processCpuAvgUsage.average > 0.0f);
+    }
 }
 
 TEST_CASE("SystemLogger reports expected RVC4 metrics", "[.][systemlogger-availability]") {

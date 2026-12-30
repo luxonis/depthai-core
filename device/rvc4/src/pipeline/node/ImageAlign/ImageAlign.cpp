@@ -71,8 +71,6 @@ detail::FrameMap cpuRemapMap(const imgproc::Image& mapX, const imgproc::Image& m
 
 }  // namespace
 
-const bool ImageAlign::PRINT_DEBUG = false;
-
 std::pair<bool, std::string> ImageAlign::allocatePools(
     int width, int height, int alignWidth, int alignHeight, ImgFrame::Type inputFrameType, uint32_t warp1MinSize, uint32_t warp2MinSize) {
     if(allocated) return {true, ""};
@@ -511,10 +509,6 @@ void ImageAlign::run() {
 
         auto tAbsoluteBeginning = steady_clock::now();
         auto tGotInput = tAbsoluteBeginning;
-        decltype(steady_clock::now()) t1, t2;
-        if(PRINT_DEBUG) {
-            t1 = steady_clock::now();
-        }
 
         bool useGpu = gpu && gpuEligible;
         std::shared_ptr<ImgFrame> warp2Input;
@@ -566,35 +560,9 @@ void ImageAlign::run() {
                 remapFrame(*inputImg, *depthImgRectified, *cpuRectifyMap);
             }
 
-            if(PRINT_DEBUG) {
-                t2 = steady_clock::now();
-                auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
-                logger->warn("Align step1 took '{}' ms.", elapsed);
-            }
-
-            if(PRINT_DEBUG) {
-                t1 = steady_clock::now();
-            }
-
             warp2Input = depthImgRectified;
-
-            if(PRINT_DEBUG) {
-                t2 = steady_clock::now();
-                auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
-                logger->warn("Align step2 took '{}' ms.", elapsed);
-            }
-
-            if(PRINT_DEBUG) {
-                t1 = steady_clock::now();
-            }
         }
         auto alignedImg = up_plgWarpPool2->get();
-        if(PRINT_DEBUG) {
-            t2 = steady_clock::now();
-            auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
-            logger->warn("Align output pool took '{}' ms.", elapsed);
-            t1 = steady_clock::now();
-        }
 
         alignedImg->cam = inputImg->cam;
         alignedImg->category = inputImg->category;
@@ -654,12 +622,6 @@ void ImageAlign::run() {
         } else {
             if(!cpuAlignMap) cpuAlignMap = cpuRemapMap(map_x_2, map_y_2, inputFrameType);
             remapFrame(*warp2Input, *alignedImg, *cpuAlignMap);
-        }
-
-        if(PRINT_DEBUG) {
-            t2 = steady_clock::now();
-            auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
-            logger->warn("Align step3 took '{}' ms.", elapsed);
         }
 
         if(inputIsDepth && !fusedDepth) {
