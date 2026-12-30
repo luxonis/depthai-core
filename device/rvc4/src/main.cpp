@@ -32,7 +32,6 @@
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/EepromData.hpp"
 #include "depthai/common/ExternalFrameSyncRoles.hpp"
-#include "depthai/common/StereoPair.hpp"
 #include "depthai/common/UsbSpeed.hpp"
 #include "depthai/device/BoardConfig.hpp"
 #include "depthai/log/LogLevel.hpp"
@@ -66,7 +65,6 @@
 #include "utilities/MatrixUtils.hpp"
 #include "utilities/OSUtils.hpp"
 #include "utilities/RecordingStoreDevice.hpp"
-#include "utilities/StereoPairs.hpp"
 #include "utility/ReplayCacheStore.hpp"
 #include "vendor/dai_device_calibration.h"
 
@@ -154,11 +152,6 @@ nlohmann::json rvc4DeviceUsageProperties(const dai::SystemInformationRVC4& info)
     };
 }
 }  // namespace
-
-static std::atomic<bool> isFlashed{false};
-bool isFlashBootedMode() {
-    return isFlashed;
-}
 
 XLinkGlobalHandler_t g_xlink_glob_handler = {
     .profEnable = 0,
@@ -633,10 +626,6 @@ std::function<void(void)> crashDevice = []() {  // Only for crash dump tests: in
 
 std::function<void(void)> startPipeline = []() { pipelineBuilder.start(pipeline); };
 
-std::function<void(std::uint32_t, std::uint32_t)> setAssetStorage = [](std::uint32_t storageAddress, std::uint32_t size) {
-    printf("TODO - implement set asset storage\n");
-};
-
 std::function<void(void)> watchdogResetTimer = []() {
     // TODO(themarpe)
     // watchdog_keepalive();
@@ -833,7 +822,7 @@ int main(int argc, char** args) {
 
     pipelineBuilder.setNodeHandler(pipelineBuilder.getDefaultNodeHandler());
 
-    if(!isFlashed) {
+    {
         int is_connected_via_usb = 0;
 
         {
@@ -929,18 +918,6 @@ int main(int argc, char** args) {
 
         mainRpc = std::make_unique<XLinkRpc>(dai::device::XLINK_CHANNEL_MAIN_RPC, pipelineBuilder.getSystemLogger());
         dai::DeviceTelemetry::getInstance().start();
-
-        rpcHandle(*mainRpc, "hello", []() {
-            printf("hello called!\n");
-            return "Hello World!";
-        });
-
-        rpcHandle(*mainRpc, "sum", [](std::vector<int> numbers) {
-            printf("sum called!\n");
-            int sum = 0;
-            for(const auto& i : numbers) sum += i;
-            return sum;
-        });
 
         rpcHandle(*mainRpc, "isRunning", []() { return true; });
         rpcHandle(*mainRpc, "recordStoreList", []() { return dai::gate::recordingStore()->list(); });
@@ -1111,7 +1088,6 @@ int main(int argc, char** args) {
 
         rpcHandle(*mainRpc, "setPipelineSchema", setPipelineSchema);
         rpcHandle(*mainRpc, "setAssets", setAssets);
-        rpcHandle(*mainRpc, "setAssetStorage", setAssetStorage);
         mainRpc->getServer().handle("overrideCameraFeatures", overrideCameraFeatures);
         rpcHandle(*mainRpc, "waitForDeviceReady", waitForDeviceReady);
         rpcHandle(*mainRpc, "setExternalFrameSyncRole", setExternalFrameSyncRole);
@@ -1135,11 +1111,7 @@ int main(int argc, char** args) {
         mainRpc->getServer().handle("writeCcmEepromRaw", writeCcmEepromRaw);
         rpcHandle(*mainRpc, "readAssetStorageFromXLink", readAssetStorageFromXLink);
 
-        rpcHandle(*mainRpc, "timestampEcho", [](std::uint64_t ts) { return ts; });
         rpcHandle(*mainRpc, "enableCrashDump", dai::gate::enableCrashDump);
-        rpcHandle(*mainRpc, "reset", []() {
-            // TODO(themarpe) - port
-        });
         mainRpc->getServer().handle("setCalibration", setCalibration);
         mainRpc->getServer().handle("setMultiDeviceCalibration", setMultiDeviceCalibration);
 
@@ -1154,7 +1126,6 @@ int main(int argc, char** args) {
 
         rpcHandle(
             *mainRpc, "isCalibrationAvailable", []() -> bool { return pipeline.getEepromData().has_value() && pipeline.getEepromData().value().version != 0; });
-        rpcHandle(*mainRpc, "getStereoPairs", []() { return dai::gate::getStereoPairs(getCalibration()); });
 
         rpcHandle(*mainRpc, "setLogLevel", [](dai::LogLevel level) { pipelineBuilder.setLogLevelCallback(level); });
         rpcHandle(*mainRpc, "setNodeLogLevel", [](int64_t nodeId, dai::LogLevel level) { pipelineBuilder.setNodeLogLevelCallback(nodeId, level); });
@@ -1183,7 +1154,6 @@ int main(int argc, char** args) {
             // TODO - port
             timesync->startSyncWait(std::chrono::milliseconds(period), numSamples, random);
         });
-        rpcHandle(*mainRpc, "getState", []() { throw std::runtime_error("Getting current device state is not supported on RVC4"); });
         rpcHandle(*mainRpc, "setXLinkChunkSize", [](int sizeBytes) {
             // TODO(themarpe) - port
             if(!pipeline.isBuilt()) deviceProperties.xlinkChunkSize = sizeBytes;
