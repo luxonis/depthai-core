@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch_all.hpp>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -352,4 +353,16 @@ TEST_CASE("The color of an NV12 picture stays with its brightness in an odd crop
         }
     }
     CHECK(worst < 1.5f);
+}
+
+TEST_CASE("ImageManip rotations by 90, 180 and 270 degrees have exact matrices", "[ImageManip]") {
+    const auto input = makePacked(ImgFrame::Type::GRAY8, 64, 48);
+    for(const float degrees : {90.f, 180.f, 270.f}) {
+        Manip manip({});
+        ImageManipConfig config;
+        config.addRotateDeg(degrees);
+        REQUIRE(run(manip, config, input));
+        const auto m = manip.getMatrix();
+        for(const float v : {m[0][0], m[0][1], m[1][0], m[1][1]}) CHECK((v == 0.f || std::fabs(v) == 1.f));
+    }
 }
