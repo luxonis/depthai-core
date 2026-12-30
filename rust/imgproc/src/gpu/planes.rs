@@ -1,6 +1,6 @@
 use super::memory::Chain;
 use super::remap::{affine_tables, check_remap, check_warp, enqueue_remap, enqueue_warp};
-use super::resize::{check_resize, enqueue_resize_checked};
+use super::resize::{check_resize, enqueue_resize};
 use super::runtime::{Ctx, Family};
 use super::{gpu_call, handle_at, test_view, with_chain};
 use crate::abi::{export, DaiImage, Elem, Error, Result};
@@ -48,36 +48,19 @@ fn border_value(elem: u8, v: [f64; 4]) -> u32 {
     }
 }
 
-enum CheckedOp<'a> {
-    Warp { tables: &'a [i32], tbuf: u64 },
-    Remap { xy: DaiImage, xybuf: u64, fr: DaiImage, frbuf: u64 },
-    Resize { plan: &'a [u32], pbuf: u64, parsed: crate::resize::plan::PlanRef<'a>, kernel: &'static str, tile: [usize; 2] },
-}
-
-fn check<'a>(p: &Plane<'a>) -> Result<CheckedOp<'a>> {
+fn check(p: &Plane) -> Result {
     match &p.op {
-        Op::Warp { tables, tbuf } => {
-            check_warp(&p.s, &p.d, tables)?;
-            Ok(CheckedOp::Warp { tables, tbuf: *tbuf })
-        }
-        Op::Remap { xy, xybuf, fr, frbuf } => {
-            check_remap(&p.s, &p.d, xy, fr)?;
-            Ok(CheckedOp::Remap { xy: *xy, xybuf: *xybuf, fr: *fr, frbuf: *frbuf })
-        }
-        Op::Resize { plan, pbuf } => {
-            let (parsed, kernel, tile) = check_resize(&p.s, &p.d, plan, p.ox, p.oy)?;
-            Ok(CheckedOp::Resize { plan, pbuf: *pbuf, parsed, kernel, tile })
-        }
+        Op::Warp { tables, .. } => check_warp(&p.s, &p.d, tables).map(|_| ()),
+        Op::Remap { xy, fr, .. } => check_remap(&p.s, &p.d, xy, fr).map(|_| ()),
+        Op::Resize { plan, .. } => check_resize(&p.s, &p.d, plan, p.ox, p.oy).map(|_| ()),
     }
 }
 
-fn enqueue(c: &mut Ctx, ch: &mut Chain, p: &Plane, op: &CheckedOp) -> Result {
-    match op {
-        CheckedOp::Warp { tables, tbuf } => enqueue_warp(c, ch, &p.s, p.sbuf, &p.d, p.dbuf, tables, *tbuf, p.bval),
-        CheckedOp::Remap { xy, xybuf, fr, frbuf } => enqueue_remap(c, ch, &p.s, p.sbuf, &p.d, p.dbuf, xy, *xybuf, fr, *frbuf, p.bval),
-        CheckedOp::Resize { plan, pbuf, parsed, kernel, tile } => {
-            enqueue_resize_checked(c, ch, &p.s, p.sbuf, &p.d, p.dbuf, plan, *pbuf, p.ox, p.oy, p.bval, *parsed, kernel, *tile)
-        }
+fn enqueue(c: &mut Ctx, ch: &mut Chain, p: &Plane) -> Result {
+    match &p.op {
+        Op::Warp { tables, tbuf } => enqueue_warp(c, ch, &p.s, p.sbuf, &p.d, p.dbuf, tables, *tbuf, p.bval),
+        Op::Remap { xy, xybuf, fr, frbuf } => enqueue_remap(c, ch, &p.s, p.sbuf, &p.d, p.dbuf, xy, *xybuf, fr, *frbuf, p.bval),
+        Op::Resize { plan, pbuf } => enqueue_resize(c, ch, &p.s, p.sbuf, &p.d, p.dbuf, plan, *pbuf, p.ox, p.oy, p.bval),
     }
 }
 
@@ -97,8 +80,8 @@ export! {
         if count < 1 {
             return Err(Error::Arg);
         }
-        let n = count as usize;
-        let read_plane = |i: usize| -> Result<Plane<'_>> {
+        let mut planes = Vec::with_capacity(count as usize);
+        for i in 0..count as usize {
             let op = match at(kinds, i)? {
                 0 => Op::Warp { tables: slice_at(at(aux, i)?, at(aux_lens, i)?)?, tbuf: handle_at(aux_bufs, i) },
                 1 => Op::Remap { xy: at(maps, 2 * i)?, xybuf: handle_at(map_bufs, 2 * i), fr: at(maps, 2 * i + 1)?, frbuf: handle_at(map_bufs, 2 * i + 1) },
@@ -108,41 +91,12 @@ export! {
             let s = at(srcs, i)?;
             let bval = border_value(s.elem, [at(values, 4 * i)?, at(values, 4 * i + 1)?, at(values, 4 * i + 2)?, at(values, 4 * i + 3)?]);
             let (ox, oy) = if dst_offsets.is_null() { (0, 0) } else { (at(dst_offsets, 2 * i)?, at(dst_offsets, 2 * i + 1)?) };
-            Ok(Plane { s, sbuf: handle_at(src_bufs, i), d: at(dsts, i)?, dbuf: handle_at(dst_bufs, i), bval, ox, oy, op })
-        };
-        let run_batch = |planes: &[Plane<'_>]| -> Result {
-            gpu_call(|c| {
-                if planes.len() <= 4 {
-                    let mut checked: [Option<CheckedOp>; 4] = [None, None, None, None];
-                    for (i, p) in planes.iter().enumerate() {
-                        checked[i] = Some(check(p)?);
-                    }
-                    return with_chain(c, &FAMILY, |c, ch| {
-                        planes.iter().enumerate().try_for_each(|(i, p)| enqueue(c, ch, p, checked[i].as_ref().unwrap()))
-                    });
-                }
-                let checked: Vec<CheckedOp> = planes.iter().map(check).collect::<Result<_>>()?;
-                with_chain(c, &FAMILY, |c, ch| planes.iter().zip(&checked).try_for_each(|(p, op)| enqueue(c, ch, p, op)))
-            })
-        };
-        if n <= 4 {
-            let mut stack: [Option<Plane>; 4] = [None, None, None, None];
-            for (i, slot) in stack.iter_mut().enumerate().take(n) {
-                *slot = Some(read_plane(i)?);
-            }
-            return match stack {
-                [Some(p0), None, None, None] => run_batch(&[p0]),
-                [Some(p0), Some(p1), None, None] => run_batch(&[p0, p1]),
-                [Some(p0), Some(p1), Some(p2), None] => run_batch(&[p0, p1, p2]),
-                [Some(p0), Some(p1), Some(p2), Some(p3)] => run_batch(&[p0, p1, p2, p3]),
-                _ => unreachable!(),
-            };
+            planes.push(Plane { s, sbuf: handle_at(src_bufs, i), d: at(dsts, i)?, dbuf: handle_at(dst_bufs, i), bval, ox, oy, op });
         }
-        let mut planes = Vec::with_capacity(n);
-        for i in 0..n {
-            planes.push(read_plane(i)?);
-        }
-        run_batch(&planes)
+        gpu_call(|c| {
+            planes.iter().try_for_each(check)?;
+            with_chain(c, &FAMILY, |c, ch| planes.iter().try_for_each(|p| enqueue(c, ch, p)))
+        })
     }
 }
 
