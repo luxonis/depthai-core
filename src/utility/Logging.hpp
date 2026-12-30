@@ -13,6 +13,8 @@
 #include <mutex>
 #include <string>
 
+#include "utility/CallbackRegistry.hpp"
+
 namespace dai {
 
 LogLevel spdlogLevelToLogLevel(spdlog::level::level_enum level, LogLevel defaultValue = LogLevel::OFF);
@@ -33,16 +35,7 @@ class LogCallbackSink : public spdlog::sinks::sink {
     void set_formatter(std::unique_ptr<spdlog::formatter>) override {}
 
    private:
-    struct Entry {
-        Callback callback;
-        int calls = 0;
-        bool removed = false;
-    };
-    std::mutex mtx;
-    std::condition_variable callEnded;
-    std::atomic<size_t> callbackCount{0};
-    int nextId = 0;
-    std::map<int, std::shared_ptr<Entry>> callbacks;
+    utility::CallbackRegistry<const spdlog::details::log_msg&> callbacks;
 };
 
 class Logging {

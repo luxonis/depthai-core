@@ -2143,7 +2143,7 @@ void PipelineImpl::wait() {
 void PipelineImpl::stopAsync() {
     std::lock_guard<std::mutex> lock(asyncStopMtx);  // Owns no pipeline reference: wait(), start() and the destructor join this thread
     if(!asyncStopThread.joinable()) {
-        asyncStopThread = std::thread([this]() {
+        asyncStopThread = std::thread([this]() noexcept {
             try {
                 stop();
             } catch(const std::exception& ex) {
@@ -2553,8 +2553,9 @@ void PipelineImpl::stop() {
         }
     }
     std::vector<std::thread> closeThreads;
+    closeThreads.reserve(devicesToClose.size());
     for(const auto& device : devicesToClose) {
-        closeThreads.emplace_back([device]() {
+        closeThreads.emplace_back([device]() noexcept {
             try {  // An exception that escapes a std::thread terminates the process
                 device->close();
             } catch(const std::exception& ex) {

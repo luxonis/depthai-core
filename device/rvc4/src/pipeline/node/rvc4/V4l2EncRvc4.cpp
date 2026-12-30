@@ -816,7 +816,7 @@ bool V4l2EncRvc4::drainOutput() {
     return dequeuedAny;
 }
 
-bool V4l2EncRvc4::drainCapture(std::vector<std::uint8_t>& pendingCodecConfig, std::vector<std::uint8_t>& combinedBuf) {
+bool V4l2EncRvc4::drainCapture(std::vector<std::uint8_t>& pendingCodecConfig, std::vector<std::uint8_t>& combinedBuf) noexcept {
     bool dequeuedAny = false;
     while(!stopping.load(std::memory_order_acquire)) {
         v4l2_buffer buf{};

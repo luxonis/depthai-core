@@ -41,6 +41,7 @@
 #include "spdlog/fmt/chrono.h"
 #include "spdlog/sinks/stdout_color_sinks.h"
 #include "spdlog/spdlog.h"
+#include "utility/CallbackRegistry.hpp"
 #include "utility/EepromDataParser.hpp"
 #include "utility/Environment.hpp"
 #include "utility/HolisticRecordReplay.hpp"
@@ -380,6 +381,8 @@ class DeviceBase::Impl {
     DeviceLogger logger{"host", {Logging::getInstance().callbackSink, stdoutColorSink}};
 
     std::thread startupNotificationsThread;
+
+    utility::CallbackRegistry<LogMessage> logCallbacks;
 
     mutable std::mutex activeTelemetryPipelineIdMtx;  // A copy: device threads send telemetry and must not own the pipeline
     std::string activeTelemetryPipelineId;
@@ -1368,14 +1371,8 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
                             pimpl->reportImuFailure(*this, msg.nodeIdName, msg.payload);
                         }
 
-                        {
-                            std::unique_lock<std::mutex> l(logCallbackMapMtx);
-                            for(const auto& msg : messages) {
-                                for(const auto& kv : logCallbackMap) {
-                                    const auto& cb = kv.second;
-                                    if(cb) cb(msg);
-                                }
-                            }
+                        for(const auto& msg : messages) {
+                            pimpl->logCallbacks.forEach([&](const std::function<void(LogMessage)>& callback) { callback(msg); });
                         }
 
                     } catch(const nlohmann::json::exception& ex) {
@@ -2075,22 +2072,11 @@ ProfilingData DeviceBase::getProfilingData() {
 }
 
 int DeviceBase::addLogCallback(const std::function<void(LogMessage)>& callback) {
-    std::unique_lock<std::mutex> l(logCallbackMapMtx);
-
-    int id = uniqueCallbackId++;
-
-    logCallbackMap[id] = callback;
-
-    return id;
+    return pimpl->logCallbacks.add(callback);
 }
 
 bool DeviceBase::removeLogCallback(int callbackId) {
-    std::unique_lock<std::mutex> l(logCallbackMapMtx);
-
-    if(logCallbackMap.count(callbackId) == 0) return false;
-
-    logCallbackMap.erase(callbackId);
-    return true;
+    return pimpl->logCallbacks.remove(callbackId);
 }
 
 void DeviceBase::registerCrashdumpCallback(std::function<void(std::shared_ptr<CrashDump>)> callback) {

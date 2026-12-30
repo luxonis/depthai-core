@@ -427,7 +427,7 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
     }
 
    private:
-    void finishAndUnmap() {
+    void finishAndUnmap() noexcept {
         if(queue) clFinish(queue.get());
         try {
             unmapOutput();
