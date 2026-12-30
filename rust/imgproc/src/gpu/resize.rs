@@ -18,10 +18,8 @@ pub fn check_resize<'a>(s: &DaiImage, d: &DaiImage, words: &'a [u32], ox: i32, o
         (Elem::U8, Method::AreaFast) if p.p[..2] == [2, 2] => {
             (["resize_area2_u8_c1", "resize_area2_u8_c2", "resize_area2_u8_c3"][cn - 1], [[4, 2], [2, 2], [2, 2]][cn - 1])
         }
-        (Elem::U8, Method::Copy) => (["resize_copy_u8_c1", "resize_copy_u8_c2", "resize_copy_u8_c3"][cn - 1], [[4, 4], [2, 4], [2, 4]][cn - 1]),
         (Elem::U16, Method::LinearFloat) => ("resize_linear_u16_c1", [4, 4]),
         (Elem::U16, Method::AreaFast) if p.p[..2] == [2, 2] => ("resize_area2_u16_c1", [4, 2]),
-        (Elem::U16, Method::Copy) => ("resize_copy_u16_c1", [4, 4]),
         _ => return Err(Error::Type),
     };
     plane_pair(s, d)?;
@@ -66,7 +64,7 @@ pub fn enqueue_resize_checked(
     let sb = ch.bind(c, s, sbuf, Dir::Read)?;
     let db = ch.bind(c, d, dbuf, Dir::Write)?;
     let grid = [(d.width as usize).div_ceil(tile[0]), (d.height as usize).div_ceil(tile[1])];
-    if p.method == Method::AreaFast || p.method == Method::Copy {
+    if p.method == Method::AreaFast {
         let args = [
             Arg::Mem(sb.mem),
             Arg::I32(sb.off),
@@ -175,7 +173,7 @@ pub fn probe(c: &mut Ctx) -> Result<bool> {
         ([7, 5, 4, 3], [4, 3, 0, 0], Elem::U8, 1, 0u32),
         ([7, 5, 11, 9], [15, 13, 2, 2], Elem::U8, 3, 0x0011_2233u32),
         ([8, 6, 4, 3], [6, 5, 1, 1], Elem::U8, 2, 0x0000_8040u32),
-        ([5, 4, 5, 4], [9, 8, 2, 2], Elem::U8, 1, 0x0000_0055u32),
+        ([5, 4, 3, 2], [9, 8, 2, 2], Elem::U8, 1, 0x0000_0055u32),
         ([7, 5, 4, 3], [8, 7, 2, 2], Elem::U16, 1, 0x0000_1234u32),
         ([8, 6, 4, 3], [4, 3, 0, 0], Elem::U16, 1, 0u32),
     ];
@@ -201,13 +199,12 @@ mod tests {
             let mut names = Vec::new();
             for i in 0..20 {
                 let (sw, sh) = (1 + g.uniform(700) as usize, 1 + g.uniform(500) as usize);
-                let (cw, ch) = match i % 5 {
+                let (cw, ch) = match i % 4 {
                     0 => (sw.div_ceil(2), sh.div_ceil(2)),
                     1 => (2 * sw.div_ceil(2) / 2, 2 * sh.div_ceil(2) / 2),
-                    2 => (sw, sh),
                     _ => (1 + g.uniform(900) as usize, 1 + g.uniform(700) as usize),
                 };
-                let (sw, sh) = if i % 5 == 1 { (2 * cw.max(1), 2 * ch.max(1)) } else { (sw, sh) };
+                let (sw, sh) = if i % 4 == 1 { (2 * cw.max(1), 2 * ch.max(1)) } else { (sw, sh) };
                 let (cw, ch) = (cw.max(1), ch.max(1));
                 let (ox, oy, fw, fh) = if i % 3 == 0 {
                     let ox = g.uniform(19) as usize;
