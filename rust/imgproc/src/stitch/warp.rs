@@ -4,6 +4,7 @@ use super::read;
 use crate::abi::{dst, export, no_overlap, require, DaiImage, Error, Result};
 use crate::mat3::{mul_f32, Mat3};
 use crate::num::{cv_round_f32, saturate_cast};
+use crate::remap::{fixed_coord, fixed_from_int};
 use crate::{par, simd};
 use std::f32::consts::PI;
 
@@ -173,10 +174,8 @@ impl Bounds {
 #[inline(always)]
 fn fixed_row(xs: &[f32], ys: &[f32], xy: &mut [i16], frac: &mut [u16], mask: &mut [u8], src_w: u32, src_h: u32) {
     for ((((&x, &y), q), f), m) in xs.iter().zip(ys).zip(xy.chunks_exact_mut(2)).zip(frac.iter_mut()).zip(mask.iter_mut()) {
-        let (ix, iy) = (cv_round_f32(x * 32.0), cv_round_f32(y * 32.0));
-        q[0] = saturate_cast::<i16, i32>(ix >> 5);
-        q[1] = saturate_cast::<i16, i32>(iy >> 5);
-        *f = ((iy & 31) * 32 + (ix & 31)) as u16;
+        let ([px, py], a) = fixed_from_int(fixed_coord(x), fixed_coord(y));
+        (q[0], q[1], *f) = (px, py, a);
         let (sx, sy) = (saturate_cast::<i16, i32>(cv_round_f32(x)), saturate_cast::<i16, i32>(cv_round_f32(y)));
         *m = if (sx as i32 as u32) < src_w && (sy as i32 as u32) < src_h { 255 } else { 0 };
     }

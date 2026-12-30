@@ -4,7 +4,8 @@ use super::resize::{check_resize, enqueue_resize};
 use super::runtime::{Ctx, Family};
 use super::{gpu_call, handle_at, test_view, with_chain};
 use crate::abi::{export, DaiImage, Elem, Error, Result};
-use crate::remap::dai_remap_linear;
+use crate::remap::{dai_remap_linear, fixed_from_int};
+use crate::warp::coords::SHIFT;
 
 pub static FAMILY: Family = Family::new("planes", concat!(include_str!("cl/remap.cl"), include_str!("cl/resize.cl")), probe);
 
@@ -109,15 +110,15 @@ fn probe(c: &mut Ctx) -> Result<bool> {
     let mut wfr = vec![0u16; w * h];
     for y in 0..h {
         for x in 0..w {
-            let ex = tables[2 * w + y].wrapping_add(tables[x]) >> 5;
-            let ey = tables[2 * w + h + y].wrapping_add(tables[w + x]) >> 5;
-            wxy[2 * (y * w + x)] = (ex >> 5).clamp(-32768, 32767) as i16;
-            wxy[2 * (y * w + x) + 1] = (ey >> 5).clamp(-32768, 32767) as i16;
-            wfr[y * w + x] = (((ey & 31) << 5) | (ex & 31)) as u16;
+            let ex = tables[2 * w + y].wrapping_add(tables[x]) >> SHIFT;
+            let ey = tables[2 * w + h + y].wrapping_add(tables[w + x]) >> SHIFT;
+            let (p, f) = fixed_from_int(ex, ey);
+            wxy[2 * (y * w + x)..2 * (y * w + x) + 2].copy_from_slice(&p);
+            wfr[y * w + x] = f;
         }
     }
     let mut xy: Vec<i16> = (0..2 * w * h).map(|i| ((i * 5) % 13) as i16 - 3).collect();
-    let mut fr: Vec<u16> = (0..w * h).map(|i| (i * 97 % 1024) as u16).collect();
+    let mut fr: Vec<u16> = (0..w * h).map(|i| (i * 9973 % 65536) as u16).collect();
     let (xv, fv) = (test_view(&mut xy, w, h, Elem::S16, 2), test_view(&mut fr, w, h, Elem::U16, 1));
     let (wxv, wfv) = (test_view(&mut wxy, w, h, Elem::S16, 2), test_view(&mut wfr, w, h, Elem::U16, 1));
     let mut good = true;

@@ -3,17 +3,14 @@
 use super::src::{read_value_f32, BorderSpec, Source};
 use crate::abi::{channels, dst, elem, export, no_overlap, require, src, DaiImage, Elem, Error, Result};
 use crate::border::{self, Border};
-use crate::interp::{bilinear, INTER_REMAP_COEF_BITS, INTER_TAB_SIZE2};
-#[cfg(target_arch = "aarch64")]
+use crate::interp::{linear_weights, linear_weights_f, INTER_REMAP_COEF_BITS, LINEAR_COEF_BITS};
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 use crate::interp::{INTER_BITS, INTER_TAB_SIZE};
 use crate::num::{cv_round_f32, saturate_cast, F16};
 use crate::par;
 use crate::plane::{Plane, PlaneMut};
 #[cfg(target_arch = "x86_64")]
 use crate::simd;
-
-type ITab = [[i16; 4]; INTER_TAB_SIZE2];
-type FTab = [[f32; 4]; INTER_TAB_SIZE2];
 
 #[cfg(target_arch = "aarch64")]
 const NS_PER_PX: ([f64; 3], f64) = ([1.6, 2.1, 2.7], 2.0);
@@ -25,6 +22,11 @@ const HALF: i32 = 1 << (INTER_REMAP_COEF_BITS - 1);
 #[inline(always)]
 pub fn cast_u8(v: i32) -> u8 {
     ((v + HALF) >> INTER_REMAP_COEF_BITS).clamp(0, 255) as u8
+}
+
+#[inline(always)]
+pub fn cast_linear(v: i32) -> u8 {
+    ((v + (1 << (LINEAR_COEF_BITS - 1))) >> LINEAR_COEF_BITS) as u8
 }
 
 pub trait FloatPx: Copy + Send + Sync + 'static {
@@ -78,13 +80,13 @@ fn inside(s: &Source<impl Copy>, sx: i32, sy: i32) -> bool {
 }
 
 #[inline(always)]
-fn pixel_u8<const CN: usize>(s: &Source<u8>, sx: i32, sy: i32, w: &[i16; 4], d: &mut [u8], b: &BorderSpec<u8>) {
-    let w = crate::simd::array::<i32, 4>(|n| w[n] as i32);
+fn pixel_u8<const CN: usize>(s: &Source<u8>, sx: i32, sy: i32, frac: u16, d: &mut [u8], b: &BorderSpec<u8>) {
+    let w = linear_weights(frac);
     if inside(s, sx, sy) {
         let o = sy as usize * s.stride + sx as usize * CN;
         let (r0, r1) = (&s.data[o..o + 2 * CN], &s.data[o + s.stride..o + s.stride + 2 * CN]);
         for (k, o) in d[..CN].iter_mut().enumerate() {
-            *o = cast_u8(r0[k] as i32 * w[0] + r0[k + CN] as i32 * w[1] + r1[k] as i32 * w[2] + r1[k + CN] as i32 * w[3]);
+            *o = cast_linear(r0[k] as i32 * w[0] + r0[k + CN] as i32 * w[1] + r1[k] as i32 * w[2] + r1[k + CN] as i32 * w[3]);
         }
         return;
     }
@@ -93,14 +95,15 @@ fn pixel_u8<const CN: usize>(s: &Source<u8>, sx: i32, sy: i32, w: &[i16; 4], d: 
         Some([x0, x1, y0, y1]) => {
             let at = |x: i32, y: i32, k: usize| (if x < 0 || y < 0 { b.value[k] } else { s.data[y as usize * s.stride + x as usize * CN + k] }) as i32;
             for (k, o) in d[..CN].iter_mut().enumerate() {
-                *o = cast_u8(at(x0, y0, k) * w[0] + at(x1, y0, k) * w[1] + at(x0, y1, k) * w[2] + at(x1, y1, k) * w[3]);
+                *o = cast_linear(at(x0, y0, k) * w[0] + at(x1, y0, k) * w[1] + at(x0, y1, k) * w[2] + at(x1, y1, k) * w[3]);
             }
         }
     }
 }
 
 #[inline(always)]
-fn pixel_f<T: FloatPx>(s: &Source<T>, sx: i32, sy: i32, w: &[f32; 4], d: &mut T, b: &BorderSpec<f32>) {
+fn pixel_f<T: FloatPx>(s: &Source<T>, sx: i32, sy: i32, frac: u16, d: &mut T, b: &BorderSpec<f32>) {
+    let w = linear_weights_f(frac);
     if inside(s, sx, sy) {
         let o = sy as usize * s.stride + sx as usize;
         let (r0, r1) = (&s.data[o..o + 2], &s.data[o + s.stride..o + s.stride + 2]);
@@ -116,29 +119,27 @@ fn pixel_f<T: FloatPx>(s: &Source<T>, sx: i32, sy: i32, w: &[f32; 4], d: &mut T,
 
 #[inline(always)]
 pub fn linear_row_u8<const CN: usize>(s: &Source<u8>, xy: &[i16], frac: &[u16], d: &mut [u8], b: &BorderSpec<u8>) {
-    let tab: &ITab = &bilinear().i;
     #[cfg(target_arch = "x86_64")]
-    let x = if simd::level() >= simd::AVX2 { unsafe { avx2::row_u8::<CN>(s, xy, frac, d, tab, b) } } else { 0 };
+    let x = if simd::level() >= simd::AVX2 { unsafe { avx2::row_u8::<CN>(s, xy, frac, d, b) } } else { 0 };
     #[cfg(target_arch = "aarch64")]
-    let x = unsafe { neon::row_u8::<CN>(s, xy, frac, d, tab, b) };
+    let x = unsafe { neon::row_u8::<CN>(s, xy, frac, d, b) };
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let x = 0;
     for i in x..frac.len() {
-        pixel_u8::<CN>(s, xy[2 * i] as i32, xy[2 * i + 1] as i32, &tab[(frac[i] as usize) & (INTER_TAB_SIZE2 - 1)], &mut d[i * CN..], b);
+        pixel_u8::<CN>(s, xy[2 * i] as i32, xy[2 * i + 1] as i32, frac[i], &mut d[i * CN..], b);
     }
 }
 
 #[inline(always)]
 pub fn linear_row_f<T: FloatPx>(s: &Source<T>, xy: &[i16], frac: &[u16], d: &mut [T], b: &BorderSpec<f32>) {
-    let tab: &FTab = &bilinear().f;
     #[cfg(target_arch = "x86_64")]
-    let x = if simd::level() >= simd::AVX2 { unsafe { avx2::row_f(s, xy, frac, d, tab, b) } } else { 0 };
+    let x = if simd::level() >= simd::AVX2 { unsafe { avx2::row_f(s, xy, frac, d, b) } } else { 0 };
     #[cfg(target_arch = "aarch64")]
-    let x = unsafe { neon::row_f(s, xy, frac, d, tab, b) };
+    let x = unsafe { neon::row_f(s, xy, frac, d, b) };
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let x = 0;
     for i in x..frac.len() {
-        pixel_f(s, xy[2 * i] as i32, xy[2 * i + 1] as i32, &tab[(frac[i] as usize) & (INTER_TAB_SIZE2 - 1)], &mut d[i], b);
+        pixel_f(s, xy[2 * i] as i32, xy[2 * i + 1] as i32, frac[i], &mut d[i], b);
     }
 }
 
@@ -232,9 +233,17 @@ mod avx2 {
 
     #[target_feature(enable = "avx2")]
     #[inline]
-    fn blend(p0: __m256i, p1: __m256i, w01: __m256i, w23: __m256i) -> __m256i {
-        let s = _mm256_add_epi32(_mm256_madd_epi16(p0, w01), _mm256_madd_epi16(p1, w23));
-        _mm256_srai_epi32::<15>(_mm256_add_epi32(s, _mm256_set1_epi32(HALF)))
+    fn blend(p0: __m256i, p1: __m256i, wx: __m256i, fy: __m256i) -> __m256i {
+        let (t, b) = (_mm256_madd_epi16(p0, wx), _mm256_madd_epi16(p1, wx));
+        let s = _mm256_add_epi32(_mm256_slli_epi32::<{ INTER_BITS as i32 }>(t), _mm256_mullo_epi32(_mm256_sub_epi32(b, t), fy));
+        _mm256_srai_epi32::<{ LINEAR_COEF_BITS as i32 }>(_mm256_add_epi32(s, _mm256_set1_epi32(1 << (LINEAR_COEF_BITS - 1))))
+    }
+
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    unsafe fn fractions(frac: &[u16]) -> (__m256i, __m256i) {
+        let f = _mm256_cvtepu16_epi32(unsafe { _mm_loadu_si128(frac.as_ptr() as *const __m128i) });
+        (_mm256_and_si256(f, _mm256_set1_epi32(INTER_TAB_SIZE as i32 - 1)), _mm256_srli_epi32::<{ INTER_BITS as i32 }>(f))
     }
 
     #[target_feature(enable = "avx2")]
@@ -249,7 +258,7 @@ mod avx2 {
     }
 
     #[target_feature(enable = "avx2")]
-    pub unsafe fn row_u8<const CN: usize>(s: &Source<u8>, xy: &[i16], frac: &[u16], d: &mut [u8], tab: &ITab, b: &BorderSpec<u8>) -> usize {
+    pub unsafe fn row_u8<const CN: usize>(s: &Source<u8>, xy: &[i16], frac: &[u16], d: &mut [u8], b: &BorderSpec<u8>) -> usize {
         let n = frac.len();
         assert!(xy.len() >= 2 * n && d.len() >= CN * n);
         let (w, h) = (s.width as i32, s.height as i32);
@@ -263,21 +272,19 @@ mod avx2 {
         let (xl, yl) = (_mm256_set1_epi32(xlim), _mm256_set1_epi32(h - 1));
         let base0 = s.data.as_ptr() as *const i32;
         let base1 = unsafe { s.data.as_ptr().add(s.stride) } as *const i32;
-        let tp = tab.as_ptr() as *const i32;
         let mut x = 0;
         while x + 8 <= n {
             let vxy = unsafe { _mm256_loadu_si256(xy.as_ptr().add(2 * x) as *const __m256i) };
             let Some(o) = offsets(vxy, xl, yl, mul, big, stride) else {
                 for i in x..x + 8 {
-                    let wt = &tab[(frac[i] as usize) & (INTER_TAB_SIZE2 - 1)];
-                    pixel_u8::<CN>(s, xy[2 * i] as i32, xy[2 * i + 1] as i32, wt, &mut d[i * CN..], b);
+                    pixel_u8::<CN>(s, xy[2 * i] as i32, xy[2 * i + 1] as i32, frac[i], &mut d[i * CN..], b);
                 }
                 x += 8;
                 continue;
             };
             let (w01, w23) = unsafe {
-                let idx = _mm256_and_si256(_mm256_cvtepu16_epi32(_mm_loadu_si128(frac.as_ptr().add(x) as *const __m128i)), _mm256_set1_epi32(1023));
-                (_mm256_i32gather_epi32::<8>(tp, idx), _mm256_i32gather_epi32::<8>(tp.add(1), idx))
+                let (fx, fy) = fractions(&frac[x..x + 8]);
+                (_mm256_or_si256(_mm256_sub_epi32(_mm256_set1_epi32(INTER_TAB_SIZE as i32), fx), _mm256_slli_epi32::<16>(fx)), fy)
             };
             let (g0, g1) = unsafe { (_mm256_i32gather_epi32::<1>(base0, o), _mm256_i32gather_epi32::<1>(base1, o)) };
             match CN {
@@ -327,17 +334,16 @@ mod avx2 {
 
     #[target_feature(enable = "avx2")]
     #[inline]
-    fn weights_f(tab: &FTab, f: &[u16]) -> [__m256; 4] {
-        let e = |i: usize| unsafe { _mm_loadu_ps(tab[(f[i] as usize) & (INTER_TAB_SIZE2 - 1)].as_ptr()) };
-        let v = |i: usize| _mm256_set_m128(e(i + 4), e(i));
-        let (v0, v1, v2, v3) = (v(0), v(1), v(2), v(3));
-        let (t0, t1) = (_mm256_unpacklo_ps(v0, v1), _mm256_unpackhi_ps(v0, v1));
-        let (t2, t3) = (_mm256_unpacklo_ps(v2, v3), _mm256_unpackhi_ps(v2, v3));
-        [_mm256_shuffle_ps::<0x44>(t0, t2), _mm256_shuffle_ps::<0xee>(t0, t2), _mm256_shuffle_ps::<0x44>(t1, t3), _mm256_shuffle_ps::<0xee>(t1, t3)]
+    unsafe fn weights_f(f: &[u16]) -> [__m256; 4] {
+        let (fx, fy) = unsafe { fractions(f) };
+        let full = _mm256_set1_epi32(INTER_TAB_SIZE as i32);
+        let (gx, gy) = (_mm256_sub_epi32(full, fx), _mm256_sub_epi32(full, fy));
+        let w = |a, b| _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_mullo_epi32(a, b)), _mm256_set1_ps(1.0 / (1 << LINEAR_COEF_BITS) as f32));
+        [w(gx, gy), w(fx, gy), w(gx, fy), w(fx, fy)]
     }
 
     #[target_feature(enable = "avx2")]
-    pub unsafe fn row_f<T: FloatPx>(s: &Source<T>, xy: &[i16], frac: &[u16], d: &mut [T], tab: &FTab, b: &BorderSpec<f32>) -> usize {
+    pub unsafe fn row_f<T: FloatPx>(s: &Source<T>, xy: &[i16], frac: &[u16], d: &mut [T], b: &BorderSpec<f32>) -> usize {
         if std::any::TypeId::of::<T>() != std::any::TypeId::of::<u16>() {
             return 0;
         }
@@ -358,13 +364,13 @@ mod avx2 {
             let vxy = unsafe { _mm256_loadu_si256(xy.as_ptr().add(2 * x) as *const __m256i) };
             let Some(o) = offsets(vxy, xl, yl, mul, big, stride) else {
                 for i in x..x + 8 {
-                    pixel_f(s, xy[2 * i] as i32, xy[2 * i + 1] as i32, &tab[(frac[i] as usize) & (INTER_TAB_SIZE2 - 1)], &mut d[i], b);
+                    pixel_f(s, xy[2 * i] as i32, xy[2 * i + 1] as i32, frac[i], &mut d[i], b);
                 }
                 x += 8;
                 continue;
             };
             let sum = unsafe {
-                let wv = weights_f(tab, &frac[x..x + 8]);
+                let wv = weights_f(&frac[x..x + 8]);
                 let (g0, g1) = (_mm256_i32gather_epi32::<2>(base0 as *const i32, o), _mm256_i32gather_epi32::<2>(base1 as *const i32, o));
                 let lo = |g| _mm256_cvtepi32_ps(_mm256_and_si256(g, _mm256_set1_epi32(0xffff)));
                 let hi = |g| _mm256_cvtepi32_ps(_mm256_srli_epi32::<16>(g));
@@ -390,54 +396,39 @@ mod neon {
 
     #[target_feature(enable = "neon")]
     #[inline]
-    fn rows2(tab: &ITab, a: u16, b: u16) -> int16x8_t {
-        let e = |f: u16| u64::from_le_bytes(bytemuck(&tab[(f as usize) & (INTER_TAB_SIZE2 - 1)]));
-        vreinterpretq_s16_u64(vcombine_u64(vcreate_u64(e(a)), vcreate_u64(e(b))))
-    }
-
-    fn bytemuck(r: &[i16; 4]) -> [u8; 8] {
-        let mut o = [0u8; 8];
-        for (k, v) in r.iter().enumerate() {
-            o[2 * k..2 * k + 2].copy_from_slice(&v.to_le_bytes());
-        }
-        o
+    fn split(f: uint16x8_t) -> (uint16x8_t, uint16x8_t) {
+        (vandq_u16(f, vdupq_n_u16(INTER_TAB_SIZE as u16 - 1)), vshrq_n_u16::<{ INTER_BITS as i32 }>(f))
     }
 
     #[target_feature(enable = "neon")]
     #[inline]
-    fn weights(tab: &ITab, f: &[u16]) -> [int16x8_t; 4] {
-        let (q0, q1, q2, q3) = (rows2(tab, f[0], f[1]), rows2(tab, f[2], f[3]), rows2(tab, f[4], f[5]), rows2(tab, f[6], f[7]));
-        let (e01, o01) = (vuzp1q_s16(q0, q1), vuzp2q_s16(q0, q1));
-        let (e23, o23) = (vuzp1q_s16(q2, q3), vuzp2q_s16(q2, q3));
-        [vuzp1q_s16(e01, e23), vuzp1q_s16(o01, o23), vuzp2q_s16(e01, e23), vuzp2q_s16(o01, o23)]
+    fn across(p0: uint16x8_t, p1: uint16x8_t, fx: uint16x8_t) -> uint16x8_t {
+        vmlaq_u16(vshlq_n_u16::<{ INTER_BITS as i32 }>(p0), vsubq_u16(p1, p0), fx)
     }
 
     #[target_feature(enable = "neon")]
     #[inline]
-    fn blend(p: [int16x8_t; 4], w: &[int16x8_t; 4]) -> uint8x8_t {
-        let mut lo = vmull_s16(vget_low_s16(p[0]), vget_low_s16(w[0]));
-        let mut hi = vmull_high_s16(p[0], w[0]);
-        for k in 1..4 {
-            lo = vmlal_s16(lo, vget_low_s16(p[k]), vget_low_s16(w[k]));
-            hi = vmlal_high_s16(hi, p[k], w[k]);
-        }
-        vqmovun_s16(vcombine_s16(vrshrn_n_s32::<15>(lo), vrshrn_n_s32::<15>(hi)))
+    fn down(t: uint16x8_t, b: uint16x8_t, fy: uint16x8_t) -> uint8x8_t {
+        let gy = vsubq_u16(vdupq_n_u16(INTER_TAB_SIZE as u16), fy);
+        let lo = vmlal_u16(vmull_u16(vget_low_u16(t), vget_low_u16(gy)), vget_low_u16(b), vget_low_u16(fy));
+        let hi = vmlal_high_u16(vmull_high_u16(t, gy), b, fy);
+        vmovn_u16(vcombine_u16(vrshrn_n_u32::<{ LINEAR_COEF_BITS as i32 }>(lo), vrshrn_n_u32::<{ LINEAR_COEF_BITS as i32 }>(hi)))
+    }
+
+    #[target_feature(enable = "neon")]
+    #[inline]
+    fn blend(p: [int16x8_t; 4], fx: uint16x8_t, fy: uint16x8_t) -> uint8x8_t {
+        let u = vreinterpretq_u16_s16;
+        down(across(u(p[0]), u(p[1]), fx), across(u(p[2]), u(p[3]), fx), fy)
     }
 
     #[target_feature(enable = "neon")]
     #[inline]
     fn blend1(top: uint16x8_t, bottom: uint16x8_t, f: uint16x8_t) -> uint8x8_t {
-        let (full, mask) = (vdupq_n_u16(INTER_TAB_SIZE as u16), vdupq_n_u16(INTER_TAB_SIZE as u16 - 1));
-        let (fx, fy) = (vandq_u16(f, mask), vandq_u16(vshrq_n_u16::<{ INTER_BITS as i32 }>(f), mask));
-        let wx = vreinterpretq_u8_u16(vorrq_u16(vsubq_u16(full, fx), vshlq_n_u16::<8>(fx)));
-        let across = |p: uint16x8_t| {
-            let p = vreinterpretq_u8_u16(p);
-            vpaddq_u16(vmull_u8(vget_low_u8(p), vget_low_u8(wx)), vmull_high_u8(p, wx))
-        };
-        let (t, b, wy) = (across(top), across(bottom), vsubq_u16(full, fy));
-        let lo = vmlal_u16(vmull_u16(vget_low_u16(t), vget_low_u16(wy)), vget_low_u16(b), vget_low_u16(fy));
-        let hi = vmlal_high_u16(vmull_high_u16(t, wy), b, fy);
-        vmovn_u16(vcombine_u16(vrshrn_n_u32::<{ 2 * INTER_BITS as i32 }>(lo), vrshrn_n_u32::<{ 2 * INTER_BITS as i32 }>(hi)))
+        let (fx, fy) = split(f);
+        let byte = vdupq_n_u16(0xff);
+        let row = |p: uint16x8_t| across(vandq_u16(p, byte), vshrq_n_u16::<8>(p), fx);
+        down(row(top), row(bottom), fy)
     }
 
     #[target_feature(enable = "neon")]
@@ -496,7 +487,7 @@ mod neon {
     }
 
     #[target_feature(enable = "neon")]
-    pub unsafe fn row_f<T: FloatPx>(s: &Source<T>, xy: &[i16], frac: &[u16], d: &mut [T], tab: &FTab, b: &BorderSpec<f32>) -> usize {
+    pub unsafe fn row_f<T: FloatPx>(s: &Source<T>, xy: &[i16], frac: &[u16], d: &mut [T], b: &BorderSpec<f32>) -> usize {
         let is_u16 = std::any::TypeId::of::<T>() == std::any::TypeId::of::<u16>();
         if !is_u16 && std::any::TypeId::of::<T>() != std::any::TypeId::of::<f32>() {
             return 0;
@@ -518,21 +509,19 @@ mod neon {
             let (vx, vy) = (vreinterpret_u16_s16(v.0), vreinterpret_u16_s16(v.1));
             if vminv_u16(vand_u16(vclt_u16(vx, xl), vclt_u16(vy, yl))) != 0xffff {
                 for i in x..x + 4 {
-                    pixel_f(s, xy[2 * i] as i32, xy[2 * i + 1] as i32, &tab[(frac[i] as usize) & (INTER_TAB_SIZE2 - 1)], &mut d[i], b);
+                    pixel_f(s, xy[2 * i] as i32, xy[2 * i + 1] as i32, frac[i], &mut d[i], b);
                 }
                 x += 4;
                 continue;
             }
             let o = vmulq_n_u32(vmlaq_n_u32(vmovl_u16(vx), vmovl_u16(vy), s.stride as u32), es as u32);
             unsafe { vst1q_u32(offs.as_mut_ptr(), o) };
-            let wt = |i: usize| unsafe { vld1q_f32(tab[(frac[x + i] as usize) & (INTER_TAB_SIZE2 - 1)].as_ptr()) };
-            let (t0, t1) = (vtrn1q_f32(wt(0), wt(1)), vtrn2q_f32(wt(0), wt(1)));
-            let (t2, t3) = (vtrn1q_f32(wt(2), wt(3)), vtrn2q_f32(wt(2), wt(3)));
-            let f64s = vreinterpretq_f64_f32;
-            let w0 = vreinterpretq_f32_f64(vtrn1q_f64(f64s(t0), f64s(t2)));
-            let w2 = vreinterpretq_f32_f64(vtrn2q_f64(f64s(t0), f64s(t2)));
-            let w1 = vreinterpretq_f32_f64(vtrn1q_f64(f64s(t1), f64s(t3)));
-            let w3 = vreinterpretq_f32_f64(vtrn2q_f64(f64s(t1), f64s(t3)));
+            let f = vmovl_u16(unsafe { vld1_u16(frac.as_ptr().add(x)) });
+            let (fx, fy) = (vandq_u32(f, vdupq_n_u32(INTER_TAB_SIZE as u32 - 1)), vshrq_n_u32::<{ INTER_BITS as i32 }>(f));
+            let full = vdupq_n_u32(INTER_TAB_SIZE as u32);
+            let (gx, gy) = (vsubq_u32(full, fx), vsubq_u32(full, fy));
+            let w = |a, b| vmulq_n_f32(vcvtq_f32_u32(vmulq_u32(a, b)), 1.0 / (1 << LINEAR_COEF_BITS) as f32);
+            let (w0, w1, w2, w3) = (w(gx, gy), w(fx, gy), w(gx, fy), w(fx, fy));
             let ((p00, p01), (p10, p11)) = unsafe { (taps_f(base0, &offs, is_u16), taps_f(base1, &offs, is_u16)) };
             let sum = vaddq_f32(vaddq_f32(vaddq_f32(vmulq_f32(p00, w0), vmulq_f32(p01, w1)), vmulq_f32(p10, w2)), vmulq_f32(p11, w3));
             let out = d.as_mut_ptr().wrapping_add(x) as *mut u8;
@@ -566,7 +555,7 @@ mod neon {
     }
 
     #[target_feature(enable = "neon")]
-    pub unsafe fn row_u8<const CN: usize>(s: &Source<u8>, xy: &[i16], frac: &[u16], d: &mut [u8], tab: &ITab, b: &BorderSpec<u8>) -> usize {
+    pub unsafe fn row_u8<const CN: usize>(s: &Source<u8>, xy: &[i16], frac: &[u16], d: &mut [u8], b: &BorderSpec<u8>) -> usize {
         let n = frac.len();
         assert!(xy.len() >= 2 * n && d.len() >= CN * n);
         let (w, h) = (s.width as i32, s.height as i32);
@@ -585,8 +574,7 @@ mod neon {
             let (vx, vy) = (vreinterpretq_u16_s16(v.0), vreinterpretq_u16_s16(v.1));
             if vminvq_u16(vandq_u16(vcltq_u16(vx, xl), vcltq_u16(vy, yl))) != 0xffff {
                 for i in x..x + 8 {
-                    let wt = &tab[(frac[i] as usize) & (INTER_TAB_SIZE2 - 1)];
-                    pixel_u8::<CN>(s, xy[2 * i] as i32, xy[2 * i + 1] as i32, wt, &mut d[i * CN..], b);
+                    pixel_u8::<CN>(s, xy[2 * i] as i32, xy[2 * i + 1] as i32, frac[i], &mut d[i * CN..], b);
                 }
                 x += 8;
                 continue;
@@ -604,20 +592,20 @@ mod neon {
                     x += 8;
                     continue;
                 }
-                let wv = weights(tab, &frac[x..x + 8]);
+                let (fx, fy) = split(vld1q_u16(frac.as_ptr().add(x)));
                 match CN {
                     2 => {
                         let ((l0c0, l0c1), (r0c0, r0c1)) = row2(base0, &offs);
                         let ((l1c0, l1c1), (r1c0, r1c1)) = row2(base1, &offs);
-                        let c0 = blend([l0c0, r0c0, l1c0, r1c0], &wv);
-                        let c1 = blend([l0c1, r0c1, l1c1, r1c1], &wv);
+                        let c0 = blend([l0c0, r0c0, l1c0, r1c0], fx, fy);
+                        let c1 = blend([l0c1, r0c1, l1c1, r1c1], fx, fy);
                         vst2_u8(out.as_mut_ptr(), uint8x8x2_t(c0, c1));
                     }
                     _ => {
                         let (t0, t1) = (taps64(base0, &offs), taps64(base1, &offs));
-                        let c0 = blend([pick(t0, 0), pick(t0, 3), pick(t1, 0), pick(t1, 3)], &wv);
-                        let c1 = blend([pick(t0, 1), pick(t0, 4), pick(t1, 1), pick(t1, 4)], &wv);
-                        let c2 = blend([pick(t0, 2), pick(t0, 5), pick(t1, 2), pick(t1, 5)], &wv);
+                        let c0 = blend([pick(t0, 0), pick(t0, 3), pick(t1, 0), pick(t1, 3)], fx, fy);
+                        let c1 = blend([pick(t0, 1), pick(t0, 4), pick(t1, 1), pick(t1, 4)], fx, fy);
+                        let c2 = blend([pick(t0, 2), pick(t0, 5), pick(t1, 2), pick(t1, 5)], fx, fy);
                         vst3_u8(out.as_mut_ptr(), uint8x8x3_t(c0, c1, c2));
                     }
                 }

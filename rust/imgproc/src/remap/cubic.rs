@@ -3,7 +3,9 @@
 use super::linear::{cast_u8, map_views, FloatPx};
 use super::src::{read_value, read_value_f32, Source};
 use crate::abi::{channels, dst, elem, export, no_overlap, src, DaiImage, Elem, Error, Pixel, Result};
-use crate::interp::{bicubic, INTER_REMAP_COEF_SCALE, INTER_TAB_SIZE2};
+#[cfg(target_arch = "aarch64")]
+use crate::interp::CUBIC_TAB_SIZE2;
+use crate::interp::{bicubic, cubic_position, INTER_REMAP_COEF_SCALE};
 use crate::num::F16;
 use crate::par;
 use crate::plane::{Plane, PlaneMut};
@@ -89,8 +91,8 @@ fn run_u8<const CN: usize>(s: Plane<u8>, d: &mut PlaneMut<u8>, m: Plane<i16>, a:
         for (j, y) in r.enumerate() {
             let (xy, fr, out) = (m.row(y), a.row(y), band.row_mut(j));
             for i in 0..fr.len() {
-                let wt = &tab[fr[i] as usize & (INTER_TAB_SIZE2 - 1)];
-                pixel_u8::<CN>(&s, xy[2 * i] as i32 - 1, xy[2 * i + 1] as i32 - 1, wt, &mut out[i * CN..], border);
+                let (sx, sy, k) = cubic_position(xy[2 * i] as i32 - 1, xy[2 * i + 1] as i32 - 1, fr[i]);
+                pixel_u8::<CN>(&s, sx, sy, &tab[k], &mut out[i * CN..], border);
             }
         }
     });
@@ -112,8 +114,8 @@ fn run_f<T: FloatPx + Pixel>(src_img: *const DaiImage, dst_img: *const DaiImage,
             #[cfg(not(target_arch = "aarch64"))]
             let done = 0;
             for i in done..fr.len() {
-                let wt = &tab[fr[i] as usize & (INTER_TAB_SIZE2 - 1)];
-                pixel_f(&s, xy[2 * i] as i32 - 1, xy[2 * i + 1] as i32 - 1, wt, &mut out[i], border);
+                let (sx, sy, k) = cubic_position(xy[2 * i] as i32 - 1, xy[2 * i + 1] as i32 - 1, fr[i]);
+                pixel_f(&s, sx, sy, &tab[k], &mut out[i], border);
             }
         }
     });
@@ -173,7 +175,7 @@ mod neon {
     }
 
     #[target_feature(enable = "neon")]
-    pub unsafe fn row_f<T: FloatPx>(s: &Source<T>, xy: &[i16], frac: &[u16], d: &mut [T], tab: &[[f32; 16]; INTER_TAB_SIZE2]) -> usize {
+    pub unsafe fn row_f<T: FloatPx>(s: &Source<T>, xy: &[i16], frac: &[u16], d: &mut [T], tab: &[[f32; 16]; CUBIC_TAB_SIZE2]) -> usize {
         if std::any::TypeId::of::<T>() != std::any::TypeId::of::<f32>() {
             return 0;
         }
@@ -183,16 +185,17 @@ mod neon {
         let mut x = 0;
         while x + 4 <= n {
             let mut at = [0usize; 4];
+            let mut wt = [&tab[0]; 4];
             let mut ok = true;
-            for (k, a) in at.iter_mut().enumerate() {
-                let (sx, sy) = (xy[2 * (x + k)] as i32 - 1, xy[2 * (x + k) + 1] as i32 - 1);
+            for (k, (a, t)) in at.iter_mut().zip(wt.iter_mut()).enumerate() {
+                let (sx, sy, i) = cubic_position(xy[2 * (x + k)] as i32 - 1, xy[2 * (x + k) + 1] as i32 - 1, frac[x + k]);
                 ok &= (sx as u32) < w && (sy as u32) < h;
                 *a = (sy.max(0) as usize) * s.stride + sx.max(0) as usize;
+                *t = &tab[i];
             }
             if !ok {
                 break;
             }
-            let wt: [&[f32; 16]; 4] = std::array::from_fn(|k| &tab[(frac[x + k] as usize) & (INTER_TAB_SIZE2 - 1)]);
             let mut sum = vdupq_n_f32(0.0);
             for r in 0..4 {
                 let (tp, wp) = unsafe {
