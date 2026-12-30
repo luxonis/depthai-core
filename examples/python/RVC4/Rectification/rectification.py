@@ -31,5 +31,4 @@ with pipeline:
 
         key = cv2.waitKey(1)
         if key == ord('q'):
-            pipeline.stop()
             break

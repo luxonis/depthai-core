@@ -28,7 +28,6 @@ with dai.Pipeline() as pipeline:
     imuQueue = imu.out.createOutputQueue(maxSize=50, blocking=False)
 
     pipeline.start()
-    baseTs = None
     lastPrintTime = 0.0
     while pipeline.isRunning():
         try:

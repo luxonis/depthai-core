@@ -84,5 +84,4 @@ if __name__ == "__main__":
             cv2.imshow("Aligned output", alignToFrame)
 
             if cv2.waitKey(1) == ord("q"):
-                pipeline.stop()
                 break

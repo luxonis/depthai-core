@@ -1,4 +1,3 @@
-import signal
 import time
 import depthai as dai
 from rerun_node import RerunNode

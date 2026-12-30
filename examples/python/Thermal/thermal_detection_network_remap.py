@@ -2,7 +2,6 @@
 
 import cv2
 import depthai as dai
-import numpy as np
 
 # Create pipeline
 with dai.Pipeline() as pipeline:
@@ -57,12 +56,10 @@ with dai.Pipeline() as pipeline:
         inTemp: dai.ImgFrame = qTemp.get()
         hasRgb = inRgb is not None
         hasTemp = inTemp is not None
-        hasDet = inDet is not None
         if hasRgb:
             displayFrame("rgb", inRgb, inDet)
         if hasTemp:
             displayFrame("temp", inTemp, inDet)
         if cv2.waitKey(1) == ord("q"):
-            pipeline.stop()
             break
 

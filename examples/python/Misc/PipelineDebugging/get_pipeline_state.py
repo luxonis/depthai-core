@@ -30,14 +30,12 @@ with dai.Pipeline() as pipeline:
         cv2.imshow("depth", colorizedDepth)
         key = cv2.waitKey(1)
         if key == ord('q'):
-            pipeline.stop()
             break
         elif key == ord('s'):
             try:
                 # If pipeline debugging is disabled, this will raise an exception
                 pipelineState = pipeline.getPipelineState().nodes().detailed()
                 for nodeId, nodeState in pipelineState.nodeStates.items():
-                    nodeName = pipeline.getNode(nodeId).getName()
                     print(f"\n# State for node {pipeline.getNode(nodeId).getName()} ({nodeId}):")
                     print(f"## State: {nodeState.state}")
                     print(f"## mainLoopTiming: {'invalid' if not nodeState.mainLoopTiming.isValid() else ''}")
