@@ -133,22 +133,6 @@ void registerModelUdoPackage(const std::string& modelPath) {
 
 }  // namespace
 
-static void printInputInfoImage(const std::shared_ptr<dai::ADatatype>& inputTensor, std::stringstream& out) {
-    auto imageFrame = std::dynamic_pointer_cast<dai::ImgFrame>(inputTensor);
-    if(imageFrame == nullptr) {
-        out << "Couldn't cast the tensor to an image.\n";
-        return;
-    }
-    out << "Input image height: " << imageFrame->getHeight() << "\n";
-    out << "Input image width: " << imageFrame->getWidth() << "\n";
-}
-
-std::unique_ptr<zdl::DlContainer::IDlContainer> loadContainerFromFile(std::string containerPath) {
-    std::unique_ptr<zdl::DlContainer::IDlContainer> container;
-    container = zdl::DlContainer::IDlContainer::open(zdl::DlSystem::String(containerPath.c_str()));
-    return container;
-}
-
 std::unique_ptr<zdl::SNPE::SNPE> setBuilderOptions(std::unique_ptr<zdl::DlContainer::IDlContainer>& container,
                                                    zdl::DlSystem::Runtime_t runtime,
                                                    zdl::DlSystem::RuntimeList runtimeList,
@@ -281,10 +265,6 @@ void NeuralNetwork::logModelInfo(const std::unique_ptr<zdl::SNPE::SNPE>& model) 
             logger->info("            {}", static_cast<int>(dims[i]));
         }
     }
-}
-
-void NeuralNetwork::setModelData(const std::vector<uint8_t>& modelData) {
-    this->modelData = modelData;
 }
 
 void NeuralNetwork::setModelDataView(const uint8_t* data, std::size_t size, std::shared_ptr<std::vector<uint8_t>> owner) {
@@ -1468,14 +1448,6 @@ void NeuralNetwork::SNPEBackendRun() {
     }
 
     joinAll();
-}
-
-void NeuralNetwork::getModel(std::filesystem::path& modelPath) {
-    auto assetXml = loadResource(properties.modelUri);
-
-    modelPath = "/tmp/depthai_nn_" + std::to_string(id) + "_model.dlc";
-    std::ofstream modelFile{modelPath, std::ios::out | std::ios::trunc | std::ios::binary};
-    modelFile.write(reinterpret_cast<const char*>(assetXml.data()), assetXml.size());
 }
 
 }  // namespace gate

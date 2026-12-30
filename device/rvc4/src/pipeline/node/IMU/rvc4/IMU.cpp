@@ -2,21 +2,15 @@
 
 #include <unistd.h>
 
-#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <fstream>
-#include <iostream>
 #include <memory>
 #include <optional>
-#include <sstream>
 #include <stdexcept>
-#include <unordered_map>
 #include <unordered_set>
 
-#include "Timesync.hpp"
 #include "depthai/common/Timestamp.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/IMUData.hpp"

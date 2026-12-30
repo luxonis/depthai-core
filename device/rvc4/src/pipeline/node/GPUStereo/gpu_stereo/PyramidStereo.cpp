@@ -63,14 +63,6 @@ struct PyramidStereo::Impl {
     int current_h = 0;
     size_t max_work_group_size = 1;
 
-    double get_event_time_ms(cl_event event) {
-        if (!profiling_data.enabled || !event) return 0.0;
-        cl_ulong start = 0, end = 0;
-        clGetEventProfilingInfo(event, CL_PROFILING_COMMAND_START, sizeof(cl_ulong), &start, nullptr);
-        clGetEventProfilingInfo(event, CL_PROFILING_COMMAND_END, sizeof(cl_ulong), &end, nullptr);
-        return (end - start) / 1000000.0;
-    }
-
     void add_timing(const std::string& name, double ms) {
         if (!profiling_data.enabled) return;
         if (profiling_data.timings_ms.find(name) == profiling_data.timings_ms.end()) {
@@ -199,20 +191,6 @@ struct PyramidStereo::Impl {
             (void)clGetKernelInfo(k, CL_KERNEL_FUNCTION_NAME, sizeof(kernelName), kernelName, nullptr);
             throw std::runtime_error(std::string("clEnqueueNDRangeKernel 2D failed (kernel=") + kernelName + ", err=" + std::to_string(err) + ")");
         }
-    }
-
-    void enqueue_1d(cl_command_queue queue, cl_kernel k, size_t gw) {
-        size_t lim = kernel_max_work_group_size(k);
-        if (gw == 0) gw = 1;
-        size_t lw = 64;
-        if (lw > lim) lw = lim;
-        if (lw > gw) lw = gw;
-        if (lw == 0) lw = 1;
-        size_t gx = ((gw + lw - 1) / lw) * lw;
-        size_t global[1] = { gx };
-        size_t local[1] = { lw };
-        cl_int err = clEnqueueNDRangeKernel(queue, k, 1, nullptr, global, local, 0, nullptr, nullptr);
-        if (err != CL_SUCCESS) throw std::runtime_error("clEnqueueNDRangeKernel 1D failed");
     }
 
     cl_mem_flags buffer_flags(cl_mem_flags base) const {
@@ -567,10 +545,6 @@ PyramidStereo::PyramidStereo(cl_context ctx, cl_device_id device, const Config& 
     : impl_(std::make_unique<Impl>(ctx, device, config)) {}
 
 PyramidStereo::~PyramidStereo() = default;
-
-void PyramidStereo::execute(cl_command_queue queue, cl_mem left_buf, cl_mem right_buf, cl_mem disparity_buf) {
-    impl_->execute(queue, left_buf, right_buf, disparity_buf, nullptr);
-}
 
 void PyramidStereo::execute(cl_command_queue queue, cl_mem left_buf, cl_mem right_buf, cl_mem disparity_buf, cl_mem confidence_buf) {
     impl_->execute(queue, left_buf, right_buf, disparity_buf, confidence_buf);

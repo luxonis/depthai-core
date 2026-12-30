@@ -1,15 +1,12 @@
 #pragma once
 
-#include <atomic>
 #include <memory>
-#include <thread>
 #include <vector>
 
 #include "VppImpl.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
-#include "depthai/pipeline/datatype/VppConfig.hpp"
 #include "depthai/pipeline/node/Vpp.hpp"
 #include "depthai/properties/VppProperties.hpp"
 #include "imgproc/Image.hpp"

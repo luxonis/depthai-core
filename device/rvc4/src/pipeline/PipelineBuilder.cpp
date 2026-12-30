@@ -360,9 +360,6 @@ void PipelineBuilder::build(const PipelineSchema& schema, Pipeline& pipeline) {
 }
 
 void PipelineBuilder::start(Pipeline& pipeline) {
-    dai::CameraBoardSocket lastColorCamSocket = dai::CameraBoardSocket::CAM_A;
-    int lastColorCamId = 0;
-
     validateFsync1();
     pipeline.buildDevice();
     validateFsync2();
@@ -412,16 +409,6 @@ void PipelineBuilder::setNodeLogLevelCallback(int64_t nodeId, dai::LogLevel leve
     if(nodeLoggers.count(nodeId) > 0 && nodeLoggers[nodeId] != nullptr) {
         nodeLoggers[nodeId]->set_level(nodeIdToLogLevel[nodeId]);
     }
-}
-
-void PipelineBuilder::setLogLevel(dai::LogLevel level) {
-    currentLogLevel = daiLogLevelToSpdlogLevel(level);
-    assert(stdoutSink && "Sink has to exist, before setting its level.");
-    stdoutSink->set_level(currentLogLevel);
-}
-
-dai::LogLevel PipelineBuilder::getLogLevel() {
-    return spdlogLevelToDaiLogLevel(currentLogLevel);
 }
 
 dai::LogLevel PipelineBuilder::getLogLevelCallback() {

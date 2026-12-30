@@ -292,7 +292,6 @@ CameraSensor::CameraSensor(const CameraDescription cam,
     {  // All camera nodes are constructed before any opens, so run() sees the whole fleet
         IspSensorRequest allocReq;
         allocReq.socket = static_cast<int>(cam.camera.socket);
-        allocReq.socketName = toString(cam.camera.socket);
         allocReq.fps = wantedFps;
         allocReq.rawOnly = isEagleSensor;  // camx only captures its raw frames, the Seek SDK processes them
         const auto allocFeatures = CameraDiscovery::getInstance().getCameraFeatures("", cam.camera.socket);
@@ -824,48 +823,6 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
     }  // namespace gate
 }  // namespace dai
 
-namespace {
-void PrintAfAvailableModes(const android::hardware::camera::common::V1_0::helper::CameraMetadata& meta,
-                           int cameraId,
-                           const std::shared_ptr<spdlog::async_logger>& logger) {
-    auto AfModeToStr = [](uint8_t mode) -> const char* {
-        switch(mode) {
-            case ANDROID_CONTROL_AF_MODE_OFF:
-                return "OFF";
-            case ANDROID_CONTROL_AF_MODE_AUTO:
-                return "AUTO";
-            case ANDROID_CONTROL_AF_MODE_MACRO:
-                return "MACRO";
-            case ANDROID_CONTROL_AF_MODE_CONTINUOUS_VIDEO:
-                return "CONTINUOUS_VIDEO";
-            case ANDROID_CONTROL_AF_MODE_CONTINUOUS_PICTURE:
-                return "CONTINUOUS_PICTURE";
-            case ANDROID_CONTROL_AF_MODE_EDOF:
-                return "EDOF";
-            default:
-                return "UNKNOWN";
-        }
-    };
-    if(!logger) {
-        return;
-    }
-    if(!meta.exists(ANDROID_CONTROL_AF_AVAILABLE_MODES)) {
-        logger->warn("cameraId {}: ANDROID_CONTROL_AF_AVAILABLE_MODES not available", cameraId);
-        return;
-    }
-    auto entry = meta.find(ANDROID_CONTROL_AF_AVAILABLE_MODES);
-    std::string modes;
-    modes.reserve(entry.count * 16);
-    for(uint32_t i = 0; i < entry.count; ++i) {
-        if(i != 0) {
-            modes += ",";
-        }
-        modes += AfModeToStr(entry.data.u8[i]);
-    }
-    logger->warn("cameraId {}: ANDROID_CONTROL_AF_AVAILABLE_MODES = [{}]", cameraId, modes);
-}
-}  // namespace
-
 void CameraSensor::run() {
     if(isEagleSensor && hasRaw) {
         if(!seek_eagle::start(logger, 60000, static_cast<int>(cameraId), cameraDescription.flashSensorMode, cameraDescription.camera.socket)) return;
@@ -916,8 +873,6 @@ void CameraSensor::run() {
     auto res = camM->common.methods->open(&camM->common, std::to_string(cameraId).c_str(), (hw_device_t**)(&mDevice));
     DAI_CHECK_V(0 == res && mDevice != nullptr, "Opening the camera {} failed", cameraId);
     res = mDevice->ops->initialize(mDevice, this);
-    int specIndex{0};
-    float fps{0.0f};
     std::vector<camera3_stream_t*> curStreamsPtrs;
     int allStreamsSize = outputSpecs.size() + hasRaw;
     curStreams.reserve(allStreamsSize);
