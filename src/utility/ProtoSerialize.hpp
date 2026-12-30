@@ -29,6 +29,7 @@
 #include "pipeline/datatype/SegmentationMask.hpp"
 #include "utility/ProtoSerializable.hpp"
 
+// NOLINTBEGIN(bugprone-macro-parentheses): daiMsg is a type name, and C++ does not allow a type name in parentheses here
 #ifndef DEPTHAI_PROTO_DECLARE
     #define DEPTHAI_PROTO_DECLARE(daiMsg)                                                        \
         template <>                                                                              \
@@ -39,6 +40,7 @@
         void setProtoMessage(daiMsg& obj, const google::protobuf::Message* msg, bool);           \
         void deserializeProtoMessage(daiMsg& obj, const std::vector<std::uint8_t>& bytes);
 #endif
+// NOLINTEND(bugprone-macro-parentheses)
 
 namespace dai {
 namespace utility {

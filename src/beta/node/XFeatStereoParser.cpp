@@ -110,7 +110,7 @@ void XFeatStereoParser::setConfig(const dai::nn_archive::v1::Head& head) {
     DAI_CHECK_V(head.parser == NAME, "The provided head is not an XFeatStereoParser head, got '{}'.", head.parser);
 
     const std::size_t numOutputs = head.outputs.has_value() ? head.outputs->size() : 0;
-    DAI_CHECK_V(numOutputs == 3, "Only three output layers supported for XFeat, got {} layers.", numOutputs);
+    DAI_CHECK_V(head.outputs.has_value() && numOutputs == 3, "Only three output layers supported for XFeat, got {} layers.", numOutputs);
     for(const auto& layer : *head.outputs) {
         if(layer.find("feats") != std::string::npos) {
             setOutputLayerFeats(layer);

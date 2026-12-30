@@ -239,7 +239,8 @@ EstimateResult estimateTransform(const std::vector<ImageFeatures>& features, con
     auto pairwise = pairwiseMatches(features, rawMatches);
     const int n = static_cast<int>(features.size());
     for(int i = 0; i < n - 1; ++i)
-        for(int j = i + 1; j < n; ++j) result.score += pairScore(pairwise[static_cast<std::size_t>(i * n + j)]);
+        for(int j = i + 1; j < n; ++j)
+            result.score += pairScore(pairwise[static_cast<std::size_t>(i) * static_cast<std::size_t>(n) + static_cast<std::size_t>(j)]);
     result.component = leaveBiggestComponent(pairwise, n, config.panoConfidenceThreshold);
     std::vector<const ImageFeatures*> kept;
     for(int i : result.component) kept.push_back(&features[static_cast<std::size_t>(i)]);

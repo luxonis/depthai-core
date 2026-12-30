@@ -253,6 +253,7 @@ std::string jsonDisplay(const nlohmann::json& json, int level = 0, int indent = 
     DEPTHAI_DEFERRED_EXPAND(DEPTHAI_NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(__VA_ARGS__)) \
     DEPTHAI_DEFERRED_EXPAND(NOP_EXTERNAL_STRUCTURE(__VA_ARGS__))
 
+// NOLINTBEGIN(bugprone-macro-parentheses): Type is a type name, and C++ does not allow a type name in parentheses here
 #define DEPTHAI_SERIALIZE_EMPTY(Type)                                   \
     friend void to_json(nlohmann::json& nlohmann_json_j, const Type&) { \
         nlohmann_json_j = nlohmann::json::object();                     \
@@ -260,6 +261,7 @@ std::string jsonDisplay(const nlohmann::json& json, int level = 0, int indent = 
     friend void from_json(const nlohmann::json&, Type&) {}              \
     DEPTHAI_DEFERRED_EXPAND(DEPTHAI_DISPLAY(Type))                      \
     NOP_STRUCTURE(Type)  // Hand-written json: nlohmann's intrusive macros need at least one member
+// NOLINTEND(bugprone-macro-parentheses)
 
 #define DEPTHAI_SERIALIZE(Type, ...)                                                   \
     DEPTHAI_DEFERRED_EXPAND(DEPTHAI_NLOHMANN_DEFINE_TYPE_INTRUSIVE(Type, __VA_ARGS__)) \

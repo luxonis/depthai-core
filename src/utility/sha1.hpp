@@ -48,8 +48,8 @@ class SHA1 {
         const char hexDigits[] = "0123456789abcdef";
         std::string out(static_cast<std::size_t>(digestLen) * 2, '0');
         for(unsigned int i = 0; i < digestLen; i++) {
-            out[static_cast<std::size_t>(i * 2)] = hexDigits[digest[i] >> 4];
-            out[static_cast<std::size_t>(i * 2 + 1)] = hexDigits[digest[i] & 0x0f];
+            out[static_cast<std::size_t>(i) * 2] = hexDigits[digest[i] >> 4];
+            out[static_cast<std::size_t>(i) * 2 + 1] = hexDigits[digest[i] & 0x0f];
         }
         return out;
     }

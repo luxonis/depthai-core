@@ -18,7 +18,7 @@ using namespace dai::impl;
 
 namespace {
 
-using Manip = ImageManipOperations<_ImageManipMemory, ColorChangeH, WarpH>;
+using Manip = ImageManipOperations<ImageManipMemory, ColorChangeH, WarpH>;
 using PixelFn = std::function<uint8_t(uint32_t x, uint32_t y, uint32_t c)>;
 
 uint32_t packedChannels(ImgFrame::Type type) {
@@ -28,7 +28,7 @@ uint32_t packedChannels(ImgFrame::Type type) {
 struct Image {
     ImgFrame::Type type;
     FrameSpecs specs;
-    std::shared_ptr<_ImageManipMemory> data;
+    std::shared_ptr<ImageManipMemory> data;
 
     uint8_t* bytes() const {
         return data->getOffsetData().data();
@@ -45,7 +45,7 @@ uint8_t pattern(uint32_t x, uint32_t y, uint32_t c) {
 Image makePacked(ImgFrame::Type type, uint32_t width, uint32_t height, uint32_t padding = 0) {
     const uint32_t channels = packedChannels(type);
     const uint32_t stride = width * channels + padding;
-    Image img{type, FrameSpecs{width, height, padding, 0, 0, stride, 0, 0}, std::make_shared<_ImageManipMemory>(padding + stride * height)};
+    Image img{type, FrameSpecs{width, height, padding, 0, 0, stride, 0, 0}, std::make_shared<ImageManipMemory>(padding + stride * height)};
     for(uint32_t y = 0; y < height; ++y) {
         for(uint32_t x = 0; x < width; ++x) {
             for(uint32_t c = 0; c < channels; ++c) img.bytes()[padding + y * stride + x * channels + c] = pattern(x, y, c);
@@ -58,7 +58,7 @@ std::optional<Image> run(Manip& manip, const ImageManipConfig& cfg, const Image&
     manip.build(cfg.base, cfg.outputFrameType, in.specs, in.type);
     const size_t outputSize = manip.getOutputSize();
     if(outputSize == 0) return in;
-    auto out = std::make_shared<_ImageManipMemory>(outputSize);
+    auto out = std::make_shared<ImageManipMemory>(outputSize);
     if(!manip.apply(in.data, out)) return std::nullopt;
     const auto type = manip.getOutputFrameType();
     return Image{type, manip.getOutputFrameSpecs(type), out};
@@ -96,7 +96,7 @@ TEST_CASE("ImageManip undistorts a rotated crop after a full-size undistort", "[
                              manip.getOutputWidth(),
                              manip.getOutputHeight());
         CHECK(manip.undistortEnabled() == !coefficients.empty());
-        auto out = std::make_shared<_ImageManipMemory>(manip.getOutputSize());
+        auto out = std::make_shared<ImageManipMemory>(manip.getOutputSize());
         if(!coefficients.empty()) REQUIRE(manip.apply(input.data, out));
         return Image{input.type, manip.getOutputFrameSpecs(input.type), out};
     };
@@ -232,7 +232,7 @@ TEST_CASE("ImageManip keeps a strip of one pixel at each side of a YUV420 frame"
     ImgFrame frame;
     frame.setCvFrame(cv::Mat(48, 64, CV_8UC3, cv::Scalar::all(200)), type);
     const auto pixels = frame.getData();
-    const auto data = std::make_shared<_ImageManipMemory>(pixels.size());
+    const auto data = std::make_shared<ImageManipMemory>(pixels.size());
     std::copy(pixels.begin(), pixels.end(), data->getOffsetData().begin());
 
     Manip manip({});

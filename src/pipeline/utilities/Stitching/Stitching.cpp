@@ -398,11 +398,17 @@ class Stitching::Impl {
         fixedPanoramaView = panoramaTransformation(fixedPanorama.getCanvas(), fixedPanorama.getWarperScale(), properties.cameraModel, extrinsics);
     }
 
+    const PanoramaRegistration& registration() const {
+        DAI_CHECK_V(stitcher.has_value(), "Stitching has no panorama registration");
+        return *stitcher;
+    }
+
     void prepareEstimatedPanorama(const std::vector<ConstImageView>& images, const StitchingProperties& properties, const ImgTransformation& referenceInput) {
-        const auto& cameras = stitcher->cameras();
+        const auto& estimated = registration();
+        const auto& cameras = estimated.cameras();
         prepareFixedPanorama(images,
                              cameras,
-                             stitcher->workScale(),
+                             estimated.workScale(),
                              FixedPanoramaCompositor::Composition::BLENDED,
                              properties,
                              estimatedPanoramaExtrinsics(cameras.front(), referenceInput));
@@ -449,7 +455,8 @@ class Stitching::Impl {
     }
 
     PanoramaGeometry estimatedPanoramaGeometry(const std::vector<ConstImageView>& images, const StitchingProperties& properties) const {
-        return panoramaGeometry(images, stitcher->cameras(), stitcher->workScale(), properties, std::nullopt);
+        const auto& estimated = registration();
+        return panoramaGeometry(images, estimated.cameras(), estimated.workScale(), properties, std::nullopt);
     }
 
     bool panoramaFits(const imgproc::Size& size, const StitchingProperties& properties) const {
@@ -747,13 +754,14 @@ void Stitching::run() {
                     }
 
                     Impl::RegistrationCandidate candidate(impl->stitcher->score(), impl->stitcher->cameras());
-                    if(!impl->bestCandidate.has_value() || candidate.isBetterThan(*impl->bestCandidate)) {
-                        impl->bestCandidate = std::move(candidate);
+                    auto& bestCandidate = impl->bestCandidate;
+                    if(!bestCandidate.has_value() || candidate.isBetterThan(*bestCandidate)) {
+                        bestCandidate = std::move(candidate);
                     }
                     ++impl->candidatesEvaluated;
                     if(impl->candidatesEvaluated < currentProperties.estimationFrames) continue;
 
-                    status = impl->stitcher->setTransform(images, impl->bestCandidate->cameras);
+                    status = impl->stitcher->setTransform(images, bestCandidate->cameras);
                     if(status == EstimateStatus::Ok) {
                         impl->prepareEstimatedPanorama(images, currentProperties, transformations.front());
                         composeFixedPanorama();

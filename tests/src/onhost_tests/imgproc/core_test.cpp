@@ -65,7 +65,7 @@ TEST_CASE("core: Image and UninitMemory have the requested size", "[imgproc][cor
     REQUIRE(img.view().stride() == 33 * 2 * 4);
     {
         dai::imgproc::Image moved(std::move(img));
-        REQUIRE(img.view().empty());
+        REQUIRE(img.view().empty());  // NOLINT(bugprone-use-after-move): the test checks the moved-from state
         REQUIRE(img.width() == 0);
         REQUIRE(img.height() == 0);
         REQUIRE(moved.width() == 33);
@@ -76,7 +76,7 @@ TEST_CASE("core: Image and UninitMemory have the requested size", "[imgproc][cor
     {
         dai::imgproc::Image assigned;
         assigned = std::move(img);
-        REQUIRE(img.view().empty());
+        REQUIRE(img.view().empty());  // NOLINT(bugprone-use-after-move): the test checks the moved-from state
         REQUIRE(assigned.view().row<float>(0)[0] == 42.0f);
     }
     auto reusedAfterAssign = dai::imgproc::ensureImage(img, 33, 7, Elem::F32, 2);
