@@ -1162,9 +1162,30 @@ dai_set_test_labels(subnode_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)
 dai_add_test(depth_node_test src/ondevice_tests/pipeline/node/depth_node_test.cpp)
 dai_set_test_labels(depth_node_test ondevice rvc2_all rvc4 ci noreplayrvc2poe)
 
-# Depth algorithm selection (on-host)
-dai_add_test(depth_algorithm_selection_test src/onhost_tests/pipeline/node/depth_algorithm_selection_test.cpp)
-dai_set_test_labels(depth_algorithm_selection_test onhost ci)
+# Rule tests of the depth nodes and the camera nodes (src/helpers/law_test.hpp)
+# The test beds switch pipeline debugging on for all tests. It adds nodes to each pipeline, and these tests compare the exact graph
+if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_MERGED_TARGET)  # Some of these nodes need OpenCV in depthai::core
+    foreach(name color_camera_law_test host_node_law_test isp_route_law_test)
+        dai_add_test(${name} src/onhost_tests/laws/depth/${name}.cpp)
+        dai_set_test_labels(${name} onhost ci)
+    endforeach()
+    target_sources(isp_route_law_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/camera/IspRouteAllocator.cpp)
+    target_include_directories(isp_route_law_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+    if(DEPTHAI_HAS_APRIL_TAG)
+        dai_add_test(apriltag_law_test src/onhost_tests/laws/depth/apriltag_law_test.cpp)
+        dai_set_test_labels(apriltag_law_test onhost ci)
+    endif()
+    # With a fake camera (src/helpers/fake_camera.hpp). Only Linux has a local address for each camera
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        foreach(name camera_nodes_law_test depth_law_test)
+            dai_add_test(${name} src/onhost_tests/laws/depth/${name}.cpp)
+            dai_set_test_labels(${name} onhost ci)
+            set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "DEPTHAI_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/law_cache/${name}" "DEPTHAI_PIPELINE_DEBUGGING=0")
+            # The host and the camera take turns. On one CPU a call is up to 7 times faster in a virtual machine
+            set_tests_properties(${name} PROPERTIES PROCESSOR_AFFINITY ON)
+        endforeach()
+    endif()
+endif()
 
 # Synthetic DetectionParser runtime tests do not require model downloads.
 if(DEPTHAI_XTENSOR_SUPPORT)
