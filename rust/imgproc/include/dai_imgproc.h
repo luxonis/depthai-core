@@ -111,7 +111,7 @@ int32_t dai_gpu_available(int32_t* available);
 int32_t dai_gpu_warmup_planes(int32_t* ready);
 int32_t dai_gpu_import(int32_t fd, uint8_t* host, uint64_t bytes, int32_t copy, uint64_t* handle);
 int32_t dai_gpu_release(uint64_t handle);
-int32_t dai_gpu_planes(int32_t count, const int32_t* kinds, const DaiImage* srcs, const uint64_t* src_bufs, const DaiImage* dsts, const uint64_t* dst_bufs, const DaiImage* maps, const uint64_t* map_bufs, const uint64_t* aux, const uint32_t* aux_lens, const uint64_t* aux_bufs, const double* values);
+int32_t dai_gpu_planes(int32_t count, const int32_t* kinds, const DaiImage* srcs, const uint64_t* src_bufs, const DaiImage* dsts, const uint64_t* dst_bufs, const DaiImage* maps, const uint64_t* map_bufs, const uint64_t* aux, const uint32_t* aux_lens, const uint64_t* aux_bufs, const double* values, const int32_t* dst_offsets);
 int32_t dai_gpu_affine_tables(const double* m, int32_t dst_w, int32_t dst_h, int32_t* out);
 int32_t dai_gpu_vpp_mask(const DaiImage* img, uint64_t img_buf, const DaiImage* conf, uint64_t conf_buf, const DaiImage* mask_img, uint64_t mask_buf, int32_t ksize, double texture_thr, double confidence_thr, int32_t morph_iterations);
 
@@ -140,8 +140,8 @@ int32_t dai_remap_gather_map(const DaiImage* map_x, const DaiImage* map_y, int32
 int32_t dai_remap_half_map(const DaiImage* map, const DaiImage* out);
 int32_t dai_remap_compose_gather(const DaiImage* outer, const DaiImage* inner, int32_t inner_pitch, const DaiImage* out);
 
-int32_t dai_resize_plan_words(int32_t src_w, int32_t src_h, int32_t dst_w, int32_t dst_h, double fx, double fy, int32_t elem, int32_t channels, int32_t interp, uint32_t* words, int32_t* dst_size);
-int32_t dai_resize_plan_init(uint32_t* plan, uint32_t words, int32_t src_w, int32_t src_h, int32_t dst_w, int32_t dst_h, double fx, double fy, int32_t elem, int32_t channels, int32_t interp);
+int32_t dai_resize_plan_words(int32_t src_w, int32_t src_h, int32_t dst_w, int32_t dst_h, double fx, double fy, double ox, double oy, int32_t elem, int32_t channels, int32_t interp, uint32_t* words, int32_t* dst_size);
+int32_t dai_resize_plan_init(uint32_t* plan, uint32_t words, int32_t src_w, int32_t src_h, int32_t dst_w, int32_t dst_h, double fx, double fy, double ox, double oy, int32_t elem, int32_t channels, int32_t interp);
 int32_t dai_resize_run(const uint32_t* plan, uint32_t words, const DaiImage* src_img, const DaiImage* dst_img);
 int32_t dai_resize_mask_paint(const uint32_t* plan, uint32_t words, const DaiImage* prob, const DaiImage* mask, int32_t unassigned, int32_t value);
 

@@ -70,6 +70,11 @@ class AprilTags : public Buffer, public TransformableCRTP<AprilTags> {
 
    public:
     friend class TransformableCRTP<AprilTags>;
+    using Buffer::sequenceNum;
+    using Buffer::ts;
+    using Buffer::tsDevice;
+    using Buffer::tsSystem;
+    using Transformable::transformation;
     /**
      * Construct AprilTags message.
      */

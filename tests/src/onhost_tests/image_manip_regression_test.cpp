@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch_all.hpp>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -250,7 +251,7 @@ TEST_CASE("ImageManip resizes NV12 and YUV420p frames of odd size", "[ImageManip
     constexpr uint32_t chroma = 641 * 401;
     const FrameSpecs specs = type == ImgFrame::Type::NV12 ? FrameSpecs{641, 401, 0, chroma, chroma, 641, 641, 641}
                                                           : FrameSpecs{641, 401, 0, chroma, chroma + 320 * 200, 641, 320, 320};
-    const auto data = std::make_shared<_ImageManipMemory>(getFrameSize(type, specs));
+    const auto data = std::make_shared<ImageManipMemory>(getFrameSize(type, specs));
     std::fill(data->getOffsetData().begin(), data->getOffsetData().end(), static_cast<uint8_t>(90));
     Manip manip({});
     ImageManipConfig config;
@@ -275,7 +276,7 @@ TEST_CASE("ImageManip rotates by right angles and flips as exact copies of all p
     const auto type = GENERATE(ImgFrame::Type::GRAY8, ImgFrame::Type::NV12);
     const uint32_t width = 64;
     const uint32_t height = type == ImgFrame::Type::NV12 ? 48 : 49;
-    Image input{type, FrameSpecs{width, height, 0, width * height, 0, width, width, 0}, std::make_shared<_ImageManipMemory>(width * height * 3 / 2)};
+    Image input{type, FrameSpecs{width, height, 0, width * height, 0, width, width, 0}, std::make_shared<ImageManipMemory>(width * height * 3 / 2)};
     for(uint32_t i = 0; i < width * height * 3 / 2; ++i) input.bytes()[i] = pattern(i % width, i / width, 0);
     for(size_t index = 0; index < ops.size(); ++index) {
         CAPTURE(type, index);
@@ -328,7 +329,7 @@ TEST_CASE("ImageManip on the host samples a resized picture at the centers of it
 TEST_CASE("The color of an NV12 picture stays with its brightness in an odd crop and a four-point warp", "[ImageManip]") {
     constexpr uint32_t size = 96;
     constexpr uint32_t outSize = 64;
-    Image input{ImgFrame::Type::NV12, FrameSpecs{size, size, 0, size * size, 0, size, size, 0}, std::make_shared<_ImageManipMemory>(size * size * 3 / 2)};
+    Image input{ImgFrame::Type::NV12, FrameSpecs{size, size, 0, size * size, 0, size, size, 0}, std::make_shared<ImageManipMemory>(size * size * 3 / 2)};
     for(uint32_t y = 0; y < size * 3 / 2; ++y) {
         for(uint32_t x = 0; x < size; ++x) input.bytes()[y * size + x] = static_cast<uint8_t>(y < size ? x + y + 20 : 2 * (x / 2 + y - size) + 21);
     }
@@ -352,4 +353,16 @@ TEST_CASE("The color of an NV12 picture stays with its brightness in an odd crop
         }
     }
     CHECK(worst < 1.5f);
+}
+
+TEST_CASE("ImageManip rotations by 90, 180 and 270 degrees have exact matrices", "[ImageManip]") {
+    const auto input = makePacked(ImgFrame::Type::GRAY8, 64, 48);
+    for(const float degrees : {90.f, 180.f, 270.f}) {
+        Manip manip({});
+        ImageManipConfig config;
+        config.addRotateDeg(degrees);
+        REQUIRE(run(manip, config, input));
+        const auto m = manip.getMatrix();
+        for(const float v : {m[0][0], m[0][1], m[1][0], m[1][1]}) CHECK((v == 0.f || std::fabs(v) == 1.f));
+    }
 }

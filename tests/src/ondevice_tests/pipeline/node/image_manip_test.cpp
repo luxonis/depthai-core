@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <cmath>
+#include <tuple>
 #include <utility>
 
 #include "depthai/common/CameraBoardSocket.hpp"
@@ -286,6 +287,63 @@ TEST_CASE("ImageManip resizes keep their exact pixel values on RVC4", "[imageman
         }
     }
     pipeline.stop();
+}
+
+TEST_CASE("ImageManip resizes of a fractional source area follow the transformation on RVC4", "[imagemanip][resize][rvc4]") {
+    const auto deviceInfo = availableDevice();
+    if(deviceInfo.platform != X_LINK_RVC4) SKIP("Checks the CPU resize of the RVC4 firmware");
+    dai::Pipeline pipeline(std::make_shared<dai::Device>(deviceInfo));
+    const auto wave = [](double x, double y) { return 128 + 60 * std::sin(x / 10) + 60 * std::sin(y / 10); };
+    const auto picture = [&](int width, int height, int step) {
+        cv::Mat1b out(height, width);
+        for(int y = 0; y < height; ++y)
+            for(int x = 0; x < width; ++x) out(y, x) = cv::saturate_cast<uint8_t>(wave(step * (x + 0.5), step * (y + 0.5)));
+        return out;
+    };
+    const cv::Mat1b luma = picture(1280, 800, 1), chroma = picture(640, 400, 2);
+    cv::Mat uv;
+    cv::merge(std::vector<cv::Mat>{chroma, chroma}, uv);
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setBackend(GENERATE(dai::ImageManipProperties::Backend::CPU, dai::ImageManipProperties::Backend::GPU));
+    manip->inputConfig.setWaitForMessage(true);
+    auto inputQueue = manip->inputImage.createInputQueue();
+    auto configQueue = manip->inputConfig.createInputQueue();
+    auto outputQueue = manip->out.createOutputQueue();
+    pipeline.start();
+    for(const auto type : {dai::ImgFrame::Type::GRAY8, dai::ImgFrame::Type::NV12}) {
+        auto input = std::make_shared<dai::ImgFrame>();
+        std::vector<uint8_t> data(luma.datastart, luma.dataend);
+        if(type == dai::ImgFrame::Type::NV12) data.insert(data.end(), uv.datastart, uv.dataend);
+        input->setType(type).setSize(1280, 800).setData(data);
+        for(const auto& [crop, size, mode] : {std::tuple{cv::Rect(), cv::Size(640, 480), dai::ImageManipConfig::ResizeMode::CENTER_CROP},
+                                              std::tuple{cv::Rect(), cv::Size(853, 533), dai::ImageManipConfig::ResizeMode::STRETCH},
+                                              std::tuple{cv::Rect(101, 51, 641, 401), cv::Size(320, 200), dai::ImageManipConfig::ResizeMode::STRETCH},
+                                              std::tuple{cv::Rect(), cv::Size(384, 384), dai::ImageManipConfig::ResizeMode::LETTERBOX}}) {
+            CAPTURE(static_cast<int>(type), crop, size);
+            auto config = std::make_shared<dai::ImageManipConfig>();
+            if(!crop.empty()) config->addCrop(crop.x, crop.y, crop.width, crop.height);
+            config->setOutputSize(size.width, size.height, mode);
+            configQueue->send(config);
+            inputQueue->send(input);
+            const auto output = nextFrame(*outputQueue);
+            const auto m = output->getTransformation().getMatrix();
+            auto planes = fractionalCropPlanes(*output);
+            if(planes.size() > 1) cv::extractChannel(planes[1], planes[1], 0);
+            for(size_t plane = 0; plane < planes.size(); ++plane) {
+                double worst = 0;
+                for(int y = 0; y < planes[plane].rows; ++y)
+                    for(int x = 0; x < planes[plane].cols; ++x) {
+                        const double u = ((plane + 1) * (x + 0.5) - m[0][2]) / m[0][0], v = ((plane + 1) * (y + 0.5) - m[1][2]) / m[1][1];
+                        const double value = planes[plane].at<uint8_t>(y, x);
+                        if(u >= 0 && u < 1280 && v >= 0 && v < 800)
+                            worst = std::max(worst, std::abs(value - wave(u, v)));
+                        else if(type == dai::ImgFrame::Type::GRAY8)
+                            worst = std::max(worst, value);
+                    }
+                CHECK(worst < 2.5);
+            }
+        }
+    }
 }
 
 TEST_CASE("ImageManip rotations of BGR frames keep their exact pixel values on RVC4", "[imagemanip][rotate][rvc4]") {

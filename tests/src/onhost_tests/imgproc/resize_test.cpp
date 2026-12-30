@@ -1,6 +1,8 @@
 #include "imgproc/Resize.hpp"
 
+#include <algorithm>
 #include <catch2/catch_all.hpp>
+#include <random>
 #include <string>
 
 #include "golden.hpp"
@@ -101,6 +103,42 @@ std::vector<golden::Case> goldenCases() {
 
 TEST_CASE("resize: the forms of the callers equal the recorded OpenCV 4.11 hashes at each SIMD level", "[imgproc][resize]") {
     CHECK_THAT(golden::failures(goldenCases(), DAI_IMGPROC_TEST_DATA_DIR "/resize.tsv"), Catch::Matchers::IsEmpty());
+}
+
+TEST_CASE("resize: a mapped plan reads the source at (x + 0.5) / fx - 0.5 + ox", "[imgproc][resize]") {
+    constexpr int sw = 50, sh = 40, dw = 23, dh = 31;
+    constexpr double fx = 0.37, fy = 0.6, ox = 1.3, oy = -0.7;
+    golden::Plane src(sw, sh, 1, Elem::F32, 0, 1), dst(dw, dh, 1, Elem::F32, 0, 2);
+    for(int y = 0; y < sh; ++y)
+        for(int x = 0; x < sw; ++x) reinterpret_cast<float*>(src.row(y))[x] = static_cast<float>(x + 100 * y);
+    ip::ResizePlan plan;
+    plan.prepare(src.view().size(), dst.view().size(), fx, fy, ox, oy, Elem::F32, 1);
+    ip::resize(plan, src.view(), dst.view());
+    for(int y = 0; y < dh; ++y)
+        for(int x = 0; x < dw; ++x) {
+            const double px = std::clamp((x + 0.5) / fx - 0.5 + ox, 0.0, sw - 1.0), py = std::clamp((y + 0.5) / fy - 0.5 + oy, 0.0, sh - 1.0);
+            CAPTURE(x, y);
+            CHECK(reinterpret_cast<const float*>(dst.row(y))[x] == Catch::Approx(px + 100 * py).margin(2e-3));
+        }
+    REQUIRE_THROWS_WITH(plan.prepare({8, 8}, {4, 4}, 0, 0.5, 0, 0, Elem::U8, 1), Catch::Matchers::ContainsSubstring("ResizePlan"));
+}
+
+TEST_CASE("resize: a mapped plan with the scale of the sizes and no start equals cv::resize", "[imgproc][resize]") {
+    std::mt19937 rng(4243);
+    std::uniform_int_distribution<int> size(1, 300), channels(1, 3);
+    for(int i = 0; i < 200; ++i) {
+        const int sw = size(rng), sh = size(rng), dw = size(rng), dh = size(rng), cn = channels(rng);
+        if((sw == dw && sh == dh) || (sw == 2 * dw && sh == 2 * dh)) continue;  // Copy and the 2x box filter of cv::resize
+        CAPTURE(sw, sh, dw, dh, cn);
+        golden::Plane src(sw, sh, cn, Elem::U8, 0, i), plain(dw, dh, cn, Elem::U8, 0, 1), mapped(dw, dh, cn, Elem::U8, 0, 2);
+        golden::fillNoise(src, i);
+        ip::ResizePlan a, b;
+        a.prepare(src.view().size(), plain.view().size(), Elem::U8, cn, Interp::Linear);
+        b.prepare(src.view().size(), mapped.view().size(), static_cast<double>(dw) / sw, static_cast<double>(dh) / sh, 0, 0, Elem::U8, cn);
+        ip::resize(a, src.view(), plain.view());
+        ip::resize(b, src.view(), mapped.view());
+        for(int y = 0; y < dh; ++y) REQUIRE(std::equal(plain.row(y), plain.row(y) + dw * cn, mapped.row(y)));
+    }
 }
 
 TEST_CASE("resize: inputs outside the domain throw with the function name", "[imgproc][resize]") {

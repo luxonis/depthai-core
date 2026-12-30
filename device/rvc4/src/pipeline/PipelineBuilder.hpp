@@ -25,7 +25,6 @@ class PipelineBuilder {
    private:
     NodeHandler nodeHandler;
 
-    volatile spdlog::level::level_enum currentLogLevel = spdlog::level::debug;
     volatile spdlog::level::level_enum currentLogLevelLoggers = spdlog::level::warn;
     std::function<void(dai::LogMessage)> logEventCallback;
     std::vector<spdlog::sink_ptr> sinks;
@@ -51,11 +50,9 @@ class PipelineBuilder {
 
     void setLogEventCallback(std::function<void(dai::LogMessage)> cb);
 
-    void setLogLevel(dai::LogLevel level);
     void setLogLevelCallback(dai::LogLevel level);
     void setNodeLogLevelCallback(int64_t nodeId, dai::LogLevel level);
 
-    dai::LogLevel getLogLevel();
     dai::LogLevel getLogLevelCallback();
     dai::LogLevel getNodeLogLevelCallback(int64_t nodeId);
 };

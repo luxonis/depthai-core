@@ -1,10 +1,5 @@
-#include <bitset>
 #include <chrono>
-#include <cmath>
 #include <map>
-#include <thread>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 
 #include "FeatureTracker.hpp"

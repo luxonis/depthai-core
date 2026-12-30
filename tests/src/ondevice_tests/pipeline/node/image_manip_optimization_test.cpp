@@ -515,7 +515,28 @@ TEST_CASE("ImageManip GPU resize gives the bytes of the CPU resize", "[ImageMani
         {"down 2x", cv::Size(480, 270), [](dai::ImageManipConfig& cfg) { cfg.setOutputSize(480, 270, dai::ImageManipConfig::ResizeMode::STRETCH); }},
         {"down and up", cv::Size(416, 704), [](dai::ImageManipConfig& cfg) { cfg.setOutputSize(416, 704, dai::ImageManipConfig::ResizeMode::STRETCH); }},
         {"up", cv::Size(1920, 1080), [](dai::ImageManipConfig& cfg) { cfg.setOutputSize(1920, 1080, dai::ImageManipConfig::ResizeMode::STRETCH); }},
+        {"tail width", cv::Size(642, 362), [](dai::ImageManipConfig& cfg) { cfg.setOutputSize(642, 362, dai::ImageManipConfig::ResizeMode::STRETCH); }},
         {"letterbox", cv::Size(640, 640), [](dai::ImageManipConfig& cfg) { cfg.setOutputSize(640, 640, dai::ImageManipConfig::ResizeMode::LETTERBOX); }},
+        {"letterbox with background",
+         cv::Size(640, 640),
+         [](dai::ImageManipConfig& cfg) {
+             cfg.setOutputSize(640, 640, dai::ImageManipConfig::ResizeMode::LETTERBOX);
+             cfg.setBackgroundColor(16, 80, 210);
+         }},
+        {"pillarbox with background",
+         cv::Size(640, 640),
+         [](dai::ImageManipConfig& cfg) {
+             cfg.addCrop(0, 0, 360, 540);
+             cfg.setOutputSize(640, 640, dai::ImageManipConfig::ResizeMode::LETTERBOX);
+             cfg.setBackgroundColor(16, 80, 210);
+         }},
+        {"1:1 letterbox",
+         cv::Size(400, 400),
+         [](dai::ImageManipConfig& cfg) {
+             cfg.addCrop(0, 0, 400, 300);
+             cfg.setOutputSize(400, 400, dai::ImageManipConfig::ResizeMode::LETTERBOX);
+             cfg.setBackgroundColor(24, 128, 200);
+         }},
         {"crop at odd position and resize",
          cv::Size(300, 200),
          [](dai::ImageManipConfig& cfg) {

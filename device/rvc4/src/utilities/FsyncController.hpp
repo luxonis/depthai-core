@@ -8,7 +8,6 @@
 #include <set>
 
 #include "depthai/common/CameraBoardSocket.hpp"
-#include "depthai/common/CameraFeatures.hpp"
 
 #include "depthai/common/ExternalFrameSyncRoles.hpp"
 #include "utilities/FsyncRole.hpp"
@@ -95,14 +94,8 @@ class FsyncController {
         return m_disabled;
     }
 
-    bool failed() const {
-        std::unique_lock<std::recursive_mutex> lock(mtx);
-        return m_ioctl_failure;
-    }
-
     void setLedExposureMasterCamera(CameraBoardSocket socket);
     void setExternalStrobeExposureMasterCamera(CameraBoardSocket socket);
-    std::optional<CameraBoardSocket> getLedExposureMasterCamera();
     std::optional<CameraBoardSocket> getExternalStrobeExposureMasterCamera();
 
     void updatelCameraExposure(uint32_t exposureNs, int cameraId);

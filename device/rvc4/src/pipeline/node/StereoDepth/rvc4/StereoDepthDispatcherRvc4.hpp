@@ -49,14 +49,12 @@ class StereoDepthDispatcher {
              std::shared_ptr<dai::ImgFrame> outSLIC = nullptr);
     int Wait();
 
-    uint32_t Open();
     uint32_t Init(StereoInit& init);
     uint32_t Config(StereoConfig& c);
     uint32_t Close();
 
     uint32_t getMinDisparityImgSize() const;  // Valid only after Init
     uint32_t getMinConfImgSize() const;
-    uint32_t getMinSlicImgSize() const;
 
    private:
     struct RunBuffers {  // Kept alive: the hardware uses them from RunAsync until Wait

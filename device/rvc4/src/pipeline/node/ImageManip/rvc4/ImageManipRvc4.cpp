@@ -370,7 +370,7 @@ class WarpQ : public Warp {
                    const uint16_t numChannels,
                    const uint16_t bpp,
                    const std::array<std::array<float, 3>, 3> matrix,
-                   const std::vector<uint32_t>& backgroundColor,
+                   const std::array<uint32_t, 3>& backgroundColor,
                    const GpuPlane* gpu = nullptr);
     bool shouldUseGpuForFrame(std::size_t dstFrameWidth, std::size_t dstFrameHeight) const;
     bool shouldUseGpuWarp() const;
@@ -380,7 +380,7 @@ class WarpQ : public Warp {
         fastCvEnabled = props.performanceMode != ImageManipProperties::PerformanceMode::PERFORMANCE;
         if(fastCvEnabled && !fastCvInitialized) {
             fastCvInitialized = true;
-            fcvOperationMode operMode = FASTCV_OP_PERFORMANCE;  // FASTCV_OP_CPU_OFFLOAD;
+            fcvOperationMode operMode = FASTCV_OP_PERFORMANCE;
             switch(props.performanceMode) {
                 case ImageManipProperties::PerformanceMode::BALANCED:
                     operMode = FASTCV_OP_PERFORMANCE;
@@ -491,22 +491,27 @@ void ImageManip::run() {
             auto start = std::chrono::steady_clock::now();
             auto srcFrameSpecs = impl::getSrcFrameSpecs(frame.fb);
             manip.build(config.base, config.outputFrameType, srcFrameSpecs, frame.getType());
-            auto undistortBaseIntrinsics = getUndistortBaseIntrinsics(frame.transformation, frame.getWidth(), frame.getHeight(), std::nullopt);
-            auto newCameraMatrix = impl::matmul(manip.getMatrix(), undistortBaseIntrinsics);
-            if(refine && config.base.undistort) {
-                manip.setDistortionRefinement(
-                    refinements.find(static_cast<CameraBoardSocket>(frame.getInstanceNum()), frame.transformation.getDistortionCoefficients()));
+            if(config.base.undistort) {
+                auto undistortBaseIntrinsics = getUndistortBaseIntrinsics(frame.transformation, frame.getWidth(), frame.getHeight(), std::nullopt);
+                auto newCameraMatrix = impl::matmul(manip.getMatrix(), undistortBaseIntrinsics);
+                if(refine) {
+                    manip.setDistortionRefinement(
+                        refinements.find(static_cast<CameraBoardSocket>(frame.getInstanceNum()), frame.transformation.getDistortionCoefficients()));
+                }
+                manip.buildUndistort(true,
+                                     flatten(frame.transformation.getIntrinsicMatrix()),
+                                     flatten(newCameraMatrix),
+                                     frame.transformation.getDistortionCoefficients(),
+                                     std::nullopt,
+                                     frame.getType(),
+                                     frame.getWidth(),
+                                     frame.getHeight(),
+                                     manip.getOutputWidth(),
+                                     manip.getOutputHeight());
+            } else {
+                manip.buildUndistort(
+                    false, {}, {}, {}, std::nullopt, frame.getType(), frame.getWidth(), frame.getHeight(), manip.getOutputWidth(), manip.getOutputHeight());
             }
-            manip.buildUndistort(config.base.undistort,
-                                 flatten(frame.transformation.getIntrinsicMatrix()),
-                                 flatten(newCameraMatrix),
-                                 frame.transformation.getDistortionCoefficients(),
-                                 std::nullopt,
-                                 frame.getType(),
-                                 frame.getWidth(),
-                                 frame.getHeight(),
-                                 manip.getOutputWidth(),
-                                 manip.getOutputHeight());
             logger->trace("ImageManip took '{}' ms", std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
             return manip.getOutputSize();
         },
@@ -528,16 +533,7 @@ void ImageManip::run() {
         },
         [&](const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<OffsetMemory> dst) {
             auto start = std::chrono::steady_clock::now();
-            std::shared_ptr<OffsetMemory> srcMem = src;
-            {
-                auto t1 = std::chrono::steady_clock::now();
-                auto accelMem = AcceleratorMemory::convert(ConvertedOffsetMemory::cast<Memory>(src));
-                if(accelMem->getData().data() != src->getData().data()) {
-                    srcMem = accelMem;
-                }
-                auto t2 = std::chrono::steady_clock::now();
-            }
-            auto out = manip.apply(srcMem, std::move(dst));
+            auto out = manip.apply(src, std::move(dst));
             logger->trace("ImageManip | benchmark | apply | {}us",
                           std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
             return out;
@@ -598,14 +594,6 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
                 dst->data->setSize(dst->data->getMaxSize());
 
                 std::shared_ptr<OffsetMemory> srcMem = ConvertedOffsetMemory::convert(msg->data);
-                {
-                    auto t1 = std::chrono::steady_clock::now();
-                    auto accelMem = AcceleratorMemory::convert(ConvertedOffsetMemory::cast<Memory>(srcMem));
-                    if(accelMem->getData().data() != srcMem->getData().data()) {
-                        srcMem = accelMem;
-                    }
-                    auto t2 = std::chrono::steady_clock::now();
-                }
                 manip.apply(srcMem, ConvertedOffsetMemory::convert(dst->data));
                 setDstMetadata(manip, *msg, *dst);
 
@@ -805,7 +793,7 @@ void simpleSetBackground(uint8_t* dst,
                          const size_t offsetRight,
                          const size_t offsetTop,
                          const size_t offsetBottom,
-                         const std::vector<uint32_t>& _background,
+                         const std::array<uint32_t, 3>& background,
                          spdlog::logger& logger) {
     const size_t elWidth = numChannels * bpp;
     if(offsetLeft > dstWidth || offsetRight > dstWidth - offsetLeft || offsetTop > dstHeight || offsetBottom > dstHeight - offsetTop || elWidth == 0
@@ -824,11 +812,6 @@ void simpleSetBackground(uint8_t* dst,
     const size_t contentHeight = dstHeight - offsetTop - offsetBottom;
     const size_t contentWidth = dstWidth - offsetLeft - offsetRight;
     uint8_t* dstStart = dst + offsetTop * dstStride + offsetLeft;
-    std::vector<uint32_t> background = _background;
-    if(background.size() == 0) {
-        background.resize(numChannels);
-        for(auto i = 0U; i < numChannels; ++i) background[i] = 0;
-    }
     const bool uniformBackground = numChannels == 1 || numChannels == 2 && background[0] == background[1]
                                    || numChannels == 3 && background[0] == background[1] && background[1] == background[2];
     if(contentWidth == 0 || contentHeight == 0) {  // The border fills below need at least one content row and column
@@ -1149,6 +1132,9 @@ void WarpQ::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
     gpuHeld.clear();
     gpuSrcCopies.clear();
     gpuDstTargets.clear();
+    const bool useGpuWarp = shouldUseGpuWarp();
+    GpuPlane frameGpuPlane;
+    bool frameGpuImported = false;
     auto transformPlane = [&](const std::shared_ptr<OffsetMemory>& srcPlane,
                               std::shared_ptr<OffsetMemory> dstPlane,
                               const size_t planeSrcWidth,
@@ -1160,11 +1146,13 @@ void WarpQ::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
                               const uint16_t planeNumChannels,
                               const uint16_t planeBpp,
                               const std::array<std::array<float, 3>, 3>& planeMatrix,
-                              const std::vector<uint32_t>& planeBackground) {
-        if(shouldUseGpuWarp() && (planeBpp == 1 || (planeBpp == 2 && planeNumChannels == 1))) {
-            GpuPlane gpuPlane;
-            if(auto b = gpu::importOf(gpuImports, srcPlane)) gpuPlane.src = gpuHeld.emplace_back(std::move(b)).get();
-            if(auto b = gpu::importOf(gpuImports, dstPlane)) gpuPlane.dst = gpuHeld.emplace_back(std::move(b)).get();
+                              const std::array<uint32_t, 3>& planeBackground) {
+        if(useGpuWarp && (planeBpp == 1 || (planeBpp == 2 && planeNumChannels == 1))) {
+            if(!frameGpuImported) {
+                frameGpuImported = true;
+                if(auto b = gpu::importOf(gpuImports, warpSrc)) frameGpuPlane.src = gpuHeld.emplace_back(std::move(b)).get();
+                if(auto b = gpu::importOf(gpuImports, dst)) frameGpuPlane.dst = gpuHeld.emplace_back(std::move(b)).get();
+            }
             transform(srcPlane,
                       dstPlane,
                       planeSrcWidth,
@@ -1177,7 +1165,7 @@ void WarpQ::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
                       planeBpp,
                       planeMatrix,
                       planeBackground,
-                      &gpuPlane);
+                      &frameGpuPlane);
         } else {
             auto srcOffset = srcPlane->getOffset();  // ConvertedOffsetMemory drops the offset: set it again on the accelerator buffer
             auto accelSrcPlane = AcceleratorMemory::convert(ConvertedOffsetMemory::cast<Memory>(srcPlane));
@@ -1601,9 +1589,8 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
                       const uint16_t numChannels,
                       const uint16_t bpp,
                       const std::array<std::array<float, 3>, 3> matrix,
-                      const std::vector<uint32_t>& background,
+                      const std::array<uint32_t, 3>& background,
                       const GpuPlane* gpu) {
-    assert(background.size() == 0 || background.size() == numChannels);
     const uint8_t* src = srcData->getOffsetData().data();
     uint8_t* dst = dstData->getOffsetData().data();
     int ssF = this->srcSpecs.width / srcWidth;
@@ -1624,8 +1611,9 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
                                           {appliedMatrix[6], appliedMatrix[7], appliedMatrix[8]}}});
     const float warpMatrix[9] = {
         centers[0][0], centers[0][1], centers[0][2], centers[1][0], centers[1][1], centers[1][2], centers[2][0], centers[2][1], centers[2][2]};
-    float offsetX = std::clamp(appliedMatrix[2] / appliedMatrix[8], 0.f, static_cast<float>(dstWidth));  // Clamp: an out-of-frame shift would underflow size_t
-    float offsetY = std::clamp(appliedMatrix[5] / appliedMatrix[8], 0.f, static_cast<float>(dstHeight));
+    const float contentX = appliedMatrix[2] / appliedMatrix[8], contentY = appliedMatrix[5] / appliedMatrix[8];
+    float offsetX = std::round(std::clamp(contentX, 0.f, static_cast<float>(dstWidth)));  // Clamp: an out-of-frame shift would underflow size_t
+    float offsetY = std::round(std::clamp(contentY, 0.f, static_cast<float>(dstHeight)));
     float scaleX = appliedMatrix[0];
     float scaleY = appliedMatrix[4];
 
@@ -1634,12 +1622,10 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
     size_t appliedSrcHeight = std::max(planeSourceMaxY - planeSourceMinY, 1ul);
 
     size_t dstOffset = (size_t)offsetY * dstStride + (size_t)offsetX * bpp * numChannels;
-    size_t dstContentWidth =
-        std::min(std::max(fabs(scaleX * (float)appliedSrcWidth - (float)dstWidth) <= 0.5f ? dstWidth : roundf(scaleX * (float)appliedSrcWidth), 1.f),
-                 (float)dstWidth - offsetX);
-    size_t dstContentHeight =
-        std::min(std::max(fabs(scaleY * (float)appliedSrcHeight - (float)dstHeight) <= 0.5f ? dstHeight : roundf(scaleY * (float)appliedSrcHeight), 1.f),
-                 (float)dstHeight - offsetY);
+    const float sourceWidth = static_cast<float>(this->sourceMaxX) / ssF - planeSourceMinX;
+    const float sourceHeight = static_cast<float>(this->sourceMaxY) / ssF - planeSourceMinY;
+    size_t dstContentWidth = std::min(std::max(roundf(contentX + scaleX * sourceWidth) - offsetX, 1.f), (float)dstWidth - offsetX);
+    size_t dstContentHeight = std::min(std::max(roundf(contentY + scaleY * sourceHeight) - offsetY, 1.f), (float)dstHeight - offsetY);
 
     assert((numChannels == 1 && (bpp == 1 || bpp == 2)) || ((numChannels == 2 || numChannels == 3) && bpp == 1));
     const auto elem = bpp == 2 ? imgproc::Elem::U16 : imgproc::Elem::U8;
@@ -1684,7 +1670,8 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
         const bool dstImported = target.view().data() == rawDst.data();
         const imgproc::GatherPlane plane{aligned, target.view(), bg};
         const auto& m = warpMatrix;
-        if(!perspective && (gpu != nullptr || (m[1] == 0.f && m[3] == 0.f && !std::isnan(m[0] * m[4])))) {
+        const bool largeOutput = dstSpecs.width > AUTO_GPU_MIN_FRAME_WIDTH && dstSpecs.height > AUTO_GPU_MIN_FRAME_HEIGHT;
+        if(!perspective && (gpu != nullptr || largeOutput || (m[1] == 0.f && m[3] == 0.f && !std::isnan(m[0] * m[4])))) {
             const imgproc::Affine affine{m[0], m[1], m[2], m[3], m[4], m[5]};
             if(gpu != nullptr) {
                 const imgproc::Size size{static_cast<int>(dstWidth), static_cast<int>(dstHeight)};
@@ -1739,9 +1726,9 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
                                     bpp,
                                     numChannels,
                                     (size_t)std::max(offsetX, 0.f),
-                                    (size_t)std::max((long)dstWidth - (long)dstContentWidth - (long)std::max(offsetX, 0.f), 0l),
+                                    (size_t)std::max((long)dstWidth - (long)appliedSrcWidth - (long)std::max(offsetX, 0.f), 0l),
                                     (size_t)std::max(offsetY, 0.f),
-                                    (size_t)std::max((long)dstHeight - (long)dstContentHeight - (long)std::max(offsetY, 0.f), 0l),
+                                    (size_t)std::max((long)dstHeight - (long)appliedSrcHeight - (long)std::max(offsetY, 0.f), 0l),
                                     background,
                                     *this->logger);
 
@@ -1751,7 +1738,8 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
         case OptOp::SCALE_DOWN:
         case OptOp::SCALE_UP:
         case OptOp::SCALE: {
-            if(dstContentWidth != dstWidth || dstContentHeight != dstHeight) {
+            const bool hasBorder = dstContentWidth != dstWidth || dstContentHeight != dstHeight;
+            if(gpu == nullptr && hasBorder) {
                 simpleSetBackground(dst,
                                     dstWidth,
                                     dstHeight,
@@ -1766,8 +1754,13 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
                                     *this->logger);
             }
 
+            const double startX = (offsetX - appliedMatrix[2]) / scaleX;
+            const double startY = (offsetY - appliedMatrix[5]) / scaleY;
+            const bool wholeArea =
+                std::abs(startX) + std::abs(static_cast<double>(dstContentWidth) / scaleX - static_cast<double>(appliedSrcWidth)) < 1e-3
+                && std::abs(startY) + std::abs(static_cast<double>(dstContentHeight) / scaleY - static_cast<double>(appliedSrcHeight)) < 1e-3;
             bool useOpenCV = false;
-            if(gpu == nullptr && optOp == OptOp::SCALE_DOWN && bpp == 1 && numChannels <= 2
+            if(gpu == nullptr && wholeArea && optOp == OptOp::SCALE_DOWN && bpp == 1 && numChannels <= 2
                && fastCvDownscaleu8(srcData->offset(srcOffset),
                                     dstData->offset(dstOffset),
                                     appliedSrcWidth,
@@ -1777,7 +1770,7 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
                                     dstContentHeight,
                                     dstStride,
                                     numChannels)) {
-            } else if(gpu == nullptr && fastCvEnabled && bpp == 1 && numChannels == 1) {
+            } else if(gpu == nullptr && wholeArea && fastCvEnabled && bpp == 1 && numChannels == 1) {
                 int res = fcvRun([&]() {
                     return fcvScaleu8(src + srcOffset,
                                       appliedSrcWidth,
@@ -1802,19 +1795,34 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
                 bool fallbackToWarp = false;
                 try {
                     auto& plan = resizePlans[ssF > 1];
-                    plan.prepare({static_cast<int>(appliedSrcWidth), static_cast<int>(appliedSrcHeight)},
-                                 {static_cast<int>(dstContentWidth), static_cast<int>(dstContentHeight)},
-                                 elem,
-                                 numChannels,
-                                 imgproc::Interp::Linear);
-                    if(gpu != nullptr && (appliedSrcWidth != dstContentWidth || appliedSrcHeight != dstContentHeight)) {
+                    const imgproc::Size from{static_cast<int>(appliedSrcWidth), static_cast<int>(appliedSrcHeight)};
+                    const imgproc::Size to{static_cast<int>(dstContentWidth), static_cast<int>(dstContentHeight)};
+                    if(wholeArea)
+                        plan.prepare(from, to, elem, numChannels, imgproc::Interp::Linear);
+                    else
+                        plan.prepare(from, to, scaleX, scaleY, startX, startY, elem, numChannels);
+                    const auto ox = static_cast<std::size_t>(std::max(offsetX, 0.f));
+                    const auto oy = static_cast<std::size_t>(std::max(offsetY, 0.f));
+                    if(gpu != nullptr && (appliedSrcWidth != dstContentWidth || appliedSrcHeight != dstContentHeight) && ox + dstContentWidth <= dstWidth
+                       && oy + dstContentHeight <= dstHeight) {
                         const auto rawSrc = rawSrcView();
-                        const auto aligned = imgproc::alignedView(rawSrc, gpuSrcCopies.emplace_back());
-                        const auto rawDst = dstView(dstOffset, dstContentWidth, dstContentHeight);
-                        const auto& target = gpuDstTargets.emplace_back(rawDst);
+                        const auto aligned = bpp == 1 ? rawSrc : imgproc::alignedView(rawSrc, gpuSrcCopies.emplace_back());
+                        const auto rawDst = dstView(0, dstWidth, dstHeight);
+                        const auto dstImg = bpp == 1 ? rawDst : gpuDstTargets.emplace_back(rawDst).view();
                         if(!copies.resize.fits(plan)) copies.resize = imgproc::gpu::ResizeTables(plan);
-                        gpuJob(aligned, target.view(), aligned.data() == rawSrc.data(), target.view().data() == rawDst.data()).resize = &copies.resize;
+                        auto& job = gpuJob(aligned, dstImg, aligned.data() == rawSrc.data(), dstImg.data() == rawDst.data());
+                        job.resize = &copies.resize;
+                        job.dstOffsetX = static_cast<int>(ox);
+                        job.dstOffsetY = static_cast<int>(oy);
+                        if(bpp == 2 && hasBorder) {
+                            job.value[0] = static_cast<double>((background[0] & 0xFFu) * 0x0101u);
+                        }
                     } else {
+                        if(gpu != nullptr && hasBorder) {
+                            const auto right = ox < dstWidth && dstContentWidth < dstWidth - ox ? dstWidth - ox - dstContentWidth : 0;
+                            const auto bottom = oy < dstHeight && dstContentHeight < dstHeight - oy ? dstHeight - oy - dstContentHeight : 0;
+                            simpleSetBackground(dst, dstWidth, dstHeight, dstStride, bpp, numChannels, ox, right, oy, bottom, background, *this->logger);
+                        }
                         imgproc::resize(plan, srcView(), dstView(dstOffset, dstContentWidth, dstContentHeight));
                     }
                 } catch(const std::runtime_error& e) {
