@@ -23,7 +23,6 @@ int main() {
 
     // Create nodes
     auto cam = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
-    auto camQIn = cam->inputControl.createInputQueue();
 
     // In some cases (IMX586), this requires an 8k screen to be able to see the full resolution at once
     auto streamHighestRes = cam->requestFullResolutionOutput();
@@ -58,8 +57,6 @@ int main() {
 
     while(pipeline.isRunning() && !quitEvent) {
         auto imgHd = downscaledResQ->get<dai::ImgFrame>();
-        if(imgHd == nullptr) continue;
-
         cv::Mat frame = imgHd->getCvFrame();
         cv::imshow("video", frame);
 
@@ -74,11 +71,9 @@ int main() {
 
         if(highestResQ->has()) {
             auto highresImg = highestResQ->get<dai::ImgFrame>();
-            if(highresImg != nullptr) {
-                cv::Mat frame = highresImg->getCvFrame();
-                // Save the full image
-                cv::imwrite("full_image.png", frame);
-            }
+            cv::Mat frame = highresImg->getCvFrame();
+            // Save the full image
+            cv::imwrite("full_image.png", frame);
         }
     }
 

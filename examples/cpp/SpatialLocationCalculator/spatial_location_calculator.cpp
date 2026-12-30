@@ -88,9 +88,6 @@ int main() {
                 int xmax = static_cast<int>(roi.bottomRight().x);
                 int ymax = static_cast<int>(roi.bottomRight().y);
 
-                float depthMin = depthData.depthMin;
-                float depthMax = depthData.depthMax;
-
                 cv::rectangle(depthFrameColor, cv::Point(xmin, ymin), cv::Point(xmax, ymax), color, 1);
                 cv::putText(depthFrameColor,
                             "X: " + std::to_string(static_cast<int>(depthData.spatialCoordinates.x)) + " mm",
