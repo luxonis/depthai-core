@@ -262,6 +262,11 @@ std::function<void()> addAlignment(
         REQUIRE(depth->getWidth() == static_cast<unsigned>(width));
         REQUIRE(depth->getHeight() == static_cast<unsigned>(height));
         checkSquarePixels(*depth, right, scale, shiftX, shiftY);
+        if(rvc4 && nativeOnly) {
+            const auto depthK = depth->getTransformation().getIntrinsicMatrix();
+            CHECK(depthK[0][2] == Catch::Approx(intrinsics(scale)[0][2]).margin(0.01));
+            CHECK(depthK[1][2] == Catch::Approx(intrinsics(scale)[1][2]).margin(0.01));
+        }
     };
 }
 
