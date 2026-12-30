@@ -236,8 +236,6 @@ std::string frameTypeToString(ImgFrame::Type type) {  // todo (aljazkonec): make
 
 }  // namespace
 
-const bool Align::PRINT_DEBUG = false;
-
 std::pair<bool, std::string> Align::allocatePools(int width, int height, int alignWidth, int alignHeight, ImgFrame::Type inputFrameType) {
     uint32_t poolFrames = properties.numFramesPool;
 
@@ -403,8 +401,6 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
                                                const imgproc::BorderValue& borderColor,
                                                imgproc::Interp interpolation,
                                                FramePools* depthFollowerPools) {
-    using namespace std::chrono;
-
     if(!makeFloatMaps) {
         throw std::runtime_error("Maps for remap are empty, cannot align image!");
     }
@@ -420,11 +416,6 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
     if(width != transformWidth || height != transformHeight) {
         throw std::runtime_error(
             fmt::format("Input frame size {}x{} does not match its transformation size {}x{}", width, height, transformWidth, transformHeight));
-    }
-
-    decltype(steady_clock::now()) t1, t2;
-    if(PRINT_DEBUG) {
-        t1 = steady_clock::now();
     }
 
     const bool fusedDepth = inputIsDepth && staticDepthPlane == 0 && !degenerateStereoTransform;
@@ -462,12 +453,6 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
         depthImgRectified->setInstanceNum(inputImg->getInstanceNum());
         remapThrough(*inputImg, *depthImgRectified, maps->rectify);
 
-        if(PRINT_DEBUG) {
-            t2 = steady_clock::now();
-            auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
-            logger->warn("Align step1 took '{}' ms.", elapsed);
-            t1 = steady_clock::now();
-        }
         warp2Input = depthImgRectified;
         if(groupShift) {
             auto shifted = intermediatePool->get();
@@ -475,24 +460,6 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
             shiftRectifiedFrame(*depthImgRectified, *shifted, borderColor);
             warp2Input = shifted;
         }
-    }
-
-    if(PRINT_DEBUG) {
-        t2 = steady_clock::now();
-        auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
-        logger->warn("Align step2 took '{}' ms.", elapsed);
-        t1 = steady_clock::now();
-    }
-
-    if(PRINT_DEBUG) {
-        t1 = steady_clock::now();
-    }
-
-    if(PRINT_DEBUG) {
-        t2 = steady_clock::now();
-        auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
-        logger->warn("Align output pool took '{}' ms.", elapsed);
-        t1 = steady_clock::now();
     }
 
     auto alignedImg = outputPool->get();
@@ -524,12 +491,6 @@ std::shared_ptr<ImgFrame> Align::alignImgFrame(std::shared_ptr<ImgFrame> inputIm
         gatherComposed(*inputImg, *alignedImg, borderColor);
     } else {
         remapThrough(*warp2Input, *alignedImg, maps->align);
-    }
-
-    if(PRINT_DEBUG) {
-        t2 = steady_clock::now();
-        auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
-        logger->warn("Align step3 took '{}' ms.", elapsed);
     }
 
     if(inputIsDepth && !fusedDepth) {
