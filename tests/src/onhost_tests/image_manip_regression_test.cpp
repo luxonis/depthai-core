@@ -243,3 +243,113 @@ TEST_CASE("ImageManip keeps a strip of one pixel at each side of a YUV420 frame"
     REQUIRE(output);
     CHECK(countMismatches(*output, output->specs.width, output->specs.height, 1, [](uint32_t, uint32_t, uint32_t) { return uint8_t(0); }) > 0);
 }
+
+TEST_CASE("ImageManip resizes NV12 and YUV420p frames of odd size", "[ImageManip]") {
+    const auto type = GENERATE(ImgFrame::Type::NV12, ImgFrame::Type::YUV420p);
+    CAPTURE(type);
+    constexpr uint32_t chroma = 641 * 401;
+    const FrameSpecs specs = type == ImgFrame::Type::NV12 ? FrameSpecs{641, 401, 0, chroma, chroma, 641, 641, 641}
+                                                          : FrameSpecs{641, 401, 0, chroma, chroma + 320 * 200, 641, 320, 320};
+    const auto data = std::make_shared<_ImageManipMemory>(getFrameSize(type, specs));
+    std::fill(data->getOffsetData().begin(), data->getOffsetData().end(), static_cast<uint8_t>(90));
+    Manip manip({});
+    ImageManipConfig config;
+    config.setOutputSize(320, 200, ImageManipConfig::ResizeMode::STRETCH);
+    const auto output = run(manip, config, {type, specs, data});
+    REQUIRE(output);
+    CHECK(countMismatches(*output, 320, 200, 1, [](uint32_t, uint32_t, uint32_t) { return static_cast<uint8_t>(90); }) == 0);
+    const auto* chromaRow = output->bytes() + output->specs.p2Offset + size_t{99} * output->specs.p2Stride;
+    CHECK(std::count(chromaRow, chromaRow + 160, static_cast<uint8_t>(90)) == 160);
+}
+
+TEST_CASE("ImageManip rotates by right angles and flips as exact copies of all planes", "[ImageManip]") {
+    struct Op {
+        std::function<void(ImageManipConfig&)> add;
+        std::array<int, 4> source;  // Source x = s0 x + s1 y, source y = s2 x + s3 y, mirrored into the plane
+    };
+    const std::vector<Op> ops{{[](ImageManipConfig& c) { c.addRotateDeg(90); }, {0, 1, -1, 0}},
+                              {[](ImageManipConfig& c) { c.addRotateDeg(180); }, {-1, 0, 0, -1}},
+                              {[](ImageManipConfig& c) { c.addRotateDeg(270); }, {0, -1, 1, 0}},
+                              {[](ImageManipConfig& c) { c.addFlipHorizontal(); }, {-1, 0, 0, 1}},
+                              {[](ImageManipConfig& c) { c.addFlipVertical(); }, {1, 0, 0, -1}}};
+    const auto type = GENERATE(ImgFrame::Type::GRAY8, ImgFrame::Type::NV12);
+    const uint32_t width = 64;
+    const uint32_t height = type == ImgFrame::Type::NV12 ? 48 : 49;
+    Image input{type, FrameSpecs{width, height, 0, width * height, 0, width, width, 0}, std::make_shared<_ImageManipMemory>(width * height * 3 / 2)};
+    for(uint32_t i = 0; i < width * height * 3 / 2; ++i) input.bytes()[i] = pattern(i % width, i / width, 0);
+    for(size_t index = 0; index < ops.size(); ++index) {
+        CAPTURE(type, index);
+        const auto& s = ops[index].source;
+        Manip manip({});
+        ImageManipConfig config;
+        ops[index].add(config);
+        const auto output = run(manip, config, input);
+        REQUIRE(output);
+        REQUIRE(output->specs.width == (s[0] == 0 ? height : width));
+        REQUIRE(output->specs.height == (s[0] == 0 ? width : height));
+        for(int plane = 0; plane < (type == ImgFrame::Type::NV12 ? 2 : 1); ++plane) {
+            const int w = static_cast<int>(width) >> plane;
+            const int h = static_cast<int>(height) >> plane;
+            const int channels = plane + 1;
+            const auto at = [&](const Image& image, int x, int y, int c) {
+                const auto& specs = image.specs;
+                return image.bytes()[(plane == 0 ? specs.p1Offset : specs.p2Offset) + y * (plane == 0 ? specs.p1Stride : specs.p2Stride) + x * channels + c];
+            };
+            size_t mismatches = 0;
+            for(int y = 0; y < (s[0] == 0 ? w : h); ++y) {
+                for(int x = 0; x < (s[0] == 0 ? h : w); ++x) {
+                    const int sx = s[0] * x + s[1] * y + (s[0] + s[1] < 0 ? w - 1 : 0);
+                    const int sy = s[2] * x + s[3] * y + (s[2] + s[3] < 0 ? h - 1 : 0);
+                    for(int c = 0; c < channels; ++c) mismatches += at(*output, x, y, c) != at(input, sx, sy, c);
+                }
+            }
+            CHECK(mismatches == 0);
+        }
+    }
+}
+
+TEST_CASE("ImageManip on the host samples a resized picture at the centers of its pixels", "[ImageManip]") {
+    const auto input = makePacked(ImgFrame::Type::GRAY8, 64, 48);
+    Manip manip({});
+    ImageManipConfig config;
+    config.setOutputSize(32, 24, ImageManipConfig::ResizeMode::STRETCH);
+    const auto output = run(manip, config, input);
+    REQUIRE(output);
+    size_t far = 0;
+    for(uint32_t y = 0; y < 24; ++y) {
+        for(uint32_t x = 0; x < 32; ++x) {
+            const int mean = (input.at(2 * x, 2 * y) + input.at(2 * x + 1, 2 * y) + input.at(2 * x, 2 * y + 1) + input.at(2 * x + 1, 2 * y + 1) + 2) / 4;
+            far += std::abs(output->at(x, y) - mean) > 1;
+        }
+    }
+    CHECK(far == 0);
+}
+
+TEST_CASE("The color of an NV12 picture stays with its brightness in an odd crop and a four-point warp", "[ImageManip]") {
+    constexpr uint32_t size = 96;
+    constexpr uint32_t outSize = 64;
+    Image input{ImgFrame::Type::NV12, FrameSpecs{size, size, 0, size * size, 0, size, size, 0}, std::make_shared<_ImageManipMemory>(size * size * 3 / 2)};
+    for(uint32_t y = 0; y < size * 3 / 2; ++y) {
+        for(uint32_t x = 0; x < size; ++x) input.bytes()[y * size + x] = static_cast<uint8_t>(y < size ? x + y + 20 : 2 * (x / 2 + y - size) + 21);
+    }
+    ImageManipConfig config;
+    if(GENERATE(true, false))
+        config.addCrop(3, 3, outSize, outSize);
+    else
+        config.addTransformFourPoints({dai::Point2f(20, 10), dai::Point2f(80, 24), dai::Point2f(70, 84), dai::Point2f(12, 60)},
+                                      {dai::Point2f(0, 0), dai::Point2f(outSize, 0), dai::Point2f(outSize, outSize), dai::Point2f(0, outSize)});
+    config.setOutputSize(outSize, outSize);
+    Manip manip({});
+    const auto output = run(manip, config, input);
+    REQUIRE(output);
+    REQUIRE(output->specs.width == outSize);
+    float worst = 0;
+    for(uint32_t y = 1; y < outSize / 2 - 1; ++y) {
+        for(uint32_t x = 1; x < outSize / 2 - 1; ++x) {
+            const float brightness =
+                (output->at(2 * x, 2 * y) + output->at(2 * x + 1, 2 * y) + output->at(2 * x, 2 * y + 1) + output->at(2 * x + 1, 2 * y + 1)) / 4.f;
+            worst = std::max(worst, std::abs(output->bytes()[output->specs.p2Offset + y * output->specs.p2Stride + 2 * x] - brightness));
+        }
+    }
+    CHECK(worst < 1.5f);
+}
