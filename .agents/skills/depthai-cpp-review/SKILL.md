@@ -120,17 +120,19 @@ noise here.
   Severity: MEDIUM
 
 - **Comments are linted by CI (depthai-core).**
-  `ci/check_comments.py` (the `Comment lint` workflow) fails on a comment
-  that stands on a line of its own in the changed lines of every C++ and
-  Python file except `tests/`, `examples/`, `3rdparty/`, `external/`,
-  `shared/`, `generated/`, `src/bspatch/`, the vendor headers and
-  dot-folders. Allowed: a Doxygen comment on a public or protected
-  declaration in `include/**/*.hpp`, the `} // namespace` comments of
-  clang-format, tool directives (NOLINT, clang-format off/on, noqa,
-  type: ignore) and license text. Comments at the end of a line of code
-  and TODOs are not checked for now. Flag every such comment in the diff
-  and suggest how the code can say it instead: a name, a function, a
-  type, a test.
+  `ci/check_comments.py` (the `Comment lint` workflow) fails on a new
+  comment, on a line of its own or at the end of a line of code, in the
+  changed lines of every C++, Python and CMake file, tests too. Not
+  checked: the C++ and Python code in `examples/`, third-party code
+  (`3rdparty/`, `external/`, `shared/`, `src/bspatch/`, `cmake/ports/`,
+  ...), `generated/`, the vendor headers and dot-folders. Allowed: a
+  Doxygen comment on a public or protected declaration in
+  `include/**/*.hpp`, the `} // namespace` comments of clang-format,
+  tool directives (NOLINT, clang-format off/on, noqa, type: ignore) and
+  license text. A comment that was already at the end of a line can stay
+  when that line changes. TODOs are not checked for now. Flag every such
+  comment in the diff and suggest how the code can say it instead: a
+  name, a function, a type, a test.
   Severity: MEDIUM
 
 ## D. Adding a datatype (depthai-core)
