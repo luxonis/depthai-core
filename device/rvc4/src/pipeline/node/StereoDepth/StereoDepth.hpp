@@ -80,12 +80,10 @@ class StereoDepth : public dai::node::StereoDepth {
     uint32_t outFrameHeight;
 
     void _ThreadWarp();
-    void _ThreadDescriptor();
     void _ThreadStereo();
     void _ThreadPostProcessing();
 
     void initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, const std::shared_ptr<const dai::ImgFrame>& rightIn);
-    void setFixedNumerator(dai::ImgTransformation& alignedTransformation, dai::ImgTransformation& nonAlignedTransformation);
     struct RectifiedModel {
         detail::Matrix3x3f rotation{};    // rectified extrinsic rotation
         detail::Matrix3x3f intrinsics{};  // rectified intrinsics

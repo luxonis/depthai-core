@@ -56,9 +56,7 @@ class NeuralNetwork : public node::NeuralNetwork {
     std::condition_variable taskDoneCondVar;
 
     std::vector<std::string> outputNames;
-    std::string outputNamesAppendix = "";
 
-    std::filesystem::path modelPath;
     zdl::DlSystem::Runtime_t runtime = zdl::DlSystem::Runtime_t::DSP;
     zdl::DlSystem::PerformanceProfile_t performanceProfile = zdl::DlSystem::PerformanceProfile_t::DEFAULT;
     zdl::DlSystem::ExecutionPriorityHint_t executionPriorityHint = zdl::DlSystem::ExecutionPriorityHint_t::NORMAL;
@@ -71,15 +69,11 @@ class NeuralNetwork : public node::NeuralNetwork {
     void threadedRun(int threadId);
     std::unique_ptr<zdl::DlContainer::IDlContainer> SNPEBackendBuild(const uint8_t* modelData, std::size_t modelDataSize);
     void SNPEBackendRun();
-    void setModelData(const std::vector<uint8_t>& modelData);
     void setModelDataView(const uint8_t* data, std::size_t size, std::shared_ptr<std::vector<uint8_t>> owner);
 
     void run() override;
     void stop() override;
 
-    void getModel(std::filesystem::path& modelPath);  // Writes the model to a temporary file; modelPath is set to it
-
-    LockingQueue<std::shared_ptr<dai::ADatatype>> passthroughQueue;
     using InputVariant = std::variant<std::shared_ptr<dai::Buffer>, std::map<std::string, std::shared_ptr<dai::Buffer>>>;
     using ConversionBuffers = std::variant<std::vector<uint8_t>, std::map<std::string, std::vector<uint8_t>>>;
     bool getInputs(InputVariant& inputs);

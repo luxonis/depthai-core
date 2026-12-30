@@ -35,7 +35,6 @@ class tofVD55H1 {
     const uint8_t* getAmplitudePtr() const;
     const uint8_t* getConfidencePtr() const;
     const uint8_t* getIntensityPtr() const;
-    size_t getFloatPlaneSizeBytes() const;
 
     uint32_t getDepthWidth() const;
     uint32_t getDepthHeight() const;

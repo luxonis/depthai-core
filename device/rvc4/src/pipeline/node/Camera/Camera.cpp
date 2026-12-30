@@ -9,8 +9,6 @@
 
 #include <camera/CameraMetadata.h>
 
-#include <Eigen/Core>
-#include <Eigen/Eigen>
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -692,7 +690,6 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
                           args.width,
                           args.height,
                           std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-            static int frameCounter{0};
             {
                 auto blockEvent = this->outputBlockEvent();
 #ifdef DISABLE_TRY_SEND
@@ -711,7 +708,6 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
                           args.sequenceNumber,
                           args.width,
                           args.height);
-            static int frameCounter{0};
             {
                 auto blockEvent = this->outputBlockEvent();
 #ifdef DISABLE_TRY_SEND

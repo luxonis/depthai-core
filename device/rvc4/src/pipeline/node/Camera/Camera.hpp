@@ -67,7 +67,6 @@ class Camera : public node::Camera {
     class CameraOutput {
        public:
         size_t index{};
-        Camera* camera{};
         std::unique_ptr<FpsRegulator> fpsRegulator;
         std::unique_ptr<ManipResizer> resizer;
         ImgTransformation transformation;
@@ -92,12 +91,10 @@ class Camera : public node::Camera {
     bool tofExposureEnabled = true;
     bool tofExposureLocked = false;
     std::optional<uint32_t> tofExposureLimitUs;
-    bool isToFSensor{false};
     int numRaw = 0;
     ImgFrame::Fsync camSyncType = dai::ImgFrame::Fsync::NONE;
     bool warnedForMissingCalibration = false;
     std::vector<CameraOutput> currentOutputs;
-    std::atomic<bool> isGstPipelineRunning{false};
     bool mockIspEnabled = false;
     std::string deviceId;
     std::shared_ptr<const dai::beta::MultiDeviceCalibrationHandler> multiDeviceCalibration;
@@ -109,14 +106,12 @@ class Camera : public node::Camera {
 
     void setupResizers(const SensorConfig& sensorConfig);
     std::shared_ptr<ImgFrame> toCorrectFormat(ImgFrameCapability cap, std::shared_ptr<ImgFrame> inFrame);
-    void runGstPipelineInThread();
     float getFps();
     SensorConfig returnSensorConfig(const std::pair<int, dai::CameraSensorConfig>& mode, float requestedFps) const;
     SensorConfig decideSensorConfig();
     std::vector<std::pair<int, dai::CameraSensorConfig>> filterByHDR(const std::vector<std::pair<int, dai::CameraSensorConfig>>& modes) const;
     static std::vector<std::pair<int, dai::CameraSensorConfig>> filterByFps(const std::vector<std::pair<int, dai::CameraSensorConfig>>& modes,
                                                                             float requestedFps);
-    std::vector<std::tuple<uint32_t, uint32_t, std::optional<float>>> getOutputsScalerSizes() const;
     std::pair<uint32_t, uint32_t> getLowestSatisfyingSensorSize() const;
     void validateSettings();
     void setDefaultExposureMaster();

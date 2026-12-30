@@ -3,16 +3,12 @@
 #include <luxonis_sidechannel_data.h>
 
 #include <algorithm>
-#include <cassert>
-#include <chrono>
 #include <filesystem>
 #include <fstream>
-#include <iostream>
 #include <map>
 #include <mutex>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <vector>
 
 #include "FsyncController.hpp"

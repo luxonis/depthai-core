@@ -53,8 +53,6 @@ class SensorDirectChannel {  // A moved-from object must not be used
 
     void cleanup();
 
-    char* sharedBuffer() const;  // nullptr when not streaming
-
     static size_t sharedBufferSize();
 
    private:
