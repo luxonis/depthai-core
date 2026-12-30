@@ -1,7 +1,6 @@
 project(image_manip_examples)
 cmake_minimum_required(VERSION 3.10)
 
-# Download lenna :0
 if(DEPTHAI_FETCH_ARTIFACTS)
     private_data(
         URL "https://artifacts.luxonis.com/artifactory/luxonis-depthai-data-local/images/lenna.png"

@@ -50,9 +50,9 @@ TEST_CASE("FileLock basic functionality", "[platform]") {
 
     SECTION("Create if not exists") {
         auto nonExistentFile = fs::temp_directory_path() / "non_existent_file.txt";
-        fs::remove(nonExistentFile);  // Ensure it doesn't exist
+        fs::remove(nonExistentFile);
 
-        auto lock = FileLock::lock(nonExistentFile.string(), true);  // true = create if not exists
+        auto lock = FileLock::lock(nonExistentFile.string(), true);
         REQUIRE(lock->holding());
         REQUIRE(fs::exists(nonExistentFile));
 
@@ -60,13 +60,12 @@ TEST_CASE("FileLock basic functionality", "[platform]") {
         fs::remove(nonExistentFile);
     }
 
-    // Cleanup
     fs::remove(tempFile);
 }
 
 TEST_CASE("FolderLock basic functionality", "[platform]") {
     auto tempDir = fs::path(dai::platform::getTempPath()) / "test_lock_dir";
-    fs::create_directory(tempDir);  // create directory
+    fs::create_directory(tempDir);
 
     SECTION("Lock and unlock") {
         auto lock = FolderLock::lock(tempDir.string());
@@ -76,7 +75,6 @@ TEST_CASE("FolderLock basic functionality", "[platform]") {
         REQUIRE_FALSE(lock->holding());
     }
 
-    // Cleanup
     fs::remove_all(tempDir);
 }
 
@@ -93,7 +91,6 @@ TEST_CASE("Process-level locking with dummy", "[platform]") {
     std::cout << "FSLOCK_DUMMY_PATH: " << FSLOCK_DUMMY_PATH << std::endl;
     std::cout << "tempFile: " << tempFile << std::endl;
 
-    // Launch two subprocesses
     auto proc1 = subprocess::Popen({FSLOCK_DUMMY_PATH, tempFile.string(), "A"}, subprocess::output{subprocess::PIPE});
     auto proc2 = subprocess::Popen({FSLOCK_DUMMY_PATH, tempFile.string(), "B"}, subprocess::output{subprocess::PIPE});
     proc1.wait();
@@ -150,7 +147,7 @@ TEST_CASE("Thread-level locking", "[platform]") {
 
         auto end = std::chrono::steady_clock::now();
         auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
-        REQUIRE(duration.count() >= 3000);  // Should be more than 3 seconds (1 second each thread)
+        REQUIRE(duration.count() >= 3000);
     }
 
     SECTION("Multiple threads with different locks") {
@@ -188,16 +185,14 @@ TEST_CASE("Thread-level locking", "[platform]") {
         t2.join();
         t3.join();
 
-        // Cleanup second file
         fs::remove(tempFile2);
 
         auto end = std::chrono::steady_clock::now();
         auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
         REQUIRE(duration.count() >= 2000);
-        REQUIRE(duration.count() < 2300);  // thread3 can start immediately, it's a different file
+        REQUIRE(duration.count() < 2300);
     }
 
-    // Cleanup
     fs::remove(tempFile);
 }
 
@@ -216,7 +211,7 @@ TEST_CASE("isIPv4Address gives the same result on all platforms", "[platform]") 
 
 TEST_CASE("selectLocalIpAddress uses a link-local address only as a fallback", "[platform]") {
     using dai::platform::selectLocalIpAddress;
-    REQUIRE(selectLocalIpAddress({"169.254.10.20", "172.21.10.2"}) == "172.21.10.2");  // OAK4: eth0 without DHCP, then usb0
+    REQUIRE(selectLocalIpAddress({"169.254.10.20", "172.21.10.2"}) == "172.21.10.2");
     REQUIRE(selectLocalIpAddress({"192.168.1.10", "172.21.10.2"}) == "192.168.1.10");
     REQUIRE(selectLocalIpAddress({"169.254.10.20", "169.254.1.2"}) == "169.254.10.20");
     REQUIRE(selectLocalIpAddress({"169.25.4.1"}) == "169.25.4.1");
@@ -279,14 +274,12 @@ TEST_CASE("SharedMemory enforces Rule of Five and safe lifecycle", "[platform][S
             shm.getData()[0] = 0xAB;
             shm.getData()[31] = 0xCD;
 
-            // Calling getOffset() repeatedly must not leak FILE* / FDs.
             REQUIRE(lseek(static_cast<int>(shm.getFd()), 5, SEEK_SET) == 5);
             for(int i = 0; i < 64; ++i) {
                 REQUIRE(shm.getOffset() == 5);
             }
             REQUIRE(countOpenFds() == fdsBefore + 1);
 
-            // Move construction transfers ownership cleanly.
             dai::SharedMemory moved(std::move(shm));
             REQUIRE(shm.getFd() == -1);  // NOLINT(bugprone-use-after-move): the test checks the moved-from state
             REQUIRE(shm.getData().empty());
@@ -294,7 +287,6 @@ TEST_CASE("SharedMemory enforces Rule of Five and safe lifecycle", "[platform][S
             REQUIRE(moved.getData()[0] == 0xAB);
             REQUIRE(moved.getData()[31] == 0xCD);
 
-            // Move assignment into an existing mapping closes the old FD, empties the source, and preserves source bytes.
             dai::SharedMemory target("dai_test_shm_target", 16);
             REQUIRE(target.getFd() >= 0);
             target.getData()[0] = 0x11;
@@ -313,13 +305,11 @@ TEST_CASE("SharedMemory enforces Rule of Five and safe lifecycle", "[platform][S
             REQUIRE(moved.getFd() == sourceFd);
             REQUIRE(countOpenFds() == fdsBefore + 1);
 
-            // Self-assignment of the same FD must not close it.
             const long sameFd = moved.getFd();
             moved = sameFd;
             REQUIRE(moved.getFd() == sameFd);
             REQUIRE(moved.getData()[31] == 0xCD);
 
-            // Assigning a new FD closes the old FD instead of leaking it.
             int replacementFd = memfd_create("dai_test_shm_replacement", 0);
             REQUIRE(replacementFd >= 0);
             REQUIRE(ftruncate(replacementFd, 16) == 0);

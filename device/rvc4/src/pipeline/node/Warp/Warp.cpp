@@ -86,7 +86,7 @@ void Warp::run() {
         logger->info("Image sent out.");
         auto tAbsoluteEnd = steady_clock::now();
         dai::gate::logTiming(logger, this->getName(), tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);
-    }  // while running
+    }
 
     warpDispatcher->Close();
 }

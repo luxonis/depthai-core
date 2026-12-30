@@ -46,7 +46,7 @@ class CameraSensor : public camera3_callback_ops_t {
         std::string output;
         const dai::ImgFrame::CameraSettings& cam;
         uint64_t sequenceNumber;
-        bool flipHorizontal{false};  // the frame is mirrored or flipped against the Normal orientation (Thermal)
+        bool flipHorizontal{false};
         bool flipVertical{false};
     };
     using FrameCallback = std::function<void(FrameCallbackArgs)>;
@@ -72,7 +72,7 @@ class CameraSensor : public camera3_callback_ops_t {
 
     void build(dai::CameraSensorType sensorType);  // Must be called before run()
 
-    void run();  // Blocks the calling thread until stop() is called
+    void run();
 
     void stop();  // Can only be called once; makes run() return
 
@@ -96,7 +96,7 @@ class CameraSensor : public camera3_callback_ops_t {
         std::optional<float> sensorTemperatureC{std::nullopt};
         int triggeredCount{0};
         int32_t iso;
-        bool hasSettings{false};  // Exposure, ISO, lens position and colour temperature are known.
+        bool hasSettings{false};
     };
 
     static void processCaptureResultCb(const struct camera3_callback_ops* ops, const camera3_capture_result_t* result);

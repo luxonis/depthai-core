@@ -1,13 +1,11 @@
 #include <catch2/catch_all.hpp>
 
-// std
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <iostream>
 #include <memory>
 
-// Include depthai library
 #include <depthai/depthai.hpp>
 
 #include "depthai/common/UsbSpeed.hpp"
@@ -66,12 +64,4 @@ TEST_CASE("Usb config modes") {
         REQUIRE(d.getUsbSpeed() == dai::UsbSpeed::SUPER);
         REQUIRE(d.getProtocol() == X_LINK_USB_VSC);
     }
-
-    // SECTION("UsbSpeed::SUPER_PLUS") {
-    //     dai::DeviceBase::Config cfg;
-    //     cfg.board.usb.maxSpeed = dai::UsbSpeed::SUPER_PLUS;
-    //     speed = dai::UsbSpeed::SUPER_PLUS;
-    //     p.setBoardConfig(cfg.board);
-    // }
-    //
 }

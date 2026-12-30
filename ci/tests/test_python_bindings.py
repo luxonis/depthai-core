@@ -334,7 +334,6 @@ class GateTests(unittest.TestCase):
         failed, output = self.check()
         self.assertTrue(failed)
         self.assertIn("new overload/signature", output)
-        # Whitespace and unrelated bindings are insufficient.
         self.write(self.binding, (self.root / self.binding).read_text().replace('ex.def(', '\n ex.def(').replace('); }', ').def("other", &Example::other); }'))
         self.assertTrue(self.check()[0])
         self.write(self.binding, (self.root / self.binding).read_text().replace('.def("other", &Example::other)', '.def("existing", py::overload_cast<int>(&Example::existing))'))
@@ -347,7 +346,6 @@ class GateTests(unittest.TestCase):
             ex.def("added", py::overload_cast<int>(&dai::Example::added));
         }''')
         self.assertTrue(self.check()[0])
-        # A Python alias of the int overload still does not expose the float one.
         self.write(self.binding, (self.root / self.binding).read_text().replace(
             'ex.def("added",', 'ex.def("alias", py::overload_cast<int>(&dai::Example::added)); ex.def("added",'))
         self.assertTrue(self.check()[0])
@@ -458,7 +456,7 @@ class GateTests(unittest.TestCase):
         self.write(self.header, "namespace dai { struct Example { void added(); void added(int); }; }")
         self.assertTrue(self.check()[0])
         self.write(checker.EXCEPTIONS, '{"dai::Example::*": "Too broad"}')
-        self.assertTrue(self.check()[0])  # Keys are literal; '*' never acts as a wildcard.
+        self.assertTrue(self.check()[0])
 
     def test_exact_pointer_exception_is_accepted(self):
         self.write(self.header, "namespace dai { struct Example { void setExternalMemory(void* ptr); }; }")

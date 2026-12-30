@@ -3,7 +3,7 @@
 static int64_t numberOf(const std::shared_ptr<dai::ADatatype>& message) {
     return std::dynamic_pointer_cast<dai::Buffer>(message)->getSequenceNum();
 }
-static std::vector<int64_t> receive(dai::MessageQueue& q, size_t count) {  // Waits for count messages, and then takes all that are there
+static std::vector<int64_t> receive(dai::MessageQueue& q, size_t count) {
     std::vector<int64_t> ids;
     for(bool timedOut = false; ids.size() < count && !timedOut;)
         if(const auto m = q.get<dai::Buffer>(20s, timedOut)) ids.push_back(m->getSequenceNum());
@@ -13,7 +13,7 @@ static std::vector<int64_t> receive(dai::MessageQueue& q, size_t count) {  // Wa
 }
 
 template <typename Done>
-static std::vector<int64_t> receive(FakeCamera& camera, const std::string& stream, Done done) {  // Until done(numbers)
+static std::vector<int64_t> receive(FakeCamera& camera, const std::string& stream, Done done) {
     std::vector<int64_t> ids;
     auto reader = std::async(std::launch::async, [&] {
         while(!done(ids)) {
@@ -22,7 +22,7 @@ static std::vector<int64_t> receive(FakeCamera& camera, const std::string& strea
             ids.push_back(numberOf(m));
         }
     });
-    if(reader.wait_for(20s) != std::future_status::ready) camera.end();  // Ends the reader
+    if(reader.wait_for(20s) != std::future_status::ready) camera.end();
     reader.get();
     return ids;
 }
@@ -39,8 +39,8 @@ TEST_CASE("a message reaches each linked input and each queue one time, over eac
     Rand r(seed);
     const int cameras = static_cast<int>(seed) % 3 + 1, count = r.integer(cameras, 6);
     Rig rig(cameras);
-    using Port = std::pair<int, int>;  // Number of the node, and of its input or output
-    std::vector<int> home;             // The camera of each node, or -1 for the host
+    using Port = std::pair<int, int>;
+    std::vector<int> home;
     std::vector<std::shared_ptr<dai::Node>> nodes;
     for(int i = 0; i < count; ++i) {
         home.push_back(i < cameras ? i : r.integer(-1, cameras - 1));
@@ -73,10 +73,10 @@ TEST_CASE("a message reaches each linked input and each queue one time, over eac
                 if(copy.getName() == name(i, false)) copies += copy.getSourceDevice() == expected;
             CHECK(copies == 1);
         }
-    rig.p.enablePipelineDebugging(cameras == 1);  // Changes nothing for the messages
+    rig.p.enablePipelineDebugging(cameras == 1);
     rig.p.start();
 
-    const auto streams = [&](Port x, bool isOutput) {  // Of a port of a camera
+    const auto streams = [&](Port x, bool isOutput) {
         const auto schema = rig.cameras[home[x.first]]->schema();
         std::vector<std::string> found;
         for(const auto& c : schema.connections) {
@@ -86,7 +86,7 @@ TEST_CASE("a message reaches each linked input and each queue one time, over eac
         }
         return found;
     };
-    for(int round = 0; round < 2; ++round) {  // A message that comes two times takes the place of a message of the second round
+    for(int round = 0; round < 2; ++round) {
         std::map<Port, std::vector<int64_t>> expected;
         int64_t id = 100 * round;
         for(int n = 0; n < count; ++n)
@@ -95,7 +95,7 @@ TEST_CASE("a message reaches each linked input and each queue one time, over eac
                 bool leaves = queues.count(from) > 0;
                 ++id;
                 for(const auto& [a, b] : links) {
-                    if(a != from || (home[n] >= 0 && home[n] == home[b.first])) continue;  // The firmware does the links inside of a camera
+                    if(a != from || (home[n] >= 0 && home[n] == home[b.first])) continue;
                     expected[b].push_back(id), leaves = true;
                 }
                 if(home[n] < 0) {

@@ -114,7 +114,7 @@ void ImgTransformation::calcCrops() {
     if(cropsValid) return;
     const uint32_t inWidth = srcWidth;
     const uint32_t inHeight = srcHeight;
-    float sourceMinX = 0.0f;  // Same source region of interest as ImageManip computes
+    float sourceMinX = 0.0f;
     float sourceMaxX = (float)inWidth;
     float sourceMinY = 0.0f;
     float sourceMaxY = (float)inHeight;
@@ -127,7 +127,7 @@ void ImgTransformation::calcCrops() {
         sourceMaxX = std::min(sourceMaxX, std::ceil(maxx));
         sourceMaxY = std::min(sourceMaxY, std::ceil(maxy));
     }
-    const bool empty = !(sourceMinX < sourceMaxX && sourceMinY < sourceMaxY);  // e.g. a crop that covers only padding
+    const bool empty = !(sourceMinX < sourceMaxX && sourceMinY < sourceMaxY);
     srcCrop = empty
                   ? RotatedRect{}
                   : RotatedRect{{(sourceMinX + sourceMaxX) / 2.0f, (sourceMinY + sourceMaxY) / 2.0f}, {sourceMaxX - sourceMinX, sourceMaxY - sourceMinY}, 0.0f};

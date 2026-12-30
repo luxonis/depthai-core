@@ -75,16 +75,14 @@ inline std::vector<std::array<double, 2>> undistortToNormalized(const std::vecto
         imgproc::undistortPoints(imgproc::pointsView(pixels[0].data(), pixels.size()), out, cameraMatrix, distortion, iterations);
         return normalized;
     }
-    distorted.resize(pixels.size());  // A turned or sheared source: the full inverse matrix, then undistort
+    distorted.resize(pixels.size());
     imgproc::perspectiveTransform(
         imgproc::pointsView(pixels[0].data(), pixels.size()), imgproc::pointsView(distorted[0].data(), distorted.size()), inverse(cameraMatrix));
     imgproc::undistortPoints(imgproc::pointsView(distorted[0].data(), distorted.size()), out, imgproc::Mat3::identity(), distortion, iterations);
     return normalized;
 }
 
-inline imgproc::RectI turnedSourceFootprint(imgproc::Size size,
-                                            const imgproc::Mat3& sourceK,
-                                            const imgproc::Mat3& rectifiedK) {  // Throws when it is larger than the canvas limit
+inline imgproc::RectI turnedSourceFootprint(imgproc::Size size, const imgproc::Mat3& sourceK, const imgproc::Mat3& rectifiedK) {
     const std::array<double, 8> corners{0.0, 0.0, double(size.width), 0.0, 0.0, double(size.height), double(size.width), double(size.height)};
     std::array<double, 8> projected{};
     imgproc::perspectiveTransform(imgproc::pointsView(corners.data(), 4), imgproc::pointsView(projected.data(), 4), mul(rectifiedK, inverse(sourceK)));
@@ -102,16 +100,15 @@ inline imgproc::RectI turnedSourceFootprint(imgproc::Size size,
     return footprint;
 }
 
-inline imgproc::RectI rectifiedBounds(
-    imgproc::Size sourceSize,  // Falls back to the source image when the geometry gives no usable bounds (logged at debug)
-    const imgproc::Mat3& sourceK,
-    const std::vector<double>& sourceDistortion,
-    const imgproc::Mat3& sourceRotation,
-    imgproc::Size targetSize,
-    const imgproc::Mat3& targetK,
-    const imgproc::Mat3& targetRotation,
-    spdlog::logger* logger = nullptr,
-    const std::optional<imgproc::Mat3>& rectifiedK = std::nullopt) {  // Empty (ImageAlign): sourceK, read as fx, fy, cx and cy only
+inline imgproc::RectI rectifiedBounds(imgproc::Size sourceSize,
+                                      const imgproc::Mat3& sourceK,
+                                      const std::vector<double>& sourceDistortion,
+                                      const imgproc::Mat3& sourceRotation,
+                                      imgproc::Size targetSize,
+                                      const imgproc::Mat3& targetK,
+                                      const imgproc::Mat3& targetRotation,
+                                      spdlog::logger* logger = nullptr,
+                                      const std::optional<imgproc::Mat3>& rectifiedK = std::nullopt) {
     const imgproc::RectI sourceBounds{0, 0, sourceSize.width, sourceSize.height};
     const imgproc::Mat3 projection = rectifiedK ? *rectifiedK : sourceK;
     const auto useSourceBounds = [&]() {

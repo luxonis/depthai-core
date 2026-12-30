@@ -230,7 +230,7 @@ ImgFrame& ImgFrame::setTransformation(const ImgTransformation& transformation) {
 ImgFrame& ImgFrame::setMetadata(const ImgFrame& sourceFrame) {
     auto tmpData = this->data;
     *this = sourceFrame;
-    this->data = tmpData;  // Keep the original data
+    this->data = tmpData;
     return *this;
 }
 

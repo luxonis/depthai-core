@@ -387,7 +387,7 @@ void VppImpl::process(const imgproc::ImageView& imgLeft,
     imgproc::ensureImage(usedRight, imgRight.width(), imgRight.height(), imgproc::Elem::U8, 1);
     std::memset(usedRight.view().data(), 0, static_cast<size_t>(imgRight.width()) * imgRight.height());
     if(disparity.size() == imgLeft.size() && imgLeft.size() == imgRight.size() && parameters.maxPatchSize > 0 && !parameters.uniformPatch) {
-        processSinglePixel(imgLeft, imgRight, disparity, mask);  // Full-res nonuniform priors give 1x1 patches: no ROI, same mask and scan order
+        processSinglePixel(imgLeft, imgRight, disparity, mask);
         return;
     }
     if(parameters.uniformPatch) updateBlendTable();

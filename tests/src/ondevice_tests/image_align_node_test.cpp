@@ -236,7 +236,6 @@ void requireProjectedDepthPoints(bool runOnHost, dai::Backend backend = dai::Bac
             REQUIRE(u < width - 2);
             REQUIRE(v > 1);
             REQUIRE(v < height - 2);
-            // A small footprint survives the two nearest-neighbor remaps around the projected point.
             for(int dy = -1; dy <= 1; ++dy) {
                 for(int dx = -1; dx <= 1; ++dx) {
                     const auto offset = 2 * ((v + dy) * width + u + dx);
@@ -276,7 +275,6 @@ void requireProjectedDepthPoints(bool runOnHost, dai::Backend backend = dai::Bac
             }
             REQUIRE(closestDistanceSquared <= 4.0f);
             REQUIRE(std::abs(static_cast<float>(closestDepth) - targetPoint[2]) <= 3.0f);
-            // Equivalent rectified disparity in pixels, using the same baseline for both depths.
             const float baseline = std::hypot(geometry[1], geometry[2]);
             const float disparityProjected = fx * baseline / targetPoint[2];
             const float disparityAligned = fx * baseline / closestDepth;
@@ -324,7 +322,6 @@ void requireAlignRebuildsAfterNonFrameMessage(bool runOnHost) {
         frame->setData(pixels);
         return frame;
     };
-    // The reference runs a fresh pipeline on the same placement, so only the map rebuild is under test.
     const auto expected = alignSyntheticDepth<dai::node::Align>(runOnHost, secondSource, targetTransform, pixels);
 
     dai::Pipeline pipeline(!runOnHost);
@@ -341,7 +338,6 @@ void requireAlignRebuildsAfterNonFrameMessage(bool runOnHost) {
     sendTarget();
     sources->send(depthFrame(firstSource, 0));
     REQUIRE(outputs->get<dai::ImgFrame>() != nullptr);
-    // The non-frame message carries the new calibration but does not rebuild the depth maps itself.
     auto tracklets = std::make_shared<dai::Tracklets>();
     tracklets->setTransformation(secondSource);
     sendTarget();
@@ -370,7 +366,6 @@ TEST_CASE("Test ImageAlign node depth to image alignment") {
     for(const auto resizeMode : {dai::ImgResizeMode::CROP, dai::ImgResizeMode::LETTERBOX, dai::ImgResizeMode::STRETCH}) {
         runImageAlignTest(useDepth, runOnHost, resizeMode);
     }
-    // Image to image, and both kinds of input on the host
     runImageAlignTest(false, false, dai::ImgResizeMode::LETTERBOX);
     runImageAlignTest(false, true, dai::ImgResizeMode::CROP);
     runImageAlignTest(true, true, dai::ImgResizeMode::STRETCH);
@@ -407,12 +402,10 @@ void requireSyntheticPixels(const dai::ImgFrame& expected, const dai::ImgFrame& 
                 firstActual = got;
             }
             if(!source) continue;
-            // Bound the expensive independent projection check if a regression changes many pixels.
             if(mismatches > size_t(width) * height / 10000) {
                 CAPTURE(mismatches, firstX, firstY, firstExpected, firstActual);
                 FAIL("RAW16 agreement fell below 99.99 percent");
             }
-            // Validate both possible winners against independently projected input points.
             const auto input = source->getData();
             const auto sourceK = source->transformation.getIntrinsicMatrix();
             const auto targetK = expected.transformation.getIntrinsicMatrix();
@@ -524,7 +517,6 @@ std::vector<SyntheticAlignmentFrame> runSyntheticBackendSequence(bool runOnHost,
                                                      {},
                                                      dai::Extrinsics(identity, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER));
         std::shared_ptr<dai::ImgFrame> contiguous;
-        // Return to the same input after each fallback to catch stale stride/plane/type caches.
         for(int frame = 0; frame < 8; ++frame) {
             const bool gray = frame == 5, empty = frame == 7;
             const int padding = frame >= 1 && frame <= 3 ? 8 : 0;
@@ -688,10 +680,8 @@ void runImageAlignRotatedCoverageTest(bool runOnHost, bool distorted = false) {
         const dai::ImgTransformation depthTransformation(64, 48, depthK, dai::CameraModel::Perspective, distortion, depthExtrinsics);
         const auto aligned = alignSyntheticDepth(runOnHost, depthTransformation, imageTransformation);
 
-        // Project a source point near the outer edge into the target independently of the rectification maps.
         const auto r = depthTransformation.getRotationMatrixTo(imageTransformation);
         const auto t = depthTransformation.getTranslationVectorTo(imageTransformation, false, dai::LengthUnit::MILLIMETER);
-        // This known ray lands exactly on an integer source pixel, with or without radial distortion.
         const float rayX = sign * 0.375f;
         const float sourceX = 32.0f + 64.0f * rayX * (1.0f + (distorted ? distortion[0] * rayX * rayX : 0.0f));
         REQUIRE(std::abs(sourceX - std::round(sourceX)) < 1e-4f);
@@ -803,7 +793,6 @@ void runImageAlignUnusableBoundsTest(bool runOnHost) {
         const dai::ImgTransformation depthTransformation(64, 48, k, dai::CameraModel::Perspective, {}, depthExtrinsics);
         const dai::ImgTransformation imageTransformation(64, 48, k, dai::CameraModel::Perspective, {}, imageExtrinsics);
 
-        // The node falls back to the input-size canvas and keeps running, instead of stopping the pipeline.
         const auto aligned = alignSyntheticDepth(runOnHost, depthTransformation, imageTransformation);
         REQUIRE(aligned->getWidth() == 64);
         REQUIRE(aligned->getHeight() == 48);
@@ -818,9 +807,6 @@ TEST_CASE("Test ImageAlign falls back to the input canvas for unusable rectified
     runImageAlignUnusableBoundsTest(false);
 }
 
-// Feeds synthetic frames with hand-made ImgTransformations through ImageAlign and checks that a transformation change on
-// either input is picked up at runtime: the aligned output has to follow the alignTo transformation (including its size)
-// and the pixels have to change. Returning to the original transformations must reproduce the original output exactly.
 void runImageAlignRuntimeTransformationTest(bool runOnHost, dai::ImgFrame::Type frameType, size_t width, size_t height) {
     // fx = width keeps the static depth plane shift (T * fx / plane) non-zero for the non-depth frame types.
     const float focalLength = static_cast<float>(width);
@@ -836,21 +822,18 @@ void runImageAlignRuntimeTransformationTest(bool runOnHost, dai::ImgFrame::Type 
     changedAlignToTransformation.addRotation(5.0f, {width / 2.0f, height / 2.0f});
     auto changedInputTransformation = inputTransformation;
     changedInputTransformation.addRotation(-3.0f, {width / 2.0f, height / 2.0f});
-    // A resolution change of the alignTo frame changes the output resolution, so pools (and the device warps) have to be re-created.
     auto halfAlignToTransformation = alignToTransformation;
     halfAlignToTransformation.addScale(0.5f, 0.5f);
     REQUIRE_FALSE(changedAlignToTransformation.isEqualTransformation(alignToTransformation));
     REQUIRE_FALSE(changedInputTransformation.isEqualTransformation(inputTransformation));
     REQUIRE(halfAlignToTransformation.getSize() == std::make_pair(width / 2, height / 2));
 
-    // The host variant needs no device: run it host-only so it does not depend on (re)connecting to one between cases.
     dai::Pipeline pipeline(!runOnHost);
     auto align = pipeline.create<dai::node::ImageAlign>();
     align->setRunOnHost(runOnHost);
     align->input.setMaxSize(3);
     align->inputAlignTo.setMaxSize(3);
     if(frameType != dai::ImgFrame::Type::RAW16) {
-        // Non-depth input: align with a static depth plane, same as the camera based tests above.
         align->initialConfig->staticDepthPlane = 0x5AB1;
     }
     auto inputQueue = align->input.createInputQueue(3, true);
@@ -913,8 +896,6 @@ void runImageAlignRuntimeTransformationTest(bool runOnHost, dai::ImgFrame::Type 
 
     sendAndRequireAligned(inputTransformation, halfAlignToTransformation);
 
-    // Back to the original transformations: nothing from the intermediate configurations (meshes, shift factor, pools)
-    // may leak into the result, so the output must be identical to the very first one.
     const auto restoredOutput = sendAndRequireAligned(inputTransformation, alignToTransformation);
     REQUIRE(restoredOutput == originalOutput);
 
@@ -1109,7 +1090,6 @@ TEST_CASE("Fused ImageAlign depth matches staged remaps with padded input") {
 }
 
 TEST_CASE("Fused ImageAlign GPU failure falls back to CPU for the current and next frame") {
-    // Stands in for ImageAlignGPU: run() allocates, then fails like an OpenCL error after partial setup.
     struct FakeGpu {
         int& alive;
         bool fail;
@@ -1204,7 +1184,6 @@ TEST_CASE("ImageAlign axial depth conversion preserves holes and padded rows") {
         }
     }
 
-    // In-place conversion must honor row padding and preserve holes despite nonzero translation.
     uint16_t image[] = {1000, 0, 0xaaaa, 2000, 3000, 0xbbbb};
     const float paddedScales[] = {1, 2, 0.5f, 0};
     imageAlignConvertDepth(reinterpret_cast<uint8_t*>(image), 2, 2, 6, paddedScales, 50);
@@ -1248,7 +1227,6 @@ void runFourPixelProjectionTest(bool runOnHost) {
         }
         input->setData(std::move(pixels));
 
-        // Independently deproject the actual depth image; do not use the node's rectification maps.
         std::vector<cv::Point2d> observed, rays;
         std::vector<uint16_t> observedDepths;
         const auto& sourceData = input->getData();

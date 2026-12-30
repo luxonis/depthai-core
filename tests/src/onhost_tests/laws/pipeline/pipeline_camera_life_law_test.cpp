@@ -1,7 +1,7 @@
 #include <fstream>
 
 #include "pipeline_rig.hpp"
-using Settings = std::map<std::string, Json>;  // Name of the remote call and its arguments
+using Settings = std::map<std::string, Json>;
 
 static dai::EepromData board(const std::string& name, const std::vector<Socket>& sockets = {}) {
     dai::EepromData e;
@@ -9,7 +9,7 @@ static dai::EepromData board(const std::string& name, const std::vector<Socket>&
     for(const auto socket : sockets) e.cameraData[socket].extrinsics.toCameraSocket = Socket::AUTO;
     return e;
 }
-static void keepCalibration(FakeCamera& camera) {  // The camera gives the last calibration that it got
+static void keepCalibration(FakeCamera& camera) {
     camera.on("setCalibration", [&camera](const Json& args) {
         camera.on("getCalibration", Json{!args[0].is_null(), "no calibration", args[0].is_null() ? Json(dai::EepromData()) : args[0]});
         camera.on("isCalibrationAvailable", !args[0].is_null());
@@ -36,7 +36,7 @@ TEST_CASE("each setting of a pipeline reaches its camera with the start, also a 
     if(when == SECOND) add(cameras[1]);
     auto& camera = cameras[when == SECOND];
     const auto device = when == SECOND ? devices[1] : nullptr;
-    Settings expected;  // For a tuning file its content
+    Settings expected;
     for(int i = r.integer(12, 20); i > 0; --i) {
         const int kind = i <= 7 ? i - 1 : r.integer(0, 6), v = r.integer(1, 1 << 20);
         const auto data = board("board " + std::to_string(v));
@@ -52,7 +52,7 @@ TEST_CASE("each setting of a pipeline reaches its camera with the start, also a 
         if(kind == 6) device ? p.setCalibrationData(device, dai::CalibrationHandler(data)) : p.setCalibrationData(dai::CalibrationHandler(data));
         if(kind < 5) continue;
         expected["setCalibration"] = {data};
-        CHECK(Json((device ? p.getCalibrationData(device) : p.getCalibrationData()).getEepromData()) == Json(data));  // The next one replaces it
+        CHECK(Json((device ? p.getCalibrationData(device) : p.getCalibrationData()).getEepromData()) == Json(data));
     }
     if(when == BEFORE) add(cameras[0]);
     p.create<Script>(devices.back())->setScript("x");
@@ -80,7 +80,7 @@ TEST_CASE("each setting of a pipeline reaches its camera with the start, also a 
 }
 
 TEST_CASE("a pipeline has each camera one time, a node brings its camera, and a call for another camera is refused") {
-    Rig all(3);  // Its pipeline is not used
+    Rig all(3);
     const auto first = all.devices[0], second = all.devices[1], other = all.devices[2];
     using Devices = std::vector<std::shared_ptr<dai::Device>>;
     dai::Pipeline p(false);
@@ -121,7 +121,6 @@ TEST_CASE("a pipeline has each camera one time, a node brings its camera, and a 
 }
 
 TEST_CASE("a graph of calibrations reaches each camera or no camera") {
-    // Camera bad refuses the graph, and then camera stuck refuses to go back. Camera 2 is not in the graph
     const auto [bad, stuck, before] = GENERATE(table<int, int, bool>({{-1, -1, true}, {0, 0, true}, {1, 0, false}, {2, -1, true}}));
     CAPTURE(bad, stuck, before);
     Rig rig(3);
@@ -144,7 +143,7 @@ TEST_CASE("a graph of calibrations reaches each camera or no camera") {
     }
     if(before) rig.p.setMultiDeviceCalibration(first);
     rig.p.start();
-    const auto check = [&](const Json& graph, int last, const std::vector<Json>& expected) {  // The graph now, and the calls to the cameras 0 to last
+    const auto check = [&](const Json& graph, int last, const std::vector<Json>& expected) {
         CHECK(Json(rig.p.getMultiDeviceCalibration()) == graph);
         for(int i = 0; i < 3; ++i) {
             std::vector<Json> calls;
@@ -152,7 +151,7 @@ TEST_CASE("a graph of calibrations reaches each camera or no camera") {
             CHECK(calls == (i <= last ? expected : std::vector<Json>{}));
         }
     };
-    check(old, 2, {});  // The schema has it
+    check(old, 2, {});
     for(const auto& camera : rig.cameras) CHECK(Json(camera->schema().globalProperties.multiDeviceCalibration) == old);
     if(bad >= 0) {
         const auto confirmed = [stuck = stuck, bad = bad](const std::string& e) {
@@ -164,7 +163,7 @@ TEST_CASE("a graph of calibrations reaches each camera or no camera") {
         return;
     }
     for(int i = 0; i < 2; ++i)
-        for(const auto& wrong : {std::optional(otherSocket), std::optional<dai::EepromData>()}) {  // Not for the socket of the graph
+        for(const auto& wrong : {std::optional(otherSocket), std::optional<dai::EepromData>()}) {
             rig.devices[i]->setCalibration(wrong);
             CHECK_THROWS_WITH(rig.p.setMultiDeviceCalibration(second), ContainsSubstring(rig.cameras[i]->id));
             rig.devices[i]->setCalibration(good);

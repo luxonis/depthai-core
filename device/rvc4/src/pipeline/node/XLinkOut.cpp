@@ -120,7 +120,7 @@ XLinkError_t XLinkOut::transmitMessage(streamId_t& streamId,
         XLinkError_t status = writeData(streamId, metadata);
         for(auto& pair : msgGroupPtr->group) {
             if(status != X_LINK_SUCCESS) break;
-            status = transmitMessage(streamId, pair.second, currentStreamSize, streamName);  // Recursive for group parts
+            status = transmitMessage(streamId, pair.second, currentStreamSize, streamName);
         }
         return status;
     }

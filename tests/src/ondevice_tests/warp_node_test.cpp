@@ -77,7 +77,6 @@ std::shared_ptr<dai::ImgFrame> patternFrame(Type type, int width, int height, in
                 if(plane.sampleBytes == 1) {
                     data[offset] = static_cast<uint8_t>(1 + pattern % 251);
                 } else {
-                    // Valid positive half floats in [1, 2), or nonzero 16-bit depth values.
                     const uint16_t value = type == Type::GRAYF16 ? 0x3c00 + (pattern % 1024) : 1000 + (pattern % 50000);
                     data[offset] = static_cast<uint8_t>(value);
                     data[offset + 1] = static_cast<uint8_t>(value >> 8);
@@ -218,13 +217,11 @@ TEST_CASE("RVC2 Warp identity survives size and format changes", "[warp][rvc2]")
         for(const auto type : types) {
             if(engines.size() == 3 && (type == Type::RAW16 || type == Type::GRAYF16)) continue;
             for(const auto& size : sizes) {
-                // Check the first frame after rebuilding, then a distinct frame on the same descriptors.
                 for(int frame = 0; frame < 2; ++frame) {
                     checkIdentity(queues[engineSet], errors, type, size.first, size.second, sequence++);
                 }
             }
         }
-        // Exercise the small-width engine fallback and restore the original single-plane pipeline.
         checkIdentity(queues[engineSet], errors, Type::GRAY8, 16, 16, sequence++);
         checkIdentity(queues[engineSet], errors, Type::RAW8, 64, 48, sequence++);
     }
@@ -294,7 +291,6 @@ TEST_CASE("RVC2 Warp shared engine survives another node rebuilding", "[warp][rv
             CAPTURE(cycle);
             for(const auto type : {Type::GRAY8, Type::RAW8, Type::RAW16, Type::RGB888p}) {
                 checkIdentity(changing[engineSet], errors, type, 640, 400, sequence++);
-                // The stable pipeline keeps its descriptors and handler while its peer is deleted/recreated.
                 checkIdentity(stable[engineSet], errors, Type::RAW16, 64, 48, sequence++);
                 checkIdentity(changing[engineSet], errors, type, 64, 48, sequence++);
                 checkIdentity(stable[engineSet], errors, Type::RAW16, 64, 48, sequence++);

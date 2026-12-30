@@ -67,7 +67,7 @@ TEST_CASE("SCRFDParser gives back each face once, the best score first, at most 
         score[s].resize(n), bbox[s].resize(4 * n), kps[s].resize(10 * n);
     }
     const auto all = objects(r, W, H, 20);
-    const float threshold = all.empty() ? .5f : all[r.g() % all.size()].score;  // A score that is equal to the threshold counts
+    const float threshold = all.empty() ? .5f : all[r.g() % all.size()].score;
     writeEach(r, all, anchors.size(), [&](size_t i, const Object& o) {
         const auto& a = anchors[i];
         score[a.stride][a.index] = o.score;
@@ -112,7 +112,7 @@ TEST_CASE("SCRFDParser keeps a face when its IoU with each better face that stay
     Floats scores(boxes.size()), score(64), sides(4 * 64);
     std::iota(scores.begin(), scores.end(), 8.f);
     shuffle(r, scores);
-    for(size_t i = 0; i < boxes.size(); ++i) {  // Small integers: the IoU is often equal to the threshold
+    for(size_t i = 0; i < boxes.size(); ++i) {
         auto& b = boxes[i];
         for(int k = 0; k < 4; ++k) b[k] = r.integer(k / 2, 4);
         score[i] = scores[i] /= 16;
@@ -145,13 +145,12 @@ static std::vector<std::array<double, 2>> palmAnchors() {
         }
     return v;
 }
-// The angle is in degrees, clockwise from "fingers up"
 static void writePalm(Floats& boxes, Floats& scores, size_t i, const Object& o, double angle) {
     const auto a = palmAnchors()[i];
     scores[i] = static_cast<float>(std::log(o.score / (1 - static_cast<double>(o.score))));
     float* b = &boxes[18 * i];
     b[0] = static_cast<float>(o.x - a[0]), b[1] = static_cast<float>(o.y - a[1]), b[2] = static_cast<float>(o.w), b[3] = static_cast<float>(o.h);
-    b[4] = static_cast<float>(o.x - a[0]), b[5] = static_cast<float>(o.y - a[1]);  // Wrist, then the middle finger 20 px away
+    b[4] = static_cast<float>(o.x - a[0]), b[5] = static_cast<float>(o.y - a[1]);
     b[8] = static_cast<float>(b[4] + 20 * std::sin(angle * 3.14159265358979 / 180)),
     b[9] = static_cast<float>(b[5] - 20 * std::cos(angle * 3.14159265358979 / 180));
 }
@@ -176,11 +175,10 @@ TEST_CASE("MPPalmDetectionParser gives back each palm once with its angle, the b
     // in y. So each edge of a square moves by less than cut / 2 + 1
     const double cut = std::sqrt(8), edge = cut / 2 + 1;
     for(int i = r.integer(1, 12); i > 0; --i) {
-        const double side = r.integer(0, 5) ? r.real(30, 120) : r.real(200, 250), angle = r.real(-179, 179);  // Also larger than the image
-        const Object o{
-            r.real(60, 130), r.real(60, 130), side, side, (r.integer(13, 60) * 16 + i + .5f) / 1024, 0, {}};  // All scores are different, none is near .5
+        const double side = r.integer(0, 5) ? r.real(30, 120) : r.real(200, 250), angle = r.real(-179, 179);
+        const Object o{r.real(60, 130), r.real(60, 130), side, side, (r.integer(13, 60) * 16 + i + .5f) / 1024, 0, {}};
         const Box b{o.x - side / 2, o.y - side / 2, side, side};
-        const auto uncertain = [&](const Box& a) {  // The cut can move the IoU over the threshold
+        const auto uncertain = [&](const Box& a) {
             const auto over = [&](double e) {
                 const auto common = [&](int k) { return std::max(0., std::min(a[k] + a[2], b[k] + side) - std::max(a[k], b[k]) + 2 * e); };
                 const double both = common(0) * common(1);
@@ -192,7 +190,7 @@ TEST_CASE("MPPalmDetectionParser gives back each palm once with its angle, the b
         size_t anchor = r.g() % n;
         while(scores[anchor] != -9) anchor = (anchor + 1) % n;
         writePalm(boxes, scores, anchor, o, angle);
-        const bool negative = r.integer(0, 3) == 0;  // A box with a negative side is not a palm
+        const bool negative = r.integer(0, 3) == 0;
         if(negative) boxes[18 * anchor + r.integer(2, 3)] *= -1;
         if(negative || o.score <= .5f) continue;
         squares.push_back(b), confidence.push_back(o.score), angles.push_back(angle);
@@ -237,7 +235,7 @@ TEST_CASE("PPTextDetectionParser gives back each text area with its angle, the l
     Rand r(seed);
     const int W = 384, H = 320;
     cv::Mat map(H, W, CV_32F);
-    for(int i = 0; i < W * H; ++i) map.ptr<float>()[i] = static_cast<float>(r.real(0, .24));  // Below the mask threshold
+    for(int i = 0; i < W * H; ++i) map.ptr<float>()[i] = static_cast<float>(r.real(0, .24));
     struct Text {
         cv::RotatedRect box;
         float score;
@@ -246,7 +244,7 @@ TEST_CASE("PPTextDetectionParser gives back each text area with its angle, the l
     size_t larges = 0;
     for(int cell = 0; cell < 12; ++cell) {
         if(r.integer(0, 1)) continue;
-        const bool large = r.integer(0, 1);  // 1.4 times the area of each small text: the raster cannot change the order
+        const bool large = r.integer(0, 1);
         larges += large;
         const int column = cell % 4, row = cell / 4;
         const Text t{{{static_cast<float>(column * 96 + 48 + r.real(-5, 5)), static_cast<float>(row * 104 + 52 + r.real(-5, 5))},

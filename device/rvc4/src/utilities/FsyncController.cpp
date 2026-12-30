@@ -263,7 +263,7 @@ std::optional<RoleState> FsyncController::getRoleState() const {
 }
 
 FsyncController& FsyncController::getInstance() {
-    static FsyncController instance;  // Guaranteed to be destroyed, instantiated on first use.
+    static FsyncController instance;
     return instance;
 }
 
@@ -325,7 +325,7 @@ void FsyncController::setFps(int id, float fps) {
     configCount++;
 
     FsyncDescription& desc = fsync[id];
-    desc.isFsyncStm = std::filesystem::exists("/dev/fsync-stm");  // if /dev/fsync-stm exists, then we have fsync STM controller available
+    desc.isFsyncStm = std::filesystem::exists("/dev/fsync-stm");
     desc.id = id;
     desc.fps = fps;
 

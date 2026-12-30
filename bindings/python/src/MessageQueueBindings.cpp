@@ -138,7 +138,7 @@ void MessageQueueBindings::bind(pybind11::module& m, void* pCallstack) {
                 do {
                     {
                         py::gil_scoped_release release;
-                        d = obj.get(milliseconds(100), timedout);  // Poll in 100 ms steps, so Python interrupts are checked in between
+                        d = obj.get(milliseconds(100), timedout);
                     }
                     if(PyErr_CheckSignals() != 0) throw py::error_already_set();
                 } while(timedout);

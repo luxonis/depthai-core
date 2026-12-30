@@ -3,12 +3,12 @@
 static float logit(double p) {
     return static_cast<float>(std::log(p / (1 - p)));
 }
-static Floats steps(Rand& r, size_t n) {  // Logits: multiples of 1/64
+static Floats steps(Rand& r, size_t n) {
     Floats v(n);
     for(auto& x : v) x = r.integer(-256, 256) / 64.f;
     return v;
 }
-static float betweenSteps(Rand& r) {  // A probability of 0.2 to 0.8 that is never near a multiple of 1/64 as a logit
+static float betweenSteps(Rand& r) {
     return static_cast<float>(1 / (1 + std::exp((r.integer(-88, 87) + .5) / 64)));
 }
 
@@ -24,13 +24,12 @@ TEST_CASE("RFDETRParser gives back the boxes, labels and masks that were written
     const size_t first = r.integer(0, static_cast<int>(queries - all.size()) - 3), after = first + all.size();
     logits[classes * after] = threshold == .5f ? 0 : -9;
     if(limit == 300)  // Not with a smaller limit: the parser sorts a NaN to the front, so that it uses a place of maxDetections (known error)
-        for(const unsigned c : {0, 1})
-            logits[classes * (after + 1 + c) + c] = NAN, logits[classes * (after + 1 + c) + 2] = 9;  // A query with a NaN is not an object
+        for(const unsigned c : {0, 1}) logits[classes * (after + 1 + c) + c] = NAN, logits[classes * (after + 1 + c) + 2] = 9;
     for(const auto& o : all) {
         const size_t q = first + o.id;
         const double box[] = {o.x / W, o.y / H, o.w / W, o.h / H};
         std::copy(box, box + 4, &boxes[4 * q]);
-        logits[classes * q + 2 * o.label + o.id % 2] = logit(o.score);  // The classes 0 and 1 have a name, 2 and 3 not
+        logits[classes * q + 2 * o.label + o.id % 2] = logit(o.score);
     }
     std::vector<Tensor> tensors{{"logits", {1, queries, classes}, logits}, {"boxes", {1, queries, 4}, boxes}, {"masks", {1, queries, mh, mw}, maskLogits}};
     std::vector<std::string> layers{"boxes", "logits", "masks"};
@@ -39,9 +38,8 @@ TEST_CASE("RFDETRParser gives back the boxes, labels and masks that were written
     const bool named = r.integer(0, 2);
     if(named) metadata["classes"] = {"cat", "dog"};
     Host<dai::ImgDetections, node::RFDETRParser> host(metadata, layers);
-    if(masks) host.parser->setInputSize(W, H);  // Boxes do not need it
-    if(r.integer(0, 1))
-        std::swap(tensors[0], tensors[1]), tensors.resize(layers.size()), host.parser->setOutputLayerNames({});  // The order of the frame counts
+    if(masks) host.parser->setInputSize(W, H);
+    if(r.integer(0, 1)) std::swap(tensors[0], tensors[1]), tensors.resize(layers.size()), host.parser->setOutputLayerNames({});
     const auto out = host(nnData(tensors));
     const auto expected = kept(all, threshold, limit);
     REQUIRE(out->detections.size() == expected.size());
@@ -53,7 +51,7 @@ TEST_CASE("RFDETRParser gives back the boxes, labels and masks that were written
         CHECK(int(out->detections[i].label) == label);
         CHECK(out->detections[i].labelName == (named ? std::vector<std::string>{"cat", "dog", "class_2", "class_3"}[label] : ""));
         for(int p = 0; p < W * H; ++p) {
-            const int x = p % W / 4, y = p / W / 4;  // The mask has a quarter of the size
+            const int x = p % W / 4, y = p / W / 4;
             const bool inside = x >= (o.x - o.w / 2) / 4 && x < (o.x + o.w / 2) / 4 && y >= (o.y - o.h / 2) / 4 && y < (o.y + o.h / 2) / 4;
             if(mask[p] == 255 && inside && maskLogits[((first + o.id) * mh + y) * mw + x] > logit(maskConfidence)) mask[p] = static_cast<uint8_t>(i);
         }
@@ -86,10 +84,10 @@ TEST_CASE("RFDETRParser keeps the 255 best objects when there are more masks tha
 struct Sam {
     int width, height, classes;
     unsigned protos;
-    std::vector<std::array<int, 3>> cells;  // Stride, x, y
+    std::vector<std::array<int, 3>> cells;
     std::map<int, Floats> yolo, coefficients;
     Floats planes;
-    bool ownNames = true;  // False: the parser finds the masks and the prototypes by their names
+    bool ownNames = true;
     Sam(int w, int h, int c, unsigned p) : width(w), height(h), classes(c), protos(p), planes(p * (w / 4) * (h / 4)) {
         for(const int s : {8, 16, 32}) {
             for(int i = 0; i < (width / s) * (height / s); ++i) cells.push_back({s, i % (width / s), i / (width / s)});
@@ -108,7 +106,7 @@ struct Sam {
     std::shared_ptr<dai::NNData> data() {
         std::vector<Tensor> t;
         for(const int s : {32, 8, 16}) {
-            const auto id = std::string(1, static_cast<char>('a' + s / 16));  // The parser sorts the names: a, b, c are the strides 8, 16, 32
+            const auto id = std::string(1, static_cast<char>('a' + s / 16));
             t.push_back({id + "_yolo", {1, static_cast<unsigned>(5 + classes), static_cast<unsigned>(height / s), static_cast<unsigned>(width / s)}, yolo[s]});
             t.push_back({id + "_masks", {1, protos, static_cast<unsigned>(height / s), static_cast<unsigned>(width / s)}, coefficients[s]});
         }
@@ -137,7 +135,7 @@ TEST_CASE("FastSAMParser gives each pixel the index of its object, for all objec
     sam.planes = steps(r, sam.planes.size());
     sam.ownNames = r.integer(0, 1);
     auto all = objects(r, W, H, 19);
-    if(r.integer(0, 2) == 0) all.push_back({172, 128, 295, 256, .97f, 0, {}, static_cast<int>(all.size())});  // From x = 24.5 to 319.5: 92 % of the image
+    if(r.integer(0, 2) == 0) all.push_back({172, 128, 295, 256, .97f, 0, {}, static_cast<int>(all.size())});
     writeEach(r, all, sam.cells.size(), [&](size_t cell, const Object& o) { sam.put(cell, o, o.id); });
     const auto expected = kept(all, threshold);
     std::vector<std::vector<uint8_t>> masks;
@@ -162,8 +160,7 @@ TEST_CASE("FastSAMParser gives each pixel the index of its object, for all objec
 
     const auto& o = expected[r.integer(0, static_cast<int>(expected.size()) - 1)];
     const int px = std::clamp(static_cast<int>(o.x), 0, W - 1), py = std::clamp(static_cast<int>(o.y), 0, H - 1);
-    metadata["prompt"] = "point", metadata["points"] = {px - r.integer(0, 1) * W, py - r.integer(0, 1) * H},
-    metadata["point_label"] = 1;  // A negative number counts from the end
+    metadata["prompt"] = "point", metadata["points"] = {px - r.integer(0, 1) * W, py - r.integer(0, 1) * H}, metadata["point_label"] = 1;
     std::vector<uint8_t> chosen(W * H, 255);
     for(const auto& m : masks)
         for(int p = 0; p < W * H; ++p)

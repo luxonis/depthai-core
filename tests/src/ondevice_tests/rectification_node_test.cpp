@@ -30,7 +30,6 @@ std::shared_ptr<dai::ImgFrame> receive(const std::shared_ptr<dai::MessageQueue>&
 #if defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
 namespace {
 
-// A backend other than the CPU does not have to be bit-exact: mean error <= 1 gray level, 99 % of the pixels within 3.
 void requireCloseToCpu(const cv::Mat& actual, const cv::Mat& cpu) {
     REQUIRE(actual.size() == cpu.size());
     REQUIRE(actual.type() == cpu.type());
@@ -116,7 +115,6 @@ TEST_CASE("Rectification alpha scaling reaches device meshes and output intrinsi
     const std::array<std::shared_ptr<dai::MessageQueue>, 2> outputs = {rectify->output1.createOutputQueue(), rectify->output2.createOutputQueue()};
     pipeline.start();
 
-    // The cameras differ and the right one is rotated, so the alpha bounds have to cover both sides.
     const cv::Size size(640, 400);
     const std::array<std::array<std::array<float, 3>, 3>, 2> intrinsics = {
         {{{{800, 0, 320}, {0, 800, 200}, {0, 0, 1}}}, {{{780, 0, 332}, {0, 790, 194}, {0, 0, 1}}}}};
@@ -125,7 +123,6 @@ TEST_CASE("Rectification alpha scaling reaches device meshes and output intrinsi
     const std::array<std::vector<std::vector<float>>, 2> rotations = {
         {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {{std::cos(yaw), 0, std::sin(yaw)}, {0, 1, 0}, {-std::sin(yaw), 0, std::cos(yaw)}}}};
 
-    // Dots show an error in both directions; the gray background shows where the output has no source pixel.
     constexpr int background = 48;
     std::vector<cv::Point2f> dots;
     for(int y = 60; y <= 340; y += 70)
@@ -146,7 +143,6 @@ TEST_CASE("Rectification alpha scaling reaches device meshes and output intrinsi
         inputs[side]->send(frame);
     }
 
-    // The rectifying rotations come from OpenCV, not from the node.
     const auto leftToRight = transformations[0].getExtrinsicsTransformationMatrixTo(transformations[1]);
     cv::Mat rotation(3, 3, CV_64F), translation(3, 1, CV_64F);
     for(int row = 0; row < 3; ++row) {
@@ -179,14 +175,12 @@ TEST_CASE("Rectification alpha scaling reaches device meshes and output intrinsi
         CAPTURE(side);
         const auto image = frames[side]->getCvFrame();
         REQUIRE(image.size() == size);
-        // Both sides share one camera matrix
         const auto intrinsic = frames[side]->transformation.getIntrinsicMatrix();
         for(int row = 0; row < 3; ++row)
             for(int col = 0; col < 3; ++col) REQUIRE(intrinsic[row][col] == Catch::Approx(reported[row][col]).margin(1e-3));
         REQUIRE(intrinsic[0][0] > 0);
         REQUIRE(intrinsic[1][1] > 0);
 
-        // Pixels: each dot is where OpenCV projects it with the reported camera matrix
         std::vector<cv::Point2f> projected;
         cv::undistortPoints(dots, projected, cameras[side], distortions[side], rectifications[side], target, criteria);
         int checked = 0;
@@ -204,7 +198,6 @@ TEST_CASE("Rectification alpha scaling reaches device meshes and output intrinsi
         }
         REQUIRE(checked >= 9);
 
-        // Alpha: where the reported camera matrix puts the source image in the output
         std::vector<cv::Point2f> boundary, projectedBoundary;
         for(int x = 0; x < size.width; ++x) {
             boundary.emplace_back(static_cast<float>(x), 0.f);
@@ -231,7 +224,6 @@ TEST_CASE("Rectification alpha scaling reaches device meshes and output intrinsi
         borderPixels += black;
         CAPTURE(minX, maxX, minY, maxY, black);
         if(alpha == 0) {
-            // Every output pixel has a source pixel
             REQUIRE(minX >= -0.5);
             REQUIRE(minY >= -0.5);
             REQUIRE(maxX <= size.width - 0.5);
@@ -241,7 +233,6 @@ TEST_CASE("Rectification alpha scaling reaches device meshes and output intrinsi
     }
     CAPTURE(sourceMin.x, sourceMin.y, sourceMax.x, sourceMax.y, borderPixels);
     if(alpha == 1) {
-        // Both source images fit the output, and together they reach its four edges
         REQUIRE(sourceMin.x == Catch::Approx(0).margin(1));
         REQUIRE(sourceMin.y == Catch::Approx(0).margin(1));
         REQUIRE(sourceMax.x == Catch::Approx(size.width - 1).margin(1));
@@ -276,7 +267,6 @@ TEST_CASE("RVC4 GPU Rectification matches CPU Rectification exactly", "[Rectific
     cv::Mat pixels(inputHeight, inputWidth, CV_8UC1);
     for(int y = 0; y < pixels.rows; ++y)
         for(int x = 0; x < pixels.cols; ++x) pixels.at<uint8_t>(y, x) = static_cast<uint8_t>((x * 7 + y * 13) % 256);
-    // The second focal length changes the maps, so the GPU uploads a new mesh.
     for(const float focalScale : {1.25f, 1.4f}) {
         const float focal = focalScale * static_cast<float>(inputWidth);
         const std::array<std::array<float, 3>, 3> intrinsic = {{{focal, 0, inputWidth / 2.f + 3}, {0, focal, inputHeight / 2.f - 2}, {0, 0, 1}}};
@@ -292,7 +282,7 @@ TEST_CASE("RVC4 GPU Rectification matches CPU Rectification exactly", "[Rectific
         for(int side = 0; side < 2; ++side) {
             const auto frame = [&](size_t node) {
                 const auto output = receive(outputs[node * 2 + side]);
-                REQUIRE(output->getType() == dai::ImgFrame::Type::GRAY8);  // The input type, on every backend
+                REQUIRE(output->getType() == dai::ImgFrame::Type::GRAY8);
                 return output->getCvFrame();
             };
             const auto gpu = frame(0);
@@ -370,7 +360,6 @@ TEST_CASE("RVC4 Rectification AUTO uses the hardware warp", "[Rectification][ond
         outputs[node * 2 + 1] = rectify->output2.createOutputQueue();
     }
     pipeline.start();
-    // A smooth image: the error bound then measures the geometry, not the interpolation at an edge.
     cv::Mat pixels(height, width, CV_8UC1);
     for(int y = 0; y < pixels.rows; ++y)
         for(int x = 0; x < pixels.cols; ++x)
@@ -452,12 +441,10 @@ TEST_CASE("Rectification on the device pairs by timestamp and sends the pair on 
             REQUIRE(frame->getType() == dai::ImgFrame::Type::GRAY8);
             REQUIRE(frame->getSequenceNum() == 5 + i);
         }
-        // The group carries the sequence number and the timestamps of 'output1'
         REQUIRE(group->getSequenceNum() == frame1->getSequenceNum());
         REQUIRE(group->getTimestamp() == frame1->getTimestamp());
         REQUIRE(group->getTimestampDevice() == frame1->getTimestampDevice());
         if(linkSingleOutputs) {
-            // output1 and output2 send the same pair
             const auto single1 = receive(outputLeft);
             const auto single2 = receive(outputRight);
             REQUIRE(single1->getSequenceNum() == frame1->getSequenceNum());
@@ -537,7 +524,6 @@ TEST_CASE("Rectification on the device with rectification disabled sends the inp
     for(int i = 0; i < pairs; ++i) {
         for(int side = 0; side < 2; ++side) {
             dai::ImgTransformation transformation(640, 400, intrinsic);
-            // A distortion that a rectifying node would remove: the pixels must come back unchanged
             transformation.setDistortionCoefficients({-0.2f, 0.05f, 0, 0, 0, 0, 0, 0});
             transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
             auto frame = std::make_shared<dai::ImgFrame>();
@@ -681,7 +667,6 @@ TEST_CASE("RVC2 Rectification follows changing input transformations", "[Rectifi
             image->setType(dai::ImgFrame::Type::RAW8);
             image->setSize(640, 400);
             image->setSourceSize(1280, 800);
-            // The supplied geometry must take precedence over any calibration for these sockets.
             image->setInstanceNum(static_cast<int>(rightSide ? dai::CameraBoardSocket::CAM_E : dai::CameraBoardSocket::CAM_D));
             image->setSequenceNum(stage);
             image->setTransformation(transformation);

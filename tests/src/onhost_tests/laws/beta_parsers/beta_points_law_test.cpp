@@ -9,7 +9,7 @@ static Skeleton skeleton(Rand& r, unsigned points) {
     for(unsigned k = 0; k < points; ++k) s.names.push_back("k" + std::to_string(k));
     for(int e = points > 1 ? r.integer(0, 9) : 0; e > 0; --e) {
         const unsigned a = r.integer(0, points - 1);
-        s.edges.push_back({a, (a + r.integer(1, points - 1)) % points});  // An edge from a point to itself is not allowed
+        s.edges.push_back({a, (a + r.integer(1, points - 1)) % points});
     }
     return s;
 }
@@ -59,20 +59,18 @@ TEST_CASE("KeypointParser gives back the points that were written, divided by th
     checkPoints(*host(nnData({{"other", {1}, {5}}, {"points", r.integer(0, 1) ? Dims{1, n * coordinates} : Dims{1, n, coordinates}, t}})), points, s);
 }
 
-// Heat maps with one peak for each keypoint. All values are multiples of 1/16, so that a peak is often equal to the threshold.
 struct Heat {
     unsigned n, w, h;
     Skeleton s;
     float threshold;
     Floats nhwc;
-    std::vector<Point> peaks;  // Column and row
+    std::vector<Point> peaks;
     Heat(Rand& r, int maxScore)
         : n(r.integer(1, 20)), w(r.integer(2, 24)), h(r.integer(2, 24)), s(skeleton(r, n)), threshold(r.integer(0, 16) / 16.f), nhwc(n * w * h) {
         for(unsigned k = 0; k < n; ++k) {
             const int score = r.integer(1, maxScore), cell = r.integer(0, 3) ? r.integer(0, w * h - 1) : r.integer(0, 1) * (w * h - 1);
             for(unsigned i = 0; i < w * h; ++i)
-                nhwc[i * n + k] = (static_cast<int>(i) == cell ? score : r.integer(-3, static_cast<int>(i) < cell ? score - 1 : score))
-                                  / 16.f;  // The first of two equal peaks counts
+                nhwc[i * n + k] = (static_cast<int>(i) == cell ? score : r.integer(-3, static_cast<int>(i) < cell ? score - 1 : score)) / 16.f;
             const double confidence = std::min(1., score / 16.);
             const auto x = cell % w, y = cell / w;
             peaks.push_back({static_cast<double>(x), static_cast<double>(y), 0, confidence, confidence >= threshold});
@@ -80,7 +78,7 @@ struct Heat {
     }
 };
 TEST_CASE("HRNetParser gives back the peak of each heat map that reaches the threshold, for each storage order and data type of the tensor") {
-    const unsigned seed = seeds(63);  // Each of the 9 x 7 pairs one time
+    const unsigned seed = seeds(63);
     Rand r(seed);
     Heat m(r, 18);
     for(auto& p : m.peaks) p.x /= m.w, p.y /= m.h;
@@ -142,7 +140,7 @@ TEST_CASE("MLSDParser gives back the topK best lines above both thresholds, the 
     };
     std::vector<Line> lines(r.integer(0, 50));
     const float distance = static_cast<float>(r.integer(0, 10));
-    const float threshold = lines.size() > 4 ? (68 - r.integer(4, static_cast<int>(lines.size()) - 1)) / 64.f : .5f;  // The score of a line: it does not count
+    const float threshold = lines.size() > 4 ? (68 - r.integer(4, static_cast<int>(lines.size()) - 1)) / 64.f : .5f;
     const int topK = GENERATE(1, 20, 200, 5000);
     Floats heat = randomFloats(r, cells, -.2, .2), t = randomFloats(r, channels * cells, -9, 9);
     std::vector<unsigned> free(cells);
@@ -152,13 +150,12 @@ TEST_CASE("MLSDParser gives back the topK best lines above both thresholds, the 
     for(size_t i = 0; i < lines.size(); ++i) {
         auto& l = lines[i];
         l = {(68 - static_cast<int>(i)) / 64.f, free[i], {at(w), at(h), at(w), at(h)}};
-        if(r.integer(0, 9) == 0)
-            l.p[0] = r.integer(0, w), l.p[1] = l.p[3] = r.integer(0, h), l.p[2] = l.p[0] + distance;  // The length is equal to the threshold
+        if(r.integer(0, 9) == 0) l.p[0] = r.integer(0, w), l.p[1] = l.p[3] = r.integer(0, h), l.p[2] = l.p[0] + distance;
         heat[l.cell] = l.score;
         for(int c = 0; c < 4; ++c) t[(1 + c) * cells + l.cell] = static_cast<float>(l.p[c] - (c % 2 ? l.cell / w : l.cell % w));
     }
     Host<dai::beta::Lines, node::MLSDParser> host({{"topk_n", topK}, {"score_thr", threshold}, {"dist_thr", distance}}, {"the_tpMap", "the_heat"});
-    host.parser->setInputSize(2 * w, 2 * h);  // The map has half the size of the input
+    host.parser->setInputSize(2 * w, 2 * h);
     const auto out = host(nnData({{"the_heat", {1, h, w}, heat}, {"the_tpMap", {1, channels, h, w}, t}}));
     cut += static_cast<int>(lines.size()) > topK;
     size_t i = 0;
@@ -187,8 +184,8 @@ TEST_CASE("LaneDetectionParser gives the mean grid position of the softmax for e
     std::vector<int> anchors;
     for(int i = 0; i < rows + r.integer(0, 2); ++i) anchors.push_back(50 + 11 * i + r.integer(0, 9));
     Floats t((grids + 1) * rows * lanes);
-    for(auto& v : t) v = r.integer(-6, 6) / 2.f;  // Often two equal classes: the first one counts
-    for(int i = r.integer(0, lanes); i < lanes * rows; i += r.integer(1, 2) * lanes) t[grids * rows * lanes + i] = 3.5f;  // One lane has few points
+    for(auto& v : t) v = r.integer(-6, 6) / 2.f;
+    for(int i = r.integer(0, lanes); i < lanes * rows; i += r.integer(1, 2) * lanes) t[grids * rows * lanes + i] = 3.5f;
     Host<dai::beta::Clusters, node::LaneDetectionParser> host({{"row_anchors", anchors}, {"griding_num", grids}, {"cls_num_per_lane", rows}}, {"lanes"});
     host.parser->setInputSize(W, H);
     const auto out =
@@ -196,7 +193,7 @@ TEST_CASE("LaneDetectionParser gives the mean grid position of the softmax for e
     REQUIRE(out->clusters.size() == size_t(lanes));
     for(int l = 0; l < lanes; ++l) {
         std::vector<std::array<double, 2>> expected;
-        for(int row = rows - 1; row >= 0; --row) {  // The parser starts at the bottom of the image
+        for(int row = rows - 1; row >= 0; --row) {
             const auto at = [&](int g) { return t[(g * rows + row) * lanes + l]; };
             double sum = 0, mean = 0;
             bool last = true;

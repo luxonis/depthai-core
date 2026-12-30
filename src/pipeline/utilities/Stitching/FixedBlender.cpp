@@ -182,7 +182,7 @@ void FixedBlender::updateGains(const std::vector<ConstImageView>& images, double
         for(std::size_t k = 0; k < samples.inFirst.size(); ++k) {
             const auto a = pixel(first, samples.inFirst[k]);
             const auto b = pixel(second, samples.inSecond[k]);
-            if(std::max({a[0], a[1], a[2], b[0], b[1], b[2]}) >= SATURATED) continue;  // Clipped: no exposure ratio
+            if(std::max({a[0], a[1], a[2], b[0], b[1], b[2]}) >= SATURATED) continue;
             sumFirst += Vec3{static_cast<double>(a[0]), static_cast<double>(a[1]), static_cast<double>(a[2])};
             sumSecond += Vec3{static_cast<double>(b[0]), static_cast<double>(b[1]), static_cast<double>(b[2])};
             ++used;
@@ -190,7 +190,7 @@ void FixedBlender::updateGains(const std::vector<ConstImageView>& images, double
         if(used < MIN_OVERLAP_SAMPLES) continue;
         overlaps.push_back({samples.first, samples.second, samples.pixels, sumFirst / used, sumSecond / used});
     }
-    if(overlaps.empty()) return;  // e.g. every overlap clipped: keep the gains
+    if(overlaps.empty()) return;
     const auto target = solveChannelGains(overlaps, static_cast<int>(sourceCount));
     for(std::size_t i = 0; i < gains.size(); ++i) {
         for(int channel = 0; channel < 3; ++channel) gains[i][channel] += rate * (target[i][channel] - gains[i][channel]);

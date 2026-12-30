@@ -4,8 +4,6 @@
 
 #include "depthai/depthai.hpp"
 
-// Host-only checks for the multi-device pipeline API (no device required)
-
 TEST_CASE("DeviceInfo::local targets the booted local shared-memory device") {
     auto info = dai::DeviceInfo::local();
     REQUIRE(info.state == X_LINK_BOOTED);

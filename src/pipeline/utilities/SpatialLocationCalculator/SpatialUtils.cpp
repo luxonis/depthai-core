@@ -132,7 +132,7 @@ static inline dai::Point2f clampPoint(dai::Point2f point, int width, int height)
 }
 
 static inline std::array<int, 4> clampRectCorners(dai::Point2f topLeft, dai::Point2f bottomRight, int width, int height) {
-    dai::Point2f clampedTopLeft = clampPoint(topLeft, width - 1, height - 1);  // -1 to ensure start is within bounds
+    dai::Point2f clampedTopLeft = clampPoint(topLeft, width - 1, height - 1);
     dai::Point2f clampedBottomRight = clampPoint(bottomRight, width, height);
 
     int xstart = std::min(std::max(0, static_cast<int>(clampedTopLeft.x)), width);
@@ -381,7 +381,7 @@ dai::SpatialImgDetection computeSpatialDetection(const dai::ImgFrame& depthFrame
 
     dai::SpatialImgDetection spatialDetection = createSpatialDetection(detection, spatialCoordinates, detectionsTransformation);
 
-    if(config.calculateSpatialKeypoints) {  // keypoint depths
+    if(config.calculateSpatialKeypoints) {
         std::vector<dai::SpatialKeypoint> spatialKeypoints;
         for(auto kp : detection.getKeypoints()) {
             const dai::Point2f kpInDetections{
@@ -459,7 +459,7 @@ void computeSpatialDetections(const dai::ImgFrame& depthFrame,
     }
     checkDepthData(depthFrame);
 
-    if(!config.useSegmentation) {  // ignore segmentation mask even if provided
+    if(!config.useSegmentation) {
         maskSpan = span<const std::uint8_t>{};
     }
 

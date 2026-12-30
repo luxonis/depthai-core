@@ -49,7 +49,6 @@ cv::Mat makeDepthPattern8(int height = 32, int width = 32) {
     return mat;
 }
 
-// Flat areas with noise, small blobs and holes, as a disparity map has
 cv::Mat makeDisparityLike(cv::Size size) {
     cv::Mat coarse(size.height / 16 + 1, size.width / 16 + 1, CV_16UC1), disparity, noise(size, CV_16UC1), holes(size, CV_8UC1);
     cv::RNG random(11);
@@ -293,7 +292,7 @@ TEST_CASE("ImageFilters on the host gives the speckle result of OpenCV", "[onhos
 }
 
 TEST_CASE("ImageFilters on the host gives the median of OpenCV", "[onhost]") {
-    const cv::Size size = GENERATE(cv::Size(640, 400), cv::Size(333, 201));  // The second size ends in an incomplete vector and an odd row
+    const cv::Size size = GENERATE(cv::Size(640, 400), cv::Size(333, 201));
     const auto kernel = GENERATE(dai::filters::params::MedianFilter::KERNEL_3x3, dai::filters::params::MedianFilter::KERNEL_5x5);
     CAPTURE(size.width, size.height, static_cast<int>(kernel));
     const cv::Mat disparity = makeDisparityLike(size);
@@ -358,13 +357,9 @@ TEST_CASE("ToFDepthConfidenceFilter handles RAW8, RAW16, zero pixels, and clampi
         cv::Mat depth8(height, width, CV_8UC1, cv::Scalar(200));
         cv::Mat amp8(height, width, CV_8UC1, cv::Scalar(10));
 
-        // Pixel (0, 0): d=200, a=10 -> conf = (10 / sqrt(100)) * 100 = 100 >= 50 -> keep depth
-        // Pixel (0, 1): d=200, a=1 -> conf = (1 / 10) * 100 = 10 < 50 -> filtered to 0
         amp8.at<uint8_t>(0, 1) = 1;
-        // Pixel (0, 2): zero amplitude -> conf = 65535 (no UB), keep depth
         depth8.at<uint8_t>(0, 2) = 120;
         amp8.at<uint8_t>(0, 2) = 0;
-        // Pixel (0, 3): zero depth -> conf = 65535 (no UB), depth = 0
         depth8.at<uint8_t>(0, 3) = 0;
         amp8.at<uint8_t>(0, 3) = 50;
 
@@ -394,15 +389,11 @@ TEST_CASE("ToFDepthConfidenceFilter handles RAW8, RAW16, zero pixels, and clampi
         cv::Mat depth16(height, width, CV_16UC1, cv::Scalar(2000));
         cv::Mat amp16(height, width, CV_16UC1, cv::Scalar(200));
 
-        // Pixel (0, 1): low confidence (d=2000, a=10 -> conf ~ 31 < 500 -> filtered to 0)
         amp16.at<uint16_t>(0, 1) = 10;
-        // Pixel (0, 2): zero amplitude -> conf = 65535
         depth16.at<uint16_t>(0, 2) = 1500;
         amp16.at<uint16_t>(0, 2) = 0;
-        // Pixel (0, 3): zero depth -> conf = 65535
         depth16.at<uint16_t>(0, 3) = 0;
         amp16.at<uint16_t>(0, 3) = 500;
-        // Pixel (0, 4): huge confidence (a=60000, d=2 -> 6e6 -> clamped to 65535 without UB)
         depth16.at<uint16_t>(0, 4) = 2;
         amp16.at<uint16_t>(0, 4) = 60000;
 
@@ -519,7 +510,6 @@ TEST_CASE("ToFDepthConfidenceFilter handles RAW8, RAW16, zero pixels, and clampi
         CHECK(getFrameBytes(paddedDepth16) == getFrameBytes(packedDepth16));
         CHECK(getFrameBytes(paddedConf16) == getFrameBytes(packedConf16));
 
-        // Odd p1Offset and odd stride for RAW16 must stay alignment-safe and match tightly packed output.
         auto [unalignedOffsetDepth16, unalignedOffsetConf16] = runToFConfidenceFrames(makePaddedOffsetFrame(depth16, dai::ImgFrame::Type::RAW16, 0, 1, 0xAA),
                                                                                       makePaddedOffsetFrame(amp16, dai::ImgFrame::Type::RAW16, 0, 3, 0x55),
                                                                                       400.0f);

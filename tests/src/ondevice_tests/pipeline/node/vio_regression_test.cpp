@@ -18,13 +18,11 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// Covers device boot and the first odometry frames on RVC2 and RVC4.
 constexpr auto kOdometryTimeout = std::chrono::seconds(20);
 constexpr size_t kMinOdometryMessages = 5;
 constexpr int kMonoWidth = 640;
 constexpr int kMonoHeight = 400;
 
-// Waits until kMinOdometryMessages odometry messages arrive or the timeout passes.
 std::vector<std::shared_ptr<dai::Odometry>> collectOdometry(dai::MessageQueue& queue) {
     std::vector<std::shared_ptr<dai::Odometry>> odometry;
     const auto deadline = Clock::now() + kOdometryTimeout;
@@ -105,11 +103,9 @@ TEST_CASE("BasaltVIO: IMU samples that go back in time do not abort", "[vio][bas
     std::vector<std::shared_ptr<dai::Odometry>> odometry;
     auto stamp = Clock::now();
     const auto deadline = stamp + kOdometryTimeout;
-    // Feed long enough for Basalt to integrate many out-of-order samples, not only until the first odometry.
     const auto feedUntil = stamp + std::chrono::seconds(5);
     for(int i = 0; Clock::now() < deadline && (Clock::now() < feedUntil || odometry.size() < kMinOdometryMessages); ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        // Every 20th sample is stamped 1 ms before the previous one.
         stamp = i % 20 == 19 ? stamp - std::chrono::milliseconds(1) : Clock::now();
         dai::IMUPacket packet;
         packet.acceleroMeter.z = 9.81f;
@@ -141,7 +137,6 @@ TEST_CASE("RTABMapVIO: runs without a features input and stamps odometry", "[vio
     stereo->rectifiedLeft.link(vio->rect);
     stereo->depth.link(vio->depth);
     imu->out.link(vio->imu);
-    // The features input stays unlinked: start() must succeed with it unlinked.
     auto odometryQueue = vio->transform.createOutputQueue();
 
     const auto startedAt = Clock::now();

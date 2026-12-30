@@ -15,7 +15,7 @@ class BenchmarkReport : public Buffer {
     float numMessagesReceived = 0;
     float averageLatency = 0.0f;  // seconds
 
-    std::vector<float> latencies;  // Filled only when measureIndividualLatencies is true
+    std::vector<float> latencies;
 
     ~BenchmarkReport() override;
     void serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& datatype) const override;

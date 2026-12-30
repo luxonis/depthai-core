@@ -12,7 +12,7 @@ namespace dai {
 namespace utilities {
 namespace SegmentationParserUtils {
 
-void computeSegmentationMask(dai::SegmentationMask& outputMask,  // backgroundClass: class 0 is background and ignored in argmax
+void computeSegmentationMask(dai::SegmentationMask& outputMask,
                              const dai::NNData& nnData,
                              const dai::TensorInfo& tensorInfo,
                              const dai::SegmentationParserConfig& config,

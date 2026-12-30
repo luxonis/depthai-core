@@ -22,7 +22,7 @@ std::string text(const Control& c) {
 }  // namespace
 
 namespace dai::node {
-struct AutoCalibrationTestAccess {  // The node with its real queues. The test answers in place of its DynamicCalibration and its Gate
+struct AutoCalibrationTestAccess {
     struct Node : AutoCalibration {
         std::exception_ptr error;
         std::promise<void> ended;
@@ -38,7 +38,7 @@ struct AutoCalibrationTestAccess {  // The node with its real queues. The test a
         pipeline.add(node);
         node->buildInternal();
         node->gate->initialConfig->fps = 7;
-        node->dynamicCalibrationQueue.setMaxSize(100), node->coverageQueue.setMaxSize(100);  // The answers of the test come at once
+        node->dynamicCalibrationQueue.setMaxSize(100), node->coverageQueue.setMaxSize(100);
         node->dynamicCalibration->calibrationOutput.link(node->dynamicCalibrationQueue);
         node->dynamicCalibration->coverageOutput.link(node->coverageQueue);
         node->dynamicCalibration->metricsOutput.link(node->metricsQueue);
@@ -50,7 +50,7 @@ struct AutoCalibrationTestAccess {  // The node with its real queues. The test a
         node->stop();
         node->wait();
     }
-    void finish() {  // The node ends by itself. When it does not, the test is red and ~AutoCalibrationTestAccess() stops the node
+    void finish() {
         REQUIRE(node->ended.get_future().wait_for(20s) == std::future_status::ready);
         node->wait();
     }
@@ -60,7 +60,7 @@ struct AutoCalibrationTestAccess {  // The node with its real queues. The test a
         REQUIRE(c);
         REQUIRE(text(*c) == command);
     }
-    void expectGate(bool open) {  // It opens before the command that needs images, and closes after them
+    void expectGate(bool open) {
         bool timedOut = false;
         const auto m = open ? gate->tryGet<GateControl>() : gate->get<GateControl>(20s, timedOut);
         REQUIRE(m);
@@ -79,7 +79,7 @@ struct AutoCalibrationTestAccess {  // The node with its real queues. The test a
         node->dynamicCalibration->calibrationOutput.send(r);
         coverage();
     }
-    void frame() {  // The gate is open: the next frame comes while the node waits
+    void frame() {
         node->dynamicCalibration->syncInput.send(std::make_shared<MessageGroup>());
     }
     bool hasAnswer() {
@@ -130,7 +130,7 @@ TEST_CASE("AutoCalibration follows the protocol of its documentation for each se
         config.flashCalibration = r.integer(0, 1) != 0;
         config.dataConfidenceThreshold = r.real(0.1, 0.9);
         config.calibrationConfidenceThreshold = r.real(0.1, 0.9);
-        const auto confidence = [&](double threshold, bool good) {  // The answer at the threshold itself is not documented
+        const auto confidence = [&](double threshold, bool good) {
             const double worse[] = {0, std::nextafter(threshold, 0)}, better[] = {std::nextafter(threshold, 1), 1};
             return (good ? better : worse)[r.integer(0, 1)];
         };
@@ -143,13 +143,13 @@ TEST_CASE("AutoCalibration follows the protocol of its documentation for each se
             data.dataConfidence = confidence;
             return std::make_shared<dai::DynamicCalibrationResult>(data, "");
         };
-        const auto recalibrate = [&] {  // 5 tries
+        const auto recalibrate = [&] {
             for(int i = 0; i < 5; ++i) {
                 t.expect("start");
                 if(i == 0) t.expectGate(true);
                 t.frame();
                 for(unsigned image = 0; image < config.maxImagesPerRecalibration; ++image) {
-                    const int answer = r.integer(0, 9);  // 0: a good calibration, 1: one from weak data, else no calibration yet
+                    const int answer = r.integer(0, 9);
                     if(answer > 1) {
                         t.result(std::make_shared<dai::DynamicCalibrationResult>("Not enough data"));
                         continue;
@@ -157,7 +157,7 @@ TEST_CASE("AutoCalibration follows the protocol of its documentation for each se
                     const auto name = std::to_string(r.integer(1, 1000));
                     t.result(solution(name, confidence(config.dataConfidenceThreshold, answer == 0)));
                     t.expect("reset");
-                    CHECK_FALSE(t.hasAnswer());  // Also no coverage from before the recalibration
+                    CHECK_FALSE(t.hasAnswer());
                     if(answer == 1) break;
                     t.expectGate(false);
                     current = name;
@@ -189,7 +189,7 @@ TEST_CASE("AutoCalibration follows the protocol of its documentation for each se
                 const bool enough = r.integer(0, 3) != 0, good = r.integer(0, 3) == 0;
                 data = confidence(config.dataConfidenceThreshold, enough);
                 calibration = confidence(config.calibrationConfidenceThreshold, good);
-                if(r.integer(0, 1)) t.result(solution("stale", 1));  // An answer from before the recalibration is not its result
+                if(r.integer(0, 1)) t.result(solution("stale", 1));
                 t.metrics(data, calibration);
                 if(enough && good) {
                     t.expect("apply " + current + flash);
@@ -211,7 +211,7 @@ TEST_CASE("AutoCalibration follows the protocol of its documentation for each se
         CHECK((out->passed == passed && out->dataConfidence == data && out->calibrationConfidence == calibration));
         CHECK(out->calibration.getEepromData().boardName == current);
         CHECK_FALSE((t.commands->has() || t.outputs->has() || t.gate->has()));
-        CHECK_FALSE(t.hasFrame());  // A frame from before the gate closed does not go to the next update
+        CHECK_FALSE(t.hasFrame());
     }
     CAPTURE(seen);
     CHECK_FALSE(rare());
@@ -234,7 +234,7 @@ TEST_CASE("a stop ends an update without an error, and an applied calibration is
         t.node->initialConfig->validationSetSize = validation, t.node->initialConfig->maxImagesPerRecalibration = 1;
         t.node->initialConfig->flashCalibration = false;
         std::string last;
-        t.commands->addCallback([&, stop = std::string(stopAt)](const std::shared_ptr<dai::ADatatype>& m) {  // In the thread of the node
+        t.commands->addCallback([&, stop = std::string(stopAt)](const std::shared_ptr<dai::ADatatype>& m) {
             last = text(*std::static_pointer_cast<Control>(m));
             if(last == stop) return t.node->stop();
             if(last == "load") t.coverage();
@@ -251,7 +251,7 @@ TEST_CASE("a stop ends an update without an error, and an applied calibration is
 }
 
 namespace {
-struct Oak {  // A camera with two sensors; its calibration is named "camera"
+struct Oak {
     FakeCamera camera;
     std::shared_ptr<dai::Device> device;
     explicit Oak(XLinkPlatform_t platform = X_LINK_RVC4) : camera(platform) {
@@ -277,13 +277,13 @@ TEST_CASE("AutoCalibration lets only gated pairs through, without a load on the 
     Oak oak(platform);
     dai::Pipeline p(oak.device);
     auto left = p.create<dai::node::Camera>()->build(Socket::CAM_B), right = p.create<dai::node::Camera>()->build(Socket::CAM_C);
-    left->setIspNumFramesPool(0), right->setIspNumFramesPool(1);  // 0: the camera decides
+    left->setIspNumFramesPool(0), right->setIspNumFramesPool(1);
     const auto node = p.create<dai::node::AutoCalibration>();
     CHECK_THROWS_AS(node->build(nullptr, right), std::invalid_argument);
     CHECK_THROWS_AS(node->build(left, nullptr), std::invalid_argument);
     node->build(left, right);
     const bool rvc2 = platform == X_LINK_MYRIAD_X;
-    CHECK(((left->getIspNumFramesPool() > 0) == rvc2 && (right->getIspNumFramesPool() > 1) == rvc2));  // Only RVC2 needs more frames
+    CHECK(((left->getIspNumFramesPool() > 0) == rvc2 && (right->getIspNumFramesPool() > 1) == rvc2));
     if(rvc2) CHECK_THROWS(node->setRunOnHost(false));
     node->setRunOnHost(host);
     p.start();
@@ -306,7 +306,7 @@ TEST_CASE("AutoCalibration lets only gated pairs through, without a load on the 
     }
     for(const std::string link : {"left > sync", "right > sync", "sync > gate", host ? "gate > XLinkOut" : "gate > dynamicCalibration"})
         CHECK(links[link] == 1);
-    for(const auto& [id, n] : schema.nodes) {  // Nothing waits for a message that nobody sends
+    for(const auto& [id, n] : schema.nodes) {
         if(id != node->id && names[id] != "gate" && names[id] != "dynamicCalibration") continue;
         for(const auto& [key, io] : n.ioInfo) {
             CAPTURE(names[id], io.name);
@@ -320,7 +320,7 @@ TEST_CASE("AutoCalibration lets only gated pairs through, without a load on the 
     if(host) {
         dai::internal::XLinkOutProperties out;
         REQUIRE(dai::utility::deserialize(nodes.at("XLinkOut").properties, out));
-        const int pair = 2 * 1280 * 800;  // Bytes. The link takes what the gate lets through, and less than the 30 pairs in a second of the cameras
+        const int pair = 2 * 1280 * 800;
         CHECK((out.bytesPerSecondLimit >= gate.initialConfig.fps * pair && out.bytesPerSecondLimit < 30 * pair));
         const auto& in = nodes.at("XLinkOut").ioInfo.at({"", "in"});
         CHECK((in.queueSize == 1 && !in.blocking));
@@ -342,7 +342,7 @@ TEST_CASE("AutoCalibration starts from the calibration of the camera when two fr
                                                                           {{{640, 400}}, false}}) {
         CAPTURE(sizes);
         Access t(oak.device);
-        t.node->initialConfig->maxIterations = 0;  // Only the result
+        t.node->initialConfig->maxIterations = 0;
         t.firstFrames(sizes);
         t.node->start();
         t.finish();
@@ -365,7 +365,7 @@ TEST_CASE("a continuous AutoCalibration reads the calibration again for each upd
     config.mode = dai::AutoCalibrationConfig::CONTINUOUS, config.maxIterations = 0, config.sleepingTime = 1;
     std::vector<std::chrono::steady_clock::time_point> times;
     std::vector<int> names;
-    t.outputs->addCallback([&](const std::shared_ptr<dai::ADatatype>& m) {  // In the thread of the node: the first sleep takes 1 s, the second one nothing
+    t.outputs->addCallback([&](const std::shared_ptr<dai::ADatatype>& m) {
         times.push_back(std::chrono::steady_clock::now());
         names.push_back(std::stoi(std::static_pointer_cast<dai::AutoCalibrationResult>(m)->calibration.getEepromData().boardName));
         if(names.size() == 2) config.sleepingTime = 0;
@@ -376,7 +376,7 @@ TEST_CASE("a continuous AutoCalibration reads the calibration again for each upd
     t.finish();
     REQUIRE(names == std::vector<int>{names.at(0), names[0] + 1, names[0] + 2});
     CHECK(times[1] - times[0] >= 1s);
-    for(size_t i = 0; i < names.size(); ++i) t.expect("reset");  // Each update frees its images
+    for(size_t i = 0; i < names.size(); ++i) t.expect("reset");
 }
 
 TEST_CASE("AutoCalibration asks for less data when the lenses are wide") {

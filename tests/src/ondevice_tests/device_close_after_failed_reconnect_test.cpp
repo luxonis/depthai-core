@@ -65,7 +65,7 @@ TEST_CASE("RVC2 opened by name and state without a search closes after a crash a
     ScopedEnvVar disableUpload("DEPTHAI_DISABLE_CRASHDUMP_COLLECTION", "1");
     ScopedEnvVar crashDevice("DEPTHAI_CRASH_DEVICE", "1");
     ScopedEnvVar reconnectTimeout("DEPTHAI_RECONNECT_TIMEOUT", "1");  // ms: a PoE device needs seconds to reboot, so the reconnect fails
-    ScopedEnvVar crashdump("DEPTHAI_CRASHDUMP", std::nullopt);        // Crash dump collection on
+    ScopedEnvVar crashdump("DEPTHAI_CRASHDUMP", std::nullopt);
     ScopedEnvVar crashdumpTimeout("DEPTHAI_CRASHDUMP_TIMEOUT", "30000");
 
     const auto poeRvc2 = findPoeRvc2();
@@ -99,7 +99,6 @@ TEST_CASE("RVC2 opened by name and state without a search closes after a crash a
     REQUIRE_FALSE(timedOut);
 
     device->crashDevice();
-    // The reconnect fails and the pipeline stops, which closes the device
     const auto deadline = std::chrono::steady_clock::now() + 60s;
     while(pipeline.isRunning() && !reconnected && std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(100ms);
@@ -114,5 +113,5 @@ TEST_CASE("RVC2 opened by name and state without a search closes after a crash a
     device->close();  // Waits for a close that the stopping pipeline started
     REQUIRE(device->isClosed());
     std::lock_guard<std::mutex> lock(dumpMutex);
-    REQUIRE(dumps == 1);  // close() of an RVC2 collects the crash dump of the failed reconnect
+    REQUIRE(dumps == 1);
 }

@@ -481,7 +481,6 @@ def test_tracklets_binding_roundtrip():
     assert normalize(tracklets.tracklets) == normalize(expected_tracklets)
 
 
-# Rotated rectangles and detection bounds
 WIDTH, HEIGHT = 800, 500
 
 

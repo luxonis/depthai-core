@@ -39,7 +39,7 @@ inline void addMoreFeaturesToPreviousFrame(std::map<TrackedPoint, uint32_t>& det
         }
 
         auto current = points[i];
-        uint32_t harrisScore = current.score & FeaturePoint::HARRIS_SCORE_MASK;  // last 28 bits
+        uint32_t harrisScore = current.score & FeaturePoint::HARRIS_SCORE_MASK;
 
         if(harrisScore > limit) {
             TrackedPoint trackedPoint(current.x, current.y, harrisScore, 0, 0);
@@ -84,7 +84,7 @@ inline void detectFeaturesInCurrentFrame(const CornerDetector& cornerDetector,
     for(size_t i = 0; i < cornerDetector.numPoints(); i++) {
         const auto& current = points[i];
 
-        uint32_t harrisScore = current.score & FeaturePoint::HARRIS_SCORE_MASK;  // last 28 bits
+        uint32_t harrisScore = current.score & FeaturePoint::HARRIS_SCORE_MASK;
 
         if(harrisScore > limit) {
             dai::TrackedFeature feature{

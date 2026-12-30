@@ -71,7 +71,6 @@ def test_native_owner_preserves_python_virtual_callback(message_type):
     owner = MessageOwner(message)
     del message
     gc.collect()
-    # Invoke the C++ virtual without first recovering the Python wrapper.
     assert owner.visualize() is None
     assert calls == ["Python callback survived"]
     assert ref() is not None

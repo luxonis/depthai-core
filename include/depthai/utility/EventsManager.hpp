@@ -204,7 +204,7 @@ class EventsManager {
         std::chrono::milliseconds baseDelay{100};
     };
 
-    bool fetchConfigurationLimits(const bool retryOnFail);  // retryOnFail: retry until success, unless the apiKey is empty
+    bool fetchConfigurationLimits(const bool retryOnFail);
     void uploadFileBatch(std::deque<std::shared_ptr<SnapData>> inputSnapBatch);
     bool uploadGroup(std::shared_ptr<SnapData> snapData, dai::proto::event::FileUploadGroupResult prepareGroupResult);
     bool uploadFile(std::shared_ptr<FileData> fileData, std::string uploadUrl);
@@ -217,7 +217,7 @@ class EventsManager {
     void uploadCachedSnaps();
     bool checkForCachedData(const std::filesystem::path& directory);
     void clearCachedData();
-    std::filesystem::path prepareCacheDir();  // runs a pending start-up clear, then returns the cache directory
+    std::filesystem::path prepareCacheDir();
 
     std::string token;
     std::string url;

@@ -50,7 +50,6 @@ constexpr std::array<Square, 2> SQUARES = {{{256, 128, 128, 32}, {896, 448, 128,
 using Matrix3x3 = std::array<std::array<float, 3>, 3>;
 const std::vector<std::vector<float>> IDENTITY = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
 
-/** One camera has the virtual camera's intrinsics, the other differs: CAM_C for Rectification, whose outputs get input1's intrinsics */
 struct Cameras {
     Socket differing = Socket::CAM_B;
     float k1 = 0;
@@ -66,7 +65,6 @@ struct Cameras {
     }
 };
 
-/** Refinement that changes linearly over the image, in opposite directions for the two cameras */
 dai::DistortionRefinement refinementOf(Socket socket) {
     const double sign = socket == Socket::CAM_B ? 1 : -1;
     dai::DistortionRefinement refinement;
@@ -99,7 +97,6 @@ dai::CalibrationHandler calibrationOf(const Cameras& cameras, int nativeScale, c
     return result;
 }
 
-/** Smooth random texture (noise on a 4 px grid, bilinear), so that the sub-pixel resampling of rectification keeps the left and right images alike */
 std::vector<std::uint8_t> texture() {
     constexpr int CELL = 4;
     const int gw = WIDTH / CELL + 2, gh = HEIGHT / CELL + 2;
@@ -124,7 +121,6 @@ std::vector<std::uint8_t> texture() {
     return image;
 }
 
-/** Textured background at a fixed disparity, with textured squares in front of it. */
 std::array<std::vector<std::uint8_t>, 2> stereoImages() {
     std::array<std::vector<std::uint8_t>, 2> images{texture(), std::vector<std::uint8_t>(WIDTH * HEIGHT)};
     for(int y = 0; y < HEIGHT; ++y) {
@@ -138,7 +134,6 @@ std::array<std::vector<std::uint8_t>, 2> stereoImages() {
     return images;
 }
 
-/** The raw image that a camera of the calibration takes of the scene in the virtual image */
 std::shared_ptr<dai::ImgFrame> rawFrame(const std::vector<std::uint8_t>& image, const Cameras& cameras, Socket socket, bool refined) {
     const auto k = cameras.intrinsics(socket);
     std::vector<std::array<double, 2>> target, pixels;
@@ -147,7 +142,7 @@ std::shared_ptr<dai::ImgFrame> rawFrame(const std::vector<std::uint8_t>& image, 
     }
     pixels = target;
     const auto refinement = refinementOf(socket);
-    for(int iteration = 0; refined && iteration < 8; ++iteration) {  // Inverts the refinement: pixels become what the OpenCV model predicts
+    for(int iteration = 0; refined && iteration < 8; ++iteration) {
         const auto moved = dai::utility::refinePixels(refinement, k, pixels);
         for(std::size_t i = 0; i < pixels.size(); ++i) {
             for(int axis = 0; axis < 2; ++axis) pixels[i][axis] += target[i][axis] - moved[i][axis];
@@ -159,7 +154,7 @@ std::shared_ptr<dai::ImgFrame> rawFrame(const std::vector<std::uint8_t>& image, 
     for(const auto& pixel : pixels) {
         const double xd = (pixel[0] - k[0][2]) / k[0][0], yd = (pixel[1] - k[1][2]) / k[1][1];
         double xu = xd, yu = yd;
-        for(int i = 0; i < 20; ++i) {  // Inverts xd = xu * (1 + k1 * r^2)
+        for(int i = 0; i < 20; ++i) {
             const double scale = 1 + cameras.k1 * (xu * xu + yu * yu);
             xu = xd / scale;
             yu = yd / scale;
@@ -184,7 +179,6 @@ std::shared_ptr<dai::ImgFrame> rawFrame(const std::vector<std::uint8_t>& image, 
     return result;
 }
 
-/** Smallest share of a square's interior whose depth is within 5 %, for depth aligned to the camera view */
 double squareMatch(const dai::ImgFrame& depth, Socket view = Socket::CAM_C) {
     REQUIRE(depth.getType() == dai::ImgFrame::Type::RAW16);
     REQUIRE(depth.getWidth() == static_cast<unsigned>(WIDTH));
@@ -225,10 +219,6 @@ bool contains(const std::vector<Socket>& sockets, Socket socket) {
     return std::find(sockets.begin(), sockets.end(), socket) != sockets.end();
 }
 
-/**
- * Squares with the right depth, for each calibration in turn on one running pipeline. A calibration is the list of cameras
- * that have a refinement, in the calibration and in the raw images
- */
 std::vector<double> stereoMatches(bool refinement, int nativeScale, float k1, const std::vector<std::vector<Socket>>& calibrations) {
     const Cameras cameras{Socket::CAM_B, k1};
     dai::Pipeline pipeline;
@@ -257,7 +247,6 @@ std::vector<double> stereoMatches(bool refinement, int nativeScale, float k1, co
     return matches;
 }
 
-/** Largest mean difference between the rectified and the virtual images, for each calibration in turn as in stereoMatches */
 std::vector<double> rectificationErrors(bool refinement, float k1, const std::vector<std::vector<Socket>>& calibrations) {
     const Cameras cameras{Socket::CAM_C, k1};
     dai::Pipeline pipeline;
@@ -287,7 +276,7 @@ std::vector<double> rectificationErrors(bool refinement, float k1, const std::ve
     }
     // An already rectified pair is not refined. With k1 = 0 the node cannot tell it from the raw images
     if(refinement && k1 != 0) {
-        const Cameras rectified{Socket::AUTO, 0.0f};  // Both cameras have the virtual camera's intrinsics
+        const Cameras rectified{Socket::AUTO, 0.0f};
         for(int side = 0; side < 2; ++side) inputs[side]->send(rawFrame(images[side], rectified, BOTH[side], false));
         const auto frame = receive(outputs[0]);
         for(int y = 64; y < HEIGHT - 64; y += 8) {
@@ -324,7 +313,7 @@ TEST_CASE("Rectification on device applies the distortion refinement and follows
     CAPTURE(k1);
     const auto errors = rectificationErrors(true, k1, {BOTH, {}, {Socket::CAM_C}, BOTH});
     CAPTURE(errors);
-    CHECK(*std::max_element(errors.begin(), errors.end()) < 10);  // Two bilinear resamplings of the texture
+    CHECK(*std::max_element(errors.begin(), errors.end()) < 10);
     CHECK(rectificationErrors(false, k1, {BOTH})[0] > 20);
 }
 
@@ -373,7 +362,7 @@ TEST_CASE("Depth lines up with an undistorted image, and both have the distortio
     stereo->setInputResolution(WIDTH, HEIGHT);
     stereo->setLeftRightCheck(true);
     stereo->initialConfig->setConfidenceThreshold(245);
-    stereo->setDepthAlign(dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_RIGHT);  // ImageAlign moves it to CAM_B
+    stereo->setDepthAlign(dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_RIGHT);
     auto manip = pipeline.create<dai::node::ImageManip>();
     manip->initialConfig->setUndistort(true);
     manip->setMaxOutputFrameSize(WIDTH * HEIGHT * 3 / 2);
@@ -404,7 +393,7 @@ TEST_CASE("Depth lines up with an undistorted image, and both have the distortio
     }
     const double match = squareMatch(*receive(aligned), Socket::CAM_B);
     CAPTURE(error / count, match);
-    CHECK((error / count < 15) == refinement);  // The rounding to a pixel and two bilinear resamplings of the texture
+    CHECK((error / count < 15) == refinement);
     CHECK((match >= 0.7) == refinement);
 }
 

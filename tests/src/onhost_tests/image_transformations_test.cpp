@@ -1,5 +1,3 @@
-// Add test case for every transformation + edge cases
-
 #include "depthai/common/CameraModel.hpp"
 #include "depthai/common/Extrinsics.hpp"
 #include "depthai/common/ImgTransformations.hpp"
@@ -248,15 +246,6 @@ TEST_CASE("ImgTransformation target coordinate system metadata") {
 #endif
 }
 
-// -----------------------------------------------------------------------------
-// cloneFrame
-// Purpose:
-//   Tests deep copy behavior of ImgFrame:
-//     • Transformation and size information must be preserved in the clone.
-//     • Both original and clone must remain independently valid.
-//     • Changing the original must NOT affect the clone (deep copy).
-//   Also verifies round-trip mapping consistency after scaling.
-// -----------------------------------------------------------------------------
 TEST_CASE("cloneFrame") {
     dai::ImgFrame f1;
     f1.setSourceSize(1920, 1080);
@@ -265,7 +254,6 @@ TEST_CASE("cloneFrame") {
     f1.transformation = dai::ImgTransformation(1920, 1080);
     f1.transformation.addScale(1.25f, 0.75f);
 
-    // YOU MUST UPDATE OUTPUT SIZE!
     unsigned newW = std::round(1920 * 1.25f);
     unsigned newH = std::round(1080 * 0.75f);
     f1.setSize(newW, newH);
@@ -278,23 +266,10 @@ TEST_CASE("cloneFrame") {
 
     REQUIRE(f2->remapPointToSource({10, 10}).x == f1.remapPointToSource({10, 10}).x);
 
-    // Deep copy check:
     f1.setSize(100, 100);
     REQUIRE(f2->getWidth() != 100);
 }
 
-// -----------------------------------------------------------------------------
-// testRotation
-// Purpose:
-//   Validates rotation behavior in ImgTransformation:
-//     1. transformPoint() followed by invTransformPoint() must return the
-//        original point (numerical invertibility).
-//     2. The helper testRotation() is used to verify known rotation results
-//        for various points and angles, ensuring rotation math correctness.
-//
-//   Confirms stable handling of arbitrary rotation centers, angles, and edge
-//   cases (e.g., 0°, ±90°, off-center rotations).
-// -----------------------------------------------------------------------------
 TEST_CASE("testRotation") {
     auto transformation = dai::ImgTransformation(1920, 1080);
     transformation.addRotation(49, dai::Point2f(102, 303));
@@ -313,32 +288,6 @@ TEST_CASE("testRotation") {
     testRotation(dai::Point2f(0, 0), 90, dai::Point2f(0, 0), dai::Point2f(0, 0), dai::Point2f(0, 0));
 }
 
-// -----------------------------------------------------------------------------
-// interFrameRemap
-// Purpose:
-//   Validates full cross-frame geometric remapping between two ImgFrames that
-//   each have different intrinsic matrices, different output resolutions, and
-//   different transformations (including rotations).
-//
-//   This test checks two key properties:
-//
-//   1. Forward mapping correctness:
-//        - A point in frame1 is remapped to frame2.
-//        - The result must match the manually constructed reference transform:
-//            mat2 * intr2 * intr1inv * mat1inv
-//        (This is the full chain: frame1 → sensor → normalized → sensor2 → frame2.)
-//
-//   2. Round-trip invertibility:
-//        - Mapping point: frame1 → frame2 → frame1
-//        - The result must return to the original point (within tolerance).
-//
-//   This test ensures:
-//      • Intrinsic/inverse intrinsic usage is correct.
-//      • Matrix composition (M2 * K2 * K1⁻¹ * M1⁻¹) matches library behavior.
-//      • remapPointBetweenFrames() produces accurate, invertible mappings.
-//      • Transformations involving rotations and differing resolutions remain
-//        mathematically consistent.
-// -----------------------------------------------------------------------------
 TEST_CASE("interFrameRemap") {
     std::array<std::array<float, 3>, 3> intr1 = {{{784.8082885742188, 0.0, 652.2084350585938}, {0.0, 786.7345581054688, 406.1820373535156}, {0.0, 0.0, 1.0}}};
     auto intr1inv = dai::matrix::getMatrixInverse(intr1);
@@ -380,14 +329,8 @@ TEST_CASE("interFrameRemap") {
     REQUIRE_THAT(pt.x, Catch::Matchers::WithinAbs(pt2.x, 0.01));
 }
 
-// -----------------------------------------------------------------------------
-// Purpose:
-//  Compares the custom getOuterRotatedRect implementation against OpenCV's
-//  minAreaRect to ensure they produce similar results.
-// -----------------------------------------------------------------------------
 TEST_CASE("Get outer rect opencv comparison") {
     for(auto i = 0u; i < 10000u; ++i) {
-        // Generate random rect
         float x = static_cast<float>(rand() % 1000);
         float y = static_cast<float>(rand() % 1000);
         float w = static_cast<float>(rand() % 500 + 1);
@@ -483,15 +426,14 @@ TEST_CASE("A crop that covers only padding leaves no valid pixel", "[ImgTransfor
     REQUIRE(transformation.getSize() == std::pair<size_t, size_t>(140, 50));
     transformation.addSrcCrops({dai::RotatedRect(dai::Point2f(240.0f, 50.0f), dai::Size2f(40.0f, 100.0f), 0.0f)});
 
-    CHECK_FALSE(transformation.getSrcMaskPt(0, 0));     // the empty crop has no size, also at the origin
-    CHECK_FALSE(transformation.getSrcMaskPt(100, 50));  // inside the sensor
-    CHECK_FALSE(transformation.getSrcMaskPt(240, 50));  // inside the padding crop
+    CHECK_FALSE(transformation.getSrcMaskPt(0, 0));
+    CHECK_FALSE(transformation.getSrcMaskPt(100, 50));
+    CHECK_FALSE(transformation.getSrcMaskPt(240, 50));
     CHECK_FALSE(transformation.getDstMaskPt(0, 0));
-    CHECK_FALSE(transformation.getDstMaskPt(70, 25));  // output centre
+    CHECK_FALSE(transformation.getDstMaskPt(70, 25));
 }
 
 TEST_CASE("ImageManip source crops map to sensor pixels", "[ImageManip][ImgTransformation]") {
-    // A 400x300 frame of an 800x600 sensor, cropped at (100, 50) with size 200x100, which is (200, 100) with size 400x200 on the sensor
     dai::ImgFrame frame;
     frame.setWidth(400);
     frame.setHeight(300);
@@ -568,7 +510,6 @@ TEST_CASE("Calibrated crops and binning preserve physical ray projections", "[ca
     const auto fullSensor = makeCalibrationReference(CALIBRATION_REFERENCES.front(), dai::CameraModel::Perspective);
     auto output = source;
     output.addCrop(reference.cropX, reference.cropY, reference.cropWidth, reference.cropHeight);
-    // A pure pixel crop translates the principal point and preserves focal lengths.
     CHECK(output.getIntrinsicMatrix()[0][0] == reference.intrinsics[0][0]);
     CHECK(output.getIntrinsicMatrix()[1][1] == reference.intrinsics[1][1]);
     output.addScale(reference.scaleX, reference.scaleY);
@@ -585,8 +526,6 @@ TEST_CASE("Calibrated crops and binning preserve physical ray projections", "[ca
         const auto projected = output.project3DPoint(points[i]);
         CHECK(projected.x == Catch::Approx(expected[i].x).margin(1e-3f));
         CHECK(projected.y == Catch::Approx(expected[i].y).margin(1e-3f));
-        // Cross-reference remapping must also work when the source calibration
-        // grid differs from the full-sensor frame's grid.
         const auto sensorPixel = fullSensor.project3DPoint(points[i]);
         const auto remapped = fullSensor.remapPointTo(output, sensorPixel);
         CHECK(remapped.x == Catch::Approx(expected[i].x).margin(1e-3f));
@@ -638,7 +577,7 @@ TEST_CASE("Frame transport preserves calibration after crop and binning", "[cali
         streamPacketDesc_t packet{};
         packet.data = packetBytes.data();
         packet.length = packetBytes.size();
-        packet.fd = -1;  // Inline transport payload, not shared-memory backing.
+        packet.fd = -1;
         auto received = std::dynamic_pointer_cast<dai::ImgFrame>(dai::StreamMessageParser::parseMessage(&packet));
         REQUIRE(received != nullptr);
         checkReceived(*received);
@@ -683,7 +622,6 @@ TEST_CASE("ImgTransformation::addCrop records source crops in source coordinates
         t.addScale(0.5f, 0.5f);
         t.addCrop(100, 50, 200, 100);
 
-        // In 400x300 scaled space, crop is [100..300] x [50..150] -> in 800x600 source space, [200..600] x [100..300].
         const auto crops = t.getSrcCrops();
         REQUIRE(crops.size() == 1);
         CHECK(crops[0].center.x == Catch::Approx(400.0f));

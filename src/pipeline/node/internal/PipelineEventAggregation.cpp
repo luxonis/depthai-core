@@ -108,7 +108,7 @@ class NodeEventAggregation {
                 case PipelineEvent::Type::OUTPUT_BLOCK:
                     return ongoingSendOutputsEvents;
             }
-            return ongoingMainLoopEvents;  // To silence compiler warning
+            return ongoingMainLoopEvents;
         }();
         auto& timingsBuffer = [&]() -> std::unique_ptr<utility::CircularBuffer<uint64_t>>& {
             switch(event.type) {
@@ -125,7 +125,7 @@ class NodeEventAggregation {
                 case PipelineEvent::Type::OUTPUT_BLOCK:
                     return outputsSendTimingsBuffer;
             }
-            return emptyIntBuffer;  // To silence compiler warning
+            return emptyIntBuffer;
         }();
         auto& fpsBuffer = [&]() -> std::unique_ptr<utility::CircularBuffer<FpsMeasurement>>& {
             switch(event.type) {
@@ -142,7 +142,7 @@ class NodeEventAggregation {
                 case PipelineEvent::Type::OUTPUT_BLOCK:
                     return outputsSendFpsBuffer;
             }
-            return emptyTimeBuffer;  // To silence compiler warning
+            return emptyTimeBuffer;
         }();
 
         if(ongoingEvents == nullptr) ongoingEvents = std::make_unique<utility::CircularBuffer<std::optional<PipelineEvent>>>(eventWaitWindow);
@@ -186,7 +186,7 @@ class NodeEventAggregation {
                 case PipelineEvent::Type::OUTPUT_BLOCK:
                     throw std::runtime_error("INPUT and OUTPUT events should not be pings");
             }
-            return ongoingMainLoopEvents;  // To silence compiler warning
+            return ongoingMainLoopEvents;
         }();
         auto& timingsBuffer = [&]() -> std::unique_ptr<utility::CircularBuffer<uint64_t>>& {
             switch(event.type) {
@@ -200,7 +200,7 @@ class NodeEventAggregation {
                 case PipelineEvent::Type::OUTPUT_BLOCK:
                     throw std::runtime_error("INPUT and OUTPUT events should not be pings");
             }
-            return emptyIntBuffer;  // To silence compiler warning
+            return emptyIntBuffer;
         }();
         auto& fpsBuffer = [&]() -> std::unique_ptr<utility::CircularBuffer<FpsMeasurement>>& {
             switch(event.type) {
@@ -214,7 +214,7 @@ class NodeEventAggregation {
                 case PipelineEvent::Type::OUTPUT_BLOCK:
                     throw std::runtime_error("INPUT and OUTPUT events should not be pings");
             }
-            return emptyTimeBuffer;  // To silence compiler warning
+            return emptyTimeBuffer;
         }();
 
         if(ongoingEvents == nullptr) ongoingEvents = std::make_unique<utility::CircularBuffer<std::optional<PipelineEvent>>>(eventWaitWindow);

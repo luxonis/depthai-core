@@ -73,9 +73,9 @@ inline void fillDepthShiftLut(DepthLut& lut, float shift) {
 }
 
 struct DepthAlignTables {
-    std::vector<float> rectifiedRayZ;       // Source Z per unit rectified depth, for each rectified pixel
-    std::vector<float> alignedDepthScales;  // Target Z scale for each aligned pixel
-    float alignedDepthOffset = 0.0f;        // (R^T T).z
+    std::vector<float> rectifiedRayZ;
+    std::vector<float> alignedDepthScales;
+    float alignedDepthOffset = 0.0f;
 };
 
 inline std::array<float, 3> transposedProductRow2(const Matrix3x3f& a, const Matrix3x3f& b) {
@@ -123,7 +123,7 @@ inline void remapAndShiftDepth(const imgproc::ConstImageView& input,
                                bool shiftPositive,
                                const float* rectifiedRayZ,
                                ParallelFor&& parallelFor = ParallelFor{},
-                               const imgproc::ImageView* shiftSources = nullptr) {  // S32 x 1: the rectified pixel index each shifted pixel came from
+                               const imgproc::ImageView* shiftSources = nullptr) {
     if(std::size(depthLut) != kDepthShiftLutSize) throw std::invalid_argument("remapAndShiftDepth: the table needs 65536 entries");
     if(shiftSources != nullptr && (shiftSources->elem() != imgproc::Elem::S32 || shiftSources->size() != output.size())) {
         throw std::invalid_argument("remapAndShiftDepth: shiftSources must be S32 x 1 of the output size");

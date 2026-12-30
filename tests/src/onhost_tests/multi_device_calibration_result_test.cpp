@@ -82,7 +82,6 @@ TEST_CASE("Multi-device calibration initial guesses accept any socket pair and a
     guess.extrinsics = makeExtrinsics("device-b", CameraBoardSocket::CAM_C, Point3f(0.5f, 0.0f, 0.0f));
     REQUIRE_NOTHROW(calibration->setInitialGuess(guess));
 
-    // A previous result (or a handler built from it) seeds the next run
     REQUIRE_NOTHROW(calibration->setInitialGuesses(std::vector<MultiDeviceExtrinsics>{guess}));
     REQUIRE_NOTHROW(calibration->setInitialGuesses(MultiDeviceCalibrationHandler({guess})));
 
@@ -121,7 +120,6 @@ TEST_CASE("Multi-device calibration initial guesses accept any socket pair and a
     forwardGuess.extrinsics = makeExtrinsics("device-b", CameraBoardSocket::CAM_B, Point3f(0.25f, 0.0f, 0.0f));
     REQUIRE_NOTHROW(calibration->setInitialGuess(forwardGuess));
 
-    // A guess for the same device pair in the opposite direction replaces the previous one
     MultiDeviceExtrinsics reverseGuess;
     reverseGuess.fromDeviceId = "device-b";
     reverseGuess.fromSocket = CameraBoardSocket::CAM_B;

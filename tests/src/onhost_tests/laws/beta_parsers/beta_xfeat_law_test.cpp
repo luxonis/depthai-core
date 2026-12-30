@@ -3,11 +3,11 @@
 static const int W = 144, H = 120, PLACES = 30, LENGTH = 5;
 static const unsigned CW = W / 8, CH = H / 8;
 struct Peak {
-    int place, x, y;  // x and y in the input image
+    int place, x, y;
     float score;
-    Floats cells, descriptor;  // Of the 3 x 3 cells around the peak (LENGTH planes), and at the peak
+    Floats cells, descriptor;
 };
-static double bilinear(const float* p, int h, int w, double x, double y) {  // 0 outside of the picture
+static double bilinear(const float* p, int h, int w, double x, double y) {
     double sum = 0;
     for(int i = 0; i < 4; ++i) {
         const int X = static_cast<int>(std::floor(x)) + i % 2, Y = static_cast<int>(std::floor(y)) + i / 2;
@@ -26,7 +26,6 @@ static Floats sample(const Floats& cells, double x, double y) {
     for(int c = 0; c < LENGTH; ++c) v.push_back(static_cast<float>(bilinear(&unit[c * 9], 3, 3, x, y)));
     return v;
 }
-// Peaks in places of 3 x 3 cells. The reliability is constant in the place, so that its bilinear sample is exact.
 static std::vector<Peak> peaks(Rand& r, int n) {
     std::vector<int> places(PLACES);
     std::iota(places.begin(), places.end(), 0);
@@ -47,7 +46,7 @@ static std::vector<Peak> peaks(Rand& r, int n) {
 static std::shared_ptr<dai::NNData> xfeat(const std::vector<Peak>& peaks, int64_t sequence) {
     const size_t cells = CW * CH;
     Floats feats(LENGTH * cells, 1), keypoints(65 * cells), heat(cells);
-    std::fill(keypoints.begin() + 64 * cells, keypoints.end(), 9.f);  // Channel 64 means "no keypoint"
+    std::fill(keypoints.begin() + 64 * cells, keypoints.end(), 9.f);
     for(const auto& p : peaks) {
         for(int i = 0; i < 9; ++i) {
             const size_t cell = (p.place / 6 * 3 + i / 3) * CW + p.place % 6 * 3 + i % 3;
@@ -58,7 +57,7 @@ static std::shared_ptr<dai::NNData> xfeat(const std::vector<Peak>& peaks, int64_
     }
     return nnData({{"my_feats", {1, LENGTH, CH, CW}, feats}, {"my_keypoints", {1, 65, CH, CW}, keypoints}, {"my_heatmaps", {1, 1, CH, CW}, heat}}, sequence);
 }
-static const Json METADATA{{"original_size", {360, 180}}, {"input_size", {W, H}}};  // 2.5 and 1.5 times larger
+static const Json METADATA{{"original_size", {360, 180}}, {"input_size", {W, H}}};
 static const std::vector<std::string> LAYERS{"my_heatmaps", "my_feats", "my_keypoints"};
 
 static std::vector<Peak> best(std::vector<Peak> v, int limit) {
@@ -125,8 +124,8 @@ TEST_CASE("the XFeat keypoints are the peaks of the keypoint map, the most relia
     const int height = 8 * h, width = 8 * w, limit = r.integer(0, 1) ? 1000 : r.integer(1, 4);
     auto logits = randomFloats(r, channels * h * w, -4, 4);
     const auto heat = randomFloats(r, rows * columns, .1, 1);
-    if(r.integer(0, 1)) logits[0] = 6;                             // The pixel (0, 0) is not a keypoint
-    if(r.integer(0, 3) == 0) logits[r.g() % logits.size()] = NAN;  // No peak in and next to this cell
+    if(r.integer(0, 1)) logits[0] = 6;
+    if(r.integer(0, 3) == 0) logits[r.g() % logits.size()] = NAN;
     Floats map(height * width);
     for(int p = 0; p < height * width; ++p) {
         const int x = p % width, y = p / width, cell = y / 8 * w + x / 8;
@@ -142,7 +141,7 @@ TEST_CASE("the XFeat keypoints are the peaks of the keypoint map, the most relia
         certain &= !(std::abs(map[p] - .05f) < .05 * ROUNDING);
         for(int y = std::max(0, row - 2); y < std::min(height, row + 3); ++y)
             for(int x = std::max(0, column - 2); x < std::min(width, column + 3); ++x) peak &= map[y * width + x] <= map[p];
-        const auto at = [&](const Floats& v, int rows, int columns) {  // The corners of the input image are the corners of the map
+        const auto at = [&](const Floats& v, int rows, int columns) {
             return bilinear(
                 v.data(), rows, columns, static_cast<double>(column) * columns / (width - 1) - .5, static_cast<double>(row) * rows / (height - 1) - .5);
         };
@@ -153,7 +152,6 @@ TEST_CASE("the XFeat keypoints are the peaks of the keypoint map, the most relia
     if(!certain) return;
     Host<dai::TrackedFeatures, node::XFeatStereoParser> host(
         {{"original_size", {2 * width, 3 * height}}, {"input_size", {width, height}}, {"max_keypoints", limit}}, LAYERS);
-    // The same frame two times, with a different descriptor at each peak: each keypoint is its own partner
     const auto out = host(nnData({{"my_feats", {1, 6, 4 * h, 4 * w}, randomFloats(r, 6 * 16 * h * w, -1, 1)},
                                   {"my_keypoints", {1, channels, h, w}, logits},
                                   {"my_heatmaps", {1, 1, rows, columns}, heat}}));

@@ -9,10 +9,7 @@ namespace dai {
  */
 class VppConfig : public Buffer {
    public:
-    enum PatchColoringType : int {
-        RANDOM = 0,
-        MAXDIST = 1  // color the patch with the most distant color
-    };
+    enum PatchColoringType : int { RANDOM = 0, MAXDIST = 1 };
 
     struct InjectionParameters {
         bool useInjection = true;

@@ -94,8 +94,8 @@ struct TemporalFilterParamsImpl {
     std::shared_ptr<std::vector<uint8_t>> history = nullptr;
     std::shared_ptr<std::vector<uint8_t>> persistenceMap = nullptr;
 
-    float alpha = 0.4f;  // The normalized weight of the current pixel
-    uint8_t delta = 20;  // A threshold when a filter is invoked
+    float alpha = 0.4f;
+    uint8_t delta = 20;
     uint8_t currFrameIdx = 0;
 };
 
@@ -115,14 +115,14 @@ class TemporalFilter {
 
     int allocateBuffers(int frameSize);
     void buildPersistenceMap();
-    uint8_t persistenceMode = 255;  // default value: "invalid"
+    uint8_t persistenceMode = 255;
     uint8_t currFrameIdx = 0;
 
     TemporalFilterParamsImpl params = {};
 
-    MemSections rawAccumulatorFrame = {};   // Hold the last frame received for the current profile
-    MemSections rawHistoryFrame = {};       // represents the history over the last 8 frames, 1 bit per frame
-    MemSections rawPersistenceMapLUT = {};  // Lookup table if persistency is enabled
+    MemSections rawAccumulatorFrame = {};
+    MemSections rawHistoryFrame = {};  // represents the history over the last 8 frames, 1 bit per frame
+    MemSections rawPersistenceMapLUT = {};
 };
 
 MedianFilter::MedianFilter() {}
@@ -195,8 +195,7 @@ void recursiveFilterHorizontal(SpatialFilterParamsImpl* params) {
                         val1 = static_cast<T>(filtered + round);
                         im[1] = val1;
                     }
-                } else  // Only the old value is valid - appy holes filling
-                {
+                } else {
                     if(_holesFillingRadius) {
                         if(++currentFill < _holesFillingRadius) im[1] = val1 = val0;
                     }
@@ -207,7 +206,7 @@ void recursiveFilterHorizontal(SpatialFilterParamsImpl* params) {
             im += 1;
         }
 
-        im = image + (v + 1) * _width - 2;  // end of row - two pixels
+        im = image + (v + 1) * _width - 2;
         T val1 = im[1];
         currentFill = 0;
 
@@ -224,8 +223,7 @@ void recursiveFilterHorizontal(SpatialFilterParamsImpl* params) {
                         val0 = static_cast<T>(filtered + round);
                         im[0] = val0;
                     }
-                } else  // 'inertial' hole filling
-                {
+                } else {
                     if(_holesFillingRadius) {
                         if(++currentFill < _holesFillingRadius) im[0] = val0 = val1;
                     }
@@ -381,10 +379,10 @@ void processImpl(TemporalFilterParamsImpl* params) {
             if(!previousVal) {
                 _lastFrame[i] = currentVal;
                 (*history)[i] = mask;
-            } else {  // old and new val
+            } else {
                 T diff = static_cast<T>(fabs(currentVal - previousVal));
 
-                if(diff < deltaZ) {  // old and new val agree
+                if(diff < deltaZ) {
                     (*history)[i] |= mask;
                     float filtered = alpha * currentVal + oneMinusAlpha * previousVal;
                     T result = static_cast<T>(filtered);
@@ -395,11 +393,11 @@ void processImpl(TemporalFilterParamsImpl* params) {
                     (*history)[i] = mask;
                 }
             }
-        } else {               // no currentVal
-            if(previousVal) {  // only case we can help
+        } else {
+            if(previousVal) {
                 unsigned char hist = (*history)[i];
                 unsigned char classification = (*persistenceMap)[hist];
-                if(classification & mask) {  // we have had enough samples lately
+                if(classification & mask) {
                     frame[i] = previousVal;
                 }
             }
@@ -459,7 +457,7 @@ void TemporalFilter::process(std::shared_ptr<dai::ImgFrame>& frame) {
         DAI_CHECK_V(false, "Unsupported frame type. Supported types are RAW16 and RAW8.");
     }
 
-    currFrameIdx = (currFrameIdx + 1) % 8;  // at end of cycle
+    currFrameIdx = (currFrameIdx + 1) % 8;
 }
 
 int TemporalFilter::allocateBuffers(int frameSize) {
@@ -514,51 +512,39 @@ void TemporalFilter::buildPersistenceMap() {
 
     for(size_t i = 0; i < PERSISTENCY_LUT_SIZE; i++) {
         persistenceMapLUT[i] = 0;
-        unsigned char last_7 = !!(i & 1);  // old
+        unsigned char last_7 = !!(i & 1);
         unsigned char last_6 = !!(i & 2);
         unsigned char last_5 = !!(i & 4);
         unsigned char last_4 = !!(i & 8);
         unsigned char last_3 = !!(i & 16);
         unsigned char last_2 = !!(i & 32);
         unsigned char last_1 = !!(i & 64);
-        unsigned char accumulatorFrame = !!(i & 128);  // new
+        unsigned char accumulatorFrame = !!(i & 128);
 
         if(persistenceMode == 1) {
             int sum = accumulatorFrame + last_1 + last_2 + last_3 + last_4 + last_5 + last_6 + last_7;
-            if(sum >= 8)  // valid in eight of the last eight frames
-                persistenceMapLUT[i] = 1;
-        } else if(persistenceMode == 2)  // <--- default choice in current libRS implementation
-        {
+            if(sum >= 8) persistenceMapLUT[i] = 1;
+        } else if(persistenceMode == 2) {
             int sum = accumulatorFrame + last_1 + last_2;
-            if(sum >= 2)  // valid in two of the last three frames
-                persistenceMapLUT[i] = 1;
-        } else if(persistenceMode == 3)  // <--- default choice recommended
-        {
+            if(sum >= 2) persistenceMapLUT[i] = 1;
+        } else if(persistenceMode == 3) {
             int sum = accumulatorFrame + last_1 + last_2 + last_3;
-            if(sum >= 2)  // valid in two of the last four frames
-                persistenceMapLUT[i] = 1;
+            if(sum >= 2) persistenceMapLUT[i] = 1;
         } else if(persistenceMode == 4) {
             int sum = accumulatorFrame + last_1 + last_2 + last_3 + last_4 + last_5 + last_6 + last_7;
-            if(sum >= 2)  // valid in two of the last eight frames
-                persistenceMapLUT[i] = 1;
+            if(sum >= 2) persistenceMapLUT[i] = 1;
         } else if(persistenceMode == 5) {
             int sum = accumulatorFrame + last_1;
-            if(sum >= 1)  // valid in one of the last two frames
-                persistenceMapLUT[i] = 1;
+            if(sum >= 1) persistenceMapLUT[i] = 1;
         } else if(persistenceMode == 6) {
             int sum = accumulatorFrame + last_1 + last_2 + last_3 + last_4;
-            if(sum >= 1)  // valid in one of the last five frames
-                persistenceMapLUT[i] = 1;
-        } else if(persistenceMode == 7)  //  <--- most filling
-        {
+            if(sum >= 1) persistenceMapLUT[i] = 1;
+        } else if(persistenceMode == 7) {
             int sum = accumulatorFrame + last_1 + last_2 + last_3 + last_4 + last_5 + last_6 + last_7;
-            if(sum >= 1)  // valid in one of the last eight frames
-                persistenceMapLUT[i] = 1;
-        } else if(persistenceMode == 8)  //  <--- all 1's
-        {
+            if(sum >= 1) persistenceMapLUT[i] = 1;
+        } else if(persistenceMode == 8) {
             persistenceMapLUT[i] = 1;
-        } else  // all others, including 0, no persistance
-        {
+        } else {
         }
     }
 
@@ -839,7 +825,7 @@ void ImageFilters::run() {
         std::shared_ptr<dai::ImgFrame> filteredFrame = filters.size() == 0 ? frame : frame->clone();
 
         for(const auto& filter : filters) {
-            filter->process(filteredFrame);  // inplace filter
+            filter->process(filteredFrame);
         }
         auto tProcessed = std::chrono::steady_clock::now();
 

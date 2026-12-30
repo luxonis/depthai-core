@@ -10,7 +10,6 @@
 #include <string>
 #include <thread>
 
-// Nodes
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/device/EepromError.hpp"
 
@@ -51,27 +50,17 @@ TEST_CASE("EEPROM modify + round-trip") {
     auto device = std::make_shared<dai::Device>();
     REQUIRE(device != nullptr);
 
-    // Always restore
     EepromRestoreGuard restore(device);
 
-    //
-    // 1. Read the factory EEPROM
-    //
     dai::CalibrationHandler factoryCalib = device->readCalibration();
     dai::EepromData eeprom = factoryCalib.getEepromData();
 
-    //
-    // 2. Modify ONLY allowed fields
-    //
     eeprom.housingExtrinsics.toCameraSocket = dai::CameraBoardSocket::CAM_B;
     eeprom.housingExtrinsics.translation = {1.f, 2.f, 3.f};
     eeprom.housingExtrinsics.specTranslation = {1.f, 2.f, 3.f};
 
     eeprom.housingExtrinsics.rotationMatrix = {{1.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f, 1.f}};
 
-    //
-    // 3. Repack
-    //
     dai::CalibrationHandler modifiedCalib(eeprom);
     const bool storesRefinements = device->getPlatform() == dai::Platform::RVC4;
     dai::DistortionRefinement refinement;
@@ -82,14 +71,8 @@ TEST_CASE("EEPROM modify + round-trip") {
         modifiedCalib.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, refinement);
     }
 
-    //
-    // 4. Flash — ALLOWED because we didn't touch protected fields
-    //
     REQUIRE_NOTHROW(device->flashCalibration(modifiedCalib));
 
-    //
-    // 5. Read back and test
-    //
     auto readBack = device->readCalibration();
     auto eeprom2 = readBack.getEepromData();
 
@@ -104,7 +87,7 @@ TEST_CASE("EEPROM modify + round-trip") {
     for(int r = 0; r < 3; r++)
         for(int c = 0; c < 3; c++) REQUIRE(eeprom2.housingExtrinsics.rotationMatrix[r][c] == Catch::Approx(expected[r][c]));
 
-    if(storesRefinements) {  // Kept until a calibration without one is flashed
+    if(storesRefinements) {
         const auto stored = readBack.getDistortionRefinement(dai::CameraBoardSocket::CAM_B);
         REQUIRE(stored.has_value());
         CHECK(stored->nx == refinement.nx);
@@ -183,7 +166,6 @@ TEST_CASE("RVC4 EEPROM rejects invalid matrices, oversized fields, and invalid v
 
     const dai::EepromData original = device->readCalibration().getEepromData();
 
-    // Non-3x3 matrix must be rejected instead of reading out of bounds, naming the offending field.
     {
         dai::EepromData badRows = original;
         badRows.housingExtrinsics.toCameraSocket = dai::CameraBoardSocket::CAM_B;
@@ -196,7 +178,6 @@ TEST_CASE("RVC4 EEPROM rejects invalid matrices, oversized fields, and invalid v
         REQUIRE_THROWS_WITH(device->flashCalibration(dai::CalibrationHandler(badCols)), Catch::Matchers::ContainsSubstring("housingExtrinsics.rotationMatrix"));
     }
 
-    // Arbitrary upper-16-bit values (including bit-subsets of 0x55AA0000) and out-of-range versions must be rejected.
     for(const uint32_t badVersion : {0u, 99u, 0x10000007u, 0x55000007u}) {
         CAPTURE(badVersion);
         dai::EepromData bad = original;
@@ -205,7 +186,6 @@ TEST_CASE("RVC4 EEPROM rejects invalid matrices, oversized fields, and invalid v
         REQUIRE_THROWS_WITH(device->flashCalibration(dai::CalibrationHandler(bad)), Catch::Matchers::ContainsSubstring("version"));
     }
 
-    // Exact-capacity non-protected string (7 chars in char[8]) succeeds; 8 chars must be rejected.
     {
         dai::EepromData exactCustom = original;
         exactCustom.boardCustom = "1234567";
@@ -217,14 +197,12 @@ TEST_CASE("RVC4 EEPROM rejects invalid matrices, oversized fields, and invalid v
         REQUIRE_THROWS_AS(device->flashCalibration(dai::CalibrationHandler(tooLongCustom)), dai::EepromError);
     }
 
-    // Oversized distortion coefficients (> 14) must be rejected.
     if(!original.cameraData.empty()) {
         dai::EepromData badDistortion = original;
         badDistortion.cameraData.begin()->second.distortionCoeff.assign(15, 0.0f);
         REQUIRE_THROWS_AS(device->flashCalibration(dai::CalibrationHandler(badDistortion)), dai::EepromError);
     }
 
-    // More than MAX_CAMERAS (8) camera entries must be rejected.
     {
         dai::EepromData tooManyCameras = original;
         const std::array<dai::CameraBoardSocket, 9> sockets = {dai::CameraBoardSocket::CAM_A,
@@ -242,7 +220,6 @@ TEST_CASE("RVC4 EEPROM rejects invalid matrices, oversized fields, and invalid v
         REQUIRE_THROWS_AS(device->flashCalibration(dai::CalibrationHandler(tooManyCameras)), dai::EepromError);
     }
 
-    // Rejected flashes must leave the last valid EEPROM data intact.
     CHECK(device->readCalibration().getEepromData().boardCustom == "1234567");
     REQUIRE_NOTHROW(restore.restore());
 }
@@ -273,7 +250,6 @@ TEST_CASE("RVC4 EEPROM protected-field roundtrip for 16/24-char deviceName, 25-c
         REQUIRE_THROWS_AS(device->flashCalibration(dai::CalibrationHandler(tooLong)), dai::EepromError);
     }
 
-    // V3 calibration store + load must preserve V3 fields (boardName, boardRev, FOV, rectifiedRotationLeft, baselines).
     {
         dai::EepromData v3{};
         v3.version = 3;

@@ -148,10 +148,8 @@ void runRotatedCoverageTest(bool runOnHost, bool distorted = false) {
         REQUIRE(aligned->getHeight() == 48);
         REQUIRE(aligned->getType() == dai::ImgFrame::Type::RAW16);
 
-        // Project an outer source point independently of the rectification maps.
         const auto r = depthTransformation.getRotationMatrixTo(imageTransformation);
         const auto t = depthTransformation.getTranslationVectorTo(imageTransformation, false, dai::LengthUnit::MILLIMETER);
-        // This known ray lands exactly on an integer source pixel, with or without radial distortion.
         const float rayX = sign * 0.375f;
         const float sourceX = 32.0f + 64.0f * rayX * (1.0f + (distorted ? distortion[0] * rayX * rayX : 0.0f));
         REQUIRE(std::abs(sourceX - std::round(sourceX)) < 1e-4f);
@@ -275,7 +273,6 @@ void runFourPixelProjectionTest(bool runOnHost) {
         }
         input->setData(std::move(pixels));
 
-        // Independently deproject the actual depth image; do not use the node's rectification maps.
         std::vector<cv::Point2d> observed, rays;
         std::vector<uint16_t> observedDepths;
         const auto& sourceData = input->getData();
@@ -362,7 +359,6 @@ void runFourPixelProjectionTest(bool runOnHost) {
     }
 }
 
-// A turned or flipped image (ImageManip) shows the same scene as the image before it, so Align must give the same output for both.
 void runTurnedSourceTest(bool runOnHost) {
     constexpr int SIZE = 64;
     const std::array<std::array<float, 3>, 3> k = {{{48.0f, 0.0f, 32.0f}, {0.0f, 48.0f, 32.0f}, {0.0f, 0.0f, 1.0f}}};
@@ -435,13 +431,11 @@ void runTurnedSourceTest(bool runOnHost) {
         }
         pipeline.stop();
 
-        // The plain run moves the image to the right by the disparity of the static depth plane: baseline * fx / plane
         cv::Mat expected = plain;
         if(turn.staticDepthPlane != 0) {
             const float shift = turn.baseline * k[0][0] / turn.staticDepthPlane;
             if(!isDepth) expected = shiftAlongX(plain, shift);
         }
-        // Compare the center of the image, which the turned image shows completely
         const auto compare = [&](const cv::Mat& a, const cv::Mat& b) {
             int checked = 0, same = 0;
             double maxDifference = 0.0;
@@ -465,9 +459,9 @@ void runTurnedSourceTest(bool runOnHost) {
         const auto [checked, same, maxDifference] = compare(outputs[0], outputs[1]);
         CAPTURE(checked, same, maxDifference);
         if(isDepth) {
-            CHECK(same == checked);  // A 90 deg turn and a flip move whole pixels
+            CHECK(same == checked);
         } else {
-            CHECK(maxDifference <= 3.0);  // The turned image goes through one more bilinear resampling
+            CHECK(maxDifference <= 3.0);
         }
     }
 }
@@ -476,7 +470,7 @@ void runTurnedSourceTest(bool runOnHost) {
 // from the camera model, for an image at two static depth planes (changed at run time) and for depth of a tilted plane.
 void runTurnedDistortedSourceTest(bool runOnHost) {
     constexpr int W = 80, H = 56;
-    constexpr float BASELINE = 200.0f, PLANE_Z = 1500.0f, PLANE_TILT = 0.8f;  // Depth plane in the target frame: Z = PLANE_Z + PLANE_TILT * X
+    constexpr float BASELINE = 200.0f, PLANE_Z = 1500.0f, PLANE_TILT = 0.8f;
     const std::array<std::array<float, 3>, 3> sourceK = {{{60.0f, 0.0f, 37.0f}, {0.0f, 36.0f, 26.0f}, {0.0f, 0.0f, 1.0f}}};
     const std::array<std::array<float, 3>, 3> targetK = {{{58.0f, 0.0f, 40.0f}, {0.0f, 44.0f, 28.0f}, {0.0f, 0.0f, 1.0f}}};
     const std::vector<float> distortion = {-0.12f, 0.03f, 0.002f, -0.001f, 0.0f};
@@ -498,12 +492,11 @@ void runTurnedDistortedSourceTest(bool runOnHost) {
     for(int y = 0; y < H; ++y) {
         for(int x = 0; x < W; ++x) {
             plainGray.at<uint8_t>(y, x) = static_cast<uint8_t>(std::lround(128.0 + 60.0 * std::sin(x / 8.0) * std::cos(y / 9.0)));
-            const float z = (PLANE_Z + PLANE_TILT * BASELINE) / (1.0f - PLANE_TILT * sourceRays[y * W + x].x);  // Source point X_s = X - BASELINE
+            const float z = (PLANE_Z + PLANE_TILT * BASELINE) / (1.0f - PLANE_TILT * sourceRays[y * W + x].x);
             plainDepth.at<uint16_t>(y, x) = static_cast<uint16_t>(std::lround(z));
         }
     }
 
-    // Plain source pixel seen by a target pixel at depth z, and whether the (turned) source image shows it with a 2 pixel margin
     const auto sourcePixelOf = [&](const std::vector<float>& depths, std::vector<cv::Point2f>& pixels) {
         std::vector<cv::Point3f> points;
         for(int y = 0; y < H; ++y) {
@@ -540,7 +533,7 @@ void runTurnedDistortedSourceTest(bool runOnHost) {
             dai::Pipeline pipeline(!runOnHost);
             auto align = pipeline.create<dai::node::Align>();
             align->setRunOnHost(runOnHost);
-            align->setInterpolation(dai::Interpolation::BILINEAR);  // Depth always uses the nearest pixel
+            align->setInterpolation(dai::Interpolation::BILINEAR);
             align->inputConfig.setWaitForMessage(true);
             auto configQueue = align->inputConfig.createInputQueue();
             auto inputQueue = align->input.createInputQueue();
@@ -585,7 +578,7 @@ void runTurnedDistortedSourceTest(bool runOnHost) {
                         ++checked;
                         if(isDepth) {
                             const auto planeDepth = [&](float column) { return PLANE_Z / (1.0f - PLANE_TILT * (column - targetK[0][2]) / targetK[0][0]); };
-                            const float lowest = std::min(planeDepth(x - 2.0f), planeDepth(x + 2.0f));  // Nearest sampling and the splat to u + 1
+                            const float lowest = std::min(planeDepth(x - 2.0f), planeDepth(x + 2.0f));
                             const float highest = std::max(planeDepth(x - 2.0f), planeDepth(x + 2.0f));
                             const float depth = aligned.at<uint16_t>(y, x);
                             matched += depth >= 0.995f * lowest && depth <= 1.005f * highest;
@@ -664,7 +657,6 @@ void runAlignUnusableBoundsTest(bool runOnHost) {
         pipeline.start();
         imageQueue->send(image);
         depthQueue->send(depth);
-        // The node falls back to the input-size canvas and keeps running, instead of stopping the pipeline.
         bool timedOut = false;
         auto aligned = outputQueue->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
         pipeline.stop();
@@ -821,7 +813,6 @@ TEST_CASE("Test alignment rejects unsafe rectified bounds") {
         cv::stereoRectify(k, distortion, k, distortion, {64, 48}, rotation, translation, r1, r2, p1, p2, q);
         REQUIRE(rectifiedBoundsOf({64, 48}, k, distortion, r1, {64, 48}, k, r2) == cv::Rect(0, 0, 64, 48));
     }
-    // Chroma padding can exceed the pixel budget even when the unpadded size fits.
     REQUIRE(dai::detail::isRectifiedSizeSupported(4095, 4097));
     REQUIRE_FALSE(dai::detail::isRectifiedSizeSupported(4096, 4098));
     REQUIRE_FALSE(dai::detail::isRectifiedSizeSupported(0, 48));
@@ -868,11 +859,11 @@ TEST_CASE("Test alignment bounds of a turned source fall back to its footprint")
     turned.addRotation(90.0f, dai::Point2f(40.0f, 20.0f, false));
     const cv::Mat turnedK = dai::matrix::matrix3x3ToCvMat(turned.getIntrinsicMatrix());
     const cv::Mat identity = cv::Mat::eye(3, 3, CV_32F);
-    const double angle = 100.0 * CV_PI / 180.0;  // Target rays behind the rectified camera: the geometry gives no usable bounds
+    const double angle = 100.0 * CV_PI / 180.0;
     const cv::Mat behind = (cv::Mat_<float>(3, 3) << std::cos(angle), 0, std::sin(angle), 0, 1, 0, -std::sin(angle), 0, std::cos(angle));
     const cv::Rect bounds =
         rectifiedBoundsOf({80, 40}, turnedK, {}, identity, {80, 40}, dai::matrix::matrix3x3ToCvMat(k), behind, rectifiedCameraMatrixOf(turnedK));
-    const cv::Rect expected(20, -20, 40, 80);  // The 80x40 image turned about its centre stands 40 wide and 80 high
+    const cv::Rect expected(20, -20, 40, 80);
     CAPTURE(bounds);
     CHECK(std::abs(bounds.x - expected.x) <= 1);
     CHECK(std::abs(bounds.y - expected.y) <= 1);
@@ -894,7 +885,7 @@ TEST_CASE("Test alignment bounds of a turned source throw when its footprint is 
 }
 
 namespace {
-bool checkTurnedSourceMaps(unsigned seed) {  // Returns false when the camera model gives no bounds to check for this seed
+bool checkTurnedSourceMaps(unsigned seed) {
     std::mt19937 rng(seed);
     const auto uniform = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(rng); };
     const auto coin = [&]() { return std::bernoulli_distribution(0.5)(rng); };
@@ -924,7 +915,6 @@ bool checkTurnedSourceMaps(unsigned seed) {  // Returns false when the camera mo
     REQUIRE(rectifiedK.at<float>(0, 0) > 0.0f);
     REQUIRE(rectifiedK.at<float>(1, 1) > 0.0f);
 
-    // Map: every rectified pixel samples the turned image where the camera model projects its ray
     const cv::Size mapSize(41, 31);
     cv::Mat mapX, mapY;
     initRectifyMapOf(turnedK, distortionMat, identity, rectifiedK, mapSize, mapX, mapY);
@@ -953,7 +943,6 @@ bool checkTurnedSourceMaps(unsigned seed) {  // Returns false when the camera mo
     CAPTURE(maxError);
     CHECK(maxError < 1e-4);
 
-    // Differential: undistorting the turned pixel gives the ray that OpenCV gives for the same point of the plain image
     const cv::TermCriteria criteria(cv::TermCriteria::COUNT, 30, 0.01);
     std::vector<cv::Point2f> plainInside;
     for(int i = 0; i < 64; ++i) plainInside.emplace_back(float(uniform(0.1, 0.9) * width), float(uniform(0.1, 0.9) * height));
@@ -972,7 +961,6 @@ bool checkTurnedSourceMaps(unsigned seed) {  // Returns false when the camera mo
         CHECK(std::abs(normalized[i].y - plainNormalized[i].y) < 1e-3);
     }
 
-    // Bounds hold every pixel of the turned source, and the target on the rectified canvas
     const std::array<std::array<float, 3>, 3> smallTargetK = {{{k[0][0], 0.0f, 2.0f}, {0.0f, k[1][1], 2.0f}, {0.0f, 0.0f, 1.0f}}};
     const auto [turnedWidth, turnedHeight] = turned.getSize();
     const cv::Rect bounds = rectifiedBoundsOf(
@@ -1013,7 +1001,7 @@ bool checkTurnedSourceMaps(unsigned seed) {  // Returns false when the camera mo
 
 TEST_CASE("Test alignment maps of a turned source match the camera model for random ImageManip transforms") {
     int boundsChecks = 0;
-    for(unsigned seed = 0; seed < 200; ++seed) {  // Fixed seeds: each run tests the same 200 transforms
+    for(unsigned seed = 0; seed < 200; ++seed) {
         CAPTURE(seed);
         if(checkTurnedSourceMaps(seed)) ++boundsChecks;
     }
@@ -1113,7 +1101,6 @@ TEST_CASE("Test Align reads a planar frame with a padded stride or with only p1O
     CHECK(align(64, 16) == tight);
 }
 
-// The planes are remapped on their own, so luma and chroma values that no BGR color has pass through unchanged
 TEST_CASE("Test Align keeps the bytes of a frame with a plane offset for an unchanged view on host") {
     constexpr int W = 64, H = 48;
     const std::array<std::array<float, 3>, 3> k = {{{48.0f, 0.0f, 32.0f}, {0.0f, 48.0f, 24.0f}, {0.0f, 0.0f, 1.0f}}};
@@ -1172,7 +1159,7 @@ TEST_CASE("Test Align keeps depth holes black in NV12 and YUV420p frames of a Me
         return dai::ImgTransformation(
             W, H, k, dai::CameraModel::Perspective, {}, dai::Extrinsics(identity, {x, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER));
     };
-    const auto source = transformationAt(40.0f), target = transformationAt(0.0f);  // 2 pixels of shift at a depth of 1 m
+    const auto source = transformationAt(40.0f), target = transformationAt(0.0f);
     const auto type = GENERATE(dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::YUV420p);
     CAPTURE(static_cast<int>(type));
     const bool interleaved = type == dai::ImgFrame::Type::NV12;

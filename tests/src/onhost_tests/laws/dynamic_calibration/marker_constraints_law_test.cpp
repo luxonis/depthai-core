@@ -3,17 +3,17 @@
 #include <fstream>
 
 #include "rig.hpp"
-constexpr int CELL = 8, SIDE = 8 * CELL;  // Pixels of a marker in the texture: 6 cells and a white border
+constexpr int CELL = 8, SIDE = 8 * CELL;
 
-struct Scene {  // Two ArUco markers (DICT_4X4_50: 0 and 1), 0.6 and 1.2 m away
+struct Scene {
     Rand r{21};
     Rig rig{r, false};
-    std::array<cv::Vec3d, 2> markers = addMarkers();  // The centres in the housing, in meters
+    std::array<cv::Vec3d, 2> markers = addMarkers();
     dai::CalibrationHandler truth = rig.calibration(), start = knocked(r, rig);
     std::shared_ptr<dai::MessageGroup> images = rig.images();
     double distance = cv::norm(markers[0] - markers[1]);
-    double toA = cv::norm(markers[0] - cv::Vec3d(0.03, 0, 0));  // CAM_A is not an input of the node
-    double size = 6 * CELL * 1.2 / F;                           // Marker 1
+    double toA = cv::norm(markers[0] - cv::Vec3d(0.03, 0, 0));
+    double size = 6 * CELL * 1.2 / F;
 
     std::array<cv::Vec3d, 2> addMarkers() {
         const std::array<std::string, 2> codes = {"1011010100110010", "0000111110011010"};
@@ -22,7 +22,7 @@ struct Scene {  // Two ArUco markers (DICT_4X4_50: 0 and 1), 0.6 and 1.2 m away
             const auto& [z, plane] = rig.planes[2 - id];
             auto [texture, mask] = plane;
             const cv::Rect place(id == 0 ? 130 : 270, 108, SIDE, SIDE);
-            if(id == 1) rig.planes[2].second[1](cv::Rect(place.x - 40, place.y - 20, SIDE + 80, SIDE + 40)) = 0;  // Nothing in front of it
+            if(id == 1) rig.planes[2].second[1](cv::Rect(place.x - 40, place.y - 20, SIDE + 80, SIDE + 40)) = 0;
             mask(place) = 255, texture(place) = 255;
             texture(cv::Rect(place.x + CELL, place.y + CELL, 6 * CELL, 6 * CELL)) = 0;
             for(int i = 0; i < 16; ++i)
@@ -49,7 +49,7 @@ TEST_CASE("an image set counts for the calibration only when two cameras see eac
     int sets = 0;
     std::shared_ptr<dai::CoverageData> last;
     Rand r(5);
-    std::vector<std::array<View, 2>> cases(4, {SEEN, SEEN});  // Of marker 1 in left and right: each combination, and some more good ones
+    std::vector<std::array<View, 2>> cases(4, {SEEN, SEEN});
     for(int n = 0; n < 16; ++n) cases.push_back({View(n / 4), View(n % 4)});
     for(int n = static_cast<int>(cases.size()) - 1; n > 0; --n) std::swap(cases[static_cast<size_t>(n)], cases[static_cast<size_t>(r.integer(0, n))]);
     for(size_t i = 0; i < cases.size(); ++i) {
@@ -68,13 +68,13 @@ TEST_CASE("an image set counts for the calibration only when two cameras see eac
             if(view == SMALL) {
                 const int inner = 3 * CELL + 1;
                 cv::resize(marker, image(cv::Rect(place.tl(), cv::Size(inner, inner))), {inner, inner}, 0, 0, cv::INTER_AREA);
-                smallPx = std::max(smallPx, 6 * CELL * s.rig.cameras.at(socket).k(0, 0) / F * inner / SIDE);  // The width: the height has more pixels
+                smallPx = std::max(smallPx, 6 * CELL * s.rig.cameras.at(socket).k(0, 0) / F * inner / SIDE);
             }
             auto f = std::make_shared<dai::ImgFrame>(*seen);
             f->setCvFrame(image, dai::ImgFrame::Type::GRAY8);
             d.images->add(name, f);
         }
-        const int command = r.integer(0, 2);  // Load, calibrate continuously, or forget the older sets first
+        const int command = r.integer(0, 2);
         CAPTURE(i, views[0], views[1], command);
         if(command == 2) d.step(Control::resetData()), sets = 0;
         const auto t = d.step(command == 1 ? Control::startCalibration(0) : Control::loadImage());
@@ -93,8 +93,8 @@ TEST_CASE("an image set counts for the calibration only when two cameras see eac
             if(views[side] == SEEN) seen.push_back(INPUTS[side].second);
         CHECK((m.seenBy.at(0).size() == 2 && (m.seenBy.count(1) ? m.seenBy.at(1) : std::vector<Socket>{}) == seen));
         CHECK(m.tooSmallPx.size() == size_t(small));
-        if(small) CHECK_THAT(m.tooSmallPx.at(1), WithinAbs(smallPx, 2));  // Each of the two corners is less than 1 px off
-        if(!accepted) {                                                   // Both messages come, and the data stays as it was
+        if(small) CHECK_THAT(m.tooSmallPx.at(1), WithinAbs(smallPx, 2));
+        if(!accepted) {
             REQUIRE(t.results.size() == 1);
             CHECK(t.results[0]->info == std::string("Image set skipped: markers not seen by two cameras: 1") + (small ? " (too small: 1)" : ""));
             const auto numbers = [](const dai::CoverageData& x) {
@@ -115,8 +115,7 @@ TEST_CASE("a calibration that contradicts a measured length is refused, and the 
         const std::array<std::string, 3> names = {"the distance between markers 0 and 1", "the distance between marker 0 and CAM_A", "the size of marker 1"};
         dai::WorldConstraints c;
         c.markerDistances = {{0, 1, static_cast<float>(wrong[0] * s.distance)}};
-        c.socketDistances = {{0, Socket::CAM_A, static_cast<float>(wrong[1] * s.toA)},
-                             {1, Socket::CAM_B, static_cast<float>(cv::norm(s.markers[1]))}};  // CAM_B is the origin
+        c.socketDistances = {{0, Socket::CAM_A, static_cast<float>(wrong[1] * s.toA)}, {1, Socket::CAM_B, static_cast<float>(cv::norm(s.markers[1]))}};
         c.markerSizes = {{1, static_cast<float>(wrong[2] * s.size)}};
         Driver d(s.images, s.truth, s.start, [&](Driver& x) { x.node->setWorldConstraints(c); });
         d.step(Control::loadImage());
@@ -131,7 +130,7 @@ TEST_CASE("a calibration that contradicts a measured length is refused, and the 
         }
         CHECK_THAT(result->info, Catch::Matchers::StartsWith("World constraints could not be validated: the "));
         for(size_t i = 0; i < 3; ++i) CHECK((result->info.find(names[i] + " is configured as") != std::string::npos) == (wrong[i] != 1));
-        CHECK((result->info.find("; ") != std::string::npos) == (wrong[0] * wrong[1] > 1.4));  // Two names in one message
+        CHECK((result->info.find("; ") != std::string::npos) == (wrong[0] * wrong[1] > 1.4));
     }
 }
 
@@ -171,5 +170,5 @@ TEST_CASE("the threads of the calibration library have the number, the niceness 
     const int cpus = static_cast<int>(std::thread::hardware_concurrency()), threads = std::clamp(cpus, 2, 3), before = getpriority(PRIO_PROCESS, 0);
     CHECK(check({std::nullopt, 1, std::nullopt, std::vector<uint32_t>{cpu}}, first, before) == 2);
     CHECK(check({threads, 1, 19, std::nullopt}, first, 19) == threads);
-    CHECK(check({0, cpus + 1, std::nullopt, std::vector<uint32_t>{}}, all, 19) == threads);  // A count that is not possible and an empty field change nothing
+    CHECK(check({0, cpus + 1, std::nullopt, std::vector<uint32_t>{}}, all, 19) == threads);
 }

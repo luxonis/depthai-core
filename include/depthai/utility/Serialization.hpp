@@ -13,7 +13,7 @@
 
 #include "NlohmannJsonCompat.hpp"
 
-#ifndef __has_feature           // Optional of course.
+#ifndef __has_feature
     #define __has_feature(x) 0  // Compatibility with non-clang compilers.
 #endif
 #if __has_feature(cxx_exceptions) || defined(__cpp_exceptions) || (defined(_MSC_VER) && defined(_CPPUNWIND)) || defined(__EXCEPTIONS)
@@ -107,7 +107,7 @@ class VectorWriter {
 };
 // NOLINTEND
 
-template <SerializationType TYPE, typename T, std::enable_if_t<TYPE == SerializationType::LIBNOP, bool> = true>  // Throws; without exceptions returns false
+template <SerializationType TYPE, typename T, std::enable_if_t<TYPE == SerializationType::LIBNOP, bool> = true>
 inline bool serialize(const T& obj, std::vector<std::uint8_t>& data) {
     nop::Serializer<VectorWriter> serializer{std::move(data)};
     auto status = serializer.Write(obj);

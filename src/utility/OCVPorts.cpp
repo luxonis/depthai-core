@@ -83,7 +83,7 @@ static int SklanskyPort(PointPort<Tp>** array, int start, int end, int* stack, i
     stack[1] = pcur;
     stack[2] = pnext;
 
-    end += incr;  // make end = afterend
+    end += incr;
 
     while(pnext != end) {
         Tp cury = array[pcur]->y;
@@ -94,7 +94,7 @@ static int SklanskyPort(PointPort<Tp>** array, int start, int end, int* stack, i
             Tp ax = array[pcur]->x - array[pprev]->x;
             Tp bx = array[pnext]->x - array[pcur]->x;
             Tp ay = cury - array[pprev]->y;
-            DotTp convexity = static_cast<DotTp>(ay) * static_cast<DotTp>(bx) - static_cast<DotTp>(ax) * static_cast<DotTp>(by);  // if >0 then convex angle
+            DotTp convexity = static_cast<DotTp>(ay) * static_cast<DotTp>(bx) - static_cast<DotTp>(ax) * static_cast<DotTp>(by);
 
             if(sign(convexity) == sign2 && (ax != 0 || ay != 0)) {
                 pprev = pcur;
@@ -416,8 +416,8 @@ static void rotatingCalipersPort(const PointPort<float>* points, int n, int mode
                     buf[6] = area;
                 }
             } break;
-        } /*switch */
-    } /* for */
+        }
+    }
 
     switch(mode) {
         case CALIPERS_MINAREARECT: {

@@ -9,7 +9,6 @@
 #include "depthai/pipeline/node/Camera.hpp"
 
 void testBenchmarkIn(bool benchmarkInRunOnHost, bool benchmarkOutRunOnHost, float fps, bool passthrough) {
-    // Create pipeline
     dai::Pipeline p;
     auto benchmarkIn = p.create<dai::node::BenchmarkIn>();
     benchmarkIn->setRunOnHost(benchmarkInRunOnHost);

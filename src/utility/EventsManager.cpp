@@ -78,7 +78,7 @@ bool isCacheEntry(const std::filesystem::directory_entry& entry, const std::stri
 std::string toPathComponent(const std::string& text) {
     std::string component;
     for(const unsigned char c : text) {
-        if((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {  // %XX for the rest: valid on every OS
+        if((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
             component += static_cast<char>(c);
         } else {
             component += fmt::format("%{:02X}", c);
@@ -480,15 +480,15 @@ bool EventsManager::fetchConfigurationLimits(const bool retryOnFail) {
             if(logResponse) {
                 logger::info("ApiUsage response: \n{}", apiUsage->DebugString());
             }
-            maxFileSizeBytes = apiUsage->files().max_file_size_bytes();           //
-            remainingStorageBytes = apiUsage->files().remaining_storage_bytes();  //
+            maxFileSizeBytes = apiUsage->files().max_file_size_bytes();
+            remainingStorageBytes = apiUsage->files().remaining_storage_bytes();
             bytesPerHour = apiUsage->files().bytes_per_hour_rate();
             uploadsPerHour = apiUsage->files().uploads_per_hour_rate();
-            maxGroupsPerBatch = apiUsage->files().groups_per_allocation();         //
-            maxFilesPerGroup = apiUsage->files().files_per_group_in_allocation();  //
+            maxGroupsPerBatch = apiUsage->files().groups_per_allocation();
+            maxFilesPerGroup = apiUsage->files().files_per_group_in_allocation();
             eventsPerHour = apiUsage->events().events_per_hour_rate();
             snapsPerHour = apiUsage->events().snaps_per_hour_rate();
-            eventsPerRequest = apiUsage->events().events_per_request();  //
+            eventsPerRequest = apiUsage->events().events_per_request();
 
             return true;
         }

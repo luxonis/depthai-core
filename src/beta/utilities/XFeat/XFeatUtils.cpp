@@ -20,7 +20,7 @@ namespace {
 constexpr float NMS_THRESHOLD = 0.05f;  // Exclusive threshold, hard-coded by the source detect_and_compute
 constexpr int NMS_KERNEL_SIZE = 5;
 constexpr float SOFTMAX_TEMPERATURE = 1.0f;
-constexpr std::size_t UNFOLD_CELL = 8;  // Channel r * 8 + c maps to offset (r, c) of an 8x8 cell
+constexpr std::size_t UNFOLD_CELL = 8;
 
 struct BilinearTap {  // float64 weights: the source's int32 neighbor minus position promotes to float64 in numpy
     std::int32_t xi0, xi1, yi0, yi1;
@@ -268,7 +268,7 @@ std::optional<XFeatResult> detectAndCompute(const XFeatTensor& feats,
 MatchedPoints matchResults(const XFeatResult& reference, const XFeatResult& target, double minCossim) {
     const std::size_t referenceCount = reference.keypoints.size();
     const std::size_t targetCount = target.keypoints.size();
-    DAI_CHECK_V(referenceCount > 0 && targetCount > 0,  // Like the source, where np.argmax fails on an empty similarity axis
+    DAI_CHECK_V(referenceCount > 0 && targetCount > 0,
                 "XFeat: cannot match results with no keypoints, got {} reference keypoints and {} target keypoints.",
                 referenceCount,
                 targetCount);

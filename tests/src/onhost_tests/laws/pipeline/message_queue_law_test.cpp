@@ -15,26 +15,26 @@ using Closed = MessageQueue::QueueException;
 using Msg = std::shared_ptr<dai::ADatatype>;
 using Interval = PipelineEvent::Interval;
 using Status = PipelineEvent::Status;
-using Event = std::tuple<Interval, Status, std::optional<uint32_t>>;  // The last one is the size of the queue after the call
+using Event = std::tuple<Interval, Status, std::optional<uint32_t>>;
 
 namespace {
-struct Debugged : dai::node::CustomThreadedNode<Debugged> {  // Its queues tell the pipeline debugger what they do
+struct Debugged : dai::node::CustomThreadedNode<Debugged> {
     dai::utility::PipelineEventDispatcherInterface* dispatcher() {
         return pipelineEventDispatcher.get();
     }
     void run() override {}
 };
 
-struct Run {  // The same calls on the queue and on the model
+struct Run {
     Rand r;
     Debugged& node;
-    MessageQueue& got;  // The events of q
+    MessageQueue& got;
     unsigned cap = static_cast<unsigned>(r.integer(0, 4));
     bool blocking = r.integer(0, 1) == 1, timedOut = false;
     MessageQueue q{"q", cap, blocking, node.dispatcher()};
     std::vector<Event> events;
     std::deque<Msg> model;
-    std::map<int, std::vector<Msg>> expected, calls;  // For each callback: the messages of the send calls while it was registered
+    std::map<int, std::vector<Msg>> expected, calls;
     std::set<int> registered;
     Msg last;
 
@@ -53,7 +53,7 @@ struct Run {  // The same calls on the queue and on the model
         last = r.integer(0, 3) == 0 ? std::make_shared<dai::ImgFrame>() : numbered(0);
         for(int id : registered) expected[id].push_back(last);
         const bool full = blocking && cap > 0 && model.size() >= cap;
-        const int form = r.integer(full ? 1 : 0, 2);  // An endless send on a full queue does not return
+        const int form = r.integer(full ? 1 : 0, 2);
         if(form == 0) q.send(last);
         if(form == 1) REQUIRE(q.send(last, 0ms) == !full);
         if(form == 2) REQUIRE(q.trySend(last) == !full);
@@ -74,13 +74,13 @@ struct Run {  // The same calls on the queue and on the model
         REQUIRE(q.has() == !empty);
         REQUIRE(q.front<dai::ImgFrame>() == frame);
         REQUIRE(q.has<dai::ImgFrame>() == (frame != nullptr));
-        const int form = r.integer(0, empty ? 4 : 6);  // An endless get on an empty queue does not return
+        const int form = r.integer(0, empty ? 4 : 6);
         if(form == 0) REQUIRE(q.tryGet() == pop());
         if(form == 1) REQUIRE(q.get(0ms, timedOut) == pop());
         if(form == 2) REQUIRE(q.tryGetAll() == popAll());
         if(form == 3) REQUIRE(q.getAll(0ms, timedOut) == popAll());
         if(form == 1 || form == 3) REQUIRE(timedOut == empty);
-        if(form == 4) {  // A message of another type is removed all the same
+        if(form == 4) {
             REQUIRE(q.tryGet<dai::ImgFrame>() == frame);
             pop();
         }
@@ -150,8 +150,8 @@ TEST_CASE("a message queue acts as a deque with a limit, each send calls each ca
         CHECK_THROWS_AS(q.tryGetAll(), Closed);
         CHECK_THROWS_AS(q.getAll(), Closed);
         CHECK_THROWS_AS(q.getAll(0ms, run.timedOut), Closed);
-        got->tryGetAll();  // get() and getAll() began to wait
-        run.compare();     // No callback ran, the content stays
+        got->tryGetAll();
+        run.compare();
     }
 }
 
@@ -161,19 +161,19 @@ TEST_CASE("a callback can remove another callback and close the queue: the send 
         int ids[2], calls = 0;
         for(int i : {0, 1}) ids[i] = q.addCallback([&, i] { ++calls, q.removeCallback(ids[1 - i]), q.close(); });
         CHECK_THROWS_AS(timed ? void(q.send(numbered(1), 1ms)) : q.send(numbered(1)), Closed);
-        CHECK(calls == 1);  // The order of the callbacks is free
+        CHECK(calls == 1);
     }
 }
 
 TEST_CASE("no message is lost, doubled or out of order, for each number of producers and consumers") {
     const int producers = GENERATE(1, 8), consumers = GENERATE(1, 4), count = 400 / producers;
-    const unsigned cap = GENERATE(1u, 3u);  // Small: the queue is full most of the time
+    const unsigned cap = GENERATE(1u, 3u);
     const bool blocking = GENERATE(true, false);
     CAPTURE(producers, consumers, cap, blocking);
     MessageQueue q(cap, blocking);
     std::atomic<int> allCalls{0};
     q.addCallback([&] { ++allCalls; });
-    std::array<std::atomic<int>, 8> ownCalls{};  // Each producer adds its callback while the others add and send
+    std::array<std::atomic<int>, 8> ownCalls{};
     std::vector<int> callbacks(static_cast<size_t>(producers), 0);
     std::vector<std::vector<int64_t>> got(static_cast<size_t>(consumers), std::vector<int64_t>{});
     std::vector<std::future<void>> senders, readers;
@@ -212,9 +212,9 @@ TEST_CASE("no message is lost, doubled or out of order, for each number of produ
         total += ids.size();
         all.insert(ids.begin(), ids.end());
     }
-    CHECK(all.size() == total);  // No message two times
+    CHECK(all.size() == total);
     if(blocking) CHECK(int(total) == producers * count);
-    bool finalMessage = false;  // Nothing can drop the message that was sent last
+    bool finalMessage = false;
     for(int p = 0; p < producers; ++p) finalMessage |= all.count(1000 * p + count - 1) == 1;
     CHECK(finalMessage);
     CHECK(allCalls == producers * count);
@@ -244,7 +244,7 @@ TEST_CASE("a send on a full blocking queue returns only after there is space") {
     const auto events = node->pipelineEventOutput.createOutputQueue();
     MessageQueue q("q", 1, true, node->dispatcher());
     q.send(numbered(0));
-    const auto next = [&] {  // No event comes: the close ends the sender
+    const auto next = [&] {
         const auto event = events->get<PipelineEvent>(20s, timedOut);
         if(!event) q.close();
         return event ? event->status : Status::CANCELLED;
@@ -256,7 +256,7 @@ TEST_CASE("a send on a full blocking queue returns only after there is space") {
         return released.load();
     });
     REQUIRE(next() == Status::BLOCKED);
-    CHECK(q.getSize() == 1);  // Without the message of the sender
+    CHECK(q.getSize() == 1);
     released = true;
     release.call(q);
     const bool returned = sender.wait_for(20s) == std::future_status::ready;
@@ -272,7 +272,7 @@ static long threadId() {
 }
 // All threads are asleep at one moment. The only other thread is here and holds no lock, so each of them is in the wait of the queue
 static bool sleepTogether(const std::vector<std::atomic<long>>& threads) {
-    std::array<std::string, 2> switches;  // Two looks. The same numbers: no thread ran between them
+    std::array<std::string, 2> switches;
     for(auto& look : switches) {
         for(const auto& thread : threads) {
             std::ifstream file("/proc/self/task/" + std::to_string(thread) + "/status");
@@ -286,7 +286,7 @@ static bool sleepTogether(const std::vector<std::atomic<long>>& threads) {
     }
     return switches[0] == switches[1];
 }
-#else  // No way to see it: the threads probably wait
+#else
 static long threadId() {
     return 1;
 }
@@ -295,7 +295,7 @@ static bool sleepTogether(const std::vector<std::atomic<long>>&) {
 }
 #endif
 TEST_CASE("close() ends each waiting call") {
-    static std::atomic<int> found;  // Messages that waitAny() reported
+    static std::atomic<int> found;
     static const auto message = numbered(1);
     const auto wait = GENERATE(Call{"get", [](auto& q) { q.get(); }},
                                Call{"get with a timeout",
@@ -314,7 +314,7 @@ TEST_CASE("close() ends each waiting call") {
                                Call{"waitAny", [](auto& q) { found += MessageQueue::waitAny({q}); }},
                                Call{"waitAny with a timeout", [](auto& q) { found += MessageQueue::waitAny({q}, 1h); }});
     const int waiters = GENERATE(1, 8);
-    const bool early = GENERATE(false, true);  // The close can come before the wait
+    const bool early = GENERATE(false, true);
     CAPTURE(wait.name, waiters, early);
     const bool full = wait.name.rfind("send", 0) == 0;
     MessageQueue q(1, true);
@@ -359,11 +359,11 @@ TEST_CASE("a timeout is not shorter than its value") {
 
 TEST_CASE("waitAny is true if and only if an open queue has a message, and getAny takes the first message of each queue that has one") {
     enum State { EMPTY, FILLED, CLOSED, CLOSED_WITH_MESSAGES };
-    const int count = GENERATE(1, 2, 3), code = GENERATE_COPY(range(0, 1 << (2 * count)));  // All states of 1 to 3 queues
+    const int count = GENERATE(1, 2, 3), code = GENERATE_COPY(range(0, 1 << (2 * count)));
     std::deque<MessageQueue> queues;
     std::vector<std::reference_wrapper<MessageQueue>> refs;
     std::unordered_map<std::string, MessageQueue&> named;
-    std::map<std::string, int64_t> fronts, got;  // The open queues that have a message, with their first message
+    std::map<std::string, int64_t> fronts, got;
     std::vector<unsigned> sizes, after;
     int closed = 0;
     for(int i = 0; i < count; ++i) {
@@ -386,9 +386,9 @@ TEST_CASE("waitAny is true if and only if an open queue has a message, and getAn
         return all;
     };
     CHECK(MessageQueue::waitAny(refs, 0ms) == !fronts.empty());
-    if(closed == count || !fronts.empty()) CHECK(MessageQueue::waitAny(refs) == !fronts.empty());  // Returns without a timeout
+    if(closed == count || !fronts.empty()) CHECK(MessageQueue::waitAny(refs) == !fronts.empty());
     CHECK(now() == sizes);
-    if(closed > 0 && !fronts.empty()) return;  // getAny() throws for a closed queue next to a queue with a message
+    if(closed > 0 && !fronts.empty()) return;
     for(const auto& [name, message] : MessageQueue::getAny(named, 0ms)) got[name] = std::static_pointer_cast<dai::Buffer>(message)->getSequenceNum();
     CHECK(got == fronts);
     CHECK(now() == after);
@@ -402,7 +402,7 @@ TEST_CASE("the typed getAny gives only the messages of its type") {
 }
 
 TEST_CASE("waitAny and getAny see each message, also between their check and their wait") {
-    MessageQueue a, b, closed;  // The closed one does not end the wait
+    MessageQueue a, b, closed;
     closed.close();
     const std::unordered_map<std::string, MessageQueue&> queues{{"a", a}, {"b", b}};
     const int count = 1000;
@@ -414,7 +414,7 @@ TEST_CASE("waitAny and getAny see each message, also between their check and the
             if(i % 3 == 0) q.send(numbered(i));
             if(i % 3 == 1) q.send(numbered(i), 1h);
             if(i % 3 == 2) q.trySend(numbered(i));
-            while(received <= i) std::this_thread::yield();  // Then the receiver goes to its next wait
+            while(received <= i) std::this_thread::yield();
         }
         a.close();
         b.close();

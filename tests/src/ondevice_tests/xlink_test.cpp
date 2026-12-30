@@ -40,35 +40,29 @@ TEST_CASE("XLinkBridge fps limit test") {
         }
     }
     if(!p.isHolisticReplayEnabled()) {
-        REQUIRE(numReceived == Catch::Approx(XLINK_FPS_LIMIT * TEST_DURATION.count()).margin(1.01));  // +- 1 frame
+        REQUIRE(numReceived == Catch::Approx(XLINK_FPS_LIMIT * TEST_DURATION.count()).margin(1.01));
     } else {
         REQUIRE(numReceived > 0);
     }
 }
 
 TEST_CASE("Sync node packet transfer timing and data integrity with varying delays", "[sync][xlink][timing][generate]") {
-    // Use GENERATE to run the entire test case once for each value
     const int sendingDistanceMs = GENERATE(1, 10, 50, 100);
 
-    // --- Core Test Parameters ---
     constexpr int width = 1280;
     constexpr int height = 800;
     const int totalSize = width * height;
 
     constexpr int numPackets = 20;
-    // Calculate packet size to ensure the whole image fits perfectly
     const int packetSize = static_cast<int>((totalSize + numPackets - 1) / numPackets);
 
-    // --- 1. Pipeline and Node Setup ---
     dai::Pipeline pipeline;
     auto syncNode = pipeline.create<dai::node::Sync>();
 
-    // Create input and output queues
     auto input = syncNode->inputs["input"];
     auto inputQueue = input.createInputQueue();
     auto output = syncNode->out.createOutputQueue();
 
-    // --- 2. Build, Configure XLink, and Start Pipeline ---
     pipeline.build();
     auto xlinkBridge = syncNode->out.getXLinkBridge();
     xlinkBridge->xLinkOut->setPacketSize(packetSize);
@@ -76,7 +70,6 @@ TEST_CASE("Sync node packet transfer timing and data integrity with varying dela
     pipeline.start();
     std::this_thread::sleep_for(std::chrono::seconds(1));
 
-    // --- 3. Create Test Frame and Timestamps ---
     auto desired_duration = std::chrono::seconds(5);
     std::chrono::time_point<std::chrono::steady_clock> custom_timestamp(desired_duration);
     cv::Mat mat = cv::Mat::zeros(height, width, CV_8UC1);
@@ -85,7 +78,6 @@ TEST_CASE("Sync node packet transfer timing and data integrity with varying dela
     imgFrame->setTimestamp(custom_timestamp);
     imgFrame->setTimestampDevice(custom_timestamp);
 
-    // --- 4. Send, Receive, and Measure Time ---
     auto start = std::chrono::high_resolution_clock::now();
     inputQueue->send(imgFrame);
     auto returnedMessageGroup = std::static_pointer_cast<dai::MessageGroup>(output->get());
@@ -93,44 +85,35 @@ TEST_CASE("Sync node packet transfer timing and data integrity with varying dela
     auto end = std::chrono::high_resolution_clock::now();
     auto durationMs = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
 
-    // Validate data integrity
     cv::Mat returnedMat = returnedFrame->getCvFrame();
     bool same = std::equal(mat.begin<uchar>(), mat.end<uchar>(), returnedMat.begin<uchar>());
 
     REQUIRE(same);
 
-    // Assert minimum forced delay (numPackets * sendingDistanceMs)
     REQUIRE(durationMs >= numPackets * sendingDistanceMs);
 
-    // Assert maximum bound allowing for a reasonable margin of 200ms overhead
     REQUIRE(durationMs < numPackets * sendingDistanceMs + 200);
 }
 
 TEST_CASE("Sync node packet transfer data integrity with more frames in MessageGroup", "[sync][xlink]") {
-    // Use GENERATE to run the entire test case once for each value
     const int sendingDistanceMs = 10;
 
-    // --- Core Test Parameters ---
     constexpr int width = 1280;
     constexpr int height = 800;
     const int totalSize = width * height;
 
     constexpr int numPackets = 20;
-    // Calculate packet size to ensure the whole image fits perfectly
     const int packetSize = static_cast<int>((totalSize + numPackets - 1) / numPackets);
 
-    // --- 1. Pipeline and Node Setup ---
     dai::Pipeline pipeline;
     auto syncNode = pipeline.create<dai::node::Sync>();
 
-    // Create input and output queues
     auto input1 = syncNode->inputs["input1"];
     auto input2 = syncNode->inputs["input2"];
     auto inputQueue1 = input1.createInputQueue();
     auto inputQueue2 = input2.createInputQueue();
     auto output = syncNode->out.createOutputQueue();
 
-    // --- 2. Build, Configure XLink, and Start Pipeline ---
     pipeline.build();
     auto xlinkBridge = syncNode->out.getXLinkBridge();
     xlinkBridge->xLinkOut->setPacketSize(packetSize);
@@ -138,7 +121,6 @@ TEST_CASE("Sync node packet transfer data integrity with more frames in MessageG
     pipeline.start();
     std::this_thread::sleep_for(std::chrono::seconds(1));
 
-    // --- 3. Create Test Frame and Timestamps ---
     auto desired_duration = std::chrono::seconds(5);
     std::chrono::time_point<std::chrono::steady_clock> custom_timestamp(desired_duration);
     cv::Mat mat1 = cv::Mat::zeros(height, width, CV_8UC1);
@@ -167,7 +149,6 @@ TEST_CASE("Sync node packet transfer data integrity with more frames in MessageG
     imgFrame2->setTimestamp(custom_timestamp);
     imgFrame2->setTimestampDevice(custom_timestamp);
 
-    // --- 4. Send, Receive, and Measure Time ---
     inputQueue1->send(imgFrame1);
     inputQueue2->send(imgFrame2);
     auto returnedMessageGroup = output->get<dai::MessageGroup>();
@@ -175,7 +156,6 @@ TEST_CASE("Sync node packet transfer data integrity with more frames in MessageG
     auto returnedFrame1 = returnedMessageGroup->get<dai::ImgFrame>("input1");
     auto returnedFrame2 = returnedMessageGroup->get<dai::ImgFrame>("input2");
 
-    // Validate data integrity
     cv::Mat returnedMat1 = returnedFrame1->getCvFrame();
     cv::Mat returnedMat2 = returnedFrame2->getCvFrame();
     bool same1 = std::equal(mat1.begin<uchar>(), mat1.end<uchar>(), returnedMat1.begin<uchar>());

@@ -200,13 +200,13 @@ std::int64_t argIntroSelect(const double* v, std::int64_t* tosort, std::int64_t 
         } else {
             const std::int64_t mid = ll + argMedianOfMedian5(v, tosort + ll, hh - ll);
             std::swap(tosort[mid], tosort[low]);
-            ll--;  // Adapt for the larger partition than the med3 pivot
+            ll--;
             hh++;
         }
 
         depthLimit--;
 
-        argUnguardedPartition(v, tosort, v[tosort[low]], &ll, &hh);  // The previous swapping removes the need for bound checks
+        argUnguardedPartition(v, tosort, v[tosort[low]], &ll, &hh);
 
         std::swap(tosort[low], tosort[hh]);
 
@@ -262,7 +262,7 @@ float pairwiseSum(const float* a, std::ptrdiff_t n) {
 using imgproc::PointF;
 using imgproc::PointI;
 
-std::array<float, 5> cornersToRotatedBbox(const std::array<PointF, 4>& corners) {  // Returns [xCenter, yCenter, width, height, angle]
+std::array<float, 5> cornersToRotatedBbox(const std::array<PointF, 4>& corners) {
     if(corners[0].x >= corners[1].x) {
         throw std::runtime_error("Corners must be ordered by top-left, top-right, bottom-right, bottom-left. Got top-right corner before top-left.");
     }
@@ -306,11 +306,11 @@ std::array<float, 5> cornersToRotatedBbox(const std::array<PointF, 4>& corners) 
 
 struct MiniBox {
     std::array<float, 5> bbox;
-    std::array<PointF, 4> corners;  // Ordered top-left, top-right, bottom-right, bottom-left
+    std::array<PointF, 4> corners;
 };
 
 MiniBox getMiniBoxes(const PointI* contour, std::size_t count) {
-    std::array<PointF, 4> points = imgproc::boxPoints(imgproc::minAreaRect(contour, count));  // cv2.boxPoints
+    std::array<PointF, 4> points = imgproc::boxPoints(imgproc::minAreaRect(contour, count));
     std::stable_sort(points.begin(), points.end(), [](const PointF& a, const PointF& b) { return a.x < b.x; });
 
     int index1 = 0;
@@ -452,7 +452,7 @@ PPTextDetections parsePaddleDetectionOutputs(
     PPTextDetections result;
     for(const std::size_t contour : filtered) {
         const MiniBox miniBox = getMiniBoxes(contours.points(contour), contours.pointCount(contour));
-        if(std::min(miniBox.bbox[2], miniBox.bbox[3]) < 8.0f) {  // Skip tiny boxes
+        if(std::min(miniBox.bbox[2], miniBox.bbox[3]) < 8.0f) {
             continue;
         }
         const double score = boxScore(predictionsView, miniBox.corners);

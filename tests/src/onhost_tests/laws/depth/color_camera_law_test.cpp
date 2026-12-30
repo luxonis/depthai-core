@@ -41,8 +41,7 @@ TEST_CASE("the ISP image of a ColorCamera is the sensor mode times the scale, ro
         camera->setResolution(mode);
         CHECK(camera->getResolutionSize() == size);
         CHECK(camera->getIspSize() == size);
-        if(camera->getVideoWidth() <= width && camera->getVideoHeight() <= height) {  // The automatic size is too large for some small modes
-            // The left and the right border differ by at most one pixel
+        if(camera->getVideoWidth() <= width && camera->getVideoHeight() <= height) {
             CHECK_THAT(2 * camera->getSensorCropX() * width + camera->getVideoWidth(), WithinAbs(width, 1.001));
             CHECK_THAT(2 * camera->getSensorCropY() * height + camera->getVideoHeight(), WithinAbs(height, 1.001));
         }
@@ -51,9 +50,9 @@ TEST_CASE("the ISP image of a ColorCamera is the sensor mode times the scale, ro
             camera->setIspScale(num, den, vNum, vDen);
             CHECK(camera->getIspSize() == Pair{int(std::ceil(double(width) * num / den)), int(std::ceil(double(height) * vNum / vDen))});
         }
-        camera->setIspScale(0, 2);  // Not a scale
+        camera->setIspScale(0, 2);
         CHECK((camera->getIspSize() == size && camera->getVideoSize() == automatic[0] && camera->getStillSize() == automatic[1]));
-        for(auto [w, h] : {Pair{-1, 480}, {640, -1}}) {  // Both are necessary
+        for(auto [w, h] : {Pair{-1, 480}, {640, -1}}) {
             camera->setVideoSize(w, h), camera->setStillSize(w, h);
             CHECK((camera->getVideoSize() == automatic[0] && camera->getStillSize() == automatic[1]));
         }
@@ -88,7 +87,7 @@ TEST_CASE("a ColorCamera sends the complete sensor as video up to 4K, and as sti
 TEST_CASE("the colour order, the interleaving and the number type choose the type of the preview frames one at a time") {
     using Type = dai::ImgFrame::Type;
     using Order = dai::ColorCameraProperties::ColorOrder;
-    const Type types[2][2][2] = {{{Type::BGR888p, Type::BGRF16F16F16p}, {Type::BGR888i, Type::BGRF16F16F16i}},  // [RGB][interleaved][fp16]
+    const Type types[2][2][2] = {{{Type::BGR888p, Type::BGRF16F16F16p}, {Type::BGR888i, Type::BGRF16F16F16i}},
                                  {{Type::RGB888p, Type::RGBF16F16F16p}, {Type::RGB888i, Type::RGBF16F16F16i}}};
     const auto camera = ColorCamera::create();
     Rand r(1);
@@ -132,7 +131,7 @@ TEST_CASE("the recordings of two cameras have different names, and a camera with
         }
         return names;
     };
-    const auto names = namesOf(dai::node::Camera::create());  // A recording of one kind of camera node is a replay for each kind
+    const auto names = namesOf(dai::node::Camera::create());
     CHECK(namesOf(ColorCamera::create()) == names);
     CHECK(namesOf(MonoCamera::create()) == names);
 }

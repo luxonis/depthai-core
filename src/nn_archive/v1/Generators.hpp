@@ -80,7 +80,7 @@ inline void from_json(const json& j, Output& x) {
 }
 
 namespace detail {
-inline void validateRuntimeDependencyPath(const std::string& path) {  // The luxonis-ml rules
+inline void validateRuntimeDependencyPath(const std::string& path) {
     const auto invalid = [&path]() { return std::invalid_argument("Invalid NNArchive runtime dependency path: " + path); };
     const auto lead = path.empty() ? 0U : static_cast<unsigned char>(path[0]);
     std::size_t firstCharSize = 1;
@@ -91,7 +91,7 @@ inline void validateRuntimeDependencyPath(const std::string& path) {  // The lux
     } else if(lead >= 0xC0U) {
         firstCharSize = 2;
     }
-    const bool hasDrive = path.size() > firstCharSize && path[firstCharSize] == ':';  // Python: any first character, then ':'
+    const bool hasDrive = path.size() > firstCharSize && path[firstCharSize] == ':';
     if(path.empty() || path == "config.json" || path.find_first_of(std::string("\\\0", 2)) != std::string::npos || hasDrive) {
         throw invalid();
     }

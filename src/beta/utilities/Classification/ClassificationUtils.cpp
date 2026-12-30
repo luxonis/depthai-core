@@ -89,7 +89,7 @@ std::vector<SequenceWord> splitOnWhitespace(const std::string& text) {
     return words;
 }
 
-float sliceMean(const std::vector<float>& scores, std::size_t begin, std::size_t end) {  // An empty slice yields NaN, as np.mean
+float sliceMean(const std::vector<float>& scores, std::size_t begin, std::size_t end) {
     begin = std::min(begin, scores.size());
     end = std::min(end, scores.size());
     if(begin >= end) {

@@ -3,9 +3,9 @@ using dai::Device;
 
 struct Row {
     std::string call;
-    Json value;                        // What the camera answers
-    std::function<Json(Device&)> get;  // The same value again
-    Json args = Json::array();         // What the host must send
+    Json value;
+    std::function<Json(Device&)> get;
+    Json args = Json::array();
 };
 
 static std::vector<Row> getters(Rand& r) {
@@ -117,7 +117,7 @@ TEST_CASE("a setter of the device sends exactly its arguments, and an error of t
     struct Setter {
         std::string call;
         Json args;
-        std::function<Json()> set;  // Null when the function returns nothing
+        std::function<Json()> set;
         Json answer = {};
     };
     for(unsigned seed = 0; seed < 3; ++seed) {
@@ -157,7 +157,7 @@ TEST_CASE("a setter of the device sends exactly its arguments, and an error of t
             {"setIrFloodLightBrightness", {f, a, true}, [&] { return Json(device.setIrFloodLightIntensity(f, a)); }, flag},
             {"setTimesync", {a, b, flag}, [&] { return device.setTimesync(std::chrono::milliseconds(a), b, flag), Json(); }},
             {"setTimesync", {10, b, flag}, [&] { return device.setTimesync(10ms, b, flag), Json(); }},
-            {"setTimesync", {5000, 10, true}, [&] { return device.setTimesync(true), Json(); }},  // The documentation of DeviceBase::setTimesync
+            {"setTimesync", {5000, 10, true}, [&] { return device.setTimesync(true), Json(); }},
             {"setTimesync", {1000, 0, false}, [&] { return device.setTimesync(false), Json(); }},
             {"setSystemInformationLoggingRate", {f}, [&] { return device.setSystemInformationLoggingRate(f), Json(); }},
             {"flashBootHeader", Json::array(), [&] { return device.flashBootHeader(), Json(); }},

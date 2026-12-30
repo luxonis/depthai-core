@@ -56,10 +56,10 @@ class CachedBuffer {
                  const void* requestedHostPtr,
                  int requestedDmaBufFd,
                  const std::shared_ptr<void>& requestedAllocation) const {
-        if(buffer == nullptr) return false;                                       // nothing cached
-        if(sizeBytes != requestedBytes || flags != requestedFlags) return false;  // different shape
-        if(usesExternalImport != externalImport) return false;                    // different kind of buffer
-        if(!externalImport) return true;                                          // staged copy: any host memory fits
+        if(buffer == nullptr) return false;
+        if(sizeBytes != requestedBytes || flags != requestedFlags) return false;
+        if(usesExternalImport != externalImport) return false;
+        if(!externalImport) return true;
         if(requestedAllocation == nullptr) return false;  // Compare owners, not address and fd: those can be reused, a live control block cannot
         if(externalMemory.owner_before(requestedAllocation) || requestedAllocation.owner_before(externalMemory)) return false;
         return hostPtr == requestedHostPtr && dmaBufFd == requestedDmaBufFd;      // zero-copy: must be the same DMA buffer

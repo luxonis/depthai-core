@@ -2,7 +2,6 @@ project(detection_network_examples)
 cmake_minimum_required(VERSION 3.10)
 
 if(DEPTHAI_FETCH_ARTIFACTS)
-    # Video file with objects to detect
     private_data(
         URL "https://artifacts.luxonis.com/artifactory/luxonis-depthai-data-local/network/construction_vest.mp4"
         SHA1 "271d8d0b702e683ce02957db7c100843de5ceaec"

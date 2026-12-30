@@ -71,7 +71,6 @@ TEST_CASE("63D IR shared power budget can be bypassed explicitly", "[.dangerous]
 
 class LoggingTestFixture {
    public:
-    // Book-keeping
     dai::Pipeline pipeline;
     std::shared_ptr<dai::node::Script> script;
     std::shared_ptr<dai::InputQueue> in;
@@ -109,7 +108,6 @@ class LoggingTestFixture {
 
         auto logLevelConverted = static_cast<typename std::underlying_type<dai::LogLevel>::type>(logLevel);
         auto callbackSink = [this, logLevelConverted, &expectedNodeIdName](dai::LogMessage message) {
-            // Accept logs only from our Script node
             if(message.nodeIdName != expectedNodeIdName) return;
 
             auto messageLevelConverted = static_cast<typename std::underlying_type<dai::LogLevel>::type>(message.level);
@@ -121,7 +119,6 @@ class LoggingTestFixture {
             }
         };
 
-        // Add callback function
         int callbackId = pipeline.getDefaultDevice()->addLogCallback(callbackSink);
 
         in->send(std::make_shared<dai::Buffer>());
@@ -130,7 +127,6 @@ class LoggingTestFixture {
         using namespace std::chrono;
         std::this_thread::sleep_for(milliseconds(200));
 
-        // Remove callback function
         pipeline.getDefaultDevice()->removeLogCallback(callbackId);
 
         for(int i = 0; i < arrivedLogs.size(); i++) {
@@ -149,48 +145,38 @@ void testDeviceLogLevel(dai::LogLevel logLevel) {
     LoggingTestFixture fixture;
     fixture.setupPipeline();
 
-    // Set log level before start
     fixture.device->setLogLevel(logLevel);
     fixture.device->setLogOutputLevel(logLevel);
 
-    // Make sure the log level was set correctly
     REQUIRE(fixture.device->getLogLevel() == logLevel);
     REQUIRE(fixture.script->getLogLevel() == logLevel);
     REQUIRE(fixture.device->getNodeLogLevel(fixture.script->id) == logLevel);
 
-    // Start pipeline
     fixture.pipeline.start();
 
-    // The log level should be set correctly after start
     REQUIRE(fixture.device->getLogLevel() == logLevel);
     REQUIRE(fixture.script->getLogLevel() == logLevel);
     REQUIRE(fixture.device->getNodeLogLevel(fixture.script->id) == logLevel);
 
-    // Verify longs
     fixture.verifyLogs(logLevel);
 
-    // Restore default log levels
     fixture.restoreLogLevels();
 }
 
 void testNodeLogLevel(dai::LogLevel logLevel, bool beforeStart) {
-    // Setup pipeline
     LoggingTestFixture fixture;
     fixture.setupPipeline();
     if(beforeStart) {
         fixture.pipeline.start();
     }
 
-    // Set log level to CRITICAL for the whole device
     fixture.device->setLogLevel(dai::LogLevel::CRITICAL);
     REQUIRE(fixture.device->getLogLevel() == dai::LogLevel::CRITICAL);
     REQUIRE(fixture.script->getLogLevel() == dai::LogLevel::CRITICAL);
 
-    // Set log level before start
     fixture.script->setLogLevel(logLevel);
     fixture.device->setLogOutputLevel(logLevel);
 
-    // Make sure the log level was set correctly
     REQUIRE(fixture.script->getLogLevel() == logLevel);
     REQUIRE(fixture.device->getNodeLogLevel(fixture.script->id) == logLevel);
     REQUIRE(fixture.device->getLogLevel() == dai::LogLevel::CRITICAL);
@@ -199,32 +185,24 @@ void testNodeLogLevel(dai::LogLevel logLevel, bool beforeStart) {
         fixture.pipeline.start();
     }
 
-    // The log level should be set correctly after start
     REQUIRE(fixture.script->getLogLevel() == logLevel);
     REQUIRE(fixture.device->getNodeLogLevel(fixture.script->id) == logLevel);
     REQUIRE(fixture.device->getLogLevel() == dai::LogLevel::CRITICAL);
 
-    // Verify logs
     fixture.verifyLogs(logLevel);
 
-    // Verify that we can set the log level dynamically = when the pipeline is running
     fixture.script->setLogLevel(dai::LogLevel::WARN);
     fixture.device->setLogOutputLevel(dai::LogLevel::WARN);
     fixture.verifyLogs(dai::LogLevel::WARN);
 
-    // Setting log back to ERROR should affect all nodes
     fixture.device->setLogLevel(dai::LogLevel::ERR);
     REQUIRE(fixture.device->getLogLevel() == dai::LogLevel::ERR);
     REQUIRE(fixture.script->getLogLevel() == dai::LogLevel::ERR);
     REQUIRE(fixture.device->getNodeLogLevel(fixture.script->id) == dai::LogLevel::ERR);
 
-    // Restore default log levels
     fixture.restoreLogLevels();
 }
 
-/**********************************************************************************************************/
-/**********************************************************************************************************/
-/**********************************************************************************************************/
 TEST_CASE("Device TRACE") {
     testDeviceLogLevel(dai::LogLevel::TRACE);
 }
@@ -253,9 +231,6 @@ TEST_CASE("Device OFF") {
     testDeviceLogLevel(dai::LogLevel::OFF);
 }
 
-/**********************************************************************************************************/
-/**********************************************************************************************************/
-/**********************************************************************************************************/
 TEST_CASE("Node TRACE") {
     testNodeLogLevel(dai::LogLevel::TRACE, true);
 }

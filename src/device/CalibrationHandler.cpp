@@ -288,7 +288,7 @@ CalibrationHandler::CalibrationHandler(std::filesystem::path calibrationDataPath
 
     eepromData.cameraData[left].cameraType = CameraModel::Perspective;
     eepromData.cameraData[right].cameraType = CameraModel::Perspective;
-    eepromData.cameraData[CameraBoardSocket::CAM_A].cameraType = CameraModel::Perspective;  // 9*5 + 3
+    eepromData.cameraData[CameraBoardSocket::CAM_A].cameraType = CameraModel::Perspective;
 
     eepromData.cameraData[left].width = 1280;
     eepromData.cameraData[left].height = 800;
@@ -570,7 +570,7 @@ std::vector<std::vector<float>> CalibrationHandler::getExtrinsicsToOrigin(Camera
     }
 
     CameraBoardSocket currentCameraId = cameraId;
-    std::vector<CameraBoardSocket> path;  // To store the path of sockets
+    std::vector<CameraBoardSocket> path;
     path.push_back(currentCameraId);
 
     while(true) {
@@ -665,7 +665,7 @@ std::vector<std::vector<float>> CalibrationHandler::getHousingToHousingOriginExt
     translationHousingToHousingOrigin[3][3] = 1.0f;
 
     if(useSpecTranslation && housingCS != HousingCoordinateSystem::AUTO) {
-        if(const auto requestedDbTranslation = lookupHousingEntry(eepromData.productName, housingCS)) {  // Housing systems differ only in their origin
+        if(const auto requestedDbTranslation = lookupHousingEntry(eepromData.productName, housingCS)) {
             std::vector<std::vector<float>> translationSpecificHousingToHousing = {{1.0f, 0.0f, 0.0f, (*requestedDbTranslation)[0] * mmToUnitScale},
                                                                                    {0.0f, 1.0f, 0.0f, (*requestedDbTranslation)[1] * mmToUnitScale},
                                                                                    {0.0f, 0.0f, 1.0f, (*requestedDbTranslation)[2] * mmToUnitScale},

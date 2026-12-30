@@ -4,7 +4,6 @@
 
 #include "depthai/depthai.hpp"
 
-// Every AprilTagConfig field keeps its value through a device roundtrip
 TEST_CASE("AprilTagConfig survives a device roundtrip", "[AprilTagConfig]") {
     dai::Pipeline pipeline;
     auto script = pipeline.create<dai::node::Script>();

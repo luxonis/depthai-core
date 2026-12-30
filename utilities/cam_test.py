@@ -93,7 +93,7 @@ def unpackRaw10(rawData, width, height, stride=None):
     for row in range(height):
         rowStart = row * stride
         rowData = packedData[rowStart:rowStart + stride]
-        numGroups = (width + 3) // 4  # Ceiling division
+        numGroups = (width + 3) // 4
         rowBytes = numGroups * 5
         if len(rowData) < rowBytes:
             break
@@ -533,8 +533,8 @@ with dai.Pipeline(dai.Device(*dai_device_args)) as pipeline:
     print('USB speed:', device.getUsbSpeed().name)
 
     q = {}
-    fps_host = {}  # FPS computed based on the time we receive frames in app
-    fps_capt = {}  # FPS computed based on capture timestamps from device
+    fps_host = {}
+    fps_capt = {}
     for c in streams:
         q[c] = xout[c].createOutputQueue(maxSize=4, blocking=False)
         if args.resizable_windows:
@@ -629,7 +629,7 @@ with dai.Pipeline(dai.Device(*dai_device_args)) as pipeline:
 
                     if cam_type_tof.get(cam_skt, None) and not (c.startswith('raw_') or c.startswith('tof_amplitude_')):
                         if args.tof_cm:
-                            frame = (frame // 10).clip(0, 255).astype(np.uint8)  # Pixel value = cm, capped to 255
+                            frame = (frame // 10).clip(0, 255).astype(np.uint8)
                         else:
                             frame = (frame.view(np.int16).astype(float))
                             frame = cv2.normalize(

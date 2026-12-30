@@ -18,7 +18,7 @@ void checkColormap(dai::ImgFrame::Type outputType, int width = 640, int height =
     const bool nv12 = outputType == Type::NV12;
     cv::Mat gray((height + 1) / 2, (width + 1) / 2, CV_8UC1);
     cv::randu(gray, 0, 256);
-    cv::resize(gray, gray, {}, 2, 2, cv::INTER_NEAREST);  // Blocks of 2x2 equal pixels: NV12 keeps their color
+    cv::resize(gray, gray, {}, 2, 2, cv::INTER_NEAREST);
     gray = gray(cv::Rect(0, 0, width, height)).clone();
     cv::Mat expected;
     cv::applyColorMap(gray, expected, colormap == dai::Colormap::TURBO ? cv::COLORMAP_TURBO : cv::COLORMAP_JET);
@@ -33,7 +33,6 @@ void checkColormap(dai::ImgFrame::Type outputType, int width = 640, int height =
     auto output = manip->out.createOutputQueue();
     pipeline.start();
 
-    // The first frame builds the operations, the next ones reuse them
     for(int i = 0; i < 3; ++i) {
         CAPTURE(i);
         auto frame = std::make_shared<dai::ImgFrame>();
@@ -101,7 +100,6 @@ void checkColormapAfterTransform(dai::ImageManipConfig::ResizeMode mode, int out
     pipeline.stop();
 }
 
-// The reference converts the RGB888i colormap picture with a second ImageManip
 void checkColormapConverted(dai::ImgFrame::Type outputType, bool resize) {
     cv::Mat gray(400, 640, CV_8UC1);
     cv::randu(gray, 0, 256);

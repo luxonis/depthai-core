@@ -214,7 +214,7 @@ std::string telemetryFsyncModeName(lux_sc_camera_fsync_t fsyncMode) {
 
 }  // namespace
 
-constexpr float NEUTRAL_KELVINS = 6500.0f;  // D65
+constexpr float NEUTRAL_KELVINS = 6500.0f;
 
 std::mutex CameraSensor::buildMtx;
 std::optional<CameraSensor::MetaCacheItem> CameraSensor::popMetaCache(uint64_t sequenceNumber, const std::string& output) {
@@ -710,7 +710,7 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                 }
                 auto stride = gbm_bo_get_stride(bo);
                 if(buffer->stream->format == HAL_PIXEL_FORMAT_RAW_OPAQUE && isEagleSensor) {
-                    const int rowStride = CameraPool::camxRawOpaqueStride(static_cast<int>(buffer->stream->width));  // the stride the camera writes rows with
+                    const int rowStride = CameraPool::camxRawOpaqueStride(static_cast<int>(buffer->stream->width));
                     if(!eagleRawLayoutLogged) {
                         eagleRawLayoutLogged = true;
                         logger->info("Seek Eagle: raw buffer {}x{}, gbm stride {}, row stride {}, size {}",
@@ -772,15 +772,15 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                     logger->trace("RAW dims: {}x{}, dims_unaligned: {}x{}, size: {}",
                                   halData->privHnd->width,
                                   halData->privHnd->height,
-                                  ALIGN_UP(halData->privHnd->width, WSTRIDE_ALIGN_RAW) * 10 / 8,  // stride,
-                                  ALIGN_UP(halData->privHnd->height, HSTRIDE_ALIGN),              // halData->getSize() / stride,
+                                  ALIGN_UP(halData->privHnd->width, WSTRIDE_ALIGN_RAW) * 10 / 8,
+                                  ALIGN_UP(halData->privHnd->height, HSTRIDE_ALIGN),
                                   halData->getSize());
                     handleBuffer({data,
                                   halData->privHnd->width,
                                   halData->privHnd->height,
                                   static_cast<int>(halData->getSize()),
-                                  ALIGN_UP(halData->privHnd->width, WSTRIDE_ALIGN_RAW) * 10 / 8,  // stride,
-                                  ALIGN_UP(halData->privHnd->height, HSTRIDE_ALIGN),              // halData->getSize() / stride,
+                                  ALIGN_UP(halData->privHnd->width, WSTRIDE_ALIGN_RAW) * 10 / 8,
+                                  ALIGN_UP(halData->privHnd->height, HSTRIDE_ALIGN),
                                   std::string("RAW10"),
                                   ts,
                                   outputName,
@@ -1016,7 +1016,7 @@ std::optional<std::pair<int32_t, int32_t>> CameraSensor::readActiveArraySize() c
     return std::make_pair(activeArray.data.i32[2], activeArray.data.i32[3]);
 }
 
-uint32_t CameraSensor::readHfrBatchSize(uint32_t width, uint32_t height) const {  // As the HAL picks it; 1 when none matches
+uint32_t CameraSensor::readHfrBatchSize(uint32_t width, uint32_t height) const {
     using CameraMetadata = android::hardware::camera::common::V1_0::helper::CameraMetadata;
     CameraMetadata staticMeta;
     staticMeta = CameraSingleton::getInstance().cameraInfos[cameraId].static_camera_characteristics;
@@ -1362,7 +1362,7 @@ void CameraSensor::applyCameraControl(dai::CameraControl control) {
         int32_t sensor_register_control[32] = {0};
 
         if(name == "beta-full-ife" || name == "beta-shared-isp") {
-            continue;  // Consumed at camera open for explicit ISP routing
+            continue;
         }
 
         std::cout << "Misc Control: [" << name << " : " << value << "]" << std::endl;

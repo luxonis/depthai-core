@@ -11,10 +11,8 @@ add_default_flags(utility LEAN)
 target_link_libraries(utility ${OpenCV_LIBS})
 
 set(test_env
-    # Misc
     "UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1"
     "RUNNING_AS_TEST=1"
-    # DepthAI
     "DEPTHAI_SEARCH_TIMEOUT=20000"
     "DEPTHAI_CONNECT_TIMEOUT=10000"
     "DEPTHAI_RECONNECT_TIMEOUT=0"
@@ -93,14 +91,13 @@ function(dai_add_example example_name example_src enable_test use_pcl)
             -P ${TOP_CPP_EXAMPLES_CMAKE_DIR}/cmake/ExecuteTestTimeout.cmake
             --
             $<TARGET_FILE:test_wrapper>
-            40 # Set test timeout
+            40
             $<TARGET_FILE:${example_name}>
             ${arguments}
         )
 
         add_dependencies(${example_name} test_wrapper)
         set_tests_properties(${example_name} PROPERTIES FAIL_REGULAR_EXPRESSION "${STRICT_EXAMPLE_TEST_FAIL_REGEX}")
-        # No device available -> skip rather than fail
         set_tests_properties(${example_name} PROPERTIES SKIP_REGULAR_EXPRESSION "${NO_DEVICE_SKIP_REGEX}")
 
         set_tests_properties(${example_name} PROPERTIES ENVIRONMENT "${test_env}")
@@ -108,7 +105,6 @@ function(dai_add_example example_name example_src enable_test use_pcl)
     endif()
 
     if(WIN32)
-        # TARGET_RUNTIME_DLLS generator expression available since CMake 3.21
         if(CMAKE_VERSION VERSION_LESS "3.21")
             file(GLOB depthai_dll_libraries "${HUNTER_INSTALL_PREFIX}/bin/*.dll")
         else()
@@ -145,7 +141,7 @@ function(dai_set_example_test_labels example_name)
 endfunction()
 
 function(dai_install_file example_name file_name)
-    file(COPY ${CMAKE_CURRENT_LIST_DIR}/${file_name} DESTINATION ".")  # copy file to where the example is built
+    file(COPY ${CMAKE_CURRENT_LIST_DIR}/${file_name} DESTINATION ".")
 endfunction()
 
 add_subdirectory(AprilTags)

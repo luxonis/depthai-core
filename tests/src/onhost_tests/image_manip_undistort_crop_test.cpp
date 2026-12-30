@@ -1,4 +1,3 @@
-// UndistortOpenCvImpl reuses the map of the frame while a crop moves: the pictures must stay those of cv::initUndistortRectifyMap and cv::remap
 #include <array>
 #include <catch2/catch_all.hpp>
 #include <cmath>

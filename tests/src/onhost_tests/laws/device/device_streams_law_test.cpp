@@ -28,7 +28,7 @@ TEST_CASE("each log message of the device comes to each callback one time and in
         got[*id] = expected[*id] = {};
         return *id;
     };
-    const int first = add();  // Stays: tells when the messages have arrived
+    const int first = add();
     std::set<int> active = {first};
     device.setLogOutputLevel(dai::LogLevel::OFF);
     for(int step = 0; step < 60; ++step) {
@@ -51,7 +51,7 @@ TEST_CASE("each log message of the device comes to each callback one time and in
             return std::all_of(active.begin(), active.end(), [&](int id) { return got[id].size() >= expected[id].size(); });
         }));
     }
-    camera.send(dai::device::XLINK_CHANNEL_LOG, bytes(r, 40));  // A bad packet ends no other thread of the device
+    camera.send(dai::device::XLINK_CHANNEL_LOG, bytes(r, 40));
     CHECK(device.getDeviceId() == camera.id);
     std::lock_guard<std::mutex> lock(mutex);
     CHECK(got == expected);
@@ -68,7 +68,7 @@ TEST_CASE("the device prints the messages that have at least the output level") 
     for(auto output : {dai::LogLevel::DEBUG, dai::LogLevel::WARN, dai::LogLevel::CRITICAL, dai::LogLevel::OFF}) {
         device.setLogOutputLevel(output);
         CHECK(device.getLogOutputLevel() == output);
-        const auto path = std::filesystem::temp_directory_path() / ("fake_log_" + camera.id);  // The messages go to the standard output
+        const auto path = std::filesystem::temp_directory_path() / ("fake_log_" + camera.id);
         fflush(stdout);
         const int saved = dup(1), file = ::open(path.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0600);
         dup2(file, 1);
@@ -117,7 +117,7 @@ TEST_CASE("the time synchronization finds the offset of the clocks within half o
         std::memcpy(&t, answer->data(), sizeof(t));
         CHECK(t.nanoseconds < 1000000000);
         const int64_t measured = static_cast<int64_t>(t.seconds * 1000000000 + t.nanoseconds) - (start + end) / 2;
-        CHECK(std::abs(measured + offset) <= (end - start) / 2 + 1);  // 1 ns: the integer division
+        CHECK(std::abs(measured + offset) <= (end - start) / 2 + 1);
     }
 }
 
@@ -180,7 +180,7 @@ TEST_CASE("streams carry each packet in order with the same bytes, in the two di
     CHECK(std::chrono::steady_clock::now() - start >= 100ms);
     const auto now = device.getProfilingData();
     CHECK(now.numBytesWritten - profile.numBytesWritten >= int64_t(written));
-    CHECK(now.numBytesWritten - profile.numBytesWritten < int64_t(written + writtenInTwo) + 10000);  // The watchdog and the time packets
+    CHECK(now.numBytesWritten - profile.numBytesWritten < int64_t(written + writtenInTwo) + 10000);
     CHECK(now.numBytesRead - profile.numBytesRead >= int64_t(read));
     CHECK(now.numBytesRead - profile.numBytesRead < int64_t(read) + 10000);
     CHECK_THROWS_AS(dai::XLinkStream(device.getConnection(), "", 1), std::invalid_argument);
@@ -206,7 +206,7 @@ TEST_CASE("one write with a time limit", "[.]") {
     dai::XLinkStream stream(device.getConnection(), "law", 1000);
     const std::vector<uint8_t> data(10, 7);
     CHECK(stream.write(data, 2000ms));
-    CHECK((*camera.receive("law") == data));  // A stream closes only after the device has read the data
+    CHECK((*camera.receive("law") == data));
 }
 
 // In a new process: the write leaves an event in the queue of XLink that points to memory of the caller

@@ -6,7 +6,6 @@
 #include <type_traits>
 #include <utility>
 
-// Include depthai library
 #include <depthai/depthai.hpp>
 
 static_assert(std::is_const_v<std::remove_reference_t<decltype((std::declval<const dai::Asset&>().data))>>);
@@ -14,13 +13,11 @@ static_assert(std::is_const_v<std::remove_reference_t<decltype((std::declval<con
 TEST_CASE("Roundtrip") {
     auto stereo = dai::node::StereoDepth::create(std::shared_ptr<dai::Device>{});
 
-    // Create ground truth properties
     stereo->setInputResolution(0xa0a0a0a0, 0xa0a0a0a0);
     stereo->setOutputSize(0x55555555, 0x55555555);
     stereo->setExtendedDisparity(true);
     stereo->properties.numFramesPool = 42;
 
-    // Round trip
     {
         auto ser = dai::utility::serialize(stereo->properties);
         dai::node::StereoDepth::Properties des;
@@ -33,7 +30,6 @@ TEST_CASE("Roundtrip") {
         REQUIRE(des.numFramesPool == 42);
     }
 
-    // Round trip through pipeline schema
     {
         dai::Pipeline p(false);
         auto manip = p.create<dai::node::ImageManip>();

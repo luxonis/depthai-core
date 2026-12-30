@@ -24,8 +24,6 @@ struct TempDir {
     }
 };
 
-// Expose the protected helper for direct testing without changing
-// CalibrationHandler's production API visibility.
 struct CalibrationHandlerTestAccess : CalibrationHandler {
     using CalibrationHandler::CalibrationHandler;
     using CalibrationHandler::getCameraZAxisAngle;
@@ -135,7 +133,6 @@ static void requireImuNoiseParamsEqual(const ImuNoiseParameters& actual, const I
     REQUIRE(actual.gyroscope.z.biasStability == Catch::Approx(expected.gyroscope.z.biasStability).margin(1e-6));
 }
 
-// Helper to create calibration data directly in code
 static nlohmann::json loadCalibJson() {
     nlohmann::json calibJson = {
         {"cameraData",
@@ -264,8 +261,7 @@ static CalibrationHandler loadHandlerWithHousing() {
     nlohmann::json calibJson = {
         {"productName", "OAK-4-D-AF"},
         {"cameraData",
-         {// ---------------------- CAM_C (socket 2) - Right stereo ----------------------
-          {2,
+         {{2,
            {{"cameraType", 0},
             {"distortionCoeff", {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0}},
             {"extrinsics",
@@ -279,7 +275,6 @@ static CalibrationHandler loadHandlerWithHousing() {
             {"specHfovDeg", 71.86},
             {"width", 1280}}},
 
-          // ---------------------- CAM_A (socket 0) - RGB ----------------------
           {0,
            {{"cameraType", 0},
             {"distortionCoeff", {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0}},
@@ -294,7 +289,6 @@ static CalibrationHandler loadHandlerWithHousing() {
             {"specHfovDeg", 68.79},
             {"width", 3840}}},
 
-          // ---------------------- CAM_B (socket 1) - Left stereo ----------------------
           {1,
            {{"cameraType", 0},
             {"distortionCoeff", {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0}},
@@ -309,7 +303,6 @@ static CalibrationHandler loadHandlerWithHousing() {
             {"specHfovDeg", 71.86},
             {"width", 1280}}}}},
 
-        // ---------------------- Housing extrinsics ----------------------
         {"housingExtrinsics",
          {{"rotationMatrix", {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}},
           {"specTranslation", {{"x", 0.0}, {"y", 0.0}, {"z", 0.0}}},
@@ -322,13 +315,11 @@ static CalibrationHandler loadHandlerWithHousing() {
 
 static CalibrationHandler loadHandlerWithHousingRotation() {
     nlohmann::json calibJson = {{"cameraData",
-                                 {// ---------------------- Camera 2 ----------------------
-                                  {2,
+                                 {{2,
                                    {{"cameraType", 0},
                                     {"distortionCoeff", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},
                                     {"extrinsics",
-                                     {// Rz(90°)
-                                      {"rotationMatrix", {{0.0, -1.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}}},
+                                     {{"rotationMatrix", {{0.0, -1.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}}},
                                       {"specTranslation", {{"x", 1.5}, {"y", 0.5}, {"z", 0.2}}},
                                       {"toCameraSocket", 0},
                                       {"translation", {{"x", 1.0}, {"y", 0.0}, {"z", 0.0}}}}},
@@ -338,13 +329,11 @@ static CalibrationHandler loadHandlerWithHousingRotation() {
                                     {"specHfovDeg", 90.0},
                                     {"width", 100}}},
 
-                                  // ---------------------- Camera 1 ----------------------
                                   {1,
                                    {{"cameraType", 0},
                                     {"distortionCoeff", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},
                                     {"extrinsics",
-                                     {// Ry(90°)
-                                      {"rotationMatrix", {{0.0, 0.0, 1.0}, {0.0, 1.0, 0.0}, {-1.0, 0.0, 0.0}}},
+                                     {{"rotationMatrix", {{0.0, 0.0, 1.0}, {0.0, 1.0, 0.0}, {-1.0, 0.0, 0.0}}},
                                       {"specTranslation", {{"x", -1.2}, {"y", 0.3}, {"z", 0.1}}},
                                       {"toCameraSocket", 2},
                                       {"translation", {{"x", -1.0}, {"y", 0.0}, {"z", 0.0}}}}},
@@ -354,13 +343,11 @@ static CalibrationHandler loadHandlerWithHousingRotation() {
                                     {"specHfovDeg", 90.0},
                                     {"width", 100}}},
 
-                                  // ---------------------- Camera 0 ----------------------
                                   {0,
                                    {{"cameraType", 0},
                                     {"distortionCoeff", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},
                                     {"extrinsics",
-                                     {// Rx(90°)
-                                      {"rotationMatrix", {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}},
+                                     {{"rotationMatrix", {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}},
                                       {"specTranslation", {{"x", 0.0}, {"y", 0.0}, {"z", 0.0}}},
                                       {"toCameraSocket", -1},
                                       {"translation", {{"x", 0.0}, {"y", 0.0}, {"z", 0.0}}}}},
@@ -370,10 +357,8 @@ static CalibrationHandler loadHandlerWithHousingRotation() {
                                     {"specHfovDeg", 90.0},
                                     {"width", 100}}}}},
 
-                                // ---------------------- Housing extrinsics ----------------------
                                 {"housingExtrinsics",
-                                 {// Rz(45°)
-                                  {"rotationMatrix", {{0.70710678, -0.70710678, 0.0}, {0.70710678, 0.70710678, 0.0}, {0.0, 0.0, 1.0}}},
+                                 {{"rotationMatrix", {{0.70710678, -0.70710678, 0.0}, {0.70710678, 0.70710678, 0.0}, {0.0, 0.0, 1.0}}},
                                   {"specTranslation", {{"x", 1.5}, {"y", 2.5}, {"z", 3.5}}},
                                   {"toCameraSocket", 2},
                                   {"translation", {{"x", 1.0}, {"y", 2.0}, {"z", 3.0}}}}}};
@@ -381,13 +366,10 @@ static CalibrationHandler loadHandlerWithHousingRotation() {
     return CalibrationHandler::fromJson(calibJson);
 }
 
-// Same camera chain as loadHandlerWithHousing (identity camera rotations, OAK-4-D-AF database)
-// but with a non-identity housing rotation Rz(90°) to exercise the database rotation path.
 static CalibrationHandler loadHandlerWithHousingRotationAndDB() {
     auto baseHandler = loadHandlerWithHousing();
     auto eepromData = baseHandler.getEepromData();
 
-    // Patch only housing rotation to Rz(90°), keep shared fixture data from loadHandlerWithHousing().
     eepromData.housingExtrinsics.rotationMatrix = {{{0.0f, -1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
 
     return CalibrationHandler(eepromData);
@@ -456,7 +438,7 @@ TEST_CASE("Loading a JSON file that is not calibration data throws", "[Calibrati
     std::ofstream(path) << R"({"boardName":"DM9098","productName":"OAK-D-W","version":7})";
     REQUIRE(CalibrationHandler(path).getEepromData().boardName == "DM9098");
 
-    CalibrationHandler empty;  // What the library writes for a device without calibration still loads
+    CalibrationHandler empty;
     REQUIRE(empty.eepromToJsonFile(path));
     REQUIRE_NOTHROW(CalibrationHandler(path));
 
@@ -616,12 +598,10 @@ TEST_CASE("Setting camera intrinsics stores the full uint16_t resolution range",
     const int maxDimension = std::numeric_limits<uint16_t>::max();
     CalibrationHandler handler;
 
-    // New camera entry
     handler.setCameraIntrinsics(CameraBoardSocket::CAM_A, intrinsics, maxDimension, 1);
     REQUIRE(handler.getEepromData().cameraData.at(CameraBoardSocket::CAM_A).width == maxDimension);
     REQUIRE(handler.getEepromData().cameraData.at(CameraBoardSocket::CAM_A).height == 1);
 
-    // Existing camera entry
     handler.setCameraIntrinsics(CameraBoardSocket::CAM_A, intrinsics, 1, maxDimension);
     REQUIRE(handler.getEepromData().cameraData.at(CameraBoardSocket::CAM_A).width == 1);
     REQUIRE(handler.getEepromData().cameraData.at(CameraBoardSocket::CAM_A).height == maxDimension);
@@ -654,7 +634,6 @@ TEST_CASE("Invalid camera resolution", "[getCameraIntrinsics]") {
 }
 
 TEST_CASE("Valid downscale; same aspect ratio", "[getCameraIntrinsics]") {
-    // JSON shows socket 1 has width=1920, height=1200 (16:10) -> usually CAM_B
     const int nativeW = 1920;
     const int nativeH = 1200;
 
@@ -663,26 +642,23 @@ TEST_CASE("Valid downscale; same aspect ratio", "[getCameraIntrinsics]") {
 
     auto handler = loadInvalidHandler();
 
-    // Get native intrinsics (should exist in JSON)
     auto K_native = handler.getCameraIntrinsics(CameraBoardSocket::CAM_B, nativeW, nativeH);
 
-    // Expected scaled intrinsics (float division, correct denominators)
     const float sx = static_cast<float>(downW) / static_cast<float>(nativeW);
     const float sy = static_cast<float>(downH) / static_cast<float>(nativeH);
 
     auto K_expected = K_native;
-    K_expected[0][0] *= sx;  // fx
-    K_expected[1][1] *= sy;  // fy
-    K_expected[0][2] *= sx;  // cx
-    K_expected[1][2] *= sy;  // cy
+    K_expected[0][0] *= sx;
+    K_expected[1][1] *= sy;
+    K_expected[0][2] *= sx;
+    K_expected[1][2] *= sy;
 
-    // Ask handler directly for the downscaled size (should auto-scale or have a fallback)
     auto K_down = handler.getCameraIntrinsics(CameraBoardSocket::CAM_B, downW, downH);
 
-    REQUIRE(K_down[0][0] == Catch::Approx(K_expected[0][0]).margin(1e-6));  // fx
-    REQUIRE(K_down[1][1] == Catch::Approx(K_expected[1][1]).margin(1e-6));  // fy
-    REQUIRE(K_down[0][2] == Catch::Approx(K_expected[0][2]).margin(1e-6));  // cx
-    REQUIRE(K_down[1][2] == Catch::Approx(K_expected[1][2]).margin(1e-6));  // cy
+    REQUIRE(K_down[0][0] == Catch::Approx(K_expected[0][0]).margin(1e-6));
+    REQUIRE(K_down[1][1] == Catch::Approx(K_expected[1][1]).margin(1e-6));
+    REQUIRE(K_down[0][2] == Catch::Approx(K_expected[0][2]).margin(1e-6));
+    REQUIRE(K_down[1][2] == Catch::Approx(K_expected[1][2]).margin(1e-6));
 }
 
 TEST_CASE("Cropping updates principal point correctly", "[getCameraIntrinsics]") {
@@ -693,35 +669,31 @@ TEST_CASE("Cropping updates principal point correctly", "[getCameraIntrinsics]")
 
     auto intrinsicsFull = handler.getCameraIntrinsics(CameraBoardSocket::CAM_B, width, height);
 
-    // Crop 100 px from left/top and 100 px from right/bottom
     Point2f topLeft(100, 100);
     Point2f bottomRight(width - 100, height - 100);
 
     auto intrinsicsCropped = handler.getCameraIntrinsics(CameraBoardSocket::CAM_B, width, height, topLeft, bottomRight);
 
-    // cx and cy should be shifted left/up by the crop offset
-    REQUIRE(intrinsicsCropped[0][2] == Catch::Approx(intrinsicsFull[0][2] - 100).margin(1e-6));  // cx
-    REQUIRE(intrinsicsCropped[1][2] == Catch::Approx(intrinsicsFull[1][2] - 100).margin(1e-6));  // cy
+    REQUIRE(intrinsicsCropped[0][2] == Catch::Approx(intrinsicsFull[0][2] - 100).margin(1e-6));
+    REQUIRE(intrinsicsCropped[1][2] == Catch::Approx(intrinsicsFull[1][2] - 100).margin(1e-6));
 }
 
 TEST_CASE("Keep aspect ratio scaling", "[getCameraIntrinsics]") {
     auto handler = loadInvalidHandler();
 
     int srcW = 1280, srcH = 800;
-    int dstW = 640, dstH = 480;  // different aspect ratio
+    int dstW = 640, dstH = 480;
 
     auto intrinsicsFull = handler.getCameraIntrinsics(CameraBoardSocket::CAM_B, srcW, srcH);
 
     auto intrinsicsAspectKept = handler.getCameraIntrinsics(CameraBoardSocket::CAM_B, dstW, dstH, {}, {}, true);
     auto intrinsicsAspectFree = handler.getCameraIntrinsics(CameraBoardSocket::CAM_B, dstW, dstH, {}, {}, false);
 
-    // When keeping aspect ratio, fx/fy should scale uniformly
     float uniformScale = std::min(static_cast<float>(dstW) / srcW, static_cast<float>(dstH) / srcH);
 
     REQUIRE(intrinsicsAspectKept[0][0] == Catch::Approx(intrinsicsFull[0][0] * uniformScale).margin(1e-5));
     REQUIRE(intrinsicsAspectKept[1][1] == Catch::Approx(intrinsicsFull[1][1] * uniformScale).margin(1e-5));
 
-    // When not keeping aspect ratio, scaling should differ in x/y
     float scaleX = static_cast<float>(dstW) / srcW;
     float scaleY = static_cast<float>(dstH) / srcH;
     REQUIRE(intrinsicsAspectFree[0][0] == Catch::Approx(intrinsicsFull[0][0] * scaleX).margin(1e-5));
@@ -807,7 +779,6 @@ TEST_CASE("Extrinsics translation scales with measurement unit", "[getCameraExtr
 
 TEST_CASE("Multiple independent origins detected", "[getCameraExtrinsics]") {
     auto handler = loadInvalidHandler();
-    // Create two separate trees: A→(root), B→A and D→C (root)
     auto R3 = std::vector<std::vector<float>>{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     auto zeros3 = std::vector<float>{0, 0, 0};
     handler.setCameraExtrinsics(CameraBoardSocket::CAM_D, CameraBoardSocket::CAM_B, R3, zeros3, zeros3);
@@ -820,11 +791,9 @@ TEST_CASE("Cyclic connection throws", "[getCameraExtrinsics]") {
     auto R3 = std::vector<std::vector<float>>{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     auto zeros3 = std::vector<float>{0, 0, 0};
 
-    // A → B → C
     handler.setCameraExtrinsics(CameraBoardSocket::CAM_A, CameraBoardSocket::CAM_B, R3, zeros3, zeros3);
     handler.setCameraExtrinsics(CameraBoardSocket::CAM_B, CameraBoardSocket::CAM_C, R3, zeros3, zeros3);
 
-    // Closing the cycle must throw
     REQUIRE_THROWS_WITH(handler.setCameraExtrinsics(CameraBoardSocket::CAM_C, CameraBoardSocket::CAM_A, R3, zeros3, zeros3),
                         Catch::Matchers::ContainsSubstring("Extrinsic cycle detected"));
 }
@@ -836,7 +805,6 @@ TEST_CASE("Long chain extrinsics composition", "[getCameraExtrinsics]") {
 
     auto zeros3 = std::vector<float>{0.0f, 0.0f, 0.0f};
 
-    // A → D → C → B → AUTO
     handler.setCameraExtrinsics(CameraBoardSocket::CAM_A, CameraBoardSocket::CAM_B, R3, {0, 2, 0}, zeros3);
     handler.setCameraExtrinsics(CameraBoardSocket::CAM_B, CameraBoardSocket::CAM_C, R3, {1, -1, 0}, zeros3);
     handler.setCameraExtrinsics(CameraBoardSocket::CAM_C, CameraBoardSocket::CAM_D, R3, {0, 5, 3}, zeros3);
@@ -862,12 +830,10 @@ TEST_CASE("No connection between two origins throws", "[getCameraTranslationVect
 TEST_CASE("Spec vs calibration translation distinction", "[getCameraTranslationVector]") {
     auto handler = loadValidHandler();
 
-    // Suppose board spec gives 1 cm offset, calibration gives 1.1 cm offset
     std::vector<std::vector<float>> R = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     std::vector<float> specT = {1.0f, 0.0f, 0.0f};
     std::vector<float> calibT = {1.1f, 0.0f, 0.0f};
 
-    // Fake "setCameraExtrinsics" stores both spec and calibration translations
     handler.setCameraExtrinsics(CameraBoardSocket::CAM_C, CameraBoardSocket::CAM_D, R, calibT, specT);
 
     auto tSpec = handler.getCameraTranslationVector(CameraBoardSocket::CAM_C, CameraBoardSocket::CAM_D, true);
@@ -875,8 +841,8 @@ TEST_CASE("Spec vs calibration translation distinction", "[getCameraTranslationV
 
     REQUIRE(tSpec.size() == 3);
     REQUIRE(tCalib.size() == 3);
-    REQUIRE(tSpec[0] == Catch::Approx(1.0f).margin(1e-6));   // from board spec
-    REQUIRE(tCalib[0] == Catch::Approx(1.1f).margin(1e-6));  // from calibration data
+    REQUIRE(tSpec[0] == Catch::Approx(1.0f).margin(1e-6));
+    REQUIRE(tCalib[0] == Catch::Approx(1.1f).margin(1e-6));
 }
 
 TEST_CASE("Invalid camera ID throws", "[getCameraRotationMatrix]") {
@@ -984,7 +950,6 @@ TEST_CASE("EEPROM data default set fields are present", "[getEepromData]") {
     auto handler = loadInvalidHandler();
     auto eeprom = handler.getEepromData();
 
-    // Version should be nonzero and reasonable
     REQUIRE(eeprom.version == 7);
 
     REQUIRE(eeprom.batchTime == 0);
@@ -1014,7 +979,7 @@ TEST_CASE("New IMU API preserves canonical calibration matrices and noise parame
 }
 
 TEST_CASE("CalibrationHandler throws when rectification rotation is missing", "[rectification]") {
-    dai::EepromData data;  // No rectification values
+    dai::EepromData data;
 
     dai::CalibrationHandler handler(data);
 
@@ -1039,15 +1004,13 @@ TEST_CASE("Stereo left and right rectification matrices are different when provi
 
 TEST_CASE("EepromData constructor throws on dangling extrinsic reference", "[CalibrationHandler][EepromData]") {
     dai::EepromData data;
-    data.cameraData[CameraBoardSocket::CAM_A];  // only A exists
+    data.cameraData[CameraBoardSocket::CAM_A];
 
-    // A points to B, but B is missing => dangling
     data.cameraData[CameraBoardSocket::CAM_A].extrinsics.toCameraSocket = CameraBoardSocket::CAM_B;
 
     REQUIRE_THROWS_WITH(dai::CalibrationHandler(data, true), Catch::Matchers::ContainsSubstring("Dangling extrinsic reference"));
 }
 
-// Helper function to compare 4x4 transformation matrices
 static void requireMatrixApproxEqual(const std::vector<std::vector<float>>& result, const std::vector<std::vector<float>>& expected, float margin = 1e-5) {
     REQUIRE(result.size() == 4);
     for(int i = 0; i < 4; i++) {
@@ -1061,7 +1024,6 @@ static void requireMatrixApproxEqual(const std::vector<std::vector<float>>& resu
 TEST_CASE("getHousingCalibration - all cameras with specTranslation", "[housingDatabase]") {
     auto handler = loadHandlerWithHousing();
 
-    // Expected transformations for CAM_A to housing systems
     std::map<CameraBoardSocket, std::map<HousingCoordinateSystem, std::vector<std::vector<float>>>> expectedTransforms = {
         {CameraBoardSocket::CAM_A,
          {{HousingCoordinateSystem::CAM_A, {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, -0.32f}, {0.0f, 0.0f, 0.0f, 1.0f}}},
@@ -1091,7 +1053,6 @@ TEST_CASE("getHousingCalibration - all cameras with specTranslation", "[housingD
           {HousingCoordinateSystem::VESA_A, {{1.0f, 0.0f, 0.0f, 7.5f}, {0.0f, 1.0f, 0.0f, 1.123f}, {0.0f, 0.0f, 1.0f, 6.083f}, {0.0f, 0.0f, 0.0f, 1.0f}}},
           {HousingCoordinateSystem::VESA_B, {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 1.123f}, {0.0f, 0.0f, 1.0f, 6.083f}, {0.0f, 0.0f, 0.0f, 1.0f}}}}}};
 
-    // Test all cameras and housing coordinate systems
     for(const auto& [camera, housingSystems] : expectedTransforms) {
         for(const auto& [housingCS, expected] : housingSystems) {
             auto result = handler.getHousingCalibration(camera, housingCS, true);
@@ -1115,19 +1076,16 @@ TEST_CASE("getHousingCalibration - database with non-identity housing rotation",
     // Housing rotation is Rz(90°), so the database translations must be rotated
     // into the housing-origin frame. Without the rotation, translations would be wrong.
 
-    // CAM_A → FRONT_CAM_A
     auto camAResult = handler.getHousingCalibration(CameraBoardSocket::CAM_A, dai::HousingCoordinateSystem::FRONT_CAM_A, true);
     std::vector<std::vector<float>> expectedCamA = {
         {0.0f, 1.0f, 0.0f, 3.75f}, {-1.0f, 0.0f, 0.0f, 3.75f}, {0.0f, 0.0f, 1.0f, -0.567f}, {0.0f, 0.0f, 0.0f, 1.0f}};
     requireMatrixApproxEqual(camAResult, expectedCamA, 1e-3);
 
-    // CAM_C → FRONT_CAM_A
     auto camCResult = handler.getHousingCalibration(CameraBoardSocket::CAM_C, dai::HousingCoordinateSystem::FRONT_CAM_A, true);
     std::vector<std::vector<float>> expectedCamC = {
         {0.0f, 1.0f, 0.0f, 3.75f}, {-1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, -0.567f}, {0.0f, 0.0f, 0.0f, 1.0f}};
     requireMatrixApproxEqual(camCResult, expectedCamC, 1e-3);
 
-    // CAM_B → FRONT_CAM_A
     auto camBResult = handler.getHousingCalibration(CameraBoardSocket::CAM_B, dai::HousingCoordinateSystem::FRONT_CAM_A, true);
     std::vector<std::vector<float>> expectedCamB = {
         {0.0f, 1.0f, 0.0f, 3.75f}, {-1.0f, 0.0f, 0.0f, 7.5f}, {0.0f, 0.0f, 1.0f, -0.567f}, {0.0f, 0.0f, 0.0f, 1.0f}};
@@ -1137,7 +1095,6 @@ TEST_CASE("getHousingCalibration - database with non-identity housing rotation",
 TEST_CASE("getHousingCalibration - All cameras to housing with specTranslation", "[getHousingCalibration]") {
     auto handler = loadHandlerWithHousingRotation();
 
-    // Test CAM_C
     auto camCToHousing = handler.getHousingCalibration(CameraBoardSocket::CAM_C, dai::HousingCoordinateSystem::FRONT_CAM_A, true);
 
     std::vector<std::vector<float>> expectedCamC = {
@@ -1145,7 +1102,6 @@ TEST_CASE("getHousingCalibration - All cameras to housing with specTranslation",
 
     requireMatrixApproxEqual(camCToHousing, expectedCamC, 1e-6);
 
-    // Test CAM_B
     auto camBToHousing = handler.getHousingCalibration(CameraBoardSocket::CAM_B, dai::HousingCoordinateSystem::FRONT_CAM_A, true);
 
     std::vector<std::vector<float>> expectedCamB = {
@@ -1153,7 +1109,6 @@ TEST_CASE("getHousingCalibration - All cameras to housing with specTranslation",
 
     requireMatrixApproxEqual(camBToHousing, expectedCamB, 1e-6);
 
-    // Test CAM_A
     auto camAToHousing = handler.getHousingCalibration(CameraBoardSocket::CAM_A, dai::HousingCoordinateSystem::FRONT_CAM_A, true);
 
     std::vector<std::vector<float>> expectedCamA = {
@@ -1165,7 +1120,6 @@ TEST_CASE("getHousingCalibration - All cameras to housing with specTranslation",
 TEST_CASE("getHousingCalibration - All cameras to housing with regular translation", "[getHousingCalibration]") {
     auto handler = loadHandlerWithHousingRotation();
 
-    // Test CAM_C
     auto camCToHousing = handler.getHousingCalibration(CameraBoardSocket::CAM_C, dai::HousingCoordinateSystem::FRONT_CAM_A, false);
 
     std::vector<std::vector<float>> expectedCamC = {
@@ -1173,7 +1127,6 @@ TEST_CASE("getHousingCalibration - All cameras to housing with regular translati
 
     requireMatrixApproxEqual(camCToHousing, expectedCamC, 1e-6);
 
-    // Test CAM_B
     auto camBToHousing = handler.getHousingCalibration(CameraBoardSocket::CAM_B, dai::HousingCoordinateSystem::FRONT_CAM_A, false);
 
     std::vector<std::vector<float>> expectedCamB = {
@@ -1181,7 +1134,6 @@ TEST_CASE("getHousingCalibration - All cameras to housing with regular translati
 
     requireMatrixApproxEqual(camBToHousing, expectedCamB, 1e-6);
 
-    // Test CAM_A
     auto camAToHousing = handler.getHousingCalibration(CameraBoardSocket::CAM_A, dai::HousingCoordinateSystem::FRONT_CAM_A, false);
 
     std::vector<std::vector<float>> expectedCamA = {
@@ -1193,22 +1145,19 @@ TEST_CASE("getHousingCalibration - All cameras to housing with regular translati
 TEST_CASE("getHousingCalibration - Invalid source camera throws", "[getHousingCalibration]") {
     auto handler = loadHandlerWithHousingRotation();
 
-    // Try to get housing calibration for a camera that doesn't exist
     REQUIRE_THROWS_WITH(handler.getHousingCalibration(CameraBoardSocket::CAM_E, dai::HousingCoordinateSystem::FRONT_CAM_A, true),
                         Catch::Matchers::ContainsSubstring("There is no Camera data available corresponding to the requested source cameraId"));
 }
 
 TEST_CASE("getHousingCalibration - Disconnected origin cameras throw", "[getHousingCalibration]") {
-    // Create handler with disconnected camera trees
     nlohmann::json calibJson = {{"cameraData",
-                                 {// Camera 0 - one origin tree
-                                  {0,
+                                 {{0,
                                    {{"cameraType", 0},
                                     {"distortionCoeff", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},
                                     {"extrinsics",
                                      {{"rotationMatrix", {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}},
                                       {"specTranslation", {{"x", 0.0}, {"y", 0.0}, {"z", 0.0}}},
-                                      {"toCameraSocket", -1},  // origin
+                                      {"toCameraSocket", -1},
                                       {"translation", {{"x", 0.0}, {"y", 0.0}, {"z", 0.0}}}}},
                                     {"height", 100},
                                     {"intrinsicMatrix", {{100.0, 0.0, 50.0}, {0.0, 100.0, 50.0}, {0.0, 0.0, 1.0}}},
@@ -1216,14 +1165,13 @@ TEST_CASE("getHousingCalibration - Disconnected origin cameras throw", "[getHous
                                     {"specHfovDeg", 90.0},
                                     {"width", 100}}},
 
-                                  // Camera 1 - different origin tree
                                   {1,
                                    {{"cameraType", 0},
                                     {"distortionCoeff", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},
                                     {"extrinsics",
                                      {{"rotationMatrix", {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}},
                                       {"specTranslation", {{"x", 0.0}, {"y", 0.0}, {"z", 0.0}}},
-                                      {"toCameraSocket", -1},  // different origin
+                                      {"toCameraSocket", -1},
                                       {"translation", {{"x", 0.0}, {"y", 0.0}, {"z", 0.0}}}}},
                                     {"height", 100},
                                     {"intrinsicMatrix", {{100.0, 0.0, 50.0}, {0.0, 100.0, 50.0}, {0.0, 0.0, 1.0}}},
@@ -1231,7 +1179,6 @@ TEST_CASE("getHousingCalibration - Disconnected origin cameras throw", "[getHous
                                     {"specHfovDeg", 90.0},
                                     {"width", 100}}}}},
 
-                                // Housing extrinsics points to camera 1
                                 {"housingExtrinsics",
                                  {{"rotationMatrix", {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}},
                                   {"specTranslation", {{"x", 0.0}, {"y", 0.0}, {"z", 0.0}}},
@@ -1240,7 +1187,6 @@ TEST_CASE("getHousingCalibration - Disconnected origin cameras throw", "[getHous
 
     auto handler = CalibrationHandler::fromJson(calibJson);
 
-    // Try to get housing calibration from CAM_A (origin 0) when housing points to origin 1
     REQUIRE_THROWS_WITH(handler.getHousingCalibration(CameraBoardSocket::CAM_A, dai::HousingCoordinateSystem::FRONT_CAM_A, true),
                         Catch::Matchers::ContainsSubstring("Missing extrinsic link from source camera to destination camera"));
 }

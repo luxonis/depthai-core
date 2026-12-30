@@ -12,7 +12,6 @@
 
 using namespace filtertest;
 
-// The v3.10 beta names are deprecated aliases of the v3.12 types (only the names, the interface changed)
 DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
 static_assert(std::is_same_v<dai::beta::node::ImgDetectionsFilter, dai::node::ImgDetectionsFilter>);
 static_assert(std::is_same_v<dai::beta::ImgDetectionsFilterConfig, dai::ImgDetectionsFilterConfig>);
@@ -20,7 +19,6 @@ static_assert(std::is_same_v<dai::beta::ImgDetectionsFilterProperties, dai::ImgD
 DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
 
 namespace {
-// Drive one complete round and check every detection against a literal oracle.
 std::shared_ptr<dai::ImgDetections> checkRound(const FilterSettings& settings,
                                                const std::vector<std::shared_ptr<dai::ImgDetections>>& inputs,
                                                const std::vector<ExpectedDetection>& expected,
@@ -708,7 +706,6 @@ TEST_CASE("ImgDetectionsFilter reuses mask geometry with current pixel owners", 
     const auto* mapA = cache[0].sourceIndices.data();
     const auto* mapB = cache[1].sourceIndices.data();
 
-    // New messages with identical geometry must reuse the maps, while mask bytes and confidences remain live.
     a = message(t, {{2, 1, 4, 2, .95f}, {2, 1, 4, 2, .4f, 1}});
     b = message(t, {{2, 1, 4, 2, .8f, 2}});
     a->setSegmentationMask({1, 0}, 2, 1);
@@ -863,7 +860,6 @@ TEST_CASE("ImgDetectionsFilter U-5: invalid runtime config is ignored", "[ImgDet
     h.pipeline.start();
     h.send(message(transformation(), {x, y}));
     requireOutput(*h.receive(), transformation(), {x});
-    // Accepting any of these configs would also change the confidence filter.
     s.minConfidence = .2f;
     SECTION("reversed confidence range") {
         s.minConfidence = .8f;
@@ -900,7 +896,6 @@ struct Object {
     std::uint32_t label;
 };
 
-// Separated objects in reference pixels, seen by cameras with different poses, crops, scales and distortion.
 struct Scene {
     dai::ImgTransformation reference;
     std::vector<dai::ImgTransformation> cameras;
@@ -933,7 +928,6 @@ Scene panoramaScene() {
             {{340, 170, 30, 40, 1}, {385, 185, 24, 30, 1}, {360, 215, 28, 28, 2}, {320, 195, 20, 24, 3}}};
 }
 
-// The box of an object as a camera reports it, or nothing when the camera does not see all of it.
 std::optional<ExpectedDetection> observe(const Scene& scene, const dai::ImgTransformation& camera, const Object& object, float confidence) {
     const dai::RotatedRect box(dai::Point2f(object.x, object.y, false), dai::Size2f(object.width, object.height, false), 0);
     const auto seen = scene.reference.remapRectTo(camera, box);
@@ -982,7 +976,6 @@ TEST_CASE("ImgDetectionsFilter C-1: cameras combine consistently with their sing
     for(std::size_t k = 0; k < selection.size(); ++k) {
         std::vector<ExpectedDetection> seen;
         for(std::size_t j = 0; j < scene.objects.size(); ++j) {
-            // Camera a has the highest confidence, so it leads every duplicate group that it is part of.
             const auto detection = observe(scene, scene.cameras[selection[k]], scene.objects[j], .9f - .1f * k - .01f * j);
             if(!detection) continue;
             seen.push_back(*detection);
@@ -990,13 +983,11 @@ TEST_CASE("ImgDetectionsFilter C-1: cameras combine consistently with their sing
         }
         inputs.push_back(message(scene.cameras[selection[k]], seen));
     }
-    // Every object must have a duplicate, or the round would not test duplicate removal.
     for(std::size_t j = 0; j < scene.objects.size(); ++j) {
         CAPTURE(j);
         REQUIRE(std::count_if(objectsOf.begin(), objectsOf.end(), [j](const auto& objects) { return std::count(objects.begin(), objects.end(), j) > 0; }) >= 2);
     }
 
-    // One camera never suppresses itself, so its result is the same with and without duplicate removal.
     std::vector<std::vector<dai::ImgDetection>> singles;
     for(const auto& input : inputs) {
         singles.push_back(filterRound(scene.reference, Mode::OFF, {input}));
@@ -1013,12 +1004,9 @@ TEST_CASE("ImgDetectionsFilter C-1: cameras combine consistently with their sing
             firstViews.push_back(singles[k][i]);
         }
     }
-    // OFF concatenates the single camera results in key order.
     requireSame(filterRound(scene.reference, Mode::OFF, inputs), all);
-    // NMS keeps the view of the first camera that sees each object.
     const auto nms = filterRound(scene.reference, Mode::NMS, inputs);
     requireSame(nms, firstViews);
-    // AVERAGE keeps the same groups and leaders and moves only the boxes.
     const auto average = filterRound(scene.reference, Mode::AVERAGE, inputs);
     REQUIRE(average.size() == nms.size());
     for(std::size_t i = 0; i < nms.size(); ++i) {
@@ -1026,7 +1014,6 @@ TEST_CASE("ImgDetectionsFilter C-1: cameras combine consistently with their sing
         REQUIRE(average[i].label == nms[i].label);
         REQUIRE(average[i].confidence == nms[i].confidence);
     }
-    // The count keeps the two most confident NMS detections in their output order.
     std::vector<std::size_t> order(nms.size());
     std::iota(order.begin(), order.end(), 0);
     std::stable_sort(order.begin(), order.end(), [&nms](auto a, auto b) { return nms[a].confidence > nms[b].confidence; });

@@ -8,7 +8,6 @@
 TEST_CASE("SpatialDetectionNetwork model description and NNArchive API") {
     const bool useDepthNode = GENERATE(false, true);
     CAPTURE(useDepthNode);
-    // Create pipeline
     dai::Pipeline p;
     auto camera = p.create<dai::node::Camera>()->build();
     dai::node::DepthSource depthSource;

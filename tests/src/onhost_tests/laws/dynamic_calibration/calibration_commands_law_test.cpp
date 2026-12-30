@@ -10,16 +10,16 @@ TEST_CASE("DynamicCalibration answers each command of a random sequence as its s
     std::string installed = "wrong";
     Driver d(rig.images(), truth, wrong);
     int loaded = 0, solved = 0, refused = 0, stopped = 0;
-    bool running = false, loads = false, skipChecks = false;  // loads: loadImagePeriod is 0, not infinite
-    float perPair = 0;                                        // Percent of the data that a calibration with checks needs. Each pair of images is the same
+    bool running = false, loads = false, skipChecks = false;
+    float perPair = 0;
     const auto both = d.images, half = std::make_shared<dai::MessageGroup>(*both);
     half->group.erase("right");
     struct Step {
         int command;
-        bool flag, whole = true;  // Not whole: the right image is missing
+        bool flag, whole = true;
     };
     std::vector<Step> sequence = {{0, false},
-                                  {1, true},  // Two turns of a run, one of them without the right image
+                                  {1, true},
                                   {6, true, false},
                                   {2, false},
                                   {3, false},
@@ -32,11 +32,10 @@ TEST_CASE("DynamicCalibration answers each command of a random sequence as its s
                                   {9, false}};
     const std::array<int, 15> COMMANDS = {0, 1, 1, 2, 3, 3, 3, 3, 3, 4, 5, 6, 7, 8, 9};
     for(int i = 0; i < 8; ++i) sequence.push_back({COMMANDS[static_cast<size_t>(r.integer(0, 14))], r.integer(0, 1) != 0, r.integer(0, 5) != 0});
-    for(const Step& last : {Step{2, false}, {3, false}, {0, true}, {7, true}, {1, true}})
-        sequence.push_back(last);  // Two solutions: forced, and without checks
+    for(const Step& last : {Step{2, false}, {3, false}, {0, true}, {7, true}, {1, true}}) sequence.push_back(last);
     for(size_t i = 0; i < sequence.size(); ++i) {
         const auto [any, flag, whole] = sequence[i];
-        const int command = any == 3 && running && loads ? 2 : any;  // A load in a run waits for a second pair
+        const int command = any == 3 && running && loads ? 2 : any;
         const int before = loaded;
         size_t coverages = 0, results = 0, metrics = 0, qualities = 0;
         d.images = whole ? both : half;
@@ -77,14 +76,13 @@ TEST_CASE("DynamicCalibration answers each command of a random sequence as its s
         }
         CAPTURE(i, command, flag, running, loads, before, skipChecks, perPair);
         const auto applied = d.calls("setCalibration").size(), flashed = d.calls("storeToEeprom").size();
-        const bool works = running && loads && command != 9;  // An empty command uses the turn
+        const bool works = running && loads && command != 9;
         if(whole) coverages += works, results += works, loaded += static_cast<int>(coverages);
         const auto t = d.step(c);
         REQUIRE((t.coverages.size() == coverages && t.results.size() == results && t.metrics.size() == metrics && t.qualities == qualities));
         for(const auto& x : t.coverages) {
             if(perPair == 0) perPair = x->dataAcquired;
-            CHECK_THAT(x->dataAcquired,
-                       WithinAbs(skipChecks ? 0 : std::min(100.f, float(loaded) * perPair), 0.01));  // Without checks the library does not count
+            CHECK_THAT(x->dataAcquired, WithinAbs(skipChecks ? 0 : std::min(100.f, float(loaded) * perPair), 0.01));
             CHECK_FALSE(x->coveragePerCellA.empty());
             CHECK((x->coveragePerCellA == x->coveragePerCell.at(Socket::CAM_B) && x->coveragePerCellB == x->coveragePerCell.at(Socket::CAM_C)));
         }
@@ -112,7 +110,7 @@ TEST_CASE("DynamicCalibration answers each command of a random sequence as its s
 
     d.images = both;
     d.step(Control::stopCalibration()), d.step(Control::setPerformanceMode(Mode::DEFAULT));
-    const int enough = std::max(loaded + 1, static_cast<int>(std::ceil(100 / perPair)));  // A run goes on until the data is enough
+    const int enough = std::max(loaded + 1, static_cast<int>(std::ceil(100 / perPair)));
     ++loaded;
     for(auto t = d.step(Control::startCalibration(0)); loaded < 20 && !t.results.at(0)->calibrationData; t = d.step()) ++loaded;
     CHECK(loaded == enough);
@@ -129,11 +127,11 @@ TEST_CASE("DynamicCalibration starts exactly when it has two images of cameras i
         change(*images, eeprom);
         Driver d(images, std::nullopt, dai::CalibrationHandler(eeprom));
         d.node->syncInput.send(images);
-        return static_cast<int>(((*d.node).*open(Initialize()))()) == 0;  // Else the node ends
+        return static_cast<int>(((*d.node).*open(Initialize()))()) == 0;
     };
     const auto linked = [](dai::EepromData& e, Socket from, Socket to) { e.cameraData.at(from).extrinsics.toCameraSocket = to; };
     CHECK(start([](auto&, auto&) {}));
-    CHECK(start([](auto&, auto& e) { e.housingExtrinsics.toCameraSocket = Socket::CAM_D; }));  // It is not necessary
+    CHECK(start([](auto&, auto& e) { e.housingExtrinsics.toCameraSocket = Socket::CAM_D; }));
     CHECK_FALSE(start([](auto& images, auto&) { images.group.erase("left"); }));
     CHECK_FALSE(start([](auto& images, auto&) { images.group["left"] = numbered(1); }));
     CHECK_FALSE(start([](auto& images, auto&) {
@@ -141,10 +139,10 @@ TEST_CASE("DynamicCalibration starts exactly when it has two images of cameras i
         other->setInstanceNum(unsigned(Socket::CAM_D));
         images.group["left"] = other;
     }));
-    CHECK_FALSE(start([&](auto&, auto& e) { linked(e, Socket::CAM_A, Socket::AUTO); }));   // Two chains
-    CHECK_FALSE(start([&](auto&, auto& e) { linked(e, Socket::CAM_C, Socket::CAM_A); }));  // A ring
-    CHECK_FALSE(start([&](auto&, auto& e) { linked(e, Socket::CAM_C, Socket::CAM_B); }));  // A ring behind the first camera
-    CHECK_FALSE(start([&](auto&, auto& e) { linked(e, Socket::CAM_C, Socket::CAM_D); }));  // A camera without data
+    CHECK_FALSE(start([&](auto&, auto& e) { linked(e, Socket::CAM_A, Socket::AUTO); }));
+    CHECK_FALSE(start([&](auto&, auto& e) { linked(e, Socket::CAM_C, Socket::CAM_A); }));
+    CHECK_FALSE(start([&](auto&, auto& e) { linked(e, Socket::CAM_C, Socket::CAM_B); }));
+    CHECK_FALSE(start([&](auto&, auto& e) { linked(e, Socket::CAM_C, Socket::CAM_D); }));
 }
 
 TEST_CASE("RVC2 does not flash a calibration with a distortion refinement, but it uses it") {
@@ -172,14 +170,14 @@ TEST_CASE("the thread of a DynamicCalibration answers until the stop, and a buil
     const Rig rig(r);
     Driver d(rig.images(), std::nullopt, rig.calibration());
     dai::WorldConstraints c;
-    CHECK_THROWS_AS(d.node->setWorldConstraints(c), std::invalid_argument);  // Empty
+    CHECK_THROWS_AS(d.node->setWorldConstraints(c), std::invalid_argument);
     c.markerDistances = {{1, 2, 0.5f}};
     c.markerDistances[0].distance = -1;
     CHECK_THROWS(d.node->setWorldConstraints(c));
     c.markerDistances[0].distance = 1;
     auto left = d.node->left.createInputQueue(), right = d.node->right.createInputQueue();
     d.pipeline->start();
-    CHECK(d.node->inputs.size() == 2);  // Nothing waits for the third image
+    CHECK(d.node->inputs.size() == 2);
     CHECK_THROWS(d.node->setWorldConstraints(c));
     CHECK_THROWS(d.node->clearWorldConstraints());
     CHECK_THROWS(d.node->setThreadPolicy({}));
@@ -191,9 +189,9 @@ TEST_CASE("the thread of a DynamicCalibration answers until the stop, and a buil
     d.pipeline->stop();
     d.pipeline->wait();
 
-    dai::Pipeline without(false);  // Without a camera the node ends at once
+    dai::Pipeline without(false);
     const auto node = without.create<DynamicCalibration>();
     without.start();
     node->wait();
-    std::make_shared<DynamicCalibration>().reset();  // Nobody built this one
+    std::make_shared<DynamicCalibration>().reset();
 }

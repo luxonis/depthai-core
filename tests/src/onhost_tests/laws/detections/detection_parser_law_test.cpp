@@ -21,7 +21,6 @@ struct Box {
 static float logit(float p) {
     return std::log(p / (1 - p));
 }
-// The published formulas of the families, solved for the output of the network
 static std::array<float, 4> encode(Family f, const Box& b, float s, float aw = 1, float ah = 1) {
     const float gx = (b.x + b.w / 2) / s - b.col, gy = (b.y + b.h / 2) / s - b.row;
     if(f == R1AF) return {gx, gy, std::log(b.w / s), std::log(b.h / s)};
@@ -31,7 +30,7 @@ static std::array<float, 4> encode(Family f, const Box& b, float s, float aw = 1
     return {b.x, b.y, b.x + b.w, b.y + b.h};
 }
 
-struct Parser {  // The host node
+struct Parser {
     HostPipeline p;
     std::shared_ptr<dai::node::DetectionParser> node = p.create<dai::node::DetectionParser>();
     std::shared_ptr<dai::InputQueue> in;
@@ -46,7 +45,7 @@ struct Parser {  // The host node
         p.start();
     }
     explicit Parser(const Head& head) : Parser([&](auto& n) { n.setNNArchiveHead(head); }) {}
-    Detections operator()(const std::shared_ptr<dai::NNData>& nn) {  // Throws when the node stops with an error
+    Detections operator()(const std::shared_ptr<dai::NNData>& nn) {
         in->send(nn);
         return next();
     }
@@ -58,12 +57,12 @@ struct Parser {  // The host node
     }
 };
 
-struct Network {  // A YOLO head, its output and the boxes that are written in it, best score first
+struct Network {
     Head head;
     std::shared_ptr<dai::NNData> nn = std::make_shared<dai::NNData>();
     std::vector<Box> shown;
     int w, h;
-    double pixels, score;  // Tolerances from the rounding step of the number type
+    double pixels, score;
 };
 static Network network(Rand& r, Family f, bool masksAndKeypoints = false) {
     Network n;
@@ -91,10 +90,10 @@ static Network network(Rand& r, Family f, bool masksAndKeypoints = false) {
     if(f == V3AB || f == V5AB) m.anchors = anchorSizes;
     const float limit = static_cast<float>(r.real(0.25, 0.5));
     m.confThreshold = limit;
-    m.iouThreshold = 1;  // Only equal boxes are doubles: the suppression has its own law
+    m.iouThreshold = 1;
 
     const Type type = std::array{Type::FP32, Type::FP16, Type::U16F}[r.integer(0, 2)];
-    const bool stored = r.integer(0, 1);  // Float tensors can have a scale and a zero point too
+    const bool stored = r.integer(0, 1);
     const float scale = type != Type::U16F ? 1.f + stored : f == YOLO26 ? 1.f / 256 : 1.f / 4096;
     const float zero = type != Type::U16F ? stored : f == YOLO26 ? 0 : 32768;
     n.score = 1e-5
@@ -133,7 +132,7 @@ static Network network(Rand& r, Family f, bool masksAndKeypoints = false) {
         Box b;
         b.layer = r.integer(0, layers - 1), b.anchor = r.integer(0, anchors - 1), b.label = r.integer(0, classes - 1);
         b.row = r.integer(0, cell(b.layer).first - 1), b.col = r.integer(0, cell(b.layer).second - 1);
-        if(!used.insert({b.layer, masksAndKeypoints ? 0 : b.anchor, b.row, b.col}).second) continue;  // All anchors of a cell have one mask and one skeleton
+        if(!used.insert({b.layer, masksAndKeypoints ? 0 : b.anchor, b.row, b.col}).second) continue;
         const float s = strides[b.layer];
         const float cx = f == YOLO26 ? r.real(4, n.w - 4) : (b.col + r.real(0.1, 0.9)) * s,
                     cy = f == YOLO26 ? r.real(4, n.h - 4) : (b.row + r.real(0.1, 0.9)) * s;
@@ -155,7 +154,7 @@ static Network network(Rand& r, Family f, bool masksAndKeypoints = false) {
     n.nn->transformation = dai::ImgTransformation(n.w, n.h);
     n.nn->setSequenceNum(r.integer(1, 1000));
     if(masksAndKeypoints) {
-        n.head.outputs->push_back("a_masks");  // The mask of box i has the sign of its coefficient in the full box
+        n.head.outputs->push_back("a_masks");
         xt::xarray<float> proto = xt::ones<float>({1, 2, 4, 4});
         for(int i = 16; i < 32; ++i) proto.flat(i) = -1;
         n.nn->addTensor("protos_output", proto);
@@ -165,7 +164,7 @@ static Network network(Rand& r, Family f, bool masksAndKeypoints = false) {
                 if(b.layer == l) put(t, b.row, b.col, 0, 1), put(t, b.row, b.col, 1, b.label % 2 ? 2 : 0.5f);
         }
 
-        const int source = r.integer(0, 2);  // The number of the keypoints, their names or both
+        const int source = r.integer(0, 2);
         if(source != 1) m.nKeypoints = 2;
         if(source != 0) m.extraParams["keypoint_label_names"] = {"nose", "ear"};
         m.extraParams["skeleton_edges"] = {{0, 1}};
@@ -199,7 +198,7 @@ TEST_CASE("the detection parser gives back the boxes that were written into the 
     Rand r(family);
     int shown = 0, clipped = 0;
     const auto enough = [&] { return shown > 40 && clipped > 4; };
-    for(int k = 0; k < 25 || (k < 1000 && !enough()); ++k) {  // Goes on until each kind of input was there
+    for(int k = 0; k < 25 || (k < 1000 && !enough()); ++k) {
         auto n = network(r, family);
         CAPTURE(versions[family][0], k, n.w, n.h, n.pixels);
         const auto out = Parser(n.head)(n.nn);
@@ -214,7 +213,6 @@ TEST_CASE("the detection parser gives back the boxes that were written into the 
     CHECK(enough());
 }
 
-// Adds a layer. The value of a stored number is (code - 4) / 4
 static void addCodes(
     dai::NNData& nn, Rand& r, const std::string& name, const Layout& layout, Type type, int h, int w, int c, const std::function<double(int, int, int)>& code) {
     Tensor t(nn, name, layout, type, h, w, c, [&] { return r.integer(0, 2); }, 8);
@@ -239,13 +237,13 @@ TEST_CASE("boxes with equal scores, with a score on the limit and outside of the
     const Family family = GENERATE(R1AF, V3AB, V5AB, TLBR, YOLO26);
     int found = 0, outside = 0, onLimit = 0;
     const auto enough = [&] { return found > 40 && outside > 2 && (onLimit > 2 || family == V3AB); };
-    for(unsigned seed = 0; seed < 30 || (seed < 1000 && !enough()); ++seed) {  // Goes on until each kind of input was there
+    for(unsigned seed = 0; seed < 30 || (seed < 1000 && !enough()); ++seed) {
         Rand r(seed);
         const auto nn = std::make_shared<dai::NNData>();
         const int W = r.integer(2, 40), H = r.integer(2, 40), classes = r.integer(1, 3), block = 5 + classes;
         const int anchors = family == V3AB || family == V5AB ? r.integer(1, 2) : 1, layers = family == YOLO26 ? 1 : r.integer(1, 2);
         const float limit = std::array{0.f, 0.25f, 0.5f}[r.integer(0, 2)];
-        auto p = optionsOf(family, classes, limit, 2);  // No pair of boxes has an IoU of 2
+        auto p = optionsOf(family, classes, limit, 2);
         p.strides.clear(), p.anchorsV2.clear();
         const int names = r.integer(0, 2);
         if(names) p.classNames = names == 1 ? std::vector<std::string>{} : std::vector<std::string>{"zero", "one", "two"};
@@ -258,12 +256,12 @@ TEST_CASE("boxes with equal scores, with a score on the limit and outside of the
             std::vector<float> values;
             for(int i = 0; i < h * w * anchors; ++i) {
                 const auto& size = p.anchorsV2[l][i % anchors];
-                const float reach = family == V3AB ? 0.45f : family == V5AB ? 0.95f : 4;  // These two can move the centre by 0.5 and by 1 cell
+                const float reach = family == V3AB ? 0.45f : family == V5AB ? 0.95f : 4;
                 Box b{};
                 b.col = i / anchors % w, b.row = i / anchors / w, b.w = r.real(1, 40), b.h = r.real(1, 40);
                 b.x = (b.col + 0.5f + r.real(-reach, reach)) * s - b.w / 2, b.y = (b.row + 0.5f + r.real(-reach, reach)) * s - b.h / 2;
                 for(const float t : encode(family, b, s, size[0], size[1])) values.push_back(t);
-                const bool product = family == V3AB || family == V5AB;  // The others have the final score in the place of the object score
+                const bool product = family == V3AB || family == V5AB;
                 b.label = r.integer(0, classes - 1);
                 const float best = family == V3AB ? 0.9f : r.integer(classes > 1, 4) / 4.f;  // For V3AB all best classes are above 0.5
                 const float object = product ? std::array{0.5f, 0.9f}[r.integer(0, 1)] : best;
@@ -279,7 +277,7 @@ TEST_CASE("boxes with equal scores, with a score on the limit and outside of the
                 return 4 + 4 * values[(y * w + x) * anchors * block + c];
             });
         }
-        if(r.integer(0, 1)) {  // With names, the parser uses only these layers
+        if(r.integer(0, 1)) {
             p.outputNamesToUse = {"a_yolo", "b_yolo"};
             p.outputNamesToUse.resize(layers);
             addCodes(*nn, r, "c_yolo", commonLayouts[0], Type::U8F, 2, 2, anchors * block, [](int, int, int) { return 8; });
@@ -291,7 +289,7 @@ TEST_CASE("boxes with equal scores, with a score on the limit and outside of the
         CAPTURE(versions[family][0], seed, W, H, limit);
         REQUIRE(out->detections.size() == expected.size());
         CHECK(std::is_sorted(out->detections.begin(), out->detections.end(), [](auto& a, auto& b) { return a.confidence > b.confidence; }));
-        for(const auto& d : out->detections) {  // Boxes with equal scores have no order
+        for(const auto& d : out->detections) {
             const auto same = [&](const Box& b) {
                 const auto cut = [](float x, int size) { return std::clamp<double>(x, 0, size); };
                 const double error = largest({std::abs(d.xmin * W - cut(b.x, W)),
@@ -342,9 +340,8 @@ TEST_CASE("the boxes do not depend on the number type, the layout and the paddin
                 }
 }
 
-// Each row is one defect of a message or of the settings. The base is correct: all values are 1, and 2 for the right and the lower side of a box
 struct Defect {
-    std::string name, families;  // The versions of YOLO, 0 is YOLO26. N: only for 4 dimensions
+    std::string name, families;
     std::function<void(dai::NNData&, dai::DetectionParserOptions&)> spoil;
 };
 TEST_CASE("a defect in the output of a network gives an error or no boxes, and never boxes from other numbers") {
@@ -414,7 +411,7 @@ TEST_CASE("each box has the mask and the keypoints of its own cell") {
             CHECK_THAT(points[1].confidence, WithinAbs(1 / (1 + std::exp(1.)), 1e-6));
         }
         for(int y = 0; y < n.h; ++y)
-            for(int x = 0; x < n.w; ++x) {  // Pixels at the edge of a box are open, because the edge has the rounding of the number type
+            for(int x = 0; x < n.w; ++x) {
                 int expected = 255;
                 bool open = false;
                 for(size_t i = n.shown.size(); i-- > 0;) {
@@ -438,7 +435,6 @@ TEST_CASE("a defect in the layers of the masks or the keypoints gives an error o
     const auto rowsFirst = [](auto& t) { t.order = Order::NHCW, std::swap(t.dims[1], t.dims[2]); };
     enum { YOLO, PROTO, MASK, POINTS };
     const std::vector<std::tuple<std::string, bool, bool, Change>> defects{
-        // Are the masks good, are the keypoints good
         {"nothing", true, true, [](auto&, auto&) {}},
         {"no proto layer", false, true, tensor(PROTO, [](auto& t) { t.name = "other"; })},
         {"two proto pictures", false, true, tensor(PROTO, [](auto& t) { t.dims[0] = 2, t.strides[0] /= 2; })},
@@ -456,8 +452,7 @@ TEST_CASE("a defect in the layers of the masks or the keypoints gives an error o
         const auto run = [&, change = spoil](bool wantMasks, bool hasBox) -> Detections {
             Rand r(1);
             const auto nn = std::make_shared<dai::NNData>();
-            for(const auto& [layer, channels] :
-                {std::pair("a_yolo", 7), std::pair("proto", 2), std::pair("mask_0", 2), std::pair("kpt_output0", 6)})  // A box only in cell 1
+            for(const auto& [layer, channels] : {std::pair("a_yolo", 7), std::pair("proto", 2), std::pair("mask_0", 2), std::pair("kpt_output0", 6)})
                 addCodes(*nn, r, layer, commonLayouts[0], Type::FP32, 1, 4, channels, [&, yolo = channels == 7](int, int x, int c) {
                     return yolo && c >= 4 && (x != 1 || !hasBox) ? 4 : 8;
                 });
@@ -476,8 +471,8 @@ TEST_CASE("a defect in the layers of the masks or the keypoints gives an error o
         CHECK((withMasks && withMasks->getMaskData()) == masks);
         if(masks) CHECK(cv::countNonZero(*withMasks->getCvSegmentationMask() == 0) == 16 * 8);
         CHECK((withPoints && !withPoints->detections.at(0).getKeypoints().empty()) == points);
-        if(points) CHECK(withPoints->detections[0].getKeypoints()[0].labelName.empty());  // Two points and one name
-        REQUIRE(empty);                                                                   // Without a box nobody needs the layers
+        if(points) CHECK(withPoints->detections[0].getKeypoints()[0].labelName.empty());
+        REQUIRE(empty);
         CHECK(empty->getMaskData() == std::vector<uint8_t>(32 * 8, 255));
     }
 }
@@ -500,7 +495,7 @@ TEST_CASE("a box stays exactly when no better box that stays has the IoU limit o
         std::vector<Box> boxes;
         const auto nn = std::make_shared<dai::NNData>();
         Tensor layer(*nn, "a_yolo", commonLayouts[0], Type::FP32, 1, count, 6, [] { return 0; }, 0);
-        for(int i = 0; i < count; ++i) {  // Each box in its own cell of 8 px
+        for(int i = 0; i < count; ++i) {
             boxes.push_back({static_cast<float>(r.integer(0, 30)),
                              static_cast<float>(r.integer(0, 30)),
                              static_cast<float>(r.integer(1, 10)),
@@ -512,7 +507,7 @@ TEST_CASE("a box stays exactly when no better box that stays has the IoU limit o
                              i,
                              0,
                              true});
-            boxes[i].score = static_cast<float>(1 + i * 37 % 83) / 83;  // Each score is different
+            boxes[i].score = static_cast<float>(1 + i * 37 % 83) / 83;
             const auto t = encode(TLBR, boxes[i], 8);
             for(int c = 0; c < 6; ++c) layer.set(0, i, c, c < 4 ? t[c] : boxes[i].score);
         }
@@ -539,7 +534,7 @@ TEST_CASE("a Mobilenet-SSD list gives its rows up to the end mark, with the scor
     std::vector<std::array<float, 7>> expected;
     for(int i = 0; i < rows; ++i) {
         std::array<float, 7> v{i == end ? -1.f : 0.f, static_cast<float>(r.integer(0, 3))};
-        for(int c = 2; c < 7; ++c) v[c] = r.integer(0, 256) / 256.f;  // Exact in FP16, sometimes equal to the threshold
+        for(int c = 2; c < 7; ++c) v[c] = r.integer(0, 256) / 256.f;
         for(int c = 0; c < 7; ++c) t.set(i, c, 0, v[c]);
         if(i < end && v[2] >= 0.5f) expected.push_back(v);
     }
@@ -557,7 +552,7 @@ TEST_CASE("a Mobilenet-SSD list gives its rows up to the end mark, with the scor
 }
 
 TEST_CASE("a parser skips messages that it cannot use, and needs the size of the picture one time") {
-    const int source = GENERATE(0, 1, 2, 3);  // Of the size: only a message, the user, a network input with one dimension, two network inputs
+    const int source = GENERATE(0, 1, 2, 3);
     Parser parse([&](auto& node) {
         node.setNNFamily(DetectionNetworkType::MOBILENET);
         dai::TensorInfo input;
@@ -567,7 +562,7 @@ TEST_CASE("a parser skips messages that it cannot use, and needs the size of the
         if(source > 1) node.properties.networkInputs["one"] = input;
         if(source > 2) node.properties.networkInputs["two"] = input;
     });
-    parse.in->send(numbered(0));  // Not the output of a network
+    parse.in->send(numbered(0));
     for(int n = 1; n < 5; ++n) {
         auto nn = std::make_shared<dai::NNData>();
         Tensor list(*nn, "list", commonLayouts[0], Type::FP32, 1, 7, 1, [] { return 0; }, 0);

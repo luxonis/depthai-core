@@ -4,7 +4,6 @@ using dai::DatatypeEnum;
 
 namespace {
 struct GraphNode : dai::node::CustomThreadedNode<GraphNode> {
-    // The ports without a name get their name from the node. The last output does not fit to the last input
     Input in0{*this, {"in", DEFAULT_GROUP, false, 100}}, in1{*this, {"", DEFAULT_GROUP, false, 100}},
         in2{*this, {"", DEFAULT_GROUP, false, 100, {{DatatypeEnum::NNData, false}}}};
     Output out0{*this, {"out"}}, out1{*this, {""}}, out2{*this, {"", DEFAULT_GROUP, {{DatatypeEnum::ImgFrame, false}}}};
@@ -13,7 +12,7 @@ struct GraphNode : dai::node::CustomThreadedNode<GraphNode> {
     void run() override {}
 };
 }  // namespace
-using Link = std::array<int64_t, 4>;  // Node id and port number of the output, node id and port number of the input
+using Link = std::array<int64_t, 4>;
 
 TEST_CASE("the pipeline contains exactly the nodes and the links that were added and not removed") {
     Rand r(seeds(25));
@@ -24,10 +23,10 @@ TEST_CASE("the pipeline contains exactly the nodes and the links that were added
     std::set<dai::Node::Input*> stale;  // isConnected() stays true when the node at the other end was removed
     auto any = [&] { return nodes[static_cast<size_t>(r.integer(0, static_cast<int>(nodes.size()) - 1))]; };
     for(int step = 0; step < 60; ++step) {
-        const int action = step == 29 ? 0 : step == 30 ? 1 : r.integer(0, 9);  // Step 30 removes the new node of step 29, which has a link
+        const int action = step == 29 ? 0 : step == 30 ? 1 : r.integer(0, 9);
         if(nodes.empty() || action == 0) {
             const auto node = std::make_shared<GraphNode>(), peer = nodes.empty() ? node : any();
-            node->out0.link(peer->in1);  // A link is also permitted before the node is in the pipeline
+            node->out0.link(peer->in1);
             p.add(node);
             nodes.push_back(node);
             links.insert({node->id, 0, peer->id, 1});
@@ -85,7 +84,7 @@ TEST_CASE("the pipeline contains exactly the nodes and the links that were added
         REQUIRE(std::vector<std::shared_ptr<dai::Node>>(nodes.begin(), nodes.end()) == all);
         REQUIRE(schema.nodes.size() == nodes.size());
         for(const auto& node : nodes) {
-            REQUIRE(schema.nodes.at(node->id).ioInfo.size() == 6);  // No two ports of a node have the same name
+            REQUIRE(schema.nodes.at(node->id).ioInfo.size() == 6);
             for(size_t i = 0; i < 3; ++i) {
                 const bool linked = std::any_of(links.begin(), links.end(), [&](const Link& l) { return l[2] == node->id && l[3] == static_cast<int64_t>(i); });
                 if(stale.count(node->ins[i]) == 0) REQUIRE(node->ins[i]->isConnected() == linked);
@@ -119,7 +118,7 @@ TEST_CASE("a port without a name gets the name of its node and a number") {
 }
 
 namespace {
-struct Asking : dai::node::CustomThreadedNode<Asking> {  // Says which messages each input needs, for a link from node to node
+struct Asking : dai::node::CustomThreadedNode<Asking> {
     Input a{*this, {"a"}}, b{*this, {"b", DEFAULT_GROUP, false, 4, {{DatatypeEnum::NNData, false}}}};
     Output image{*this, {"image", DEFAULT_GROUP, {{DatatypeEnum::ImgFrame, false}}}};
     bool offers = true;
@@ -141,7 +140,7 @@ TEST_CASE("a link to a node links each input that fits, and a link from a node o
     CHECK((to->a.isConnected() && other->a.isConnected() && p.getConnections().size() == 2));
     CHECK_THROWS(from->image.link(std::shared_ptr<dai::Node>()));
     CHECK_THROWS(from->dai::Node::link(std::shared_ptr<dai::Node>()));
-    CHECK_THROWS(from->image.link(std::static_pointer_cast<dai::Node>(p.create<GraphNode>())));  // Does not say what it needs
+    CHECK_THROWS(from->image.link(std::static_pointer_cast<dai::Node>(p.create<GraphNode>())));
 }
 
 TEST_CASE("trySend is true if and only if each linked input got the message") {
@@ -163,7 +162,7 @@ TEST_CASE("an output can be linked to an input if and only if a message type exi
     dai::Pipeline p(false);
     const auto a = p.create<GraphNode>(), b = p.create<GraphNode>();
     const int count = static_cast<int>(DatatypeEnum::COUNT);
-    const auto accepts = [](int declared, int type) {  // Each declared type is there without and with its descendants
+    const auto accepts = [](int declared, int type) {
         return declared / 2 == type || (declared % 2 == 1 && dai::isDatatypeSubclassOf(DatatypeEnum(declared / 2), DatatypeEnum(type)));
     };
     int possible = 0;
@@ -188,7 +187,7 @@ struct MapNode : dai::node::CustomThreadedNode<MapNode> {
     OutputMap outputs{*this, "map", {}};
     void run() override {}
 };
-struct Quiet : dai::Node {  // Without a thread
+struct Quiet : dai::Node {
     const bool host;
     explicit Quiet(bool host) : host(host) {}
     const char* getName() const override {
@@ -240,7 +239,7 @@ TEST_CASE("the schema describes each node, port and link completely, and pipelin
             node->in.setWaitForMessage(r.integer(0, 1) == 1);
         if(from->out.getConnections().empty()) from->out.link(node->inputs[std::pair<std::string, std::string>("g", "x")]);
     }
-    p.add(nodes[0]);  // With the nodes that it got before
+    p.add(nodes[0]);
     std::static_pointer_cast<MapNode>(nodes[2])->in.createInputQueue(3, true);
     nodes.push_back(p.getAllNodes().back()), parents.push_back(-1);
     // Without debugging, the start of a node without a thread is a crash
@@ -271,7 +270,7 @@ TEST_CASE("the schema describes each node, port and link completely, and pipelin
     if(debugging) CHECK_NOTHROW(p.getPipelineState());
     if(!debugging) CHECK_THROWS_WITH(p.getPipelineState(), ContainsSubstring("debugging disabled"));
     const auto schema = p.getPipelineSchema(dai::SerializationType::JSON, false), all = p.getPipelineSchema(dai::SerializationType::JSON, true);
-    std::set<uint32_t> ids;  // Free, but different for each port and without a gap
+    std::set<uint32_t> ids;
     size_t ports = 0;
     for(auto& [id, node] : expected)
         for(auto& [key, port] : node.ioInfo) ids.insert(port.id = schema.nodes.at(id).ioInfo.at(key).id), ++ports;
@@ -284,7 +283,7 @@ TEST_CASE("the schema describes each node, port and link completely, and pipelin
     CHECK((gotLinks == links && !links.empty()));
 
     std::multiset<std::string> added;
-    std::set<int64_t> events, threaded;  // Nodes that have a link to the collector of events, and that must have it
+    std::set<int64_t> events, threaded;
     for(const auto& [id, node] : all.nodes) {
         if(expected.count(id) == 0) added.insert(node.name);
         if(expected.count(id) == 1 && node.name != "Quiet") threaded.insert(id);

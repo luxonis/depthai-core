@@ -2,7 +2,6 @@ cmake_minimum_required(VERSION 3.10)
 
 find_package(Protobuf REQUIRED)
 
-# Print out where Protobuf was found
 message(STATUS "Found Protobuf: ${Protobuf_DIR}")
 
 if(NOT EXISTS "${Protobuf_PROTOC_EXECUTABLE}")

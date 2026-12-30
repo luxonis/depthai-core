@@ -2,7 +2,6 @@
 #include "depthai/device/CrashDump.hpp"
 using dai::CrashDumpRVC2;
 
-// The archive of each crash goes to this folder and not to the cache of the user
 static const auto folder = [] {
     const auto f = std::filesystem::temp_directory_path() / ("crash_law_" + std::to_string(std::random_device{}()));
     std::filesystem::create_directories(f);
@@ -16,7 +15,7 @@ struct RemoveFolder {
     }
 } static const removeFolder;
 
-struct Crash {  // The dump in the memory of an RVC2 camera: it stays there until somebody reads it with "clear"
+struct Crash {
     std::atomic<bool> stored{false};
     CrashDumpRVC2::CrashReportCollection reports;
     explicit Crash(FakeCamera& camera, unsigned seed = 1) {
@@ -46,7 +45,7 @@ static std::set<std::filesystem::path> archives() {
     for(const auto& f : std::filesystem::directory_iterator(folder)) found.insert(f.path());
     return found;
 }
-struct Received {  // What the callback of the user got
+struct Received {
     std::mutex mutex;
     std::vector<Json> all;
     std::function<void(std::shared_ptr<dai::CrashDump>)> callback = [this](const std::shared_ptr<dai::CrashDump>& d) {
@@ -66,7 +65,7 @@ TEST_CASE("a crash dump that the camera has at the close comes to the user one t
     FakeCamera camera(X_LINK_MYRIAD_X);
     Crash crash(camera);
     Received received;
-    const int form = GENERATE(0, 1, 2);  // With a callback, without it, with a callback that throws
+    const int form = GENERATE(0, 1, 2);
     dai::Device device(camera.info());
     if(form == 0) device.registerCrashdumpCallback(received.callback);
     if(form == 1) device.registerCrashdumpCallback(received.callback), device.removeCrashdumpCallback();
@@ -109,7 +108,7 @@ TEST_CASE("the user can read the crash dump and the state of the camera, and onl
     CHECK(reports(device.getCrashDump(false)) == Json(crash.reports));
     CHECK(crash.stored);
     CHECK(reports(device.getState()) == Json(crash.reports));
-    CHECK_FALSE(crash.stored);  // The host clears what this request stored
+    CHECK_FALSE(crash.stored);
     crash.stored = true;
     const auto dump = device.getCrashDump(true);
     CHECK(dump->deviceId == camera.id);
@@ -146,7 +145,7 @@ TEST_CASE("the crash dump of a camera that crashed and started again comes to th
             REQUIRE(soon([&] { return device.getDeviceState() == dai::DeviceState::FAILED; }));
         }
         device.close();
-        CHECK(device.hasCrashed() == (attempts == 0));  // After a new connection the device works again
+        CHECK(device.hasCrashed() == (attempts == 0));
     }
     std::filesystem::remove(firmware);
     CHECK_FALSE(crash.stored);

@@ -14,7 +14,7 @@ namespace utility {
 class BinarySemaphore {
     std::mutex mtx;
     std::condition_variable cv;
-    bool available = false;  // zero-initialized
+    bool available = false;
 
    public:
     BinarySemaphore() = default;
@@ -33,7 +33,7 @@ class BinarySemaphore {
     void acquire() {
         std::unique_lock<std::mutex> lk(mtx);
         cv.wait(lk, [&] { return available; });
-        available = false;  // consume
+        available = false;
     }
 
     bool tryAcquire() {
@@ -55,7 +55,7 @@ class BinarySemaphore {
     bool tryAcquireUntil(const std::chrono::time_point<Clock, Duration>& deadline) {
         std::unique_lock<std::mutex> lk(mtx);
         if(!cv.wait_until(lk, deadline, [&] { return available; })) return false;
-        available = false;  // consume
+        available = false;
         return true;
     }
 };

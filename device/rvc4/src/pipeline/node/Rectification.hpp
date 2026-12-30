@@ -34,7 +34,7 @@ class Rectification : public dai::node::Rectification {
         std::unique_ptr<WarpDispatcher> warp;
         std::array<std::shared_ptr<Pool<ImgFrame>>, 2> outputPools;
         std::array<std::shared_ptr<AcceleratorMemory>, 2> inputStaging;
-        uint32_t width = 0, height = 0;  // Input and output size of the initialized warp
+        uint32_t width = 0, height = 0;
         bool pending = false;
         std::array<bool, 2> meshesLoaded{};
     };

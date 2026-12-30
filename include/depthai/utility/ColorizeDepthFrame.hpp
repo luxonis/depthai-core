@@ -50,4 +50,4 @@ cv::Mat colorizeDepthFrame(
 }  // namespace utility
 }  // namespace dai
 
-#endif  // DEPTHAI_HAVE_OPENCV_SUPPORT
+#endif

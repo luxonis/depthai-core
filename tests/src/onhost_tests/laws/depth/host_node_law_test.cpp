@@ -4,7 +4,7 @@
 
 namespace {
 
-struct EachSecond : dai::node::CustomNode<EachSecond> {  // Answers each second group
+struct EachSecond : dai::node::CustomNode<EachSecond> {
     std::vector<std::thread::id> threads;
     std::vector<std::pair<int64_t, int64_t>> groups;
     std::shared_ptr<dai::Buffer> processGroup(std::shared_ptr<dai::MessageGroup> in) override {

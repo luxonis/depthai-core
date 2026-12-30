@@ -33,7 +33,7 @@ ImgFrame& ImgFrame::setFrame(const cv::Mat frame) {
     }
     setData(std::move(dataVec));
     const auto start = fb.p1Offset;
-    for(auto* offset : {&fb.p1Offset, &fb.p2Offset, &fb.p3Offset}) *offset -= std::min(*offset, start);  // The first plane is now at the start of the data
+    for(auto* offset : {&fb.p1Offset, &fb.p2Offset, &fb.p3Offset}) *offset -= std::min(*offset, start);
     return *this;
 }
 
@@ -372,7 +372,7 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
             fb.stride = mat.cols;
             fb.p2Offset = size;
             fb.p3Offset = size * 2;
-            writePlanar(Elem::U8, true);  // R channel is first == 0 offset
+            writePlanar(Elem::U8, true);
         } break;
 
         case Type::RGBF16F16F16p: {
@@ -380,14 +380,14 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
             fb.stride = mat.cols * 2;
             fb.p2Offset = size * 2;
             fb.p3Offset = size * 4;
-            writePlanar(Elem::F16, true);  // R channel is first == 0 offset
+            writePlanar(Elem::F16, true);
         } break;
 
         case Type::BGR888p: {
             fb.stride = mat.cols;
             fb.p2Offset = size;
             fb.p3Offset = size * 2;
-            writePlanar(Elem::U8, false);  // B channel is first
+            writePlanar(Elem::U8, false);
         } break;
 
         case Type::BGRF16F16F16p: {
@@ -395,7 +395,7 @@ ImgFrame& ImgFrame::setCvFrame(const cv::Mat mat, Type type) {
             fb.stride = mat.cols * 2;
             fb.p2Offset = size * 2;
             fb.p3Offset = size * 4;
-            writePlanar(Elem::F16, false);  // B channel is first
+            writePlanar(Elem::F16, false);
         } break;
 
         case Type::YUV420p: {

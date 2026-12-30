@@ -51,8 +51,6 @@ cv::Mat createCropTestImage(int width, int height) {
     cv::Mat image(height, width, CV_8UC3);
     cv::RNG rng(7061);
     rng.fill(image, cv::RNG::UNIFORM, 0, 256);
-    // Smooth texture limits sensitivity to subpixel interpolation differences,
-    // while asymmetric shapes make rotation, translation and scale errors visible.
     cv::GaussianBlur(image, image, cv::Size(7, 7), 1.5);
     cv::rectangle(image, cv::Rect(35, 45, 125, 80), cv::Scalar(30, 220, 70), cv::FILLED);
     cv::rectangle(image, cv::Rect(280, 180, 95, 55), cv::Scalar(230, 60, 180), 5);
@@ -73,12 +71,9 @@ std::vector<ManipCropCase> createManipCropCases() {
     cases.reserve(sizes.size() * centers.size() * 26);
     for(const auto& size : sizes) {
         for(const auto& center : centers) {
-            // All corners stay in bounds even at 45 degrees; source-border
-            // extrapolation is independent of crop geometry and interpolation.
             for(int angle = -180; angle <= 180; angle += 15) {
                 cases.push_back({cv::RotatedRect(center, size, static_cast<float>(angle)), false});
             }
-            // Exercise addCrop as well as the zero-angle rotated-rectangle API.
             cases.push_back({cv::RotatedRect(center, size, 0), true});
         }
     }
@@ -104,7 +99,6 @@ cv::Mat referenceManipCrop(const cv::Mat& image, const cv::RotatedRect& rectangl
         atPixelCenters(transform);
     }
     cv::Mat expected;
-    // Crops retain unit scale and truncate fractional raster dimensions.
     cv::warpAffine(image, expected, transform, cv::Size(static_cast<int>(rectangle.size.width), static_cast<int>(rectangle.size.height)), cv::INTER_LINEAR);
     return expected;
 }
@@ -186,7 +180,6 @@ TEST_CASE("ImageManip NV12 crops and resizes of a large frame match OpenCV", "[i
     const std::vector<Case> cases = {
         {{200, 100, 1600, 900}, {1600, 900}}, {{0, 0, 1920, 1080}, {1280, 720}}, {{320, 180, 1280, 720}, {1920, 1080}}, {{64, 500, 800, 450}, {800, 450}}};
     auto input = std::make_shared<dai::ImgFrame>();
-    // 80 px features hide subpixel sampling differences between platforms, but not a misplaced rectangle.
     cv::Mat image(14, 24, CV_8UC3);
     cv::RNG(529).fill(image, cv::RNG::UNIFORM, 0, 256);
     cv::resize(image, image, {1920, 1080}, 0, 0, cv::INTER_CUBIC);
@@ -241,7 +234,7 @@ TEST_CASE("ImageManip resizes keep their exact pixel values on RVC4", "[imageman
 
     struct Case {
         cv::Size input, output;
-        std::array<uint32_t, 2> checksums;  // Y and UV
+        std::array<uint32_t, 2> checksums;
     };
     // The checksums come from cv::resize of OpenCV 4.11.0
     const std::vector<Case> cases = {
@@ -280,7 +273,7 @@ TEST_CASE("ImageManip resizes keep their exact pixel values on RVC4", "[imageman
         const auto planes = fractionalCropPlanes(*output);
         for(size_t plane = 0; plane < planes.size(); ++plane) {
             CAPTURE(plane);
-            uint32_t checksum = 2166136261u;  // FNV-1a
+            uint32_t checksum = 2166136261u;
             const cv::Mat values = planes[plane].clone();
             std::for_each(values.datastart, values.dataend, [&](uint8_t value) { checksum = (checksum ^ value) * 16777619u; });
             CHECK(checksum == checksums[plane]);
@@ -389,7 +382,7 @@ TEST_CASE("ImageManip rotations of BGR frames keep their exact pixel values on R
         const cv::Mat output = nextFrame(*outputQueue)->getFrame(true);
         REQUIRE(output.size() == outputSize);
         REQUIRE(output.type() == CV_8UC3);
-        uint32_t checksum = 2166136261u;  // FNV-1a
+        uint32_t checksum = 2166136261u;
         std::for_each(output.datastart, output.dataend, [&](uint8_t value) { checksum = (checksum ^ value) * 16777619u; });
         CHECK(checksum == expected);
     }
@@ -528,8 +521,6 @@ TEST_CASE("ImageManip rotated crops retain boundary pixels", "[imagemanip][crop-
                 cv::Mat expected;
                 const auto background = type == dai::ImgFrame::Type::NV12 ? (plane == 0 ? cv::Scalar(16) : cv::Scalar(128, 128)) : cv::Scalar();
                 cv::warpAffine(sourcePlanes[plane], expected, transform, outputPlanes[plane].size(), cv::INTER_LINEAR, cv::BORDER_CONSTANT, background);
-                // Include every border pixel and both NV12 planes. Real image
-                // boundaries still use black padding, exactly as in OpenCV.
                 CHECK(cv::norm(outputPlanes[plane], expected, cv::NORM_INF) <= 4.0);
             }
         }
@@ -548,8 +539,6 @@ TEST_CASE("ImageManip fractional crops at unit scale preserve pixels", "[imagema
         float x, y, width, height;
         ResizeMode mode;
     };
-    // Keep scale 1 to exercise crop classification. NONE allows both dimensions
-    // to be fractional while centering the crop in the fixed-size output.
     const std::array<CropCase, 12> cases = {{{74.f, 26.f, 128.f, 256.f, ResizeMode::STRETCH},
                                              {73.9375f, 26.75f, 128.f, 256.f, ResizeMode::STRETCH},
                                              {73.9375f, 26.75f, 128.f, 256.f, ResizeMode::CENTER_CROP},
@@ -604,9 +593,6 @@ TEST_CASE("ImageManip fractional crops at unit scale preserve pixels", "[imagema
                 for(std::size_t plane = 0; plane < sourcePlanes.size(); ++plane) {
                     CAPTURE(plane);
                     const float ssF = plane == 0 ? 1.f : 2.f;
-                    // Crop dimensions become integer raster sizes before
-                    // centering. All cases retain scale 1 and split any excess
-                    // width and height equally on either side of the output.
                     const cv::Matx23f transform(1,
                                                 0,
                                                 -(crop.x + (std::floor(crop.width) - outputWidth) / 2.f) / ssF,
@@ -615,8 +601,6 @@ TEST_CASE("ImageManip fractional crops at unit scale preserve pixels", "[imagema
                                                 -(crop.y + (std::floor(crop.height) - outputHeight) / 2.f) / ssF);
                     cv::Mat expected;
                     cv::warpAffine(sourcePlanes[plane], expected, transform, outputPlanes[plane].size(), cv::INTER_LINEAR);
-                    // Check every pixel: an oversized row copy corrupts pixels
-                    // even when an adjacent allocation conceals the overrun.
                     REQUIRE(cv::norm(outputPlanes[plane], expected, cv::NORM_INF) <= 1.0);
                 }
             }
@@ -625,7 +609,6 @@ TEST_CASE("ImageManip fractional crops at unit scale preserve pixels", "[imagema
 }
 
 void testManipBasic() {
-    // Create pipeline
     dai::Pipeline p;
     auto cam = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
     auto manip = p.create<dai::node::ImageManip>();
@@ -646,13 +629,12 @@ void testManipBasic() {
 }
 
 void testManipDynamic(bool reuiseImage) {
-    // Create pipeline
     dai::Pipeline p;
     auto cam = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
     auto manip = p.create<dai::node::ImageManip>();
     cam->requestFullResolutionOutput()->link(manip->inputImage);
     auto manipQueue = manip->out.createOutputQueue();
-    manip->inputConfig.setReusePreviousMessage(false);  // Control the rate with the config input
+    manip->inputConfig.setReusePreviousMessage(false);
     auto configQueue = manip->inputConfig.createInputQueue();
     p.start();
     int cropX = 100;
@@ -751,7 +733,6 @@ TEST_CASE("Test ImageManip with u16 frames") {
 
         inputQueue->send(inFrame);
 
-        // Retrieve the resized frame
         CAPTURE(i);
         auto outFrame = nextFrame(*outputQueue);
 
@@ -904,7 +885,7 @@ TEST_CASE("ImageManip shrinks undistorted 12 MP frames without stopping", "[imag
     dai::Pipeline pipeline;
     auto manip = pipeline.create<dai::node::ImageManip>();
     manip->inputConfig.setWaitForMessage(true);
-    manip->setMaxOutputFrameSize(2048 * 1504);  // 2000x1500 with the padding of RVC4
+    manip->setMaxOutputFrameSize(2048 * 1504);
     auto inputQueue = manip->inputImage.createInputQueue();
     auto configQueue = manip->inputConfig.createInputQueue();
     auto outputQueue = manip->out.createOutputQueue();
@@ -922,7 +903,6 @@ TEST_CASE("ImageManip shrinks undistorted 12 MP frames without stopping", "[imag
         configQueue->send(config);
         inputQueue->send(input);
         const cv::Mat output = nextFrame(*outputQueue)->getFrame();
-        // Leave out the border, where the undistorted picture can end
         const cv::Rect inside(output.cols / 8, output.rows / 8, output.cols * 3 / 4, output.rows * 3 / 4);
         CHECK(cv::countNonZero(output(inside) != gray) == 0);
     };
@@ -1025,13 +1005,11 @@ bool equal(const cv::Mat& a, const cv::Mat& b) {
     return true;
 }
 double compareHistograms(const cv::Mat& img1, const cv::Mat& img2) {
-    // Validate dimensions
     if(img1.empty() || img2.empty()) {
         std::cerr << "Empty image(s) provided." << std::endl;
         return -1.0;
     }
 
-    // Ensure both images have the same number of channels
     if(img1.channels() != img2.channels()) {
         std::cerr << "Image channel mismatch." << std::endl;
         return -1.0;
@@ -1040,7 +1018,6 @@ double compareHistograms(const cv::Mat& img1, const cv::Mat& img2) {
     cv::Mat hist1, hist2;
 
     if(img1.channels() == 1) {
-        // Grayscale histogram
         int histSize = 256;
         float range[] = {0, 256};
         const float* histRange = {range};
@@ -1048,7 +1025,6 @@ double compareHistograms(const cv::Mat& img1, const cv::Mat& img2) {
         cv::calcHist(&img1, 1, 0, cv::Mat(), hist1, 1, &histSize, &histRange, true, false);
         cv::calcHist(&img2, 1, 0, cv::Mat(), hist2, 1, &histSize, &histRange, true, false);
     } else {
-        // Convert to HSV for color histogram
         cv::Mat hsv1, hsv2;
         cv::cvtColor(img1, hsv1, cv::COLOR_BGR2HSV);
         cv::cvtColor(img2, hsv2, cv::COLOR_BGR2HSV);
@@ -1064,11 +1040,9 @@ double compareHistograms(const cv::Mat& img1, const cv::Mat& img2) {
         cv::calcHist(&hsv2, 1, channels, cv::Mat(), hist2, 2, histSize, ranges, true, false);
     }
 
-    // Normalize both histograms
     cv::normalize(hist1, hist1, 0, 1, cv::NORM_MINMAX);
     cv::normalize(hist2, hist2, 0, 1, cv::NORM_MINMAX);
 
-    // Compare histograms (correlation: 1 = identical)
     double similarity = cv::compareHist(hist1, hist2, cv::HISTCMP_CORREL);
     return similarity;
 }
@@ -1109,8 +1083,6 @@ void testManipFourPointTransform(bool normalizedCoords) {
         cv::Point source;
         cv::Point destination;
     };
-    // These positions map exactly under the configured source and destination rectangles.
-    // Keeping them in separate quadrants verifies both axes of the transform across the image.
     const std::array<Marker, 4> markers = {
         Marker{{62, 52}, {32, 32}},
         Marker{{194, 52}, {224, 32}},
@@ -1203,7 +1175,6 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         return getFrames(_cfg, outWidth, outHeight).second;
     };
 
-    // Scale up
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(1400, 700);
@@ -1215,7 +1186,6 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         }
     }
 
-    // Scale up crop
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(1500, 1500, dai::ImageManipConfig::ResizeMode::CENTER_CROP);
@@ -1227,7 +1197,6 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         }
     }
 
-    // Scale up letterbox
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(1500, 1500, dai::ImageManipConfig::ResizeMode::LETTERBOX);
@@ -1239,7 +1208,6 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         }
     }
 
-    // Scale up letterbox bg
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(1500, 1500, dai::ImageManipConfig::ResizeMode::LETTERBOX);
@@ -1252,7 +1220,6 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         }
     }
 
-    // Scale down
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(600, 400);
@@ -1264,7 +1231,6 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         }
     }
 
-    // Scale down crop
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(600, 400, dai::ImageManipConfig::ResizeMode::CENTER_CROP);
@@ -1276,7 +1242,6 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         }
     }
 
-    // Scale down letterbox
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(600, 400, dai::ImageManipConfig::ResizeMode::LETTERBOX);
@@ -1288,7 +1253,6 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         }
     }
 
-    // Scale down letterbox bg
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(600, 400, dai::ImageManipConfig::ResizeMode::LETTERBOX);
@@ -1301,7 +1265,6 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         }
     }
 
-    // Crop
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->addCrop(100, 200, 600, 400);
@@ -1313,7 +1276,6 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         }
     }
 
-    // Affine
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->addCropRotatedRect(dai::RotatedRect(dai::Point2f(350, 250), dai::Size2f(600, 400), 20));
@@ -1325,7 +1287,6 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         }
     }
 
-    // Scale down small
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->addCrop(100, 100, 199, 199);
@@ -1338,7 +1299,6 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         }
     }
 
-    // Rotate
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->addRotateDeg(10);
@@ -1352,7 +1312,6 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
     }
 
     if(undistort && useCoeffs) {
-        // Undistort only
         {
             auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
             cfg->setUndistort(true);
@@ -1501,7 +1460,6 @@ TEST_CASE("ImageManip letterbox of a scaled frame masks only the padding", "[ima
     auto outputQueue = manip->out.createOutputQueue();
     pipeline.start();
 
-    // A half-resolution frame of a 1280x800 sensor, like an ISP-scaled camera output
     auto input = std::make_shared<dai::ImgFrame>();
     input->setCvFrame(cv::Mat(400, 640, CV_8UC1, cv::Scalar(128)), dai::ImgFrame::Type::GRAY8);
     const std::array<std::array<float, 3>, 3> intrinsics = {{{800, 0, 640}, {0, 800, 400}, {0, 0, 1}}};
@@ -1510,7 +1468,6 @@ TEST_CASE("ImageManip letterbox of a scaled frame masks only the padding", "[ima
     inputQueue->send(input);
     auto output = nextFrame(*outputQueue);
 
-    // 640x400 letterboxed into 640x480: 40 px bars at the top and the bottom
     CHECK_FALSE(output->transformation.getDstMaskPt(320, 10));
     CHECK_FALSE(output->transformation.getDstMaskPt(320, 470));
     CHECK(output->transformation.getDstMaskPt(320, 240));

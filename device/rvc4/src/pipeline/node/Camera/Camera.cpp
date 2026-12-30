@@ -65,7 +65,7 @@ namespace {
 
 void logMissingCameraIntrinsics(const std::string& productName,
                                 CameraBoardSocket boardSocket,
-                                const std::shared_ptr<spdlog::async_logger>& logger) {  // CS lenses are interchangeable: no factory intrinsics
+                                const std::shared_ptr<spdlog::async_logger>& logger) {
     const bool isOak4Cs = productName == "OAK-4-CS" || productName.rfind("OAK-4-CS-", 0) == 0 || productName == "OAK-4-S-CS"
                           || productName.rfind("OAK-4-S-CS-", 0) == 0;
     if(isOak4Cs) {

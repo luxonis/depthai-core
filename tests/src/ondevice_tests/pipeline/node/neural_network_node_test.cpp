@@ -11,7 +11,6 @@
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 
 TEST_CASE("NNArchive API") {
-    // Create pipeline
     dai::Pipeline p;
     auto camera = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
     std::string platform = p.getDefaultDevice()->getPlatformAsString();
@@ -21,10 +20,8 @@ TEST_CASE("NNArchive API") {
 
     auto outputQueue = nn->out.createOutputQueue();
 
-    // Start pipeline
     p.start();
 
-    // Get 10 tensors out and verify that they are not nullptr
     for(int i = 0; i < 10; i++) {
         auto tensor = outputQueue->get<dai::NNData>();
         REQUIRE(tensor != nullptr);
@@ -53,29 +50,22 @@ TEST_CASE("Multi-Input NeuralNetwork API") {
     cameraInput->link(nn->inputs["image1"]);
     auto lennaInputQueue = nn->inputs["image2"].createInputQueue();
 
-    // Load and prepare Lenna image (assuming path provided in a macro IMAGE_PATH)
     cv::Mat lenaImage = cv::imread(LENNA_PATH, cv::IMREAD_COLOR);
-    REQUIRE(!lenaImage.empty());  // Ensure the image is loaded correctly
+    REQUIRE(!lenaImage.empty());
     cv::resize(lenaImage, lenaImage, cv::Size(256, 256));
 
-    // Convert the image to dai::ImgFrame
     auto daiLenaImage = std::make_shared<dai::ImgFrame>();
     daiLenaImage->setCvFrame(lenaImage, inputType);
 
-    // Create output queue
     auto outputQueue = nn->out.createOutputQueue();
 
-    // Reuse the second input image to avoid sending every time
     nn->inputs["image2"].setReusePreviousMessage(true);
     auto passThroughQueue = nn->passthroughs["image2"].createOutputQueue();
 
-    // Start the pipeline
     p.start();
 
-    // Send the Lenna image to the second input queue
     lennaInputQueue->send(daiLenaImage);
 
-    // Process output for 10 tensors and verify results
     for(int i = 0; i < 10; i++) {
         auto tensor = outputQueue->get<dai::NNData>();
         auto passThroughTensor = passThroughQueue->get<dai::ImgFrame>();
@@ -86,7 +76,6 @@ TEST_CASE("Multi-Input NeuralNetwork API") {
         REQUIRE(firstTensor.shape().size() == 4);
         REQUIRE(firstTensor.shape()[0] == 1);
 
-        // Verify the pass-through tensor came through
         REQUIRE(passThroughTensor != nullptr);
     }
 }
@@ -94,7 +83,6 @@ TEST_CASE("Multi-Input NeuralNetwork API") {
 TEST_CASE("Combined Input NeuralNetwork API") {
     dai::Pipeline p;
 
-    // Convert image to appropriate format based on platform
     auto device = p.getDefaultDevice();
     auto platform = device->getPlatform();
     dai::TensorInfo::DataType nnTensorType = dai::TensorInfo::DataType::FP16;
@@ -107,32 +95,25 @@ TEST_CASE("Combined Input NeuralNetwork API") {
         FAIL("Unknown platform");
     }
 
-    // Create NNData and add tensors
     auto inputNNData = std::make_shared<dai::NNData>();
     inputNNData->addTensor("image1", xt::xarray<uint8_t>({1, 256, 256, 3}, 0), nnTensorType);
     inputNNData->addTensor("image2", xt::xarray<uint8_t>({1, 256, 256, 3}, 100), nnTensorType);
 
-    // Set up the neural network node
     auto description = dai::NNModelDescription{"depthai-test-models/simple-concatenate-model", device->getPlatformAsString()};
     auto nn = p.create<dai::node::NeuralNetwork>();
     nn->setModelPath(dai::getModelFromZoo(description));
 
-    // Create input and output queues
     auto nnDataInputQueue = nn->input.createInputQueue();
     auto outputQueue = nn->out.createOutputQueue();
 
-    // Start the pipeline
     p.start();
 
-    // Send the input data
     nnDataInputQueue->send(inputNNData);
 
-    // Process output and verify results
     auto tensor = outputQueue->get<dai::NNData>();
     REQUIRE(tensor != nullptr);
     REQUIRE(tensor->getAllLayerNames().size() == 1);
 
-    // Retrieve the first tensor and process it
     auto firstTensor = tensor->getFirstTensor<float>(dai::TensorInfo::StorageOrder::NHWC);
     auto tensorShape = firstTensor.shape();
     REQUIRE(tensorShape.size() == 4);
@@ -141,7 +122,6 @@ TEST_CASE("Combined Input NeuralNetwork API") {
     REQUIRE(tensorShape[2] == 512);
     REQUIRE(tensorShape[3] == 3);
 
-    // Iterate over the tensor and verify the values
     bool leftSideOK = true;
     for(int i = 0; i < tensorShape[1]; i++) {
         for(int j = 0; j < 256; j++) {
@@ -176,10 +156,9 @@ TEST_CASE("Combined Input NeuralNetwork API") {
 }
 
 TEST_CASE("Multi threaded test") {
-    // Create pipeline
     dai::Pipeline p;
     auto benchmarkOut = p.create<dai::node::BenchmarkOut>();
-    benchmarkOut->setFps(-1);  // As fast as possible
+    benchmarkOut->setFps(-1);
     auto inputBenchmarkQueue = benchmarkOut->input.createInputQueue();
     auto modelPath = dai::getModelFromZoo(dai::NNModelDescription{"yolov6-nano", p.getDefaultDevice()->getPlatformAsString()});
     auto modelArchive = dai::NNArchive(modelPath);
@@ -210,15 +189,14 @@ TEST_CASE("Multi threaded test") {
     benchmarkIn->sendReportEveryNMessages(100);
     benchmarkIn->logReportsAsWarnings(false);
     auto outputQueue = benchmarkIn->report.createOutputQueue();
-    // Start pipeline
     p.start();
 
     auto platform = p.getDefaultDevice()->getPlatform();
     auto reportsToGet = 0;
     if(platform == dai::Platform::RVC2) {
-        reportsToGet = 100;  // Run the test for ~3 minutes
+        reportsToGet = 100;
     } else if(platform == dai::Platform::RVC4) {
-        reportsToGet = 1000;  // Run the test for ~3 minutes
+        reportsToGet = 1000;
     } else {
         FAIL("Unknown platform");
     }

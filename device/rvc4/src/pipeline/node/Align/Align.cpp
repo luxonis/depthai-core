@@ -347,7 +347,7 @@ void Align::extractCalibrationData(const dai::ImgTransformation& inputTransforma
     targetCamMatrix[1][2] -= static_cast<float>(bounds.y);
     depthSourceIntrinsics = targetCamMatrix;   // The depth shift (DSP) works on the rectified image
     auto shiftedProjection = targetCamMatrix;  // Shift the projection, not the map: after rotation rectified X/Y can map to both source axes
-    if(staticDepthPlane != 0) {                // No rounding: it is magnified at the output resolution
+    if(staticDepthPlane != 0) {
         shiftedProjection[0][2] += depthToAlignExtrinsics[0][3] * depthSourceIntrinsics[0][0] / static_cast<float>(staticDepthPlane);
         shiftedProjection[1][2] += depthToAlignExtrinsics[1][3] * depthSourceIntrinsics[1][1] / static_cast<float>(staticDepthPlane);
     }

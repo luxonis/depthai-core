@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.13) # For Hunter
+cmake_minimum_required(VERSION 3.13)
 
 # ---------------------------------------------------------------------
 # Cross toolchain and RVC4 sysroot
@@ -20,7 +20,6 @@ if(DEPTHAI_DEVICE_RVC4_TOOLCHAIN_RESOLVED STREQUAL "auto")
 endif()
 if(DEPTHAI_DEVICE_RVC4_TOOLCHAIN_RESOLVED STREQUAL "oe")
     set(_rvc4_toolchain_file "${CMAKE_CURRENT_LIST_DIR}/toolchains/OEToolchainConfig.cmake")
-    # The hard-coded location of the current SDK image is the fallback
     set(_rvc4_sysroot_default "$ENV{OECORE_TARGET_SYSROOT}")
     if(NOT _rvc4_sysroot_default AND EXISTS "/usr/local/oe-sdk-hardcoded-buildpath/sysroots/aarch64-oe-linux")
         set(_rvc4_sysroot_default "/usr/local/oe-sdk-hardcoded-buildpath/sysroots/aarch64-oe-linux")
@@ -51,7 +50,6 @@ if(DEPTHAI_DEVICE_RVC4_TOOLCHAIN_RESOLVED STREQUAL "gnu")
     set(PYTHON_INCLUDE_DIR "${Python_INCLUDE_DIR}" CACHE PATH "Python headers of the target")
     set(PYBIND11_PYTHONLIBS_OVERWRITE OFF CACHE BOOL "Keep PYTHON_INCLUDE_DIR (RVC4 gnu toolchain)")
 endif()
-# pkg-config (libusb for XLink, GStreamer) searches the sysroot only
 set(ENV{PKG_CONFIG_LIBDIR} "${DEPTHAI_DEVICE_RVC4_SYSROOT}/usr/lib/pkgconfig:${DEPTHAI_DEVICE_RVC4_SYSROOT}/usr/share/pkgconfig")
 set(ENV{PKG_CONFIG_SYSROOT_DIR} "${DEPTHAI_DEVICE_RVC4_SYSROOT}")
 # QAIRT (SNPE) SDK inside the sysroot. The firmware is built against a fixed version; other
@@ -92,8 +90,6 @@ set(DEPTHAI_ASAN_UBSAN_FLAGS
     -fno-sanitize-recover=all
 )
 
-# Project wide options
-# Disable FW in core
 set(VCPKG_OVERLAY_TRIPLETS "${CMAKE_CURRENT_LIST_DIR}/triplets" CACHE STRING "Path to vcpkg triplet files" FORCE)
 set(VCPKG_CHAINLOAD_TOOLCHAIN_FILE "${_rvc4_toolchain_file}" CACHE STRING "Toolchain file to overload" FORCE)
 if(DEPTHAI_ASAN_UBSAN)
@@ -144,7 +140,6 @@ set(DEPTHAI_ENABLE_DEVICE_RVC4_FW OFF CACHE BOOL "" FORCE)
 set(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT ON CACHE BOOL "" FORCE)
 set(XLINK_LIBUSB_SYSTEM ON CACHE BOOL "Use target sysroot libusb for XLink" FORCE)
 
-# Set compiler features (c++17), and disables extensions (g++17)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -183,7 +178,6 @@ set(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4 ON CACHE BOOL "Enable rvc4 define in dept
 if(DEFINED ENV{CI})
     set(DEPTHAI_BUILD_BETA ON CACHE BOOL "Build beta namespace APIs" FORCE)
 endif()
-# Create depthai project
 file(READ ${CMAKE_CURRENT_LIST_DIR}/version.txt version)
 string(STRIP "${version}" version)
 
@@ -239,13 +233,11 @@ endif()
 # build their tests.
 set(BUILD_TESTING OFF CACHE BOOL "Build the tests of the subprojects")
 
-# depthai-core is not below this directory, so it needs an explicit binary directory
 add_subdirectory("${DEPTHAI_DEVICE_KB_CORE_PATH}" "${CMAKE_BINARY_DIR}/depthai-core" EXCLUDE_FROM_ALL)
 message(STATUS "Project version ${PROJECT_VERSION}")
 target_compile_definitions(depthai PRIVATE DEPTHAI_SCRIPT_NODE_ADD_IO)
 target_compile_definitions(depthai PRIVATE DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
 
-# Generate build/version.hpp (global build info)
 file(MAKE_DIRECTORY "${DEPTHAI_DEVICE_BINARY_DIR}/build")
 
 configure_file(
@@ -253,7 +245,6 @@ configure_file(
     "${DEPTHAI_DEVICE_BINARY_DIR}/build/version.hpp"
 )
 
-# Make sure all targets can find it
 include_directories(BEFORE
     "${DEPTHAI_DEVICE_BINARY_DIR}"
 )
@@ -361,7 +352,6 @@ message(STATUS "ToF VD55H1 processing: ${DEPTHAI_DEVICE_TOF_VD55H1}")
 set(DEPTHAI_DEVICE_TOF_SOURCES src/pipeline/node/ToF/tofVD55H1.cpp)
 if(NOT DEPTHAI_DEVICE_TOF_VD55H1)
     list(APPEND DEPTHAI_DEVICE_TOF_SOURCES src/pipeline/node/ToF/dai_device_tof_stub.cpp)
-    # The node then reports "ToF VD55H1 support is not built into this firmware"
     set_source_files_properties(src/pipeline/node/ToF/tofVD55H1.cpp PROPERTIES COMPILE_DEFINITIONS DEPTHAI_DEVICE_TOF_VD55H1_STUB)
 endif()
 unset(_tof_available)
@@ -391,7 +381,6 @@ if(NOT DEPTHAI_DEVICE_SEEK_SDK)
     set_source_files_properties(src/camera/SeekEagle.cpp PROPERTIES COMPILE_DEFINITIONS DEPTHAI_DEVICE_SEEK_SDK_STUB)
 endif()
 
-# Add dependencies
 find_package(Eigen3 CONFIG REQUIRED)
 add_subdirectory("external")
 
@@ -399,7 +388,6 @@ target_include_directories(depthai BEFORE PUBLIC "${DEPTHAI_DEVICE_RVC4_SYSROOT}
 target_include_directories(depthai BEFORE PUBLIC "${DEPTHAI_DEVICE_RVC4_SYSROOT}/usr/include/opencv4")
 set(PYTHON_LIBRARY "${DEPTHAI_DEVICE_RVC4_SYSROOT}/usr/lib/libpython3.10.so")
 
-# Set default build type depending on context
 set(default_build_type "Release")
 
 if(EXISTS "${DEPTHAI_DEVICE_SOURCE_DIR}/.git" AND NOT DEFINED ENV{CI})
@@ -410,39 +398,31 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     message(STATUS "Setting build type to '${default_build_type}' as none was specified.")
     set(CMAKE_BUILD_TYPE "${default_build_type}" CACHE STRING "Choose the type of build." FORCE)
 
-    # Set the possible values of build type for cmake-gui
     set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS "Debug" "Release" "MinSizeRel" "RelWithDebInfo")
 endif()
 
-# Set policies
-# CMP0074 dictates that find_package searches environment variable "[packageName]_ROOT" along with regular variable [packageName]_ROOT
 if(POLICY CMP0074)
-    cmake_policy(SET CMP0074 NEW) # Only introduced in 3.12
+    cmake_policy(SET CMP0074 NEW)
 endif()
 
 if(POLICY CMP0028)
     cmake_policy(SET CMP0028 NEW)
 endif()
 
-# Include constants
 include("cmake/DepthaiModelsKbConfig.cmake")
 include("cmake/DepthaiModelsKbDownloader.cmake")
 
-# Set constant
 set(DEPTHAI_RESOURCES_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/resources")
 set(DEPTHAI_CUSTOM_SCRIPTS_DIR "${CMAKE_CURRENT_LIST_DIR}/scripts")
 set(DEPTHAI_CUSTOM_SCRIPTS_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/scripts")
 
 file(COPY ${DEPTHAI_CUSTOM_SCRIPTS_DIR} DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
 
-# Set to export compile commands for tools like clang-tidy and format
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# ## Constants
 set(PROJECT_EXPORT_GROUP "${PROJECT_NAME}Targets")
 message(PROJECT_NAME="${PROJECT_NAME}")
 
-# Add threads preference
 SET(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -pthread")
 set(THREADS_PREFER_PTHREAD_FLAG ON)
 
@@ -453,10 +433,6 @@ SET(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fdiagnostics-color=always")
 set(TARGET_DEVICE_KB_NAME ${PROJECT_NAME})
 
 set(TARGET_DEVICE_KB_ALIAS device-rvc4)
-
-# ---------------------------------------------------------------------
-# Common source list
-# ---------------------------------------------------------------------
 
 set(DEPTHAI_COMMON_SOURCES
     src/XLinkRpc.cpp
@@ -486,12 +462,7 @@ set(DEPTHAI_COMMON_SOURCES
     src/pipeline/MultiDeviceCalibrationStore.cpp
 )
 
-# ---------------------------------------------------------------------
-# Platform-specific source list
-# ---------------------------------------------------------------------
-
 set(DEPTHAI_PLATFORM_SOURCES
-    # Utilities
     src/utilities/ClockOffset.cpp
     src/utilities/OSUtils.cpp
     src/utilities/PtpUtils.cpp
@@ -500,10 +471,7 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/utilities/StereoPairs.cpp
     src/utilities/FpsRegulator.cpp
 
-    # DeviceTreeDiscovery
     src/utilities/DeviceTreeDiscovery.cpp
-    # The C interface of the vendor module (src/vendor/dai_device_*.h): readable errors and the log of the vendor module,
-    # the accelerator buffers, and the public C++ wrappers of the units of the vendor module
     src/vendor/DeviceError.cpp
     src/utilities/AcceleratorMemory.cpp
     src/pipeline/node/OfflineJpegEncoder.cpp
@@ -513,7 +481,6 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/pipeline/node/StereoDepth/rvc4/StereoDepthDispatcherRvc4.cpp
     src/pipeline/node/Warp/rvc4/WarpDispatcherRvc4.cpp
 
-    # Pipeline / nodes
     src/pipeline/node/NeuralNetwork/rvc4/NeuralNetworkRvc4.cpp
     src/pipeline/node/NeuralDepth/NeuralDepth.cpp
     src/pipeline/node/DynamicCalibration/DynamicCalibration.cpp
@@ -538,7 +505,6 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/pipeline/node/GPUStereo/GPUStereo.cpp
     src/pipeline/node/GPUStereo/gpu_stereo/cl_kernels.cpp
     src/pipeline/node/GPUStereo/gpu_stereo/PyramidStereo.cpp
-    # StereoDepth
     src/pipeline/node/StereoDepth/rvc4/StereoDepthRvc4.cpp
     src/pipeline/node/StereoDepth/TemporalFilter/TemporalFilter.cpp
     src/pipeline/node/StereoDepth/SpatialFilter/SpatialFilter.cpp
@@ -548,7 +514,6 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/pipeline/node/StereoDepth/MedianFilter/MedianFilter.cpp
     src/pipeline/node/StereoDepth/BrightnessFilter/BrightnessFilter.cpp
 
-    # FeatureTracker / ObjectTracker / ImageAlign / GST
     src/pipeline/node/FeatureTracker/FeatureTrackerRvc4.cpp
     src/pipeline/node/Align/Align.cpp
     src/pipeline/node/ImageAlign/ImageAlignGPU.cpp
@@ -557,7 +522,6 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/pipeline/node/ToF/BleedingFilter.cpp
     ${DEPTHAI_DEVICE_TOF_SOURCES}
 
-    # Camera
     src/camera/CameraSensor.cpp
     src/camera/SeekEagle.cpp
     src/pipeline/node/Thermal/Thermal.cpp
@@ -568,9 +532,6 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/camera/HalUtil.cpp
 )
 
-# ---------------------------------------------------------------------
-# Create the device core library
-# ---------------------------------------------------------------------
 add_library(depthai-device-core STATIC
     ${DEPTHAI_COMMON_SOURCES}
     ${DEPTHAI_PLATFORM_SOURCES}
@@ -627,11 +588,9 @@ add_dependencies(depthai-device-core depthai-device-vendor-api-check)
 add_subdirectory(src/pipeline/node/IMU)
 add_library("${PROJECT_NAME}::${TARGET_DEVICE_KB_ALIAS}" ALIAS depthai-device-core)
 
-# SNPE library directory (SNPE_ROOT is selected at the top of this file)
 target_link_directories(depthai-device-core PRIVATE ${SNPE_ROOT}/lib/aarch64-oe-linux-gcc11.2)
 target_link_libraries(depthai-device-core PRIVATE gstqtimemorybase gstqtivideobase)
 
-# Specifies name of generated IMPORTED target (set to alias)
 set_target_properties(depthai-device-core PROPERTIES EXPORT_NAME ${TARGET_DEVICE_KB_ALIAS})
 
 # Thin archives for the three large static libraries. They are only an input of the firmware link. A normal archive
@@ -641,21 +600,16 @@ set_target_properties(depthai-device-core PROPERTIES EXPORT_NAME ${TARGET_DEVICE
 # prebuilt archive.
 set_target_properties(depthai-core depthai depthai-device-core PROPERTIES STATIC_LIBRARY_OPTIONS "--thin")
 
-# Add to list of targets to export and install
 list(APPEND targets_to_export depthai-device-core)
 
-# Add module path
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake/")
 
 file(GLOB SNPE_INCLUDE_PATH "${SNPE_ROOT}/include/SNPE")
 
-# Add include directories (the include roots of depthai-core and of this tree come from depthai-device-accel-api)
 target_include_directories(depthai-device-core
     PUBLIC
-    # Relative path to include directories after installed
     "$<INSTALL_INTERFACE:include>"
 
-    # Build time path to include directories
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include/depthai>"
     ${SNPE_INCLUDE_PATH}
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/external/cpp-subprocess>"
@@ -664,8 +618,6 @@ target_include_directories(depthai-device-core
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/src/pipeline/node/GPUStereo/gpu_stereo>"
 )
 
-# Force Colored output when using Ninja
-# Global option - affects all targets
 option(FORCE_COLORED_OUTPUT "Always produce ANSI-colored output (GNU/Clang only)" OFF)
 
 if(FORCE_COLORED_OUTPUT)
@@ -687,10 +639,8 @@ if(DEPTHAI_GPUStereo_TIMING)
     message(STATUS "DEPTHAI_GPUStereo_TIMING=ON (GPUStereo pipeline compiled with TIMING)")
 endif()
 
-# Find Git
 find_package(Git)
 
-# Add build information (commit, date)
 set(BUILD_COMMIT "dev")
 
 if(GIT_FOUND)
@@ -708,7 +658,6 @@ if(GIT_FOUND)
         ERROR_QUIET
         OUTPUT_STRIP_TRAILING_WHITESPACE
     )
-    # Commit of the depthai-core sources the firmware is built from (ABI identification of the private module)
     execute_process(
         COMMAND ${GIT_EXECUTABLE} rev-parse HEAD
         WORKING_DIRECTORY ${DEPTHAI_DEVICE_KB_CORE_PATH}
@@ -718,42 +667,15 @@ if(GIT_FOUND)
     )
 endif()
 
-# # Add local commit hash (or 'dev' if unable to retrieve) if not build by CI
-# if(NOT DEFINED ENV{CI} AND NOT DEPTHAI_DEVICE_KB_COMMIT_HASH)
-# set(DEPTHAI_DEVICE_KB_COMMIT_HASH ${BUILD_COMMIT})
-# endif()
-
-# Always add hash
 set(DEPTHAI_DEVICE_KB_COMMIT_HASH ${BUILD_COMMIT})
 
-# # link libraries
-# target_link_libraries(depthai-device-core
-# PUBLIC
-# nlohmann_json::nlohmann_json
-# XLink
-# libnop
-# PRIVATE
-# Threads::Threads
-# BZip2::bz2
-# FP16::fp16
-# archive_static
-# spdlog::spdlog
-# ZLIB::zlib
-# )
-
-# # DepthAI
-# find_package(depthai)
-
-# pybind for Script support
 find_package(pybind11 CONFIG REQUIRED)
 
-# Threads
 find_package(Threads)
 
 find_package(OpenCL REQUIRED)
 find_package(JPEG REQUIRED)
 
-## String formatting
 find_package(fmt)
 message(STATUS "Found fmt at ${fmt_DIR}")
 
@@ -764,7 +686,6 @@ find_package(PkgConfig REQUIRED)
 pkg_search_module(GST REQUIRED gstreamer-1.0>=1.4 gstreamer-app-1.0>=1.4 gstreamer-video-1.0>=1.4 gstallocators-1.0>=1.4)
 message(STATUS "GST Libraries: ${GST_LIBRARIES}")
 
-# Include directories (for non-CMake targets)
 target_include_directories(depthai-device-core
     PRIVATE
     ${GST_INCLUDE_DIRS}
@@ -792,37 +713,30 @@ set(DEPTHAI_DEVICE_CAMERA_HAL_COMPILE_OPTIONS
 )
 target_compile_options(depthai-device-core PRIVATE ${DEPTHAI_DEVICE_CAMERA_HAL_COMPILE_OPTIONS})
 
-# link libraries
 target_link_libraries(depthai-device-core
     PRIVATE
     OpenCL::OpenCL
     JPEG::JPEG
 
-    # PRIVATE
     depthai::core
     Threads::Threads
     dl
     tbb
 
-    # depthai::opencv
     ${GST_LIBRARIES}
     gstallocators-1.0
     gstapp-1.0
     gstvideo-1.0
 
-    # python bindings
     depthai
     pybind11::embed
 
-    # cpp-subprocess
     subprocess
 
-    # eigen
     Eigen3::Eigen
     SNPE
     fastcvopt
 
-    # HAL usage dependencies
     gbm
     hardware
     cutils
@@ -834,7 +748,6 @@ target_link_libraries(depthai-device-core
     spdlog::spdlog
     gpiod
 
-    # HAL usage dependencies
     gbm
     hardware
     cutils
@@ -858,7 +771,7 @@ endif()
 # Every firmware carries the DSP offload. It is built from source when HEXAGON_SDK_ROOT has the Qualcomm Hexagon SDK
 # (Luxonis builds use the SDK of the Luxonis OS SDK image; other builds install it from Qualcomm), else it comes from
 # the dsp/ folder of the prebuilt vendor module.
-set(DEPTHAI_DEVICE_HEXAGON_SDK_VERSION "5.5.0.1")  # the version that the firmware is built and tested with
+set(DEPTHAI_DEVICE_HEXAGON_SDK_VERSION "5.5.0.1")
 set(_dsp_prebuilt OFF)
 if(NOT DEFINED ENV{HEXAGON_SDK_ROOT} OR NOT EXISTS "$ENV{HEXAGON_SDK_ROOT}/build/cmake/hexagon_fun.cmake")
     if(NOT DEPTHAI_DEVICE_RVC4_VENDOR_DIR)
@@ -897,17 +810,12 @@ target_link_libraries(depthai-device-core PRIVATE ImageAlignDsp StereoDepthDsp)
 
 target_link_libraries(depthai-device-core PRIVATE pipeline.node.IMU)
 
-# ---------------------------------------------------------------------
-# Private module: licensee-only Qualcomm/ST code behind the public interfaces
-# ---------------------------------------------------------------------
 if(DEPTHAI_DEVICE_RVC4_VENDOR_SOURCE_DIR)
     add_subdirectory("${DEPTHAI_DEVICE_RVC4_VENDOR_SOURCE_DIR}" "${DEPTHAI_DEVICE_BINARY_DIR}/depthai-device-rvc4-vendor")
     # One direction only: the core library uses the implementations of the private module, and the module
     # compiles only against depthai-device-vendor-api (the C interface).
     target_link_libraries(depthai-device-core PRIVATE depthai-device-rvc4-vendor)
-    # The IMU node library uses the sensor hub functions of the private module (vendor/dai_device_sensor.h).
     target_link_libraries(pipeline.node.IMU PRIVATE depthai-device-rvc4-vendor)
-    # VD55H1 ToF sensor pipeline: the separate archive of the private module when it is built with the ST wrapper
     if(DEPTHAI_DEVICE_TOF_VD55H1)
         target_link_libraries(depthai-device-core PRIVATE depthai-device-rvc4-vendor-tof)
     endif()
@@ -916,7 +824,6 @@ else()
     depthai_device_rvc4_vendor_prebuilt_import("${DEPTHAI_DEVICE_RVC4_VENDOR_DIR}" "${DEPTHAI_DEVICE_BINARY_DIR}/vendor-prebuilt" ${_dsp_prebuilt})
     target_link_libraries(depthai-device-core PRIVATE depthai-device-rvc4-vendor)
     target_link_libraries(pipeline.node.IMU PRIVATE depthai-device-rvc4-vendor)
-    # The ToF part of the archive (tof/), when it has one
     if(DEPTHAI_DEVICE_TOF_VD55H1)
         target_link_libraries(depthai-device-core PRIVATE depthai-device-rvc4-vendor-tof)
     endif()
@@ -924,7 +831,6 @@ else()
     add_dependencies(pipeline.node.IMU depthai-device-rvc4-vendor-prebuilt-check)
 endif()
 
-# Create final version
 set(DEPTHAI_DEVICE_KB_FINAL_VERSION "${PROJECT_VERSION}")
 
 if(DEFINED DEPTHAI_DEVICE_KB_COMMIT_HASH)
@@ -934,26 +840,16 @@ endif()
 target_compile_definitions(depthai-device-core PRIVATE DEPTHAI_DEVICE_KB_FINAL_VERSION="${DEPTHAI_DEVICE_KB_FINAL_VERSION}")
 target_compile_definitions(depthai-device-core PRIVATE DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
 
-# # Add packaging step (with versioning)
-# add_custom_command(TARGET depthai-device-core POST_BUILD COMMAND
-# ${CMAKE_COMMAND} -E tar cfJ depthai-device-kb-fwp-${DEPTHAI_DEVICE_KB_FINAL_VERSION}.tar.xz $<TARGET_FILE:depthai-device-core>
-# COMMAND_EXPAND_LISTS
-# )
-
-# Add device models
 DepthaiModelsKbDownload(
-    FOLDER      "${DEPTHAI_DEVICE_BINARY_DIR}" # Placed next to the executable in the fwp
-    OUTPUT_LIST DEPTHAI_MODELS_KB_RESOURCE_LIST # List of output resources
-    MATURITY    "${DEPTHAI_MODELS_KB_MATURITY}" # Maturity
-    VERSION     "${DEPTHAI_MODELS_KB_VERSION}" # Version directory, may be empty
-    PATH_PREFIX "${DEPTHAI_MODELS_KB_PATH_PREFIX}" # Path under the repository
+    FOLDER      "${DEPTHAI_DEVICE_BINARY_DIR}"
+    OUTPUT_LIST DEPTHAI_MODELS_KB_RESOURCE_LIST
+    MATURITY    "${DEPTHAI_MODELS_KB_MATURITY}"
+    VERSION     "${DEPTHAI_MODELS_KB_VERSION}"
+    PATH_PREFIX "${DEPTHAI_MODELS_KB_PATH_PREFIX}"
     NAME        "${DEPTHAI_MODELS_KB_TOF_FUSION_NAME}"
     SHA256      "${DEPTHAI_MODELS_KB_TOF_FUSION_SHA256}"
 )
 
-# ---------------------------------------------------------------------
-# Create final device executable from the core library
-# ---------------------------------------------------------------------
 set(TARGET_DEVICE_EXECUTABLE depthai-device-rvc4)
 
 add_executable(${TARGET_DEVICE_EXECUTABLE} src/main.cpp)
@@ -975,7 +871,6 @@ elseif(DEPTHAI_TSAN)
     target_link_options(${TARGET_DEVICE_EXECUTABLE} PRIVATE -fsanitize=thread)
 endif()
 
-# Include dirs
 target_include_directories(${TARGET_DEVICE_EXECUTABLE}
     PRIVATE
         ${GST_INCLUDE_DIRS}
@@ -987,7 +882,6 @@ target_include_directories(${TARGET_DEVICE_EXECUTABLE}
         "${DEPTHAI_DEVICE_RVC4_SYSROOT}/usr/include/python3.10/"
 )
 
-# Link libraries
 target_link_libraries(${TARGET_DEVICE_EXECUTABLE}
     PRIVATE
         ${GST_LIBRARIES}
@@ -997,10 +891,6 @@ target_link_libraries(${TARGET_DEVICE_EXECUTABLE} PRIVATE depthai-device-core)
 
 target_link_options(${TARGET_DEVICE_EXECUTABLE} PRIVATE -Wl,--export-dynamic-symbol=lux_sc_client_eeprom_sensor_select)
 
-# ---------------------------------------------------------------------
-# Post-build packaging and debug info stripping
-# ---------------------------------------------------------------------
-# DSP skeletons: copied next to the executable and packed into the fwp.
 set(DEPTHAI_DEVICE_DSP_SKEL_COPY_COMMANDS "")
 set(DEPTHAI_DEVICE_DSP_SKELS_IN_FWP "")
 foreach(_skel IN LISTS DEPTHAI_DEVICE_DSP_SKELS)
@@ -1092,9 +982,5 @@ add_custom_command(TARGET ${TARGET_DEVICE_EXECUTABLE} POST_BUILD
     COMMAND_EXPAND_LISTS
 )
 
-# #######################
-# Build configuration
-# #######################
-# Add year information
 string(TIMESTAMP BUILD_DATETIME "%Y-%m-%d %H:%M:%S +0000" UTC)
 message(STATUS "BUILD_DATETIME: ${BUILD_DATETIME}, DEPTHAI_DEVICE_KB_COMMIT_HASH: ${DEPTHAI_DEVICE_KB_COMMIT_HASH}, BUILD_COMMIT_DATETIME: ${BUILD_COMMIT_DATETIME}")

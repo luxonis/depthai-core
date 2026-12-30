@@ -1,4 +1,3 @@
-# This script downloads depthai device side artifacts
 include("${CMAKE_CURRENT_LIST_DIR}/DownloadAndChecksum.cmake")
 
 function(DepthaiBootloaderDownload)
@@ -23,7 +22,6 @@ function(DepthaiBootloaderDownload)
 
     message(STATUS "Downloading depthai bootloader")
 
-    #DEBUG
     message(STATUS "folder: ${folder}")
     message(STATUS "maturity: ${maturity}")
     message(STATUS "commit_version_arg: ${commit_version_arg}")
@@ -50,7 +48,6 @@ function(DepthaiBootloaderDownload)
         return()
     endif()
 
-    # Prints error message
     macro(PrintErrorMessage status)
         if(${status} EQUAL 22)
             message(STATUS "Resource not found, check if commit hash is correctly specified.\n")
@@ -66,8 +63,8 @@ function(DepthaiBootloaderDownload)
     if(_depthai_bootloader_shared_commit)
         message(STATUS "bootloader shared commit: ${_depthai_bootloader_shared_commit}")
         DownloadAndChecksum(
-            "${_download_directory_url}/depthai-bootloader-shared-commit-hash-${_version_commit_identifier}.txt" # File
-            "${_download_directory_url}/depthai-bootloader-shared-commit-hash-${_version_commit_identifier}.txt.sha256" # File checksum
+            "${_download_directory_url}/depthai-bootloader-shared-commit-hash-${_version_commit_identifier}.txt"
+            "${_download_directory_url}/depthai-bootloader-shared-commit-hash-${_version_commit_identifier}.txt.sha256"
             "${folder}/depthai-bootloader-shared-commit-hash-${_version_commit_identifier}.txt"
             status
         )
@@ -102,8 +99,8 @@ function(DepthaiBootloaderDownload)
 
     message(STATUS "Downloading and checking depthai-bootloader-fwp.tar.xz")
     DownloadAndChecksum(
-        "${_download_directory_url}/depthai-bootloader-fwp-${_version_commit_identifier}.tar.xz" # File
-        "${_download_directory_url}/depthai-bootloader-fwp-${_version_commit_identifier}.tar.xz.sha256" # File checksum
+        "${_download_directory_url}/depthai-bootloader-fwp-${_version_commit_identifier}.tar.xz"
+        "${_download_directory_url}/depthai-bootloader-fwp-${_version_commit_identifier}.tar.xz.sha256"
         "${folder}/depthai-bootloader-fwp-${_version_commit_identifier}.tar.xz"
         status
     )

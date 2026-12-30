@@ -17,11 +17,11 @@ namespace FastSAMUtils {
 
 namespace {
 
-constexpr std::size_t kMaxNms = 3000;      // decode_yolo_output max_nms
-constexpr std::size_t kMaxDet = 300;       // non_max_suppression max_det
-constexpr double kMaxWh = 7680.0;          // non_max_suppression max_wh class offset
-constexpr double kFullBoxIouThres = 0.9;   // decode_fastsam_output bbox_iou threshold
-constexpr std::int64_t kBorderThres = 20;  // adjust_bboxes_to_image_border threshold
+constexpr std::size_t kMaxNms = 3000;
+constexpr std::size_t kMaxDet = 300;
+constexpr double kMaxWh = 7680.0;
+constexpr double kFullBoxIouThres = 0.9;
+constexpr std::int64_t kBorderThres = 20;
 
 struct Candidate {
     double cx = 0.0, cy = 0.0, w = 0.0, h = 0.0;
@@ -146,10 +146,10 @@ std::vector<std::size_t> nms(const std::vector<std::array<float, 4>>& boxes, con
 
 void adjustBboxesToImageBorder(std::vector<DetectionRow>& rows, std::int64_t imgHeight, std::int64_t imgWidth, std::int64_t threshold) {
     for(auto& row : rows) {
-        if(row[0] < static_cast<double>(threshold)) row[0] = 0.0;                                         // x1
-        if(row[1] < static_cast<double>(threshold)) row[1] = 0.0;                                         // y1
-        if(row[2] > static_cast<double>(imgWidth - threshold)) row[2] = static_cast<double>(imgWidth);    // x2
-        if(row[3] > static_cast<double>(imgHeight - threshold)) row[3] = static_cast<double>(imgHeight);  // y2
+        if(row[0] < static_cast<double>(threshold)) row[0] = 0.0;
+        if(row[1] < static_cast<double>(threshold)) row[1] = 0.0;
+        if(row[2] > static_cast<double>(imgWidth - threshold)) row[2] = static_cast<double>(imgWidth);
+        if(row[3] > static_cast<double>(imgHeight - threshold)) row[3] = static_cast<double>(imgHeight);
     }
 }
 
@@ -451,7 +451,7 @@ std::vector<std::uint8_t> pointPrompt(const std::vector<std::uint8_t>& masks,
                                       std::int32_t pointLabel) {
     DAI_CHECK(maskCount > 0, "FastSAM point prompt requires at least one mask.");
 
-    std::int64_t px = point.first;  // Negative coordinates wrap like numpy indexing
+    std::int64_t px = point.first;
     std::int64_t py = point.second;
     if(px < 0) px += static_cast<std::int64_t>(width);
     if(py < 0) py += static_cast<std::int64_t>(height);

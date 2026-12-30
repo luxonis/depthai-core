@@ -213,8 +213,7 @@ void PlanarStitcher::prepare(const std::vector<ImgTransformation>& transformatio
                 const Vec3 toPoint = point - poses[i].center;
                 const double rangeSquared = detail::dot(toPoint, toPoint);
                 if(rangeSquared > maxRangeSquared) continue;
-                if(std::abs(detail::dot(planeNormal, toPoint)) < minIncidenceSine * std::sqrt(rangeSquared))
-                    continue;  // Grazing rays smear pixels over the plane
+                if(std::abs(detail::dot(planeNormal, toPoint)) < minIncidenceSine * std::sqrt(rangeSquared)) continue;
 
                 const Vec3 inCamera = detail::mul(toCamera, toPoint);
                 if(inCamera[2] <= DEPTH_EPS) continue;

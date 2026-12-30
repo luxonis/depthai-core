@@ -294,13 +294,13 @@ std::int64_t argIntroSelect(const float* v, std::int64_t* tosort, std::int64_t n
         } else {
             const std::int64_t mid = ll + argMedianOfMedian5(v, tosort + ll, hh - ll);
             std::swap(tosort[mid], tosort[low]);
-            ll--;  // Adapt for the larger partition than the med3 pivot
+            ll--;
             hh++;
         }
 
         depthLimit--;
 
-        argUnguardedPartition(v, tosort, v[tosort[low]], &ll, &hh);  // The previous swapping removes the need for bound checks
+        argUnguardedPartition(v, tosort, v[tosort[low]], &ll, &hh);
 
         std::swap(tosort[low], tosort[hh]);
 

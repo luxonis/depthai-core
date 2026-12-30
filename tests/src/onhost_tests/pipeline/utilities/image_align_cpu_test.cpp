@@ -19,7 +19,7 @@ std::vector<float> remapped(dai::imgproc::Interp interpolation) {
     Image source(6, 6, Elem::F16, 1);
     dai::imgproc::convertScale(source32.view(), source.view());
     Image mapX(3, 1, Elem::F32, 1), mapY(3, 1, Elem::F32, 1);
-    const float xs[3] = {2.25f, 2.0f, 9.0f};  // between two pixels, on a pixel, outside the source
+    const float xs[3] = {2.25f, 2.0f, 9.0f};
     for(int i = 0; i < 3; ++i) {
         mapX.view().row<float>(0)[i] = xs[i];
         mapY.view().row<float>(0)[i] = 2.0f;

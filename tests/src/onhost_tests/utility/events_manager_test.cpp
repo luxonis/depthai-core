@@ -55,12 +55,10 @@ std::string readBody(const httplib::ContentReader& reader) {
 class FakeEventsServer {
    public:
     std::atomic<int> apiUsageRequests{0};
-    // A handler counts its request only after it has recorded the names, so a case that waits for a count can then read eventNames and fileNames.
     std::atomic<int> prepareBatchRequests{0};
     std::atomic<int> eventRequests{0};
     std::atomic<int> eventsStatus{200};
     std::atomic<bool> holdPrepareBatch{false};
-    // Holds the second connection check, which starts the upload loop, until the test has queued its data.
     std::atomic<bool> holdApiUsage{true};
     std::mutex namesMutex;
     std::vector<std::string> eventNames;
@@ -286,7 +284,7 @@ TEST_CASE("FileGroup accepts valid inputs", "[FileGroup][EventsManager]") {
     SECTION("addFile with valid ImgFrame works") {
         auto frame = std::make_shared<ImgFrame>();
         frame->setType(ImgFrame::Type::BGR888i).setSize(4, 4);
-        std::vector<uint8_t> data(4 * 4 * 3, 128);  // Gray image
+        std::vector<uint8_t> data(4 * 4 * 3, 128);
         frame->setData(data);
         REQUIRE_NOTHROW(fileGroup.addFile("test.jpg", frame));
     }
@@ -374,7 +372,6 @@ TEST_CASE("EventsManager start-up clear applies to a directory set with setCache
     server.holdApiUsage = false;
     REQUIRE(waitUntil([&]() { return server.prepareBatchRequests.load() == 1; }, std::chrono::seconds(10)));
 
-    // The server rejects the snap, so it is cached in the directory that is set when the rejection arrives.
     eventsManager.setCacheDir(lateDir.path.string());
     server.holdPrepareBatch = false;
     REQUIRE(waitUntil([&]() { return !std::filesystem::exists(lateDir.path / "snap_old_1") && countCacheEntries(lateDir.path, "snap_", "snap.pb") == 1; },
@@ -411,7 +408,6 @@ TEST_CASE("EventsManager keeps the data that it cached when setCacheDir names th
         eventsManager.setCacheDir(dir.path.string());
     }
 
-    // The rejected snap is cached after the setCacheDir calls, so this is the next use of the cache directory.
     server.holdPrepareBatch = false;
     REQUIRE(waitUntil([&]() { return countCacheEntries(dir.path, "snap_", "snap.pb") == 1; }, std::chrono::seconds(10)));
     CHECK(countCacheEntries(dir.path, "event_", "event.pb") == 300);
@@ -439,7 +435,6 @@ TEST_CASE("EventsManager keeps the data that it cached in a relative cache direc
     server.holdApiUsage = false;
     REQUIRE(waitUntil([&]() { return countCacheEntries(cacheDir, "event_", "event.pb") == 300; }, std::chrono::seconds(10)));
 
-    // The rejected snaps are cached after the events, so this is the next use of the cache directory.
     server.holdPrepareBatch = false;
     REQUIRE(waitUntil([&]() { return countCacheEntries(cacheDir, "snap_", "snap.pb") == 3; }, std::chrono::seconds(10)));
     CHECK(countCacheEntries(cacheDir, "event_", "event.pb") == 300);
@@ -486,7 +481,6 @@ TEST_CASE("EventsManager waitForPendingUploads waits before the first connection
     waitForUploadLoop(server);
 
     REQUIRE(eventsManager.sendEvent("test_event").has_value());
-    // The upload loop is still in its first connection check while waitForPendingUploads starts to wait.
     std::thread openLoop([&]() {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         server.holdApiUsage = false;

@@ -15,7 +15,7 @@ using dai::test::runInForkedChild;
 
 namespace {
 
-constexpr auto STREAM_TIMEOUT = 120s;  // device search and boot, then 30 frames
+constexpr auto STREAM_TIMEOUT = 120s;
 
 void streamFrames() {
     auto device = std::make_shared<dai::Device>();

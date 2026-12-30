@@ -90,7 +90,6 @@ TEST_CASE("NNData rejects tensors exceeding buffer capacity without modifying ex
     message.addTensor("existing", std::vector<std::uint8_t>{7});
     const std::vector<std::uint8_t> originalData(message.getData().begin(), message.getData().end());
     const auto outerDimension = std::numeric_limits<unsigned int>::max();
-    // Keep the strides representable while the total byte count exceeds buffer capacity.
     const auto innerDimension = std::vector<std::uint8_t>().max_size() / outerDimension + 1;
     const Tensor tensor(Tensor::storage_type{1}, Tensor::inner_shape_type{outerDimension, innerDimension}, Tensor::inner_strides_type{0, 0});
     REQUIRE_THROWS_AS(message.addTensor("oversized", tensor, dai::TensorInfo::DataType::U8F), std::length_error);
@@ -144,7 +143,7 @@ TEST_CASE("NNData uint16 tensors use U16F storage") {
 
 TEST_CASE("NNData float storage conversions") {
     dai::NNData nndata;
-    xt::xarray<double, xt::layout_type::dynamic> tensorB1 = {1, 2, 3, 4, 5, 7};  // 6
+    xt::xarray<double, xt::layout_type::dynamic> tensorB1 = {1, 2, 3, 4, 5, 7};
 
     REQUIRE_THROWS(nndata.addTensor<double>("b", tensorB1, dai::TensorInfo::StorageOrder::CHW));
     REQUIRE_NOTHROW(nndata.addTensor<float>("b1", tensorB1, dai::TensorInfo::StorageOrder::C));
@@ -159,7 +158,7 @@ TEST_CASE("NNData float storage conversions") {
 
 TEST_CASE("NNData double storage conversions") {
     dai::NNData nndata;
-    xt::xarray<float, xt::layout_type::dynamic> tensorC1 = {{1, 2, 3, 4, 5, 7}};  // 1x6
+    xt::xarray<float, xt::layout_type::dynamic> tensorC1 = {{1, 2, 3, 4, 5, 7}};
 
     REQUIRE_THROWS(nndata.addTensor<float>("cc1", tensorC1, dai::TensorInfo::StorageOrder::CHW));
     REQUIRE_THROWS(nndata.addTensor<float>("cc1", tensorC1, dai::TensorInfo::StorageOrder::NHCW));
@@ -242,7 +241,6 @@ TEST_CASE("TensorInfo axis getters and stride getters match the StorageOrder lab
         info.dims.resize(label.size());
         info.strides.resize(label.size());
 
-        // Assign distinct prime values per axis position so any swapped index fails immediately.
         constexpr std::array<unsigned int, 4> distinctDims = {2U, 3U, 5U, 7U};
         constexpr std::array<unsigned int, 4> distinctStrides = {11U, 13U, 17U, 19U};
         for(std::size_t i = 0; i < label.size(); ++i) {

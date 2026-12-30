@@ -15,7 +15,7 @@
 namespace dai {
 namespace impl {
 namespace {
-float intersectionArea(const RotatedRect& lhs, const RotatedRect& rhs) {  // Sutherland-Hodgman clipping of two convex rectangles
+float intersectionArea(const RotatedRect& lhs, const RotatedRect& rhs) {
     const auto corners = lhs.getPoints();
     std::vector<Point2f> polygon(corners.begin(), corners.end());
     const auto clip = rhs.getPoints();
@@ -76,7 +76,7 @@ struct Candidate {
     std::size_t key;
     std::vector<MaskMember> maskMembers;
     double visibility = 1.0;
-    std::vector<std::size_t> viewers;  // Camera keys of the duplicate group, including the ones that NMS suppressed
+    std::vector<std::size_t> viewers;
 };
 
 class DetectionRound {
@@ -119,7 +119,7 @@ class DetectionRound {
         const auto outer = box.getOuterRect();
         return outer[0] < left || outer[2] > right;
     }
-    std::vector<std::pair<float, RotatedRect>> pieces(const RotatedRect& box) const {  // Parts in the longitude range, left to right, each with its shift
+    std::vector<std::pair<float, RotatedRect>> pieces(const RotatedRect& box) const {
         if(!crossesJoin(box)) return {{0.0f, box}};
         const auto outer = box.getOuterRect();
         std::vector<std::pair<float, RotatedRect>> parts;
@@ -233,7 +233,7 @@ class DetectionRound {
         if(messages.empty()) throw std::invalid_argument("ImgDetectionsFilter requires at least one linked input");
         if(reference || geometry || withinInputs)
             for(const auto& message : messages) checkTransformation(*message);
-        const auto newest =  // The first message wins timestamp ties
+        const auto newest =
             std::max_element(messages.begin(), messages.end(), [](const auto& a, const auto& b) { return a->getTimestamp() < b->getTimestamp(); });
         output->setBufferMetadataFrom(newest->get());
         output->transformation = reference ? reference : messages.front()->getTransformation();
@@ -256,7 +256,7 @@ class DetectionRound {
                 throw std::invalid_argument("ImgDetectionsFilter source mask payload is too small");
         }
     }
-    static std::optional<std::vector<std::array<float, 2>>> sampleEdges(const RotatedRect& box,  // nullopt when a sample is not projectable
+    static std::optional<std::vector<std::array<float, 2>>> sampleEdges(const RotatedRect& box,
                                                                         const ImgTransformation& source,
                                                                         const ImgTransformation& target,
                                                                         std::size_t edgeSamples) {
@@ -331,7 +331,7 @@ class DetectionRound {
         const auto parts = pieces(candidate.box);
         if(std::none_of(parts.begin(), parts.end(), [this](const auto& part) { return insideCanvas(part.second); })) return;
         auto& box = detection.boundingBox;
-        if(!identity || pixels || !box || candidate.box.angle != box->angle) writeBox(candidate);  // Else keeps exact input
+        if(!identity || pixels || !box || candidate.box.angle != box->angle) writeBox(candidate);
         if(!box) throw std::runtime_error("ImgDetectionsFilter remapped detection has no bounding box");
         box->center.hasNormalized = box->size.hasNormalized = true;
         box->center.normalized = box->size.normalized = true;
@@ -346,7 +346,7 @@ class DetectionRound {
         return (config.minConfidence != 0 && detection.confidence < config.minConfidence)
                || (config.maxConfidence != 1 && detection.confidence > config.maxConfidence);
     }
-    void measureVisibility() {  // Boxes with no visible pixel in their source mask are removed
+    void measureVisibility() {
         for(auto& candidate : candidates) {
             if(sourceMasks.empty() || !sourceMasks[candidate.key]) continue;
             const auto& box = candidate.box;
@@ -425,7 +425,7 @@ class DetectionRound {
         leader.box = standardize(mean);
         writeBox(leader);
     }
-    std::vector<std::size_t> duplicates(const Candidate& leader, std::size_t key, const std::vector<bool>& grouped) const {  // Max IoU, then confidence
+    std::vector<std::size_t> duplicates(const Candidate& leader, std::size_t key, const std::vector<bool>& grouped) const {
         std::vector<std::pair<float, std::size_t>> found;
         for(const auto index : ranked) {
             const auto& candidate = candidates[index];

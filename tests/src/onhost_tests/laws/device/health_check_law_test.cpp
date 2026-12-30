@@ -6,15 +6,15 @@ using Type = dai::HealthCheckIssueType;
 using Stage = dai::HealthCheckIssueStage;
 using Issues = std::multiset<std::pair<Type, Stage>>;
 
-struct Health {       // The camera under test
-    int cameras = 2;  // 0, or CAM_B and CAM_C
+struct Health {
+    int cameras = 2;
     enum { GOOD, NONE, ONE_CAMERA, NO_EXTRINSICS, BAD_IMU } calibration = GOOD;
-    enum { WORKS, MISSING, BROKEN, SILENT } imu = WORKS;  // Broken: the call fails. Silent: packets without data
-    bool frames = true;                                   // False: the frames have no data
-    int drivers = 2;                                      // 0, 1 (only the laser), 2, -1: no driver starts, -2: the call fails
+    enum { WORKS, MISSING, BROKEN, SILENT } imu = WORKS;
+    bool frames = true;
+    int drivers = 2;  // 0, 1 (only the laser), 2, -1: no driver starts, -2: the call fails
 };
 
-struct Firmware {  // Sends what the device nodes of a health check send
+struct Firmware {
     FakeCamera camera{X_LINK_RVC4};
     std::atomic<float> fps{0};
     std::thread thread;
@@ -81,7 +81,7 @@ struct Firmware {  // Sends what the device nodes of a health check send
     }
 };
 
-struct Expected {  // The rules of the documentation of HealthCheckMetrics and HealthCheckConfig
+struct Expected {
     HealthCheckResult camera = HealthCheckResult::NOT_RUN, cameraCalibration = camera, imu = camera, imuCalibration = camera, power = camera;
     Issues issues;
     void set(HealthCheckResult& result, bool good, Stage stage) {
@@ -114,7 +114,7 @@ static void check(Firmware& firmware, const dai::HealthCheckConfig& config, cons
     CHECK(got.powerSupplyFunctionality == wanted.power);
     CHECK_FALSE(got.deviceInUse);
     CHECK_FALSE(got.missingUdevRules);
-    CHECK(got.usbGeneration == dai::UsbGeneration::UNKNOWN);  // A network camera
+    CHECK(got.usbGeneration == dai::UsbGeneration::UNKNOWN);
     Issues issues;
     for(const auto& i : got.issues) {
         issues.insert({i.type, i.stage});
@@ -127,14 +127,13 @@ static void check(Firmware& firmware, const dai::HealthCheckConfig& config, cons
             std::vector<float> values;
             for(const auto& c : firmware.camera.calls(call)) values.push_back(c.args.at(0));
             REQUIRE(values.size() > 1);
-            CHECK(values.back() == 0);  // The light is off after the check
+            CHECK(values.back() == 0);
             if(h.drivers == 2) CHECK(*std::max_element(values.begin(), values.end()) == 1);
         }
     }
-    CHECK(soon([&] { return firmware.camera.resets == firmware.camera.sessions; }));  // No device stays open
+    CHECK(soon([&] { return firmware.camera.resets == firmware.camera.sessions; }));
 }
 
-// All checks run at the same time, each with its own camera
 static void checkAll(const std::vector<std::pair<Health, dai::HealthCheckConfig>>& cases) {
     std::vector<std::unique_ptr<Firmware>> firmwares;
     std::vector<std::future<dai::HealthCheckMetrics>> results;
@@ -177,7 +176,7 @@ TEST_CASE("the check of the power supply turns the infrared light on and off, an
 }
 
 TEST_CASE("the measured bandwidth is the speed of the camera", "[.]") {
-    const float mbit = 1024 * 1024 * 8 / 1e6f;  // One frame
+    const float mbit = 1024 * 1024 * 8 / 1e6f;
     std::vector<float> ratios;
     const auto good = [&] {
         Firmware firmware(Health{});

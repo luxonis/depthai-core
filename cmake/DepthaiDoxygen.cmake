@@ -18,7 +18,6 @@ function(DepthaiDoxygen)
 
     configure_file(${DOXYFILE_IN} ${DOXYFILE_OUT} @ONLY)
 
-    # Doxygen won't create this for us
     file(MAKE_DIRECTORY ${DOXYGEN_OUTPUT_DIR})
 
     add_custom_command(OUTPUT ${DOXYGEN_INDEX_FILE}
@@ -32,6 +31,5 @@ function(DepthaiDoxygen)
 
     add_custom_target(doxygen ALL DEPENDS ${DOXYGEN_INDEX_FILE})
 
-    # Add property to target, output file
     set_target_properties(doxygen PROPERTIES DOXYGEN_OUTPUT_DIR ${DOXYGEN_OUTPUT_DIR})
 endfunction()

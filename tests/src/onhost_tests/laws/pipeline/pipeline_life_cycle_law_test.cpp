@@ -23,7 +23,7 @@ struct Event {
         changed.wait(lock, [this] { return isSet; });
     }
 };
-struct Worker : dai::node::CustomThreadedNode<Worker> {  // Runs a function of the test
+struct Worker : dai::node::CustomThreadedNode<Worker> {
     Input in{*this, {"in", DEFAULT_GROUP, true, 2}};
     Output out{*this, {"out"}};
     Event stopping;
@@ -50,7 +50,7 @@ struct TempFolder {
         std::error_code ignored;
         std::filesystem::remove_all(path, ignored);
     }
-    std::shared_ptr<dai::node::ReplayVideo> replay(dai::Pipeline& p) const {  // Of a short video, again and again
+    std::shared_ptr<dai::node::ReplayVideo> replay(dai::Pipeline& p) const {
         const auto video = path / "video.avi";
         cv::VideoWriter writer(video.string(), cv::VideoWriter::fourcc('M', 'J', 'P', 'G'), 30, {64, 48});
         for(int i = 0; i < 4; ++i) writer.write(cv::Mat(48, 64, CV_8UC3, cv::Scalar(i, 0, 0)));
@@ -78,7 +78,7 @@ static T inTime(std::future<T> result) {  // A thread that hangs would also stop
     if(result.wait_for(20s) != std::future_status::ready) std::cerr << "A call does not return" << std::endl, std::_Exit(1);
     return result.get();
 }
-static int64_t next(dai::MessageQueue& q) {  // -1: no message comes
+static int64_t next(dai::MessageQueue& q) {
     bool timedOut = false;
     const auto m = q.get<dai::Buffer>(20s, timedOut);
     return m ? m->getSequenceNum() : -1;
@@ -108,7 +108,7 @@ TEST_CASE("each sequence of start, stop, wait, send, get and tasks obeys the sta
             } else if(action == 0 && state == RUNNING) {
                 CHECK_THROWS(p.start());
             } else if(action == 1 && r.integer(0, 2) == 0) {
-                p.stop();  // Legal in each state
+                p.stop();
                 if(state == RUNNING) state = STOPPED;
             } else if(action == 2 && state != RUNNING) {
                 p.wait();
@@ -135,7 +135,7 @@ TEST_CASE("each sequence of start, stop, wait, send, get and tasks obeys the sta
             }
         }
     }
-    CHECK(alive.expired());  // The destructor ends the pipeline in each state
+    CHECK(alive.expired());
     CHECK(out->isClosed() == (state != BUILT));
 }
 
@@ -149,18 +149,18 @@ TEST_CASE("the input queue of a node keeps its limit and its policy, and gives i
     for(int i = 0; i < 5; ++i)
         if(in->trySend(numbered(i))) expected.push_back(i);
     REQUIRE(expected.size() == (blocking ? 2 : 5));
-    expected.erase(expected.begin(), expected.end() - 2);  // Non-blocking: the oldest messages are dropped
+    expected.erase(expected.begin(), expected.end() - 2);
     p.start();
     for(const auto id : expected) REQUIRE(next(*out) == id);
 }
 
 namespace {
-struct LastNode : Worker {  // Is stopped last
+struct LastNode : Worker {
     std::atomic<bool> returned{false}, early{false}, ended{false};
     LastNode() : Worker(doNothing) {}
     void stop() override {
         Worker::stop();
-        early = soon([this] { return returned.load(); }, 10ms);  // All threads of the nodes end now, but the stop is not complete
+        early = soon([this] { return returned.load(); }, 10ms);
         ended = true;
     }
 };
@@ -202,7 +202,7 @@ TEST_CASE("run() returns after the stop is complete, for each way to stop from i
         if(first == "nothing") user = std::async(std::launch::async, [&] { soon([&] { return p.isRunning() || last->ended; }), p.stop(); });
         p.run();
         last->returned = true;
-        if(user.valid()) user.get();  // run() does not wait for the stop() of another thread
+        if(user.valid()) user.get();
         CHECK_FALSE(p.isRunning());
         CHECK(last->ended);
         if(first != "nothing") CHECK_FALSE(last->early);
@@ -220,7 +220,7 @@ TEST_CASE("stop() releases each sender that waits on a full queue, and does not 
     CAPTURE(graph, cap);
     dai::Pipeline p(false);
     std::shared_ptr<dai::InputQueue> input;
-    Event started;  // The input queue runs
+    Event started;
     const auto source = p.create<Worker>(sendAll), pass = p.create<Worker>(passOn), idle = p.create<Worker>([&](Worker& w) {
         if(!input) return doNothing(w);
         started.wait();
@@ -293,7 +293,7 @@ TEST_CASE("a start command that waits behind a stop command begins no new record
         const auto s = record->getStatus();
         return s && s->state == dai::RecordStatus::State::STOPPED && s->segment == 0;
     };
-    CHECK(soon(isStopped));  // STARTED fills the queue, so the node waits with STOPPED
+    CHECK(soon(isStopped));
     p.stop();
     p.wait();
     CHECK(isStopped());
@@ -304,7 +304,7 @@ TEST_CASE("processTasks runs each task one time and in order, and waits for a ta
     std::vector<int> ran;
     for(const auto& [wait, timeout] : {std::pair(false, -1.), {true, 0.}, {true, 0.02}}) {
         const auto start = std::chrono::steady_clock::now();
-        p.processTasks(wait, timeout);  // There is no task. Without a limit and without a task, only a call that does not wait returns
+        p.processTasks(wait, timeout);
         if(wait) CHECK(std::chrono::steady_clock::now() - start >= std::chrono::duration<double>(timeout));
         ran.clear();
         for(int i = 0; i < 3; ++i) p.addTask([&ran, i] { ran.push_back(i); });
@@ -370,7 +370,7 @@ TEST_CASE(
     sent.set();
     CHECK_NOTHROW(p.stop());
     p.wait();
-    if(!closes) CHECK(got.size() >= 5);  // The last one can stay in the input
+    if(!closes) CHECK(got.size() >= 5);
     for(size_t i = 0; i < got.size(); ++i) CHECK(got[i] == int64_t(i));
 }
 
@@ -396,7 +396,7 @@ TEST_CASE("stop() does not wait for the end of run(), but the next start() and w
         --active, ++ended;
     });
     p.start();
-    p.stop();  // A hang when it waits
+    p.stop();
     auto again = std::async(std::launch::async, [&] { p.start(); });
     CHECK_FALSE(soon([&] { return active == 2; }, 20ms));
     release.set();

@@ -1,7 +1,6 @@
 
 set(TARGET_TEST_MODULE "depthai_pybind11_tests")
 
-# Specify path separator
 set(SYS_PATH_SEPARATOR ";")
 if(UNIX)
     set(SYS_PATH_SEPARATOR ":")
@@ -63,7 +62,6 @@ endif()
 
 string(REPLACE ".cpp" ".py" PYBIND11_PYTEST_FILES "${PYBIND11_TEST_FILES}")
 
-# Create the binding library at the end
 pybind11_add_module(${TARGET_TEST_MODULE} THIN_LTO ${DEPTHAI_PYTHON_STABLE_ABI_ARG} ${TARGET_TEST_MODULE}.cpp ${PYBIND11_TEST_FILES})
 target_compile_definitions(${TARGET_TEST_MODULE} PRIVATE
     "DEPTHAI_PYTHON_GIL_FREE=$<BOOL:${DEPTHAI_PYTHON_GIL_FREE}>")
@@ -84,12 +82,11 @@ set_tests_properties(python_bindings PROPERTIES
     TIMEOUT 300
 )
 
-# A single command to compile and run the tests
 add_custom_target(
     pytest COMMAND ${DEPTHAI_PYTEST_COMMAND}
     DEPENDS
-        ${TARGET_TEST_MODULE} # Compiled tests
-        ${TARGET_NAME} # DepthAI Python Library
+        ${TARGET_TEST_MODULE}
+        ${TARGET_NAME}
     WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}"
     USES_TERMINAL
 )

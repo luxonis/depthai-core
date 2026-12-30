@@ -17,16 +17,14 @@ Lens randomLens(Rand& r, bool refined) {
             {0, 0, 1}}};
     c.d.assign(14, 0.f);
     c.d[0] = static_cast<float>(r.real(-0.1, 0.1));
-    if(refined) c.r = randomRefinement(r);  // Up to 8 px
+    if(refined) c.r = randomRefinement(r);
     return c;
 }
-cv::Mat texture(Rand& r, int w, int h) {  // Smooth: a cell of the noise is 10 px
+cv::Mat texture(Rand& r, int w, int h) {
     cv::Mat m;
     cv::resize(randomImage(r, w / 10, h / 10), m, {w, h}, 0, 0, cv::INTER_CUBIC);
     return m;
 }
-// Largest difference of the undistorted plane to the raw plane that is sampled at K * (u + d(u)), u = ray of the pixel through the OpenCV model.
-// scale = 0.5 for a chroma plane: its matrices are K / 2.
 double error(const cv::Mat& raw, const cv::Mat& out, const Lens& lens, const dai::ImgTransformation& from, const dai::ImgTransformation& to, double scale = 1) {
     const auto k = to.getIntrinsicMatrix();
     const auto r = to.getExtrinsicsTransformationMatrixTo(from);
@@ -61,7 +59,7 @@ double error(const cv::Mat& raw, const cv::Mat& out, const Lens& lens, const dai
 double tolerance(const cv::Mat& raw) {
     return 0.52 + (maxAbs(raw.colRange(1, raw.cols), raw.colRange(0, raw.cols - 1)) + maxAbs(raw.rowRange(1, raw.rows), raw.rowRange(0, raw.rows - 1))) / 64;
 }
-dai::CalibrationHandler calibrationOf(const std::array<Lens, 2>& lenses) {  // Two times the size of the frames
+dai::CalibrationHandler calibrationOf(const std::array<Lens, 2>& lenses) {
     dai::CalibrationHandler c;
     for(int i = 0; i < 2; ++i) {
         const auto& k = lenses[i].k;
@@ -93,14 +91,14 @@ std::shared_ptr<dai::ImgFrame> receive(dai::MessageQueue& q) {
 }
 
 TEST_CASE("Rectification samples the raw image where the lens model of the present calibration says, after each change of the refinements") {
-    const bool enabled = GENERATE(true, false), ideal = GENERATE(false, true);  // Ideal: OpenCV alone has nothing to correct in the pair
+    const bool enabled = GENERATE(true, false), ideal = GENERATE(false, true);
     Rand r(3);
     HostPipeline p;
     p.enableDistortionRefinement(enabled);
     auto node = p.create<dai::node::Rectification>();
     node->setRunOnHost(true);
     std::array<Lens, 2> lenses = {randomLens(r, true), randomLens(r, true)};
-    lenses[1].d[0] = 0;  // Only the refinement: OpenCV alone has nothing to correct in this camera
+    lenses[1].d[0] = 0;
     if(ideal) lenses[0] = lenses[1];
     const std::array<cv::Mat, 2> raw = {texture(r, W, H), texture(r, W, H)};
     const std::array<std::shared_ptr<dai::ImgFrame>, 2> in = {rawFrame(r, raw[0], lenses[0], 0), rawFrame(r, raw[1], lenses[1], 1, !ideal)};
@@ -108,7 +106,7 @@ TEST_CASE("Rectification samples the raw image where the lens model of the prese
     const std::array<std::shared_ptr<dai::MessageQueue>, 2> outputs = {node->output1.createOutputQueue(), node->output2.createOutputQueue()};
     p.start();
     std::array<std::shared_ptr<dai::ImgFrame>, 2> out;
-    bool calibrated = false;  // The first pair comes before the first calibration
+    bool calibrated = false;
     for(const std::array<bool, 2> refined :
         std::vector<std::array<bool, 2>>{{false, false}, {true, true}, {true, true}, {false, true}, {true, false}, {false, false}, {true, true}}) {
         CAPTURE(enabled, ideal, refined[0], refined[1]);
@@ -120,17 +118,15 @@ TEST_CASE("Rectification samples the raw image where the lens model of the prese
             auto lens = lenses[i];
             if(!enabled) lens.r.reset();
             CHECK(error(raw[i], out[i]->getFrame(), lens, in[i]->transformation, out[i]->transformation) <= tolerance(raw[i]));
-            lens.r = refined[i] && enabled ? std::nullopt : randomLens(r, true).r;  // The other model must not fit
+            lens.r = refined[i] && enabled ? std::nullopt : randomLens(r, true).r;
             CHECK(error(raw[i], out[i]->getFrame(), lens, in[i]->transformation, out[i]->transformation) > 20);
         }
-        // Rectified: equal matrices, no rotation, and the second camera is on the x axis of the first
         CHECK(maxDiff(out[0]->transformation.getIntrinsicMatrix(), out[1]->transformation.getIntrinsicMatrix()) == 0);
         const auto pose = out[0]->transformation.getExtrinsicsTransformationMatrixTo(out[1]->transformation);
         Mat4 expected = {{{1, 0, 0, pose[0][3]}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
         CHECK(maxDiff(pose, expected) < 1e-5);  // 7.5 cm in float32, about 10 products of rotations
         CHECK(std::abs(pose[0][3]) > 7.4);
     }
-    // A second rectification of the pair changes nothing, although the cameras have a refinement
     for(int i = 0; i < 2; ++i) inputs[i]->send(out[i]);
     for(int i = 0; i < 2; ++i) CHECK(maxAbs(receive(*outputs[i])->getFrame(), out[i]->getFrame()) == 0);
 }
@@ -159,7 +155,7 @@ TEST_CASE("ImageManip undistorts each plane with the lens model of the camera of
     const bool enabled = GENERATE(true, false);
     Rand r(4);
     std::array<Lens, 2> lenses = {randomLens(r, true), randomLens(r, false)};
-    lenses[1].d = lenses[0].d;  // Only the socket tells the cameras apart
+    lenses[1].d = lenses[0].d;
     Manip manip(enabled, calibrationOf(lenses));
     for(const int side : {0, 1, 0}) {
         CAPTURE(enabled, side);
@@ -182,7 +178,7 @@ TEST_CASE("ImageManip undistorts each plane with the lens model of the camera of
         CHECK(out->transformation.getDistortionCoefficients().empty());
         CHECK(out->getData().size() - out->fb.p2Offset <= out->fb.p2Offset / 2 + 4096);  // The chroma plane has half the rows, and a plane ends on a page
     }
-    for(const int side : {0, 1, 0}) {  // An image without distortion, or with the distortion of another calibration, gets no refinement
+    for(const int side : {0, 1, 0}) {
         CAPTURE(enabled, side);
         auto lens = lenses[side];
         const auto raw = texture(r, W, H);

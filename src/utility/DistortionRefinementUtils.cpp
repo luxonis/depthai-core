@@ -54,7 +54,7 @@ bool hasCalibratedDistortion(const EepromData& eeprom, CameraBoardSocket socket,
     const auto it = eeprom.cameraData.find(socket);
     if(it == eeprom.cameraData.end()) return false;
     auto stored = it->second.distortionCoeff;
-    const auto size = std::max(stored.size(), imageDistortion.size());  // Missing coefficients are zero
+    const auto size = std::max(stored.size(), imageDistortion.size());
     stored.resize(size);
     imageDistortion.resize(size);
     return stored == imageDistortion;

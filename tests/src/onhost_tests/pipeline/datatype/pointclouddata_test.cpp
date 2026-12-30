@@ -32,7 +32,6 @@ struct LegacyPointCloudProperties {
     DEPTHAI_SERIALIZE(LegacyPointCloudProperties, initialConfig, numFramesPool, computeMethod, numThreads, gpuDevice);
 };
 
-/// Build a simple grid of Point3f for PointCloudData tests.
 std::vector<dai::Point3f> makePointGrid(unsigned int w, unsigned int h, float z) {
     std::vector<dai::Point3f> pts;
     pts.reserve(w * h);
@@ -48,10 +47,6 @@ TEST_CASE("PointCloudData getPointsRGB throws when not color", "[PointCloudData]
     pcd.setPoints(makePointGrid(2, 2, 1.f));
     REQUIRE_THROWS_AS(pcd.getPointsRGB(), std::runtime_error);
 }
-
-// ============================================================================
-// PointCloudData – updateBoundingBox
-// ============================================================================
 
 TEST_CASE("updateBoundingBox includes all points regardless of z sign", "[PointCloudData][BoundingBox]") {
     dai::PointCloudData pcd;
@@ -101,9 +96,6 @@ TEST_CASE("updateBoundingBox counts each point, a NaN only in the first point an
     CHECK(box(pcd) == std::array<float, 6>{-2.f, -6.f, -1.f, 4.f, 3.f, 5.f});
 }
 
-// ============================================================================
-// PointCloudData – serialization roundtrip
-// ============================================================================
 TEST_CASE("PointCloudData metadata serialization roundtrip", "[PointCloudData][Serialization]") {
     dai::PointCloudData pcd;
     pcd.setWidth(640).setHeight(480).setInstanceNum(7);
@@ -127,19 +119,13 @@ TEST_CASE("PointCloudData metadata serialization roundtrip", "[PointCloudData][S
     REQUIRE(pcd2.getSequenceNum() == 42);
 }
 
-// ============================================================================
-// PointCloudConfig – defaults and setters
-// ============================================================================
 TEST_CASE("PointCloudConfig defaults and setters", "[PointCloudConfig]") {
     dai::PointCloudConfig cfg;
 
-    // Default is not organized (filter invalid points)
     REQUIRE_FALSE(cfg.getOrganized());
 
-    // Default length unit is MILLIMETER
     REQUIRE(cfg.getLengthUnit() == dai::LengthUnit::MILLIMETER);
 
-    // Default is identity matrix
     auto m = cfg.getTransformationMatrix();
     for(int i = 0; i < 4; ++i)
         for(int j = 0; j < 4; ++j) REQUIRE(m[i][j] == Catch::Approx(i == j ? 1.f : 0.f));
@@ -157,9 +143,6 @@ TEST_CASE("PointCloudConfig defaults and setters", "[PointCloudConfig]") {
         for(int j = 0; j < 4; ++j) REQUIRE(out[i][j] == Catch::Approx(mat[i][j]));
 }
 
-// ============================================================================
-// PointCloudConfig – serialization roundtrip
-// ============================================================================
 TEST_CASE("PointCloudConfig serialization roundtrip", "[PointCloudConfig][Serialization]") {
     dai::PointCloudConfig cfg;
     cfg.setOrganized(true);
@@ -224,7 +207,6 @@ TEST_CASE("PointCloudProperties preserves the previous wire contract", "[PointCl
     REQUIRE(current.numFramesPool == 9);
     REQUIRE(current.initialConfig.getOrganized());
     REQUIRE(dai::utility::serialize(current, encoding) == before);
-    // A previous reader must also accept data written by the new SDK.
     current.numThreads = 7;
     const auto after = dai::utility::serialize(current, encoding);
     LegacyPointCloudProperties restored;

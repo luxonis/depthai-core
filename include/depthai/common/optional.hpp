@@ -11,7 +11,7 @@ struct adl_serializer<std::optional<T>> {
         if(opt == std::nullopt) {
             j = nullptr;
         } else {
-            j = *opt;  // this will call adl_serializer<T>::to_json which will
+            j = *opt;
         }
     }
 
@@ -19,7 +19,7 @@ struct adl_serializer<std::optional<T>> {
         if(j.is_null()) {
             opt = std::nullopt;
         } else {
-            opt = j.get<T>();  // same as above, but with
+            opt = j.get<T>();
         }
     }
     static std::optional<T> from_json(const json& j) {

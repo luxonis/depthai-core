@@ -73,7 +73,7 @@ const char* eeprom_status_to_str(eeprom_status status) {
 struct OpenEeprom {  // Index AUTO is the device's own EEPROM; cbaAddress is the one of two CBA addresses it was opened at
     int fd = -1;
     uint16_t cbaAddress = 0;
-    std::vector<uint8_t> image;  // Content from EEPROM address 0, read-only, when not opened on a bus
+    std::vector<uint8_t> image;
 };
 static constexpr size_t EEPROM_FD_COUNT = CAM_OFFSET + static_cast<size_t>(dai::CameraBoardSocket::CAM_J) + 1;
 static std::array<OpenEeprom, EEPROM_FD_COUNT> open_eeproms;
@@ -247,8 +247,7 @@ static eeprom_status eeprom_read(void* data, size_t size, size_t add_offset, eep
 
 static bool eeprom_check_protected_fields_are_same(const dai::EepromData& l, const dai::EepromData& r) {  // Changeable only in factory mode (pre and post v7)
     return l.boardName == r.boardName && l.boardRev == r.boardRev && l.boardConf == r.boardConf && l.hardwareConf == r.hardwareConf
-           && l.deviceName == r.deviceName && l.batchTime == r.batchTime && l.boardOptions == r.boardOptions
-           && l.productName == r.productName;  // As of v2.20.0
+           && l.deviceName == r.deviceName && l.batchTime == r.batchTime && l.boardOptions == r.boardOptions && l.productName == r.productName;
 }
 
 int eeprom_open_cba(dai::CameraBoardSocket camSocket, int bus, uint16_t address) {
@@ -345,7 +344,7 @@ std::filesystem::path eeprom_refinement_file(eeprom_area area) {
 }
 
 eeprom_status eeprom_store_refinements(eeprom_area area, const dai::DistortionRefinements& refinements) {
-    std::vector<uint8_t> eeprom;  // Only a stored file needs the EEPROM checksum
+    std::vector<uint8_t> eeprom;
     if(!refinements.empty()) {
         bool ok = false;
         std::tie(ok, std::ignore, eeprom) = eeprom_read_raw(area);
@@ -709,9 +708,9 @@ eeprom_status eeprom_store_config(dai::EepromData& board_data_config,
 
         ex_data.vertical_camera_socket = static_cast<int8_t>(board_data_config.verticalCameraSocket);
 
-        ex_data.bitfield = 0;                                                                                                       // bit 7 = 0, valid bitfield
-        ex_data.bitfield |= board_data_config.stereoUseSpecTranslation ? 0 : EEPROM_BITFIELD_NOT_USE_SPEC_TRANSLATION;              // inverse logic
-        ex_data.bitfield |= board_data_config.stereoEnableDistortionCorrection ? EEPROM_BITFIELD_ENABLE_DISTORTION_CORRECTION : 0;  // normal logic
+        ex_data.bitfield = 0;
+        ex_data.bitfield |= board_data_config.stereoUseSpecTranslation ? 0 : EEPROM_BITFIELD_NOT_USE_SPEC_TRANSLATION;  // inverse logic
+        ex_data.bitfield |= board_data_config.stereoEnableDistortionCorrection ? EEPROM_BITFIELD_ENABLE_DISTORTION_CORRECTION : 0;
 
         board_data.imu.params.magic = IMU_CALIB_PARAMS_MAGIC;
 
@@ -1063,8 +1062,7 @@ eeprom_status eeprom_load_config(dai::EepromData& board_data_config, eeprom_area
 
             if(!(ex_data.bitfield & EEPROM_BITFIELD_NOT_VALID)) {
                 board_data_config.stereoUseSpecTranslation = (ex_data.bitfield & EEPROM_BITFIELD_NOT_USE_SPEC_TRANSLATION) ? false : true;  // inverse logic
-                board_data_config.stereoEnableDistortionCorrection =
-                    (ex_data.bitfield & EEPROM_BITFIELD_ENABLE_DISTORTION_CORRECTION) ? true : false;  // normal logic
+                board_data_config.stereoEnableDistortionCorrection = (ex_data.bitfield & EEPROM_BITFIELD_ENABLE_DISTORTION_CORRECTION) ? true : false;
             }
         }
 

@@ -247,7 +247,7 @@ int StereoDepthDsp_confidenceInvalidation(remote_handle64 h,
             for(; col + kVecElems <= width; col += kVecElems) {
                 HVX_VectorPair inDispVec = *(const HVX_VectorPair*)&inDisp[col];
                 HVX_Vector inConfVec = *(const HVX_Vector*)&inConf[col];
-                HVX_VectorPair inConfVec_u16 = Q6_Wuh_vunpack_Vub(inConfVec);  // Unpack to u16
+                HVX_VectorPair inConfVec_u16 = Q6_Wuh_vunpack_Vub(inConfVec);
 
                 HVX_VectorPred pred1 = Q6_Q_vcmp_gt_VuhVuh(vConfidenceThreshold, Q6_V_lo_W(inConfVec_u16));
                 HVX_Vector outDispVec1 = Q6_V_vmux_QVV(pred1, Q6_V_vzero(), Q6_V_lo_W(inDispVec));

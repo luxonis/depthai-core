@@ -90,7 +90,7 @@ class SHA1 {
     uint64_t transforms;
 };
 
-static const size_t BLOCK_INTS = 16; /* number of 32bit integers per SHA1 block */
+static const size_t BLOCK_INTS = 16;
 static const size_t BLOCK_BYTES = BLOCK_INTS * 4;
 
 inline static void reset(uint32_t digest[], std::string& buffer, uint64_t& transforms) {
@@ -318,6 +318,6 @@ inline std::string SHA1::from_file(const std::string& filename) {
     return checksum.final();
 }
 
-#endif  // DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+#endif
 
-#endif /* SHA1_HPP */
+#endif

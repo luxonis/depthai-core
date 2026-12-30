@@ -1,11 +1,9 @@
 #include <catch2/catch_all.hpp>
 
-// std
 #include <atomic>
 #include <iostream>
 #include <memory>
 
-// Include depthai library
 #include <depthai/depthai.hpp>
 #include <depthai/pipeline/InputQueue.hpp>
 
@@ -24,7 +22,6 @@ dai::Pipeline createNeuralNetworkPipeline() {
     dai::Pipeline p;
     auto nn = p.create<dai::node::NeuralNetwork>();
 
-    // Load blob
     nn->setBlobPath(BLOB_PATH);
 
     return p;
@@ -42,7 +39,6 @@ void test() {
 
     std::atomic<bool> receivedLogMessage{false};
 
-    // no warnings should appear
     pipeline.getDefaultDevice()->setLogLevel(dai::LogLevel::WARN);
     pipeline.getDefaultDevice()->addLogCallback([&receivedLogMessage](dai::LogMessage msg) {
         if(msg.level >= dai::LogLevel::WARN) {
@@ -51,17 +47,13 @@ void test() {
     });
     pipeline.start();
 
-    // Iterate 10 times
     for(int i = 0; i < 10; i++) {
-        // Setup messages
         auto buffer = std::make_shared<dai::Buffer>();
         buffer->setData(std::vector<uint8_t>(MOBILENET_DATA_SIZE + i * 1024 * 10));
 
         auto nndata1 = std::make_shared<dai::NNData>();
         auto nndata2 = std::make_shared<dai::NNData>();
-        // Specify tensor by name
         nndata1->addTensor(MOBILENET_INPUT_TENSOR, std::vector<uint8_t>(MOBILENET_DATA_SIZE + i * 1024 * 10));
-        // Specify tensor by index
         nndata2->addTensor("", std::vector<uint8_t>(MOBILENET_DATA_SIZE + i * 1024 * 10));
 
         auto frame = std::make_shared<dai::ImgFrame>();
@@ -70,7 +62,6 @@ void test() {
         frame->setType(dai::ImgFrame::Type::BGR888p);
         frame->setData(std::vector<uint8_t>(MOBILENET_DATA_SIZE + i * 1024 * 10));
 
-        // Create an explicit initializer list of shared pointers
         std::initializer_list<std::shared_ptr<dai::ADatatype>> messages = {buffer, nndata1, nndata2, frame};
 
         int msgIndex = 0;
@@ -86,7 +77,6 @@ void test() {
         }
     }
 
-    // At the end test if any error messages appeared
     REQUIRE(receivedLogMessage == false);
 }
 

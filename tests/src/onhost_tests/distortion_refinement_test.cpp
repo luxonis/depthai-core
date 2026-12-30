@@ -1,5 +1,3 @@
-// Distortion refinement on top of the OpenCV model: what it does to pixels, and that one refinement serves every scaled
-// or cropped image of the camera.
 #include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <cmath>
@@ -13,7 +11,6 @@ using namespace dai::utility;
 namespace {
 constexpr std::array<double, 4> NATIVE_K = {{800., 805., 640., 400.}};
 
-/** DistortionRefinementEvaluator with the pinhole intrinsic matrix of k = {fx, fy, cx, cy} */
 std::array<double, 2> correct(const dai::DistortionRefinement& c, const std::array<double, 4>& k, const std::array<double, 2>& p) {
     const std::array<std::array<float, 3>, 3> matrix{{{float(k[0]), 0, float(k[2])}, {0, float(k[1]), float(k[3])}, {0, 0, 1}}};
     return DistortionRefinementEvaluator(c, matrix).refine(p);
@@ -26,7 +23,6 @@ dai::DistortionRefinement refinementOf(double (*field)(double u, double v, int a
     c.gridBounds = {-0.8, -0.5, 0.8, 0.5};
     for(int j = 0; j < c.ny; ++j) {
         for(int i = 0; i < c.nx; ++i) {
-            // Knot i spans gridBounds from i = 1 to nx - 2
             const double u = c.gridBounds[0] + (i - 1) * (c.gridBounds[2] - c.gridBounds[0]) / (c.nx - 3);
             const double v = c.gridBounds[1] + (j - 1) * (c.gridBounds[3] - c.gridBounds[1]) / (c.ny - 3);
             c.coefficients.push_back(field(u, v, 0));
@@ -94,7 +90,6 @@ TEST_CASE("Outside its grid a distortion refinement keeps the value at the neare
 
 TEST_CASE("One distortion refinement serves a scaled and cropped image through its intrinsics") {
     const auto c = refinementOf(smoothField);
-    // 1280x800 downscaled by 2, then cropped at (40, 20)
     const std::array<double, 4> scaledK = {{NATIVE_K[0] / 2, NATIVE_K[1] / 2, NATIVE_K[2] / 2 - 40, NATIVE_K[3] / 2 - 20}};
     for(const std::array<double, 2> p : {std::array<double, 2>{640, 400}, {100, 50}, {1250, 790}, {300, 600}}) {
         const auto native = correct(c, NATIVE_K, p);
@@ -128,7 +123,7 @@ TEST_CASE("Batched refinement takes the intrinsic matrix and validates the refin
     c.gridBounds[2] = c.gridBounds[0];
     CHECK_THROWS_AS(validateDistortionRefinement(c), std::invalid_argument);
     c = refinementOf(smoothField);
-    c.gridBounds = {-1e308, -0.5, 1e308, 0.5};  // Finite bounds whose span overflows
+    c.gridBounds = {-1e308, -0.5, 1e308, 0.5};
     CHECK_THROWS_AS(validateDistortionRefinement(c), std::invalid_argument);
     c = refinementOf(smoothField);
     c.nx = 3;
@@ -178,30 +173,25 @@ TEST_CASE("Changing a camera's OpenCV model clears its stale distortion refineme
     handler.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, r);
     handler.setDistortionRefinement(dai::CameraBoardSocket::CAM_C, r);
 
-    // Calling the setters with identical values keeps the refinement
     handler.setCameraIntrinsics(dai::CameraBoardSocket::CAM_B, k, 1280, 800);
     handler.setDistortionCoefficients(dai::CameraBoardSocket::CAM_B, dist);
     handler.setCameraType(dai::CameraBoardSocket::CAM_B, dai::CameraModel::Perspective);
     CHECK(handler.getDistortionRefinement(dai::CameraBoardSocket::CAM_B).has_value());
 
-    // Changing intrinsics clears only that camera's refinement
     auto kChanged = k;
     kChanged[0][0] = 810.f;
     handler.setCameraIntrinsics(dai::CameraBoardSocket::CAM_B, kChanged, 1280, 800);
     CHECK_FALSE(handler.getDistortionRefinement(dai::CameraBoardSocket::CAM_B).has_value());
     CHECK(handler.getDistortionRefinement(dai::CameraBoardSocket::CAM_C).has_value());
 
-    // Changing resolution clears the refinement
     handler.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, r);
     handler.setCameraIntrinsics(dai::CameraBoardSocket::CAM_B, kChanged, 640, 400);
     CHECK_FALSE(handler.getDistortionRefinement(dai::CameraBoardSocket::CAM_B).has_value());
 
-    // Changing distortion coefficients clears the refinement
     handler.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, r);
     handler.setDistortionCoefficients(dai::CameraBoardSocket::CAM_B, {0.2f, -0.2f, 0.001f, -0.002f});
     CHECK_FALSE(handler.getDistortionRefinement(dai::CameraBoardSocket::CAM_B).has_value());
 
-    // Changing camera model clears the refinement
     handler.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, r);
     handler.setCameraType(dai::CameraBoardSocket::CAM_B, dai::CameraModel::Fisheye);
     CHECK_FALSE(handler.getDistortionRefinement(dai::CameraBoardSocket::CAM_B).has_value());
@@ -215,7 +205,6 @@ double cubicKernel(double t) {
     return 0;
 }
 
-/** Sums every coefficient times its kernel weight: independent of the span selection of DistortionRefinementEvaluator */
 std::array<double, 2> referenceRefinement(const dai::DistortionRefinement& c, const std::array<double, 4>& k, const std::array<double, 2>& p) {
     const double ux = (p[0] - k[2]) / k[0], uy = (p[1] - k[3]) / k[1];
     const double ix = 1 + (std::clamp(ux, c.gridBounds[0], c.gridBounds[2]) - c.gridBounds[0]) * (c.nx - 3) / (c.gridBounds[2] - c.gridBounds[0]);
@@ -246,18 +235,17 @@ TEST_CASE("Random distortion refinements match a reference sum over all control 
         for(int i = 0; i < 2 * c.nx * c.ny; ++i) c.coefficients.push_back(uniform(-0.05, 0.05));
         validateDistortionRefinement(c);
         const std::array<double, 4> k{
-            // Integers: exact in the float intrinsic matrix
             {std::round(uniform(100, 3000)), std::round(uniform(100, 3000)), std::round(uniform(-500, 2500)), std::round(uniform(-500, 2500))}};
         const auto pixelAt = [&](double u, double v) { return std::array<double, 2>{{k[0] * u + k[2], k[1] * v + k[3]}}; };
         std::vector<std::array<double, 2>> pixels;
         for(int i = 0; i < 20; ++i) pixels.push_back(pixelAt(uniform(x0 - 1, c.gridBounds[2] + 1), uniform(y0 - 1, c.gridBounds[3] + 1)));
-        for(const double u : {c.gridBounds[0], c.gridBounds[2]}) {  // Grid edges, where the last span ends at t = 1
+        for(const double u : {c.gridBounds[0], c.gridBounds[2]}) {
             for(const double v : {c.gridBounds[1], c.gridBounds[3]}) pixels.push_back(pixelAt(u, v));
         }
         const std::array<std::array<float, 3>, 3> matrix{{{float(k[0]), 0, float(k[2])}, {0, float(k[1]), float(k[3])}, {0, 0, 1}}};
         auto source = c;
         const DistortionRefinementEvaluator evaluator(source, matrix);
-        std::fill(source.coefficients.begin(), source.coefficients.end(), std::nan(""));  // The evaluator keeps its own coefficients
+        std::fill(source.coefficients.begin(), source.coefficients.end(), std::nan(""));
         for(const auto& p : pixels) {
             CAPTURE(trial, c.nx, c.ny, p[0], p[1]);
             const auto expected = referenceRefinement(c, k, p);
@@ -278,12 +266,12 @@ TEST_CASE("The intrinsic matrix applies skew, and a nonfinite pixel or one on th
     CHECK(std::isinf(invalid[0][0]));
     CHECK(invalid[0][1] == 400);
     CHECK(std::isnan(invalid[1][0]));
-    const std::array<std::array<float, 3>, 3> perspective = {{{1, 0, 0}, {0, 1, 0}, {1, 0, 1}}};  // K^-1 sends x = 1 to infinity
+    const std::array<std::array<float, 3>, 3> perspective = {{{1, 0, 0}, {0, 1, 0}, {1, 0, 1}}};
     const auto onVanishingLine = DistortionRefinementEvaluator(c, perspective).refine({{1, 0.25}});
     CHECK(onVanishingLine[0] == 1);
     CHECK(onVanishingLine[1] == 0.25);
     const auto zero = refinementOf([](double, double, int) { return 0.0; });
-    for(const std::array<double, 2> p : {std::array<double, 2>{123.5, 456.25}, {1e307, 1e307}}) {  // 1e307 overflows in K^-1
+    for(const std::array<double, 2> p : {std::array<double, 2>{123.5, 456.25}, {1e307, 1e307}}) {
         CHECK(correct(zero, NATIVE_K, p) == p);
     }
 }
@@ -361,7 +349,6 @@ TEST_CASE("A random distortion refinement is continuous across every knot, up to
         c.gridBounds = {-1, -0.7, 1.2, 0.6};
         for(int i = 0; i < 2 * c.nx * c.ny; ++i) c.coefficients.push_back(uniform(-0.05, 0.05));
         validateDistortionRefinement(c);
-        // Identity intrinsics: the pixel is the grid coordinate. A wrong span at a knot shows as a jump.
         const auto jump = [&](const std::array<double, 2>& before, const std::array<double, 2>& after) {
             const auto a = correct(c, {{1, 1, 0, 0}}, before);
             const auto b = correct(c, {{1, 1, 0, 0}}, after);

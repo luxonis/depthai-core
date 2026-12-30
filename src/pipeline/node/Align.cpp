@@ -80,7 +80,7 @@ void Align::buildStage1() {
 void Align::run() {
     throw std::runtime_error("Align node requires OpenCV support to run. Please enable OpenCV support in your build configuration.");
 }
-#else  // DEPTHAI_HAVE_OPENCV_SUPPORT
+#else
 
 namespace {
 
@@ -445,7 +445,7 @@ ImgFrameRunState prepareRectificationMatrices(const ImgTransformation& inputTran
         int inputHeight = static_cast<int>(inputTransform.getSize().second);
 
         const auto inputIntrinsics = inputTransform.getIntrinsicMatrix();
-        const std::vector<float> noDistortion(alignDistortionCoefficients.size(), 0.0f);  // No distortion for aligned frame
+        const std::vector<float> noDistortion(alignDistortionCoefficients.size(), 0.0f);
 
         const float translationNorm = std::sqrt(translation[0] * translation[0] + translation[1] * translation[1] + translation[2] * translation[2]);
         state.degenerateStereoTransform = translationNorm <= 1e-6f;
@@ -638,8 +638,8 @@ std::shared_ptr<Buffer> buildAlignedOutputMessage(const std::shared_ptr<Buffer>&
         return transformMessage<PointCloudData>(inputMsg, targetTransform);
     }
 
-    if(inputType == DatatypeEnum::Transformable) {                                           // custom python messages
-        auto transformableInput = std::dynamic_pointer_cast<TransformableBuffer>(inputMsg);  // Runtime-checked: the tag covers every custom subtype
+    if(inputType == DatatypeEnum::Transformable) {
+        auto transformableInput = std::dynamic_pointer_cast<TransformableBuffer>(inputMsg);
         if(transformableInput) {
             return transformableInput->transformTo(targetTransform);
         }
@@ -739,7 +739,7 @@ void Align::run() {
                 shiftRectifiedMap(runState, latestConfig->staticDepthPlane);
             }
         } else if(transformChanged) {
-            runStateValid = false;  // Non-frame messages do not use the maps; the next frame rebuilds them from the transforms stored below.
+            runStateValid = false;
         }
 
         alignToTransform = newAlignToTransform;
@@ -766,7 +766,7 @@ void Align::run() {
     }
 }
 
-#endif  // DEPTHAI_HAVE_OPENCV_SUPPORT
+#endif
 
 }  // namespace node
 }  // namespace dai

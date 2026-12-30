@@ -4,15 +4,15 @@ import subprocess
 
 here = os.path.dirname(os.path.realpath(__file__))
 
-if os.path.exists(os.path.join(here, "cam_test.py")):  # Installed package
+if os.path.exists(os.path.join(here, "cam_test.py")):
     CAM_TEST_PATH = Path(here) / "cam_test.py"
 else:
     CAM_TEST_PATH = (
         Path(here) / ".." / "utilities" / "cam_test.py"
-    )  # Execution from source
+    )
 CAM_TEST_PATH = str(CAM_TEST_PATH)
 
-if os.path.exists(os.path.join(here, "flash_network_bootloader.py")):  # Installed package
+if os.path.exists(os.path.join(here, "flash_network_bootloader.py")):
     FLASH_NETWORK_BOOTLOADER_PATH = Path(here) / "flash_network_bootloader.py"
 else:
     FLASH_NETWORK_BOOTLOADER_PATH = (
@@ -22,7 +22,7 @@ else:
         / ".."
         / "utilities"
         / "flash_network_bootloader.py"
-    )  # Execution from source
+    )
 
 
 def cli(argv=None) -> int:
@@ -55,7 +55,7 @@ def cli(argv=None) -> int:
         cam_test_path = CAM_TEST_PATH
         return subprocess.run([sys.executable, cam_test_path] + cam_test_parser.parse_args().args[1:]).returncode
     elif unknown_args:
-        parser.error(f"Unrecognized arguments: {unknown_args}") # handles exit internally
+        parser.error(f"Unrecognized arguments: {unknown_args}")
     elif args.version:
         print(dai.__version__)
         return 0

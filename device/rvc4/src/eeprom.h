@@ -42,12 +42,12 @@ enum eeprom_board_options {  // CAM_CONF 0x01 = OAK-D-SR (KeemBay-like); ETH_CON
     EEPROM_BOARD_OPTIONS_PCIE_CLOCK_INTERNAL = 0x1,
     EEPROM_BOARD_OPTIONS_USB3_CLOCK_INTERNAL = 0x2,
     EEPROM_BOARD_OPTIONS_MIPI_4LANE_RGB = 1U << 2,
-    EEPROM_BOARD_OPTIONS_CAM_CONFIGURATION_MASK = 0b11111U << 3,  // bitfield, 5 bits
+    EEPROM_BOARD_OPTIONS_CAM_CONFIGURATION_MASK = 0b11111U << 3,
     EEPROM_BOARD_OPTIONS_CAM_I2C_SEPARATE_BUSES = 1U << 7,
-    EEPROM_BOARD_OPTIONS_ETH_CONFIGURATION_MASK = 0b11U << 8,  // bitfield, 2 bits
+    EEPROM_BOARD_OPTIONS_ETH_CONFIGURATION_MASK = 0b11U << 8,
     EEPROM_BOARD_OPTIONS_DUAL_PORT_DEVICE = 1U << 10,
-    EEPROM_BOARD_OPTIONS_DEFAULT_BOOT_MODE_MASK = 0b11111U << 11,   // bitfield 5 bits
-    EEPROM_BOARD_OPTIONS_PMIC_CONFIGURATION_MASK = 0b11111U << 20,  // bitfield 5 bits
+    EEPROM_BOARD_OPTIONS_DEFAULT_BOOT_MODE_MASK = 0b11111U << 11,
+    EEPROM_BOARD_OPTIONS_PMIC_CONFIGURATION_MASK = 0b11111U << 20,
     EEPROM_BOARD_OPTIONS_USE_BOARD_CONFIG_USER_AREA = 1U << 30,
 };
 
@@ -91,7 +91,7 @@ struct eeprom_data {
     float calib_M3_rgb[9];
     float calib_R_rgb[9];
     float calib_T_rgb[3];
-    float calib_d1_left[14];  // distortion coeffs
+    float calib_d1_left[14];
     float calib_d2_right[14];
     float calib_d3_rgb[14];
 } __attribute__((packed));
@@ -134,7 +134,7 @@ struct gen2_info {
 } __attribute__((packed));
 
 struct gen2_eeprom_ex_data {
-    char product_name[32];  // TBD, could also be mapped
+    char product_name[32];
     char board_conf[16];
     char hardware_conf[16];
     char batch_name[16];
@@ -191,7 +191,7 @@ eeprom_status eeprom_get_board_config_area(eeprom_area& area, dai::CameraBoardSo
 
 std::tuple<bool, std::string, std::vector<uint8_t>> eeprom_read_raw(eeprom_area area, dai::CameraBoardSocket camSocket = dai::CameraBoardSocket::AUTO);
 
-int i2c_eeprom_open(int bus, uint16_t address, std::string& error);  // Returns the fd, or -1 with error set; read/write return an empty string on success
+int i2c_eeprom_open(int bus, uint16_t address, std::string& error);
 std::string i2c_eeprom_read(int fd, uint16_t address, uint8_t* data, size_t size, size_t offset);
 std::string i2c_eeprom_write(int fd, uint16_t address, const uint8_t* data, size_t size, size_t offset);
 

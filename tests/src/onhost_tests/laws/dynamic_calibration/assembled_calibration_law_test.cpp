@@ -6,7 +6,7 @@ using Socket = dai::CameraBoardSocket;
 using Rows = std::vector<std::vector<float>>;
 
 namespace {
-struct Pose {  // p' = r * p + t, in meters
+struct Pose {
     cv::Matx33d r = cv::Matx33d::eye();
     cv::Vec3d t;
     Pose operator*(const Pose& b) const {
@@ -30,9 +30,9 @@ struct Pose {  // p' = r * p + t, in meters
         return m;
     }
 };
-using Rig = std::map<Socket, Pose>;  // Housing to camera
+using Rig = std::map<Socket, Pose>;
 
-Pose randomPose(Rand& r) {                                              // 0 to 180 degrees, up to 20 cm in each axis
+Pose randomPose(Rand& r) {
     const cv::Vec3d axis{r.real(-1, 1), r.real(-1, 1), r.real(-1, 1)};  // Braces keep the order of the random numbers on each compiler, parentheses do not
     Pose p;
     cv::Rodrigues(axis * (r.real(0, CV_PI) / cv::norm(axis)), p.r);
@@ -68,7 +68,7 @@ dai::CalibrationHandler write(Rand& r, const Rig& rig, const std::vector<Socket>
     c.setDistortionRefinement(chain[0], refinement);
     return c;
 }
-std::map<Socket, nlohmann::json> withoutPoses(const dai::CalibrationHandler& c) {  // The order of the cameras in the EEPROM data is not fixed
+std::map<Socket, nlohmann::json> withoutPoses(const dai::CalibrationHandler& c) {
     std::map<Socket, nlohmann::json> parts;
     auto e = c.getEepromData();
     for(auto& [s, camera] : e.cameraData) camera.extrinsics.rotationMatrix.clear(), camera.extrinsics.translation = {}, parts[s] = camera;
@@ -122,7 +122,7 @@ TEST_CASE("a new calibration is the pose graph of the observed poses and the fac
             ++refused;
             continue;
         }
-        if(!complete) CHECK_THROWS(make(solved, {}));  // Only a rig that is seen whole needs no factory calibration
+        if(!complete) CHECK_THROWS(make(solved, {}));
         ++(complete ? whole : partial);
         withoutA += !hasA && !complete && platform == dai::Platform::RVC4;
         auto expected = observed;

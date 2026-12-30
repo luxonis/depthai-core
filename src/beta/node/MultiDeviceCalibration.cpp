@@ -98,7 +98,7 @@ class MultiDeviceCalibration::Impl {
     std::map<std::string, CalibrationHandler> calibrations;
     std::vector<KnownDistance> knownDistances;
     std::vector<MultiDeviceExtrinsics> initialGuesses;
-    std::vector<detail::PairwiseDeviceTransform> originGuesses;  // initialGuesses as local-origin-to-local-origin transforms, for the current cycle
+    std::vector<detail::PairwiseDeviceTransform> originGuesses;
     std::vector<StereoPair> stereoPairs;
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT

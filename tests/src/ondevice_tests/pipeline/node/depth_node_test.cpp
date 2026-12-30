@@ -86,7 +86,6 @@ bool deviceReportsTofSensor(const std::shared_ptr<Device>& device) {
     return false;
 }
 
-/** Depth wires exactly one direct child for the active algorithm (not nested internals). */
 void requireDepthSingleBackendChild(const node::Depth& depth, const char* expectedNodeName) {
     const auto& children = depth.getNodeMap();
     REQUIRE(children.size() == 1);
@@ -163,7 +162,6 @@ void requireDepthAutoBackend(const node::Depth& depth, Platform platform, bool h
     }
 }
 
-/** Stops the pipeline on scope exit if a prior start() left it running. */
 struct PipelineStopGuard {
     Pipeline& pipeline;
     explicit PipelineStopGuard(Pipeline& p) : pipeline(p) {}
@@ -230,7 +228,7 @@ std::pair<std::shared_ptr<node::Camera>, std::shared_ptr<node::Camera>> buildUse
     } catch(const std::exception& ex) {
         SKIP(std::string("Skipping Depth user-camera test: cannot build stereo cameras at 1280x800@") + std::to_string(requestedOutputFps) + ": " + ex.what());
     }
-    return {{}, {}};  // unreachable (SKIP throws)
+    return {{}, {}};
 }
 
 std::shared_ptr<ImgFrame> requireStreamFrame(const std::shared_ptr<MessageQueue>& queue, std::chrono::seconds timeout) {
@@ -253,7 +251,6 @@ void drainStreamQueue(const std::shared_ptr<MessageQueue>& queue) {
     }
 }
 
-/** Host-side receive rate over a short window (no BenchmarkIn / sustained pipeline run). */
 float measureReceiveFps(const std::shared_ptr<MessageQueue>& queue, std::chrono::milliseconds window) {
     REQUIRE(queue != nullptr);
     drainStreamQueue(queue);
@@ -393,7 +390,6 @@ void requireUserAndDepthFrameSizes(const std::shared_ptr<Device>& device,
         }
     } else {
         requireDepthSingleBackendChild(*depth, "StereoDepth");
-        // StereoDepth preserves the size of its pre-built camera inputs.
         REQUIRE(depthFrame->getWidth() == static_cast<int>(kUserStereoSensorResolution.first));
         REQUIRE(depthFrame->getHeight() == static_cast<int>(kUserStereoSensorResolution.second));
     }
@@ -465,7 +461,6 @@ TEST_CASE("Depth: selected stereo pair is used by every stereo backend", "[stere
         supported.push_back(node::Depth::Algorithm::AUTO);
     }
     const auto algorithm = GENERATE_COPY(Catch::Generators::from_range(supported));
-    // Exercise a non-default pair whenever the device offers more than one.
     const auto pair = pairs.back();
     const auto depth = pipeline.create<node::Depth>()->build(algorithm, 15.f, std::make_pair(640u, 400u));
     depth->setStereoPair(pair);
@@ -610,7 +605,6 @@ TEST_CASE("Depth: explicit NEURAL wires NeuralDepth when device supports it") {
 
 using ProcessingSize = std::pair<uint32_t, uint32_t>;
 
-// Depth's processing size for a pinned FPS without a requested size: the default full-FOV camera mode.
 std::optional<ProcessingSize> defaultStereoModeForTest(const std::shared_ptr<Device>& device, const StereoPair& pair) {
     std::optional<ProcessingSize> leftMode, rightMode;
     for(const auto& feature : device->getConnectedCameraFeatures()) {
@@ -707,7 +701,6 @@ std::shared_ptr<Device> requireNasDevice(Pipeline& pipeline) {
 TEST_CASE("Depth: NEURAL_ASSISTED_STEREO streams each supported model at default FPS and default and small camera sizes") {
     skipUnlessRvc4Device();
     const auto model = GENERATE(Catch::Generators::from_range([] {
-        // Release the probe device before the streaming pipeline connects.
         Pipeline probe;
         auto device = requireNasDevice(probe);
         const auto supportedModels = device->getSupportedDeviceModels();
@@ -745,7 +738,6 @@ TEST_CASE("Depth: NEURAL_ASSISTED_STEREO aligns requested and pre-existing camer
     CAPTURE(preexistingCameras);
     Pipeline pipeline;
     auto device = requireNasDevice(pipeline);
-    // 960x600 must become 1024x640, whether given to Depth or inherited from existing outputs.
     constexpr std::pair<uint32_t, uint32_t> REQUESTED_SIZE{960, 600};
     std::vector<std::shared_ptr<MessageQueue>> cameraQueues;
     if(preexistingCameras) {
@@ -757,7 +749,6 @@ TEST_CASE("Depth: NEURAL_ASSISTED_STEREO aligns requested and pre-existing camer
             cameraQueues.push_back(output->createOutputQueue(1, false));
         }
     }
-    // With an explicit FPS, Depth does not take its size from existing outputs.
     const auto size = preexistingCameras ? std::nullopt : std::make_optional(REQUESTED_SIZE);
     const auto fps = preexistingCameras ? std::nullopt : std::make_optional(kDepthStereoFps);
     auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::NEURAL_ASSISTED_STEREO, fps, size);
@@ -891,7 +882,6 @@ TEST_CASE("Depth STEREO rectified access wires and streams the backend pair", "[
     auto device = requireDefaultDevice(pipeline);
     (void)requireFirstStereoPairForTest(device);
     auto depth = pipeline.create<node::Depth>()->build(node::Depth::Algorithm::STEREO, 5.f, std::make_pair(640U, 400U));
-    // The capability query is the first access and must resolve/wire the backend.
     REQUIRE(depth->hasRectifiedOutputs());
     REQUIRE(depth->getResolvedAlgorithm() == node::Depth::Algorithm::STEREO);
     const auto backend = std::dynamic_pointer_cast<node::StereoDepth>(depth->getNodeMap().front());
@@ -935,7 +925,6 @@ TEST_CASE("Depth FPS profiles wire and stream the selected backend", "[Depth][Fp
             expected = node::DepthTestAccess::selectBackend(
                 std::make_pair(c.width, c.height), c.fps, algorithms, models, true, c.algorithm == node::Depth::Algorithm::NEURAL);
         } catch(const std::runtime_error&) {
-            // A pinned FPS must fail rather than silently accept a slower backend.
         }
         const auto depth = pipeline.create<node::Depth>()->build(c.algorithm, c.fps, std::make_pair(c.width, c.height));
         if(!expected) {

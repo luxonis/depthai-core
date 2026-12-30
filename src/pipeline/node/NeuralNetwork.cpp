@@ -28,8 +28,8 @@ namespace node {
 namespace {
 constexpr const char* UDO_ASSET_PREFIX = "__udo/";
 
-void clearModel(AssetManager& assetManager, NeuralNetworkProperties& properties) {  // Each model setter replaces the whole model
-    for(const auto& asset : assetManager.getAll()) {                                // By key: the public properties may have been edited
+void clearModel(AssetManager& assetManager, NeuralNetworkProperties& properties) {
+    for(const auto& asset : assetManager.getAll()) {  // By key: the public properties may have been edited
         if(asset->key.rfind(UDO_ASSET_PREFIX, 0) == 0) assetManager.remove(asset->key);
     }
     properties.udoPackages.clear();
@@ -264,7 +264,7 @@ void NeuralNetwork::setNNArchiveOther(const NNArchive& nnArchive) {
 
     std::vector<NeuralNetworkProperties::UDOPackage> packages;
     std::set<std::string> paths;
-    std::map<std::string, std::string> libraryNames;  // device file name -> first archive path with that name
+    std::map<std::string, std::string> libraryNames;
     const auto& libraries = nnArchive.getRuntimeLibraries();
     const auto addLibrary = [&](const std::string& path) {
         paths.insert(path);
@@ -388,7 +388,7 @@ int NeuralNetwork::getNumInferenceThreads() const {
 }
 
 void NeuralNetwork::setModelFromDeviceZoo(DeviceModelZoo model) {
-    clearModel(assetManager, properties);  // The device loads its own model
+    clearModel(assetManager, properties);
     properties.deviceModel = model;
 }
 

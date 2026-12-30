@@ -27,7 +27,6 @@ inline std::shared_ptr<dai::ImgDetections> maskMessage() {
     return input;
 }
 
-// Shared input AND oracle for V-5; no output is derived from the filter.
 inline std::vector<SingleInputCase> sharedCases(const std::string& id) {
     std::vector<SingleInputCase> cases;
     SingleInputCase c;

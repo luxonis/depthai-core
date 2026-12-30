@@ -13,7 +13,6 @@ int main(int argc, char* argv[]) {
     const auto filePath = std::filesystem::path(argv[1]);
     const std::string identifier = argv[2];
 
-    // Lock file
     auto lock = dai::platform::FileLock::lock(filePath.string());
     if(lock->holding()) {
         std::cout << "Process " << identifier << " holding lock" << std::endl;

@@ -284,7 +284,7 @@ struct InputBinding {
 class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
    public:
     OpenClPointCloudBackend(std::uint32_t gpuDevice, std::shared_ptr<spdlog::logger> log) : shared(SharedContext::get()), logger(std::move(log)) {
-        (void)gpuDevice;  // the RVC4 has a single GPU
+        (void)gpuDevice;
         cl_int status = CL_SUCCESS;
 #if CL_TARGET_OPENCL_VERSION >= 200
         const cl_queue_properties queueProperties[] = {CL_QUEUE_PROPERTIES, CL_QUEUE_PROFILING_ENABLE, 0};
@@ -679,8 +679,7 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
         void* const mapped = std::exchange(mappedOutput, nullptr);
         auto unmapBuffer = [&]() noexcept {
             if(mapped != nullptr && output.buffer != nullptr && queue) {
-                void* const unmapPtr =
-                    outputMemory ? static_cast<void*>(outputMemory->getData().data()) : mapped;  // The map returned the import's host pointer
+                void* const unmapPtr = outputMemory ? static_cast<void*>(outputMemory->getData().data()) : mapped;
                 clEnqueueUnmapMemObject(queue.get(), output.buffer, unmapPtr, 0, nullptr, nullptr);
             }
         };

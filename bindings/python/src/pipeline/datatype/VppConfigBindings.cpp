@@ -66,9 +66,8 @@ void bind_vppconfig(pybind11::module& m, void* pCallstack) {
         .def_readwrite(
             "morphologyIterations", &VppConfig::InjectionParameters::morphologyIterations, DOC(dai, VppConfig, InjectionParameters, morphologyIterations))
         .def_readwrite("useMorphology", &VppConfig::InjectionParameters::useMorphology, DOC(dai, VppConfig, InjectionParameters, useMorphology))
-        .def("__repr__", [](const VppConfig::InjectionParameters& p) {
-            return "<VppInjectionParameters useInjection=" + std::to_string(p.useInjection) + "...>";  // Simplified for brevity
-        });
+        .def("__repr__",
+             [](const VppConfig::InjectionParameters& p) { return "<VppInjectionParameters useInjection=" + std::to_string(p.useInjection) + "...>"; });
 
     vppConfig.def(py::init<>())
         .def("getBlending", &dai::VppConfig::getBlending, DOC(dai, VppConfig, getBlending))

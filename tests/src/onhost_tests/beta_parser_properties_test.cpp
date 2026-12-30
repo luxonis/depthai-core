@@ -11,7 +11,6 @@ TEST_CASE("ImageOutputParser respects RGB and BGR channel order on 3-channel ten
         auto inQ = parser->input.createInputQueue();
         auto outQ = parser->out.createOutputQueue();
 
-        // HWC 2x2x3 tensor: pixels in column 0 = (1.0, 0.5, 0.0), column 1 = (0.0, 0.5, 1.0)
         xt::xarray<float> tensor = xt::xarray<float>::from_shape({2, 2, 3});
         for(std::size_t y = 0; y < 2; ++y) {
             tensor(y, 0, 0) = 1.0f;

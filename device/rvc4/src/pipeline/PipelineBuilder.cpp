@@ -197,7 +197,7 @@ inline std::shared_ptr<ThreadedNode> nodeHelper(Pipeline& pipeline, const dai::N
             if(group.empty() && name.empty()) {
                 throw std::runtime_error(fmt::format("Empty group and name for node: '{}'", N::NAME));
             }
-            if(group.empty()) {  // First create normal inputs and outputs (not part of a group)
+            if(group.empty()) {
                 if(ioInfo.type == NodeIoInfo::Type::MReceiver || ioInfo.type == NodeIoInfo::Type::SReceiver) {
                     Node::Input* inputRef = node->getInputRef(name);
                     if(inputRef != nullptr) {
@@ -210,7 +210,7 @@ inline std::shared_ptr<ThreadedNode> nodeHelper(Pipeline& pipeline, const dai::N
                 } else {
                     Node::Output* outputRef = node->getOutputRef(name);
                     if(outputRef != nullptr) {
-                        ;  // Nothing to do with the outputs
+                        ;
                     } else {
                         throw std::runtime_error(fmt::format("No output with name: '{}', group: '{}' found on node '{}'.", name, group, nodeInfo.name));
                     }
@@ -219,11 +219,11 @@ inline std::shared_ptr<ThreadedNode> nodeHelper(Pipeline& pipeline, const dai::N
                 if(ioInfo.type == NodeIoInfo::Type::SSender || ioInfo.type == NodeIoInfo::Type::MSender) {
                     Node::OutputMap* outGroup = node->getOutputMapRef(group);
                     if(outGroup != nullptr) {
-                        outGroup->operator[](name);  // Only create the output node
+                        outGroup->operator[](name);
                     } else {
                         throw std::runtime_error(fmt::format("No output group with name: '{}' found on node '{}'.", group, nodeInfo.name));
                     }
-                } else {  // Input
+                } else {
                     Node::InputMap* inGroup = node->getInputMapRef(group);
                     if(inGroup != nullptr) {
                         inGroup->operator[](name).setBlocking(ioInfo.blocking);

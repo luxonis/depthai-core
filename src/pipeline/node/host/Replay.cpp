@@ -1315,7 +1315,7 @@ void ReplayMetadataOnly::run() {
 #ifndef DEPTHAI_ENABLE_PROTOBUF
     throw std::runtime_error("ReplayMetadataOnly of .mcap recordings requires protobuf support");
 #else
-    rearmPipelineStop = true;  // As in ReplayVideo::run()
+    rearmPipelineStop = true;
     const replay::LoopClock::Run loopRun(*runtime->clock);
     utility::BytePlayer player;
     std::optional<std::int32_t> datatype;

@@ -262,7 +262,7 @@ bool checkRecordConfig(std::filesystem::path& recordPath, RecordConfig& config) 
     return true;
 }
 
-#ifdef DEPTHAI_CORE_RECORD_SUPPORT  // without OpenCV; depthai-opencv defines it otherwise
+#ifdef DEPTHAI_CORE_RECORD_SUPPORT
 std::tuple<size_t, size_t, double> getVideoSize(const std::string& filePath) {
     (void)filePath;
     throw std::runtime_error("OpenCV is required to get video size");

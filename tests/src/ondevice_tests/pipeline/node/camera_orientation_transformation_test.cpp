@@ -11,7 +11,6 @@
 #include "depthai/depthai.hpp"
 
 namespace {
-// Calibrated color/mono sockets of the first device, and that device's info to reopen it
 std::pair<dai::DeviceInfo, std::vector<dai::CameraBoardSocket>> findCalibratedCameras() {
     dai::Device device;
     auto deviceInfo = device.getDeviceInfo();
@@ -41,7 +40,7 @@ std::map<std::pair<dai::CameraBoardSocket, bool>, dai::ImgTransformation> captur
     };
     while(!rebooted() && std::chrono::steady_clock::now() - start < std::chrono::seconds(30)) std::this_thread::sleep_for(std::chrono::milliseconds(100));
     dai::Pipeline pipeline(std::make_shared<dai::Device>(config, deviceInfo));
-    std::map<std::pair<dai::CameraBoardSocket, bool>, std::shared_ptr<dai::MessageQueue>> queues;  // Key: socket, ISP output
+    std::map<std::pair<dai::CameraBoardSocket, bool>, std::shared_ptr<dai::MessageQueue>> queues;
     for(const auto socket : sockets) {
         auto camera = pipeline.create<dai::node::Camera>()->build(socket);
         camera->setImageOrientation(orientation);

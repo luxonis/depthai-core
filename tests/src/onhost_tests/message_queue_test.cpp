@@ -16,18 +16,14 @@ TEST_CASE("MessageQueue - Name and properties", "[MessageQueue]") {
     std::string queueName = "TestQueue";
     MessageQueue queue(queueName, 10, false);
 
-    // Test getName
     REQUIRE(queue.getName() == queueName);
 
-    // Test getMaxSize
     REQUIRE(queue.getMaxSize() == 10);
 
-    // Test getBlocking and setBlocking
     REQUIRE_FALSE(queue.getBlocking());
     queue.setBlocking(true);
     REQUIRE(queue.getBlocking());
 
-    // Test setMaxSize
     queue.setMaxSize(20);
     REQUIRE(queue.getMaxSize() == 20);
 }
@@ -57,7 +53,6 @@ TEST_CASE("Pipeline event dispatcher tests", "[MessageQueue]") {
         }
     };
 
-    // Create pipeline
     dai::Pipeline pipeline(false);
 
     auto testNode = pipeline.create<TestNode>();

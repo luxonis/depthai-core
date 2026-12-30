@@ -176,7 +176,7 @@ void RegressionParser::run() {
 
         auto predictions = computeRegressionPredictions(std::move(tensor));
 
-        auto message = createRegressionMessage(predictions);  // Predictions are kept in the order the model emitted them
+        auto message = createRegressionMessage(predictions);
         const auto& transformation = nnData->transformation;
         if(transformation.has_value()) {
             message->setTransformation(*transformation);

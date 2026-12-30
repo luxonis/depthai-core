@@ -32,7 +32,7 @@
 #include "pybind11_common.hpp"
 #ifdef DEPTHAI_HAVE_BETA
 void bind_beta_multidevicecalibrationhandler(pybind11::module& m, void* pCallstack);
-#endif  // DEPTHAI_HAVE_BETA
+#endif
 #include "pipeline/PipelineBindings.hpp"
 #include "pipeline/node/NodeBindings.hpp"
 #include "remote_connection/RemoteConnectionBindings.hpp"
@@ -64,7 +64,7 @@ PYBIND11_MODULE(depthai, m)
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     NDArrayConverter::init_numpy();
 #endif
-    m.attr("__version__") = DEPTHAI_PYTHON_VERSION;  // Format: (depthai-core).(bindings revision)[+bindings hash]
+    m.attr("__version__") = DEPTHAI_PYTHON_VERSION;
     m.attr("__commit__") = DEPTHAI_PYTHON_COMMIT_HASH;
     m.attr("__commit_datetime__") = DEPTHAI_PYTHON_COMMIT_DATETIME;
     m.attr("__build_datetime__") = DEPTHAI_PYTHON_BUILD_DATETIME;
@@ -95,7 +95,7 @@ PYBIND11_MODULE(depthai, m)
     callstack.push_front(&CalibrationHandlerBindings::bind);
 #ifdef DEPTHAI_HAVE_BETA
     callstack.push_front(bind_beta_multidevicecalibrationhandler);
-#endif  // DEPTHAI_HAVE_BETA
+#endif
     callstack.push_front(&ZooBindings::bind);
     callstack.push_front(&EventsManagerBindings::bind);
     callstack.push_front(&RemoteConnectionBindings::bind);
@@ -152,6 +152,6 @@ PYBIND11_MODULE(depthai, m)
                             + " build: " + DEPTHAI_PYTHON_BUILD_DATETIME,
                         installSignalHandler,
                         javavm);
-    } catch(const std::exception&) {  // Ignored: dai is initialized later if possible
+    } catch(const std::exception&) {
     }
 }

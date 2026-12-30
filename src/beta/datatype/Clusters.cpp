@@ -46,7 +46,7 @@ struct RainbowBgr {
     std::uint8_t b, g, r;
 };
 
-float interpolateRainbowChannel(const std::array<float, RAINBOW_BASE_SAMPLES>& samples, float xi) {  // Replicates OpenCV interp1 in single precision
+float interpolateRainbowChannel(const std::array<float, RAINBOW_BASE_SAMPLES>& samples, float xi) {
     constexpr float step = 1.0f / static_cast<float>(RAINBOW_BASE_SAMPLES - 1);
     std::size_t low = 0;
     std::size_t high = RAINBOW_BASE_SAMPLES - 1;
@@ -69,9 +69,9 @@ float interpolateRainbowChannel(const std::array<float, RAINBOW_BASE_SAMPLES>& s
     return samples[low] + (xi - xLow) * (samples[high] - samples[low]) / (xHigh - xLow);
 }
 
-std::uint8_t toLutEntry(float value) {  // Like OpenCV convertTo(CV_8U, 255.0)
+std::uint8_t toLutEntry(float value) {
     const float scaled = value * 255.0f;
-    long rounded = std::lrintf(scaled);  // Default FE_TONEAREST rounding: half to even.
+    long rounded = std::lrintf(scaled);
     if(rounded < 0) rounded = 0;
     if(rounded > 255) rounded = 255;
     return static_cast<std::uint8_t>(rounded);

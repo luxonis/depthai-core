@@ -131,7 +131,6 @@ TEST_CASE("Fixed blender follows the exposure after a first group captured befor
     const Image light = filled(100, 8, 3, 120.0);
     const Image half = filled(100, 8, 3, 60.0);
 
-    // The second camera starts at half the brightness it has once its auto exposure has settled
     dai::utilities::FixedBlender blender;
     auto list = sources(flatSource({0, 0}, full), flatSource({50, 0}, full));
     blender.prepareBlended(canvas, std::move(list), {light.view(), half.view()}, dai::imgproc::SeamMethod::None, -1.0, dai::imgproc::Border::Reflect);

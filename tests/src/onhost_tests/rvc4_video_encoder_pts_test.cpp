@@ -15,7 +15,6 @@ namespace {
 
 using TimePoint = std::chrono::steady_clock::time_point;
 
-// Timestamps of one frame, in milliseconds; std::nullopt leaves the timestamp at its default (not set)
 struct FrameTimestamps {
     std::optional<int64_t> hostMs;
     std::optional<int64_t> deviceMs;
@@ -41,7 +40,7 @@ std::vector<uint64_t> ptsOf(const std::vector<FrameTimestamps>& frames, float fr
     return result;
 }
 
-constexpr uint64_t MS = 1000000;  // nanoseconds
+constexpr uint64_t MS = 1000000;
 
 }  // namespace
 

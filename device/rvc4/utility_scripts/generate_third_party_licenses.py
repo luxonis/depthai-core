@@ -247,7 +247,7 @@ def read_notice_file(path: Path) -> str:
     return text
 
 
-def find_third_party_gaps(repo_root: Path) -> list[str]:  # Skips ../ submodules: depthai-core's compliance covers them
+def find_third_party_gaps(repo_root: Path) -> list[str]:
     """Git submodules and tracked directories in external/ that no table classifies."""
     candidates = {path for path in read_git_submodule_status(repo_root) if not path.startswith("../")}
     tracked = run(["git", "-C", str(repo_root), "ls-files", "external"], capture_output=True).stdout.splitlines()
@@ -500,7 +500,7 @@ def build_vendored_entry(
     url = submodule.get("url") if submodule else None  # A relative submodule URL is an internal path: do not publish it
     if url and not url.startswith(("https://", "http://")):
         url = None
-    if url and base_name and not url.startswith("https://github.com/"):  # Publish only public upstream URLs
+    if url and base_name and not url.startswith("https://github.com/"):
         url = None
 
     return {

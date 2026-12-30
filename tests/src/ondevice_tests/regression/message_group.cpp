@@ -5,10 +5,8 @@
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
 
 TEST_CASE("MessageGroup") {
-    // Create pipeline
     dai::Pipeline pipeline;
 
-    // Create Script node
     auto script = pipeline.create<dai::node::Script>();
     script->setScript(R"(
         while (True):
@@ -16,7 +14,6 @@ TEST_CASE("MessageGroup") {
             node.io['out'].send(msggrp)
     )");
 
-    // Create input and output queues
     auto inputQueue = script->inputs["in"].createInputQueue();
     auto outputQueue = script->outputs["out"].createOutputQueue();
 
@@ -40,7 +37,6 @@ TEST_CASE("MessageGroup") {
 
         inputQueue->send(messageGroup);
 
-        // Receive message group
         auto receivedGroup = outputQueue->get<dai::MessageGroup>();
         REQUIRE(receivedGroup != nullptr);
         REQUIRE(receivedGroup->getNumMessages() == COUNT);

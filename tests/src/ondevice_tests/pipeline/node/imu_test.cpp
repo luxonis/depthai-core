@@ -48,7 +48,7 @@ void basicIMUTest(float fps, std::initializer_list<dai::IMUSensor> sensors, floa
         if(!p.isHolisticReplayEnabled()) {
             REQUIRE(reportData->fps == Catch::Approx(fps).epsilon(maxEpsilon));
             REQUIRE(reportData->averageLatency > 0.0);
-            REQUIRE(reportData->averageLatency < 1.0);  // Sanity check that the latency measurement works correctly
+            REQUIRE(reportData->averageLatency < 1.0);
         }
     }
 }
@@ -538,7 +538,6 @@ TEST_CASE("Test setImuRotation applies extrinsics rotation to accelerometer via 
     const auto baselineRaw = captureAverageAccelWithImuRotation(kIdentityRotation, dai::IMUSensor::ACCELEROMETER_RAW);
 
     SECTION("90 degree rotation around Z swaps X and Y axes") {
-        // R_z(90°): x' = -y, y' = x, z' = z
         const std::vector<std::vector<float>> rotZ90 = {
             {0.0f, -1.0f, 0.0f},
             {1.0f, 0.0f, 0.0f},
@@ -549,7 +548,6 @@ TEST_CASE("Test setImuRotation applies extrinsics rotation to accelerometer via 
     }
 
     SECTION("90 degree rotation around Y swaps X and Z axes") {
-        // R_y(90°): x' = z, y' = y, z' = -x
         const std::vector<std::vector<float>> rotY90 = {
             {0.0f, 0.0f, 1.0f},
             {0.0f, 1.0f, 0.0f},
@@ -560,7 +558,6 @@ TEST_CASE("Test setImuRotation applies extrinsics rotation to accelerometer via 
     }
 
     SECTION("90 degree rotation around X swaps Y and Z axes") {
-        // R_x(90°): x' = x, y' = z, z' = -y
         const std::vector<std::vector<float>> rotX90 = {
             {1.0f, 0.0f, 0.0f},
             {0.0f, 0.0f, 1.0f},

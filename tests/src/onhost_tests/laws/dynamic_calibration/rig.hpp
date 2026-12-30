@@ -1,12 +1,11 @@
 #pragma once
-// Three cameras in front of a textured scene, and the DynamicCalibration node that sees their images
 #include <opencv2/calib3d.hpp>
 
 #include "../../../helpers/fake_helpers.hpp"
 using Control = dai::DynamicCalibrationControl;
 using dai::node::DynamicCalibration;
-constexpr int W = 320, H = 200, F = 200;      // Of the images, F: focal length
-constexpr int TW = 450, TH = 280, TILE = 50;  // Of the textures: F pixels for each unit of X / Z
+constexpr int W = 320, H = 200, F = 200;
+constexpr int TW = 450, TH = 280, TILE = 50;
 const std::vector<std::pair<std::string, Socket>> INPUTS = {{"left", Socket::CAM_B}, {"right", Socket::CAM_C}, {"rgb", Socket::CAM_A}};
 
 template <auto Member, typename Tag>
@@ -32,19 +31,19 @@ template struct Open<&DynamicCalibration::onStart, OnStart>;
 template struct Open<&DynamicCalibration::initializePipeline, Initialize>;
 template struct Open<&DynamicCalibration::run, Run>;
 
-struct Camera {  // A point p of the housing is at r * p + t in the camera, in meters
+struct Camera {
     cv::Matx33d k, r;
     cv::Vec3d t;
     dai::CameraModel model;
     std::vector<float> lens;
 };
-inline cv::Matx33d turn(Rand& r, double degrees) {                      // About a random axis
+inline cv::Matx33d turn(Rand& r, double degrees) {
     const cv::Vec3d axis{r.real(-1, 1), r.real(-1, 1), r.real(-1, 1)};  // Braces keep the order of the random numbers on each compiler, parentheses do not
     cv::Matx33d m;
     cv::Rodrigues(axis * (degrees * CV_PI / 180 / cv::norm(axis)), m);
     return m;
 }
-inline double angle(const cv::Matx33d& a, const cv::Matx33d& b) {  // Degrees between two rotations
+inline double angle(const cv::Matx33d& a, const cv::Matx33d& b) {
     cv::Vec3d v;
     cv::Rodrigues(a * b.t(), v);
     return cv::norm(v) * 180 / CV_PI;
@@ -52,9 +51,9 @@ inline double angle(const cv::Matx33d& a, const cv::Matx33d& b) {  // Degrees be
 
 struct Rig {
     std::map<Socket, Camera> cameras;
-    std::vector<std::pair<double, std::array<cv::Mat, 2>>> planes;  // Distance, texture and mask, the far plane first
+    std::vector<std::pair<double, std::array<cv::Mat, 2>>> planes;
     explicit Rig(Rand& r, bool lenses = true) {
-        for(const auto& [socket, x] : {std::pair{Socket::CAM_A, 0.03}, {Socket::CAM_B, 0.}, {Socket::CAM_C, 0.075}}) {  // On one line, as on an OAK
+        for(const auto& [socket, x] : {std::pair{Socket::CAM_A, 0.03}, {Socket::CAM_B, 0.}, {Socket::CAM_C, 0.075}}) {
             const auto rotation = turn(r, 1);
             const cv::Matx33d k{r.real(190, 210), 0, r.real(150, 170), 0, r.real(210, 230), r.real(90, 110), 0, 0, 1};
             cameras[socket] = {k, rotation, rotation * cv::Vec3d(-x, 0, 0), dai::CameraModel::Perspective, {}};
@@ -71,7 +70,7 @@ struct Rig {
                 texture += layer;
             }
             texture.convertTo(texture, CV_8U);
-            for(int y = 0; y < TH / TILE && z < 2; ++y) {  // Panels on a third of the tiles
+            for(int y = 0; y < TH / TILE && z < 2; ++y) {
                 for(int x = (y + static_cast<int>(z)) % 3; x < TW / TILE; x += 3) mask(cv::Rect(TILE * x + 5, TILE * y + 5, TILE - 10, TILE - 10)) = 255;
             }
             planes.push_back({z, {texture, mask}});
@@ -102,7 +101,7 @@ struct Rig {
         cv::remap(image, image, cv::Mat(straight).reshape(2, H), cv::noArray(), cv::INTER_CUBIC);
         return image;
     }
-    dai::CalibrationHandler calibration(bool housing = true) const {  // Chain A -> B -> C, centimeters
+    dai::CalibrationHandler calibration(bool housing = true) const {
         dai::EepromData eeprom;
         const auto rows = [](const cv::Matx33d& m) {
             std::vector<std::vector<float>> v(3, std::vector<float>(3));
@@ -136,7 +135,7 @@ struct Rig {
             if(color) cv::cvtColor(image, image, cv::COLOR_GRAY2BGR);
             auto f = frameOf(image, color ? dai::ImgFrame::Type::BGR888i : dai::ImgFrame::Type::GRAY8);
             f->setInstanceNum(static_cast<unsigned>(socket));
-            f->setTimestamp({});  // The same time for all
+            f->setTimestamp({});
             const Mat3 matrix = {{{static_cast<float>(c.k(0, 0)), 0, static_cast<float>(c.k(0, 2))},
                                   {0, static_cast<float>(c.k(1, 1)), static_cast<float>(c.k(1, 2))},
                                   {0, 0, 1}}};
@@ -150,7 +149,6 @@ inline std::pair<cv::Matx33d, cv::Vec3d> poseOf(const dai::CalibrationHandler& c
     const auto m = c.getCameraExtrinsics(from, to);
     return {{m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2]}, {m[0][3], m[1][3], m[2][3]}};
 }
-// Each camera turns about its own centre: CAM_C the other way than CAM_B, so their pair is wrong by 1 to 2 degrees. The centre of CAM_C turns about CAM_B
 inline dai::CalibrationHandler knocked(Rand& r, Rig rig, double turned = 0, bool housing = true) {
     cv::Matx33d knock;
     for(auto& [socket, c] : rig.cameras) {
@@ -161,7 +159,7 @@ inline dai::CalibrationHandler knocked(Rand& r, Rig rig, double turned = 0, bool
     auto& c = rig.cameras[Socket::CAM_C];
     const double a = r.real(0, 2 * CV_PI);
     cv::Matx33d m;
-    cv::Rodrigues(cv::Vec3d(0, std::cos(a), std::sin(a)) * (turned * CV_PI / 180), m);  // Perpendicular to the baseline, which is the x axis
+    cv::Rodrigues(cv::Vec3d(0, std::cos(a), std::sin(a)) * (turned * CV_PI / 180), m);
     c.t = c.r * m * c.r.t() * c.t;
     return rig.calibration(housing);
 }
@@ -235,25 +233,24 @@ struct Driver {
         qualities = node->qualityOutput.createOutputQueue();
         ((*node).*open(OnStart()))();
         node->syncInput.send(images);
-        ((*node).*open(Run()))();  // Without a thread: the start of the node, and no turn of its loop
+        ((*node).*open(Run()))();
     }
-    std::vector<std::string> calls(const std::string& name) const {  // The names of the calibrations that the device got
+    std::vector<std::string> calls(const std::string& name) const {
         std::vector<std::string> names;
         for(const auto& call : camera.calls(name)) names.push_back(call.args.at(0).at("boardName"));
         return names;
     }
-    Trace step(const std::shared_ptr<Control>& command = nullptr) {  // One turn of the main loop of the node, with one new pair of images
+    Trace step(const std::shared_ptr<Control>& command = nullptr) {
         ++steps;
         for(auto& [name, image] : *images) std::static_pointer_cast<dai::ImgFrame>(image)->setTimestamp(std::chrono::steady_clock::time_point(steps * 1s));
         node->syncInput.tryGetAll<dai::MessageGroup>();
-        node->syncInput.send(std::make_shared<dai::MessageGroup>(*images));  // A copy: get() adds a missing name
+        node->syncInput.send(std::make_shared<dai::MessageGroup>(*images));
         if(command) {
             command->setSequenceNum(steps), command->setTimestamp(previous), command->setTimestampDevice(previous + 1s);
-            auto received = command;  // LIBNOP: as over the link to a node on the device
+            auto received = command;
             for(const auto type : {dai::SerializationType::LIBNOP, dai::SerializationType::JSON, dai::SerializationType::JSON_MSGPACK}) {
                 const auto copy = std::make_shared<Control>();
                 REQUIRE(dai::utility::deserialize(dai::utility::serialize(*received, type), *copy, type));
-                // The fields without an effect on the node. The tests see the effect of the others
                 CHECK(copy->getSequenceNum() == command->getSequenceNum());
                 CHECK(copy->getTimestamp() == command->getTimestamp());
                 CHECK(copy->getTimestampDevice() == command->getTimestampDevice());

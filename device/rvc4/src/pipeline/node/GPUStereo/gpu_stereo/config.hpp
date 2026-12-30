@@ -15,6 +15,6 @@ struct Config {
     int subpixel_bits = 4;
     int confidence_threshold = 10;
     bool output_confidence = false;
-    double depth_unit_multiplier = 1000.0;  // Disparity-to-depth unit multiplier; 1000.0 gives millimeters
+    double depth_unit_multiplier = 1000.0;
 };
 }

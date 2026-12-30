@@ -1,5 +1,5 @@
 #include <assert.h>
-#include <fcntl.h>  // for open
+#include <fcntl.h>
 #include <unistd.h>
 
 #include <array>
@@ -197,7 +197,7 @@ void StereoDepth::_ThreadWarp() {
     uint32_t currentEepromId = getParentPipeline().getEepromId();
 
     while(isRunning() && threadsRunning) {
-        auto startTs = std::chrono::steady_clock::now();  // Main loop timing
+        auto startTs = std::chrono::steady_clock::now();
         auto warpBlock = this->blockEvent(PipelineEvent::Type::CUSTOM, "warp");
 
         auto tStartSync = steady_clock::now();
@@ -1255,7 +1255,7 @@ void StereoDepth::_ThreadPostProcessing() {
             }
             if(decimationApplied) {
                 alignTransformation.addScale(1.0f / decimationFactor, 1.0f / decimationFactor);
-                alignTransformation.setSize(disparityFrame->getWidth(), disparityFrame->getHeight());  // With the padding of the decimated frame
+                alignTransformation.setSize(disparityFrame->getWidth(), disparityFrame->getHeight());
             }
 
             if(disparityConnected) {
@@ -1408,7 +1408,7 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
                 baseline = translationMagnitudeMeters(T);
                 fov = calib.getFov(alignedSocket, false);
 
-                if(!leftIn || !rightIn) {  // should never trigger
+                if(!leftIn || !rightIn) {
                     throw std::runtime_error("Left or Right ImgFrame is nullptr, cannot initialize calibration.");
                 }
 
@@ -1428,7 +1428,7 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
                 } else {
                     customMultiplier = dai::getLengthUnitMultiplier(initialConfig->algorithmControl.depthUnit);
                 }
-                fixedNumerator = baseline * customMultiplier * focal;  // mm
+                fixedNumerator = baseline * customMultiplier * focal;
 
             } catch(const std::exception& ex) {
                 logger->warn(
@@ -1477,14 +1477,14 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
             auto meshResource = loadResource(properties.mesh.meshLeftUri);
             logger->debug("Loaded left mesh size: {}", meshResource.size());
             WarpDispatcher::ParseMeshResourceData(
-                meshResource, meshWidth, meshHeight, leftRawGridX, leftRawGridY, false);  // packed rows, as loadMeshData documents
+                meshResource, meshWidth, meshHeight, leftRawGridX, leftRawGridY, false);
 
             meshResource = loadResource(properties.mesh.meshRightUri);
             logger->debug("Loaded right mesh size: {}", meshResource.size());
             WarpDispatcher::ParseMeshResourceData(meshResource, meshWidth, meshHeight, rightRawGridX, rightRawGridY, false);
 
         } else if(isCalib) {
-            if(!leftIn || !rightIn) {  // should never trigger
+            if(!leftIn || !rightIn) {
                 throw std::runtime_error("Left or Right ImgFrame is nullptr, cannot initialize calibration.");
             }
 

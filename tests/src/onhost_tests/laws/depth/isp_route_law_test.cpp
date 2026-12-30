@@ -1,7 +1,7 @@
 #include <set>
 
 #include "../../../helpers/law_test.hpp"
-#include "camera/IspRouteAllocator.hpp"  // Of the RVC4 firmware: a user sees the routes only as cameras that start or are refused
+#include "camera/IspRouteAllocator.hpp"
 using dai::IspRouteAllocator;
 using dai::IspSensorRequest;
 using Fleet = std::vector<IspSensorRequest>;
@@ -15,10 +15,10 @@ double load(const IspSensorRequest& q) {
 }
 struct Isp {
     std::array<bool, 3> own{}, shared{};
-    std::array<double, 4> loads{};  // IFE 0, 1, 2 and BPS
+    std::array<double, 4> loads{};
     std::set<std::string> inputs;
-    int raw = 0;               // Cameras that use an IFE-lite alone
-    bool sfeConflict = false;  // An own IFE and the SFE with its number are both in use
+    int raw = 0;
+    bool sfeConflict = false;
 
     int freeLites() const {
         return 2 - raw - static_cast<int>(inputs.count("ife-lite0") + inputs.count("ife-lite1"));
@@ -32,7 +32,7 @@ struct Isp {
     int freeInputs() const {
         return freeLites() + (!own[0] && !sfeUsed(0)) + (!own[1] && !sfeUsed(1));
     }
-    bool take(const std::string& route, double pixels) {  // Is each part of the route free?
+    bool take(const std::string& route, double pixels) {
         bool good = true;
         if(route.rfind("full-ife:", 0) == 0) {
             for(size_t i = 9; i < route.size(); i += 2) {
@@ -54,7 +54,6 @@ struct Isp {
         }
         return good;
     }
-    // Is there a plan with at least this many cameras on an own IFE and at most this many on the BPS? Tries all plans
     bool fits(const Fleet& fleet, int wantOwn, int maxBps, size_t i = 0, int sharing = 0) const {
         if(sharing > freeInputs()) return false;
         if(i == fleet.size()) return wantOwn <= 0;
@@ -73,7 +72,7 @@ struct Isp {
         return false;
     }
 };
-struct Manual {  // A route of the user, before it is a text
+struct Manual {
     std::string input;
     std::vector<int> ifes;
     bool bps = false;
@@ -112,11 +111,10 @@ Camera randomCamera(Rand& r, int socket, bool manual) {
     Camera c;
     auto& q = c.request;
     q.socket = socket;
-    const int a = r.integer(0, 9), b = r.integer(0, 6);  // Small cameras are more frequent
+    const int a = r.integer(0, 9), b = r.integer(0, 6);
     q.width = std::array<uint32_t, 7>{640, 1000, 2592, 5000, 5760, 5761, 8000}[std::min(a, b)];
     q.height = q.width == 1000 ? 1000 : q.width * 3 / 4;
-    q.fps =
-        q.width == 1000 ? std::array{65.f, 130.f, 325.f, 650.f}[r.integer(0, 3)] : std::array{1.f, 10.f, 30.f, 60.f}[r.integer(0, 3)];  // Parts of the limit
+    q.fps = q.width == 1000 ? std::array{65.f, 130.f, 325.f, 650.f}[r.integer(0, 3)] : std::array{1.f, 10.f, 30.f, 60.f}[r.integer(0, 3)];
     q.rawOnly = !r.integer(0, 7);
     if(manual) {
         do c.manual = randomManual(r);
@@ -150,11 +148,11 @@ TEST_CASE("the ISP routes use no part twice and stay below the limits, and no pl
         const auto got = IspRouteAllocator::allocate(fleet);
         REQUIRE(got.size() == fleet.size());
         std::shuffle(fleet.begin(), fleet.end(), r.g);
-        if(count["1 raw"] < 2)  // The first raw camera of the list gets the last IFE-lite
+        if(count["1 raw"] < 2)
             for(const auto& [socket, answer] : IspRouteAllocator::allocate(fleet)) CHECK(fields(answer) == fields(got.at(socket)));
 
         const bool direct = !count["0 manual"] && !count["2 wide"] && count["3 normal"] <= 3;
-        Isp isp, before;  // Before the normal cameras
+        Isp isp, before;
         int own = 0, bps = 0;
         std::set<std::string> errors;
         double refusedWide = 0;  // The allocator refuses the largest one first
@@ -184,18 +182,18 @@ TEST_CASE("the ISP routes use no part twice and stay below the limits, and no pl
                 if(normal.empty()) before = isp;
                 CHECK(isp.freeLites() >= 0);
                 CHECK(route == (answer.fullIfe.empty() ? answer.sharedIsp : "full-ife:" + answer.fullIfe));
-                if(type == "2 wide") CHECK((usesBps || answer.fullIfe.size() == 3));  // Two IFEs
+                if(type == "2 wide") CHECK((usesBps || answer.fullIfe.size() == 3));
                 if(type == "3 normal") own += answer.sharedIsp.empty(), bps += usesBps;
             }
             if(normal.empty()) before = isp;
         }
-        if(refusedWide > 0) {  // It had no two IFEs and no place on the BPS
+        if(refusedWide > 0) {
             CHECK(before.freeIfe(0) + before.freeIfe(1) + before.freeIfe(2) < 2);
             CHECK((before.freeInputs() == 0 || before.loads[BPS] + refusedWide > LIMIT));
         }
-        if(direct || normal.empty() || before.sfeUsed(0) || before.sfeUsed(1)) continue;  // Left out: see above
-        REQUIRE(errors.size() == 1);                                                      // All or none
-        if(count["0 manual"]) continue;                                                   // Next to a manual route the allocator does not try all plans
+        if(direct || normal.empty() || before.sfeUsed(0) || before.sfeUsed(1)) continue;
+        REQUIRE(errors.size() == 1);
+        if(count["0 manual"]) continue;  // Next to a manual route the allocator does not try all plans
         CAPTURE(own, bps);
         if(!errors.count("")) {
             if(refusedWide == 0) CHECK_FALSE(before.fits(normal, 0, 9));  // Left out: a wide camera with another route can make room
@@ -226,7 +224,7 @@ TEST_CASE("each spelling of a route of the user has the same code, and each othe
         CHECK(dai::ispRouteUsesBps(*got) == m.bps);
         CHECK(dai::ispRouteHasDedicatedFullIfe(*got) == m.input.empty());
     }
-    CHECK(routes.size() == 7 + 4 * 7);  // Each choice of 3 IFEs, and each input with each choice of IFE 0, IFE 1 and BPS
+    CHECK(routes.size() == 7 + 4 * 7);
     for(const char* bad : {"", "+", "3", "/", "ife0", "0,3", "00", "0,x"}) CHECK_FALSE(dai::encodeFullIfeRoute(bad));
     for(const char* bad : {"", "sfe0", "sfe0+", "sfe3+ife0", "ife0+sfe0", "sfe0+ife3", "sfe0+ife0+x"}) CHECK_FALSE(dai::encodeSharedIspRoute(bad));
 }
@@ -246,7 +244,7 @@ TEST_CASE("the allocator answers for the sensors that are registered now") {
             now.erase(socket);
             allocator.unregisterSensor(socket);
         }
-        if(r.integer(0, 1)) continue;  // Two changes, one question
+        if(r.integer(0, 1)) continue;
         Fleet fleet;
         for(const auto& [s, request] : now) fleet.push_back(request);
         const auto want = IspRouteAllocator::allocate(fleet);

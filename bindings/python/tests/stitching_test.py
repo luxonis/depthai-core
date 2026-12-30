@@ -38,6 +38,5 @@ def test_stitching_beta_names_are_deprecated_aliases():
             stitching = pipeline.create(dai.beta.node.Stitching).build(2)
         assert isinstance(stitching, dai.node.Stitching)
 
-    # Names that never existed still raise AttributeError
     assert not hasattr(dai.beta.node, "NoSuchNode")
     assert not hasattr(dai.beta, "NoSuchProperties")

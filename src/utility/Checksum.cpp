@@ -8,7 +8,7 @@ std::uint32_t checksum(const void* buffer, std::size_t size, uint32_t prevChecks
     auto p = reinterpret_cast<const uint8_t*>(buffer);
 
     for(std::size_t i = 0; i < size; i++) {
-        checksum = ((checksum << 5) + checksum) + p[i]; /* hash * 33 + p[i] */
+        checksum = ((checksum << 5) + checksum) + p[i];
     }
 
     return checksum;

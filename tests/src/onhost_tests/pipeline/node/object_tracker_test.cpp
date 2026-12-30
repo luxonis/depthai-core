@@ -24,12 +24,10 @@
 
 namespace {
 
-// Runs the OC-SORT tracker without a pipeline, one frame per step, with at most one object.
 class SingleObjectTracker {
    public:
     explicit SingleObjectTracker(bool spatial = false) : tracker(properties(spatial)) {}
 
-    // An empty box is a frame where the object is not detected.
     std::vector<dai::Tracklet> step(const std::optional<dai::Rect>& box, const dai::Point3f& spatialPoint = dai::Point3f(0, 0, 0)) {
         std::vector<dai::impl::TrackerDetection> detections;
         std::vector<dai::Point3f> spatialData;
@@ -82,13 +80,12 @@ TEST_CASE("ObjectTracker memory does not grow with the age of a track", "[object
     const dai::Rect box(40, 40, 40, 40, false);
     const auto id = tracker.step(box).at(0).id;
     int index = 1;
-    // The object is lost for 5 of every 100 frames, so the Kalman filter also freezes and replays.
     const auto run = [&](int frames) {
         for(const int end = index + frames; index < end; ++index) {
             tracker.step(index % 100 >= 50 && index % 100 < 55 ? std::nullopt : std::optional<dai::Rect>(box));
         }
     };
-    run(999);  // Fills the per-track buffers, which have a fixed size limit.
+    run(999);
     const auto before = heapBytesInUse();
     run(10000);
     const auto after = heapBytesInUse();
@@ -119,7 +116,6 @@ TEST_CASE("ObjectTracker keeps the ID of a moving object across repeated losses"
     int32_t id = -1;
     for(int index = 0; index < 300; ++index) {
         CAPTURE(index);
-        // A 10 frame loss, then single frame detections between single frame losses.
         const bool lost = (index >= 30 && index < 40) || (index >= 60 && index % 2 == 1);
         const auto tracklets = tracker.step(lost ? std::nullopt : std::optional<dai::Rect>(boxAt(index)), spatialPoint);
         REQUIRE(tracklets.size() == 1);
@@ -188,12 +184,10 @@ TEST_CASE("ObjectTracker preserves source detections", "[object-tracker]") {
         auto spatialDetections = std::make_shared<dai::SpatialImgDetections>();
         if(frameIndex < 3) {
             expected.clear();
-            // A filtered detection verifies that source association survives filtering.
             detections->detections.emplace_back(dai::RotatedRect(dai::Rect(0.5f, 0.5f, 0.1f, 0.1f, true)), 0.1f, 99);
             spatialDetections->detections.emplace_back(detections->detections.front().getBoundingBox(), dai::Point3f(0, 0, 2000), 0.1f, 99);
             for(int i = 0; i < 2; ++i) {
                 auto box = dai::RotatedRect(dai::Rect(-8.0f + 64.0f * i + 2.0f * frameIndex, 12, 32, 24, false));
-                // Mix representations in each message, then switch them on the same tracks.
                 if((i + frameIndex) % 2 == 0) box = box.normalize(160, 120);
                 dai::ImgDetection detection(box, "object", 0.9f, i + 1);
                 detection.setKeypoints(std::vector<dai::Point2f>{box.center});
@@ -227,7 +221,6 @@ TEST_CASE("ObjectTracker preserves source detections", "[object-tracker]") {
             if(frameIndex == 0) ids[index] = tracklet.id;
             REQUIRE(tracklet.id == ids[index]);
             REQUIRE(tracklet.roi.isNormalized());
-            // Tracking still uses remapped, clipped pixels, independently of the source representation.
             const float x = -16.0f + 128.0f * index + 4.0f * std::min(frameIndex, 2);
             REQUIRE(tracklet.roi.x == Catch::Approx(std::max(0.0f, x) / 320.0f));
             REQUIRE(tracklet.roi.y == Catch::Approx(0.1f));
@@ -286,7 +279,6 @@ TEST_CASE("ObjectTracker duplicate tracklet removal and max_age=0 do not underfl
         tracker.init(makeFrame(0), {makeDet(boxA)}, {dai::Point3f(0, 0, 0)});
         REQUIRE(tracker.getTracklets().size() == 1);
 
-        // Unmatched NEW tracklet hits both unmatched-NEW removal and time_since_update > max_age removal.
         tracker.update(makeFrame(1), {}, {});
 
         const dai::Rect boxB(100, 100, 40, 40, false);
@@ -318,7 +310,6 @@ TEST_CASE("ObjectTracker IoU rematch preserves IDs on overlap and rejects non-ov
     const int32_t originalId = t1.front().id;
     REQUIRE(t1.front().status == dai::Tracklet::TrackingStatus::TRACKED);
 
-    // Adjacent non-overlapping box has IoU = 0.0 and must spawn a new tracklet rather than stealing originalId.
     tracker.update(makeFrame(2), {makeDet(dai::Rect(40, 0, 40, 40, false))}, {dai::Point3f(0, 0, 0)});
     const auto t2 = tracker.getTracklets();
     REQUIRE(t2.size() == 2);
@@ -336,7 +327,6 @@ TEST_CASE("ObjectTracker IoU rematch preserves IDs on overlap and rejects non-ov
     REQUIRE(originalLost);
     REQUIRE(foundNewTracklet);
 
-    // Degenerate zero-area boxes must not trigger float divide-by-zero in convert_x_to_bbox or produce NaN.
     REQUIRE_NOTHROW(tracker.update(makeFrame(3), {makeDet(dai::Rect(10, 10, 0, 0, false))}, {dai::Point3f(0, 0, 0)}));
     REQUIRE_NOTHROW(tracker.update(makeFrame(4), {makeDet(dai::Rect(500, 10, 0, 0, false))}, {dai::Point3f(0, 0, 0)}));
     for(const auto& trk : tracker.getTracklets()) {
@@ -476,7 +466,6 @@ TEST_CASE("ObjectTracker LAPJV handles multi-object competing tracks with column
     REQUIRE(idForX(afterCompete, 122.0f) == ids[2]);
     REQUIRE(idForX(afterCompete, 242.0f) == ids[3]);
 
-    // Follow up with a rectangular assignment (3 detections for 4 tracks): Track 2 becomes LOST while others stay TRACKED.
     const std::vector<dai::impl::TrackerDetection> threeDets = {
         makeDet(dai::Rect(10, 0, 40, 40, false)),
         makeDet(dai::Rect(27, 0, 40, 40, false)),

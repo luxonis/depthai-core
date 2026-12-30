@@ -19,7 +19,7 @@ static std::string refusal(const std::function<void()>& call) {
 }
 static std::string buildRefusal(dai::Pipeline& p) {
     p.setAutoCalibrationMode(dai::PipelineAutoCalibrationMode::OFF);
-    return refusal([&] {  // The first two steps of start()
+    return refusal([&] {
         p.build();
         for(const auto& node : p.getAllNodes()) node->postBuildStage();
     });
@@ -51,7 +51,7 @@ TEST_CASE("ToF takes a free socket with its sensor, Thermal one that no other Th
         for(int i = 0; i < 6; ++i) {
             const int kind = r.integer(0, 2);
             const auto asked = r.integer(0, 1) ? Socket::AUTO : sockets[r.integer(0, 4)];
-            std::vector<Socket> order;  // Of the automatic choice
+            std::vector<Socket> order;
             if(kind == 0) order = {Socket::CAM_A, Socket::CAM_B, Socket::CAM_C};
             if(kind == 1) order = {Socket::CAM_E};
             if(kind != 0)
@@ -61,7 +61,7 @@ TEST_CASE("ToF takes a free socket with its sensor, Thermal one that no other Th
             for(auto socket : order)
                 for(const auto& f : features) {
                     if(want || f.socket != socket) continue;
-                    const bool hot = sees(f, Sensor::THERMAL), noCamera = hot && (asked == Socket::AUTO || board.rvc4());  // On RVC2 the user can name it
+                    const bool hot = sees(f, Sensor::THERMAL), noCamera = hot && (asked == Socket::AUTO || board.rvc4());
                     if(kind == 0 && !noCamera) want = socket;
                     if(kind == 1 && hot && !thermal.count(socket)) want = socket;
                     if(kind == 2 && sees(f, Sensor::TOF) && !cameras.count(socket) && !tof.count(socket)) want = socket;
@@ -141,7 +141,7 @@ TEST_CASE("Camera accepts a sensor mode of its list with an FPS in the range of 
 }
 
 TEST_CASE("each request of a Camera is a new output, the largest size and the highest FPS count, and no output may stay unused") {
-    Board board;  // CAM_A: 8000 x 6000, the default mode is 4000 x 3000
+    Board board;
     const unsigned first = seeds(1) * 100;
     for(unsigned seed = first; seed < first + 100; ++seed) {
         CAPTURE(seed);
@@ -170,7 +170,7 @@ TEST_CASE("each request of a Camera is a new output, the largest size and the hi
                 case 2: {
                     dai::ImgFrameCapability wish;
                     wish.size.value = size;
-                    wish.fps.value = std::vector{7.f, 1.f};  // The best one is the first
+                    wish.fps.value = std::vector{7.f, 1.f};
                     if(r.integer(0, 1)) wish.fps.value = std::pair{1.f, 7.f};
                     out = camera->requestOutput(wish, false);
                     break;
@@ -239,14 +239,14 @@ TEST_CASE("StereoDepth accepts a rectification mesh with one point of 8 bytes fo
         const auto stereo = p.create<StereoDepth>(board.device);
         const int width = 16 * r.integer(20, 80), height = 2 * r.integer(100, 400), stepX = r.integer(1, 64), stepY = r.integer(1, 64);
         const auto points = [&](int w, int h) { return static_cast<size_t>(w / stepX + 1) * (h / stepY + 1); };
-        const bool transposed = rvc4 && up && calibrated;  // RVC4 turns the images of a vertical pair
+        const bool transposed = rvc4 && up && calibrated;
         const size_t bytes = 8 * points(transposed ? height : width, transposed ? width : height);
         const size_t sizes[] = {bytes, bytes + 8, 8 * points(height, width), 8 * points(width, height), bytes + 8};
         const size_t loaded = sizes[seed % 5];
         const std::vector<uint8_t> mesh(loaded);
         CHECK_THROWS(stereo->loadMeshData(mesh, std::vector<uint8_t>(loaded + 1)));
         stereo->setMeshStep(stepX, stepY);
-        const int ignored = seed % 5 < 4 ? 0 : 1 + seed / 5 % 5;  // Each fifth input has a wrong mesh and a reason to ignore it
+        const int ignored = seed % 5 < 4 ? 0 : 1 + seed / 5 % 5;
         const bool noMesh = ignored == 1, ownSize = ignored == 2, rectify = ignored != 3, homography = ignored == 4;
         if(!noMesh) stereo->loadMeshData(mesh, mesh);
         if(ownSize) stereo->setInputResolution(width, height);
@@ -277,7 +277,7 @@ TEST_CASE("the log level of a group is the level of each of its nodes") {
     for(const auto& node : group->getNodeMap())
         if(!node->runOnHost()) want.insert(Json::array({node->id, dai::LogLevel::CRITICAL}));
     for(const auto& call : board.camera.calls("setNodeLogLevel")) got.insert(call.args);
-    CHECK(want.size() == 4);  // Rectification, NeuralDepth, Vpp, StereoDepth
+    CHECK(want.size() == 4);
     CHECK(got == want);
 }
 
@@ -309,7 +309,7 @@ TEST_CASE("a Camera with a recording has the size and the FPS of the user, else 
     for(int i = 0; i < 3; ++i) video.write(randomImage(r, 96, 80, CV_8UC3));
     video.release();
     const std::vector<std::pair<const char*, std::tuple<int, int, float>>> sources = {
-        {"pictures", {64, 48, 0.f}}, {"video.avi", {96, 80, 12.f}}, {"a.tar", {0, 0, 0.f}}, {"a.tar.gz", {0, 0, 0.f}}};  // An archive is not read
+        {"pictures", {64, 48, 0.f}}, {"video.avi", {96, 80, 12.f}}, {"a.tar", {0, 0, 0.f}}, {"a.tar.gz", {0, 0, 0.f}}};
     Board boards[] = {Board(Platform::RVC2), Board(Platform::RVC4)};
     for(const auto& [name, media] : sources)
         for(auto user : {std::tuple{0, 0}, {200, 100}, {0, 100}, {200, 0}})

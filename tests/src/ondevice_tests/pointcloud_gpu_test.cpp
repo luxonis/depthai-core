@@ -14,10 +14,6 @@
 #include "depthai/pipeline/MessageQueue.hpp"
 #include "depthai/pipeline/datatype/PointCloudData.hpp"
 
-// The PointCloud node runs on an RVC4 device, once on the CPU and once on the GPU (OpenCL). Both get the same
-// synthetic depth (and color) frames through input queues; the GPU cloud has to equal the CPU cloud. On a device
-// without a GPU the GPU node falls back to the CPU and the comparison still has to hold.
-
 namespace {
 
 constexpr unsigned W = 640, H = 400;
@@ -32,7 +28,6 @@ std::shared_ptr<dai::ImgFrame> makeDepthFrame(const dai::ImgTransformation& tran
     frame->setType(dai::ImgFrame::Type::RAW16);
     std::vector<uint16_t> depth(width * height);
     for(size_t i = 0; i < depth.size(); ++i) {
-        // Mix of invalid pixels and a smooth depth ramp
         depth[i] = (i % 7 == 0) ? 0 : static_cast<uint16_t>(600 + ((i * 13 + seed * 101) % 2400));
     }
     std::vector<uint8_t> bytes(depth.size() * sizeof(uint16_t));
@@ -61,9 +56,7 @@ std::shared_ptr<dai::ImgFrame> makeColorFrame(const dai::ImgTransformation& tran
 
 dai::ImgTransformation makeTransformation() {
     const std::array<std::array<float, 3>, 3> intrinsics = {{{FX, 0.f, CX}, {0.f, FY, CY}, {0.f, 0.f, 1.f}}};
-    // Rotation around Z plus a translation: the extrinsics have to be applied exactly once, on the GPU or the CPU
     dai::Extrinsics extrinsics({{0, -1, 0}, {1, 0, 0}, {0, 0, 1}}, {15.f, -25.f, 35.f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
-    // Mild radial distortion exercised through the ray table
     return dai::ImgTransformation(W, H, intrinsics, dai::CameraModel::Perspective, {0.05f, -0.01f}, extrinsics);
 }
 
@@ -81,10 +74,9 @@ void requireSamePoints(const std::vector<PointT>& gpu, const std::vector<PointT>
         }
     }
     INFO("largest coordinate difference GPU vs CPU: " << worst << " mm");
-    REQUIRE(worst < 0.01f);  // float rounding only (values are up to 3000 mm)
+    REQUIRE(worst < 0.01f);
 }
 
-/// Collects device log lines so that the test can tell whether the OpenCL backend was really used
 struct DeviceLogCapture {
     std::mutex mutex;
     std::vector<std::string> lines;
@@ -108,7 +100,6 @@ constexpr const char* GPU_FALLBACK_LOG = "falling back to CPU";
 constexpr const char* GPU_VOXELS_LOG = "PointCloud GPU backend computes voxels";
 constexpr const char* GPU_FAILED_LOG = "computing on the CPU from now on";
 
-/// On a device with a GPU the OpenCL backend has to be the one computing; without one the fallback has to be reported
 void requireGpuPathAsExpected(dai::Device& device, DeviceLogCapture& logs) {
     // Device logs arrive asynchronously, give them a moment
     for(int i = 0; i < 50 && !logs.contains(GPU_READY_LOG) && !logs.contains(GPU_FALLBACK_LOG); ++i) {
@@ -197,7 +188,6 @@ bool skipUnlessRvc4(dai::Pipeline& pipeline) {
     return false;
 }
 
-/// The voxel kernels have to be the ones computing, not the dense GPU path followed by the CPU grid
 void requireGpuVoxels(TwoNodes& nodes) {
     auto& device = *nodes.pipeline.getDefaultDevice();
     requireGpuPathAsExpected(device, *nodes.logs);

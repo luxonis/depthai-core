@@ -3,7 +3,7 @@
 #include "depthai/properties/internal/XLinkOutProperties.hpp"
 #include "pipeline/datatype/PacketizedData.hpp"
 using Script = dai::node::Script;
-using Edge = std::pair<std::string, std::string>;  // An output "node.group.name" or an input, or the name of the stream of a bridge
+using Edge = std::pair<std::string, std::string>;
 
 static std::string port(int64_t node, const std::string& group, const std::string& name) {
     return std::to_string(node) + "_" + group + "_" + name;
@@ -15,7 +15,7 @@ static std::string streamOf(const dai::NodeObjInfo& node) {
     return p.streamName;
 }
 
-struct Sent {  // What one camera got
+struct Sent {
     std::set<int64_t> nodes;
     std::multiset<Edge> edges;
     explicit Sent(const FakeCamera& camera) {
@@ -59,10 +59,10 @@ TEST_CASE("each camera gets exactly its nodes, links, scripts and streams of the
             assets[home[n]]["/node/" + std::to_string(scripts[n]->id) + "/__script"] = code;
         }
         std::array<std::multiset<Edge>, 2> edges;
-        std::array<std::set<Edge>, 2> bridges;  // One bridge for each output and each input, also with more links
+        std::array<std::set<Edge>, 2> bridges;
         std::set<Edge> links;
         for(int n = 0; n < 9; ++n) {
-            const int a = n < 2 ? 0 : r.integer(0, 4), b = n < 2 ? n : r.integer(0, 4);  // The first link stays on its camera, the second one goes to the other
+            const int a = n < 2 ? 0 : r.integer(0, 4), b = n < 2 ? n : r.integer(0, 4);
             const std::string o = r.integer(0, 1) ? "x" : "y", i = r.integer(0, 1) ? "u" : "v";
             const auto from = port(scripts[a]->id, "io", o), to = port(scripts[b]->id, "io", i);
             if(!links.insert({from, to}).second) continue;
@@ -106,7 +106,7 @@ TEST_CASE("each camera gets exactly its nodes, links, scripts and streams of the
             CHECK(properties.scriptName == "name" + std::to_string(n));
         }
         CHECK(devices[0]->isPipelineRunning());
-        CHECK_THROWS(devices[0]->startPipeline(p));  // It runs
+        CHECK_THROWS(devices[0]->startPipeline(p));
         p.stop();
         for(const auto& d : devices) CHECK(d->isClosed());
     }
@@ -175,12 +175,12 @@ TEST_CASE("each message that goes through the device comes back one time, in ord
     std::vector<std::shared_ptr<dai::Buffer>> sent;
     for(int n = 0; n < 150; ++n) sent.push_back(randomMessage(r, n));
     sent.push_back(std::make_shared<dai::Buffer>());
-    sent.back()->setData(bytes(r, 12 << 20));  // More than the first size of the stream: 5 MB
+    sent.back()->setData(bytes(r, 12 << 20));
     sent.push_back(numbered(7));
     sender.t = std::thread([in, sent] {
         try {
             for(const auto& m : sent) in->send(m);
-        } catch(const dai::MessageQueue::QueueException&) {  // The end of a red test closes the queue
+        } catch(const dai::MessageQueue::QueueException&) {
         }
     });
     for(const auto& m : sent) {

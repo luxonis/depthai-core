@@ -43,9 +43,9 @@ struct Detector {
     }
 };
 
-cv::Mat drawTag(const cv::Matx23d& m, cv::Size size) {  // m: cells of the tag to pixels; the black border is the square 0..8
-    const uint64_t id0 = 0xd5d628584;                   // Tag 36h11 id 0, row by row, 1 is white (AprilTag 2, tag36h11.c)
-    cv::Mat tag(10, 10, CV_8U, 255), big, out;          // One cell of white margin
+cv::Mat drawTag(const cv::Matx23d& m, cv::Size size) {
+    const uint64_t id0 = 0xd5d628584;  // Tag 36h11 id 0, row by row, 1 is white (AprilTag 2, tag36h11.c)
+    cv::Mat tag(10, 10, CV_8U, 255), big, out;
     tag(cv::Rect(1, 1, 8, 8)) = 0;
     for(int i = 0; i < 36; ++i)
         if(id0 >> (35 - i) & 1) tag.at<uint8_t>(2 + i / 6, 2 + i % 6) = 255;
@@ -92,7 +92,7 @@ TEST_CASE("AprilTag finds a drawn tag with its id and its corners in order, for 
     }
     for(int pose = 0; pose < 10; ++pose) {
         const double cell = r.real(8, 16), angle = r.real(-CV_PI, CV_PI), c = cell * cos(angle), s = cell * sin(angle);
-        const double x = 160 + r.real(-20, 20), y = 120 + r.real(-5, 5);  // The centre of the tag
+        const double x = 160 + r.real(-20, 20), y = 120 + r.real(-5, 5);
         const cv::Matx23d m(c, -s, x - 4 * (c - s), s, c, y - 4 * (s + c));
         const cv::Mat gray = drawTag(m, {320, 240});
         std::vector<dai::AprilTag> first;
@@ -131,7 +131,7 @@ TEST_CASE("each image waits for its config when the user wants that, and else a 
     const auto config = std::make_shared<dai::AprilTagConfig>(*free.node->initialConfig);
     blind(*config);
     free.node->inputConfig.send(config);
-    free.detect(frame);  // The node can wait for this image already, with the old config
+    free.detect(frame);
     CHECK(free.detect(frame).empty());
 }
 

@@ -129,7 +129,7 @@ void dai::impl::WarpH::transform(const std::vector<std::shared_ptr<OffsetMemory>
         return value;
     };
     int ssF = srcSpecs.width / srcWidth;
-    assert(ssF == (int)(srcSpecs.height / srcHeight) && (ssF == 1 || ssF == 2));  // Sanity check
+    assert(ssF == (int)(srcSpecs.height / srcHeight) && (ssF == 1 || ssF == 2));
     const ip::RectI roi{static_cast<int>(std::min(sourceMinX / ssF, srcWidth - 1)),
                         static_cast<int>(std::min(sourceMinY / ssF, srcHeight - 1)),
                         static_cast<int>(std::max<size_t>(std::min((sourceMaxX + ssF - 1) / ssF, srcWidth) - sourceMinX / ssF, 1)),
@@ -248,7 +248,7 @@ bool transformFastCV(const uint8_t* src,
         throw std::runtime_error("Assumptions not taken into account");
     }
     int ssF = srcImgSpecs.width / srcWidth;
-    assert(ssF == (int)(srcImgSpecs.height / srcHeight) && (ssF == 1 || ssF == 2));  // Sanity check
+    assert(ssF == (int)(srcImgSpecs.height / srcHeight) && (ssF == 1 || ssF == 2));
     if(floatEq(matrix[2][0], 0) && floatEq(matrix[2][1], 0) && floatEq(matrix[2][2], 1)) {
         float affine[6] = {matrix[0][0], matrix[0][1], matrix[0][2] / ssF, matrix[1][0], matrix[1][1], matrix[1][2] / ssF};
         if(isSingleChannelu8(src)) {
@@ -401,7 +401,7 @@ dai::impl::FrameSpecs dai::impl::getDstFrameSpecs(size_t width, size_t height, d
     specs.height = height;
     specs.p1Offset = 0;
     switch(type) {
-        case dai::ImgFrame::Type::RGB888p:  // Do not do striding for RGB/BGRi/p
+        case dai::ImgFrame::Type::RGB888p:
         case dai::ImgFrame::Type::BGR888p:
             specs.p1Stride = specs.width;
             specs.p2Stride = specs.p1Stride;
@@ -435,7 +435,7 @@ dai::impl::FrameSpecs dai::impl::getDstFrameSpecs(size_t width, size_t height, d
         case dai::ImgFrame::Type::GRAY8:
             specs.p1Stride = ALIGN_UP(specs.width, DEPTHAI_STRIDE_ALIGNMENT);
             break;
-        case ImgFrame::Type::RAW16:  // Do not do alignment for RAW16
+        case ImgFrame::Type::RAW16:
             specs.p1Stride = specs.width * 2;
             break;
         case ImgFrame::Type::YUV422i:
@@ -1074,8 +1074,7 @@ void dai::impl::UndistortOpenCvImpl::undistort(const UndistortInput& srcI, const
         ip::remapLinear(src, dst, maps->full.view, ip::Border::Constant, {0, 0, 0, 0});
     } else if(dst.width() == (int)dstWidth / 2 && dst.height() == (int)dstHeight / 2) {
         if(maps->half.view.xy.empty()) {
-            throw std::runtime_error(
-                "UndistortImpl: Undistort maps for this type are not initialized");  // This should not happen, the maps are initialized for NV12 and YUV420p
+            throw std::runtime_error("UndistortImpl: Undistort maps for this type are not initialized");
         }
         ip::remapLinear(src, dst, maps->half.view, ip::Border::Constant, {127, 127, 0, 0});
     } else {
@@ -2717,7 +2716,7 @@ void WarpH::buildUndistort(bool enable,
                            const uint32_t dstWidth,
                            const uint32_t dstHeight) {
     if(enable) {
-        this->alphaScaling = alpha;  // unused
+        this->alphaScaling = alpha;
         if(!undistortImpl || undistortImpl->refinement != refinement) undistortImpl = std::make_unique<UndistortOpenCvImpl>(this->logger, refinement);
         auto undistortStatus = undistortImpl->build(cameraMatrix, newCameraMatrix, distCoeffs, type, srcWidth, srcHeight, dstWidth, dstHeight);
         switch(undistortStatus) {

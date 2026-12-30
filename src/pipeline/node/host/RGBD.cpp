@@ -106,7 +106,7 @@ class RGBD::Impl {
         std::vector<float> depthDataFloat(size);
         for(int i = 0; i < size; i++) {
             uint16_t depthValue = *(reinterpret_cast<const uint16_t*>(depthData + i * 2));
-            depthDataFloat[i] = static_cast<float>(depthValue);  // will multiply by scale in shader
+            depthDataFloat[i] = static_cast<float>(depthValue);
         }
 
         std::vector<float> intrinsics = {fx, fy, cx, cy, scale, static_cast<float>(width), static_cast<float>(height)};
@@ -246,7 +246,7 @@ std::shared_ptr<RGBD> RGBD::build(bool autocreate, StereoDepth::PresetMode mode,
 
     std::optional<ImgFrame::Type> colorCamOutputType = ImgFrame::Type::RGB888i;
 #if defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-    colorCamOutputType = std::nullopt;  // native output for each platform
+    colorCamOutputType = std::nullopt;
 #endif
 
     for(const auto& feature : connectedCameraFeatures) {
@@ -437,7 +437,7 @@ void RGBD::alignDepthImpl(const std::shared_ptr<Depth>& depth,
                           std::optional<float> fps) {
     std::optional<ImgFrame::Type> colorCamOutputType = ImgFrame::Type::RGB888i;
 #if defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-    colorCamOutputType = std::nullopt;  // native output for each platform
+    colorCamOutputType = std::nullopt;
 #endif
 
     auto* colorCamOutput = camera->requestOutput(frameSize, colorCamOutputType, ImgResizeMode::CROP, fps, true);
@@ -461,7 +461,7 @@ void RGBD::alignDepthImpl(const std::shared_ptr<StereoDepth>& stereo,
 
     std::optional<ImgFrame::Type> colorCamOutputType = ImgFrame::Type::RGB888i;
 #if defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-    colorCamOutputType = std::nullopt;  // native output for each platform
+    colorCamOutputType = std::nullopt;
 #endif
 
     if(device) {
@@ -499,7 +499,7 @@ void RGBD::alignDepthImpl(const std::shared_ptr<NeuralDepth>& neuralDepth,
 
     std::optional<ImgFrame::Type> colorCamOutputType = ImgFrame::Type::RGB888i;
 #if defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-    colorCamOutputType = std::nullopt;  // native output for each platform
+    colorCamOutputType = std::nullopt;
 #endif
 
     DAI_CHECK_V(device, "RGBD with NeuralDepth requires device to be set");
@@ -523,7 +523,7 @@ void RGBD::alignDepthImpl(const std::shared_ptr<ToF>& tof,
 
     std::optional<ImgFrame::Type> colorCamOutputType = ImgFrame::Type::RGB888i;
 #if defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
-    colorCamOutputType = std::nullopt;  // native output for each platform
+    colorCamOutputType = std::nullopt;
 #endif
 
     DAI_CHECK_V(device, "RGBD with ToF requires device to be set");

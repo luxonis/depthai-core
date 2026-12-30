@@ -93,7 +93,7 @@ void DetectionParser::setModelPath(const std::filesystem::path& modelPath) {
         case model::ModelType::SUPERBLOB:
         case model::ModelType::DLC:
         case model::ModelType::OTHER:
-            break;  // Just do nothing
+            break;
         case model::ModelType::NNARCHIVE:
             setNNArchive(dai::NNArchive(modelPath.string()));
             break;
@@ -138,7 +138,7 @@ void DetectionParser::checkKptExtraParams(DetectionParserOptions& parser, const 
                 pimpl->logger->error("Non-string value found in keypoint_label_names array. keypoint_label_names should be an array of only strings.");
             }
         }
-        parser.nKeypoints = static_cast<int>(keypointLabelNames.size());  // prefer keypoint label names size
+        parser.nKeypoints = static_cast<int>(keypointLabelNames.size());
         parser.decodeKeypoints = true;
         parser.keypointLabelNames = keypointLabelNames;
     }
@@ -313,7 +313,7 @@ YoloDecodingFamily DetectionParser::yoloDecodingFamilyResolver(const std::string
     if(subtypeStr == "yolo26") return YoloDecodingFamily::YOLO26;
 
     pimpl->logger->error("Unknown YOLO subtype '{}', defaulting to TLBR decoding family.", name);
-    return YoloDecodingFamily::TLBR;  // default
+    return YoloDecodingFamily::TLBR;
 }
 
 bool DetectionParser::decodeSegmentationResolver(const std::vector<std::string>& outputs) {
@@ -662,7 +662,7 @@ void DetectionParser::decodeMobilenet(dai::NNData& nnData, dai::ImgDetections& o
         return;
     }
 
-    struct raw_Detection {  // need to update it to include more
+    struct raw_Detection {
         float header;
         float label;
         float confidence;
@@ -701,19 +701,19 @@ void DetectionParser::decodeMobilenet(dai::NNData& nnData, dai::ImgDetections& o
 void DetectionParser::decodeYolo(dai::NNData& nnData, dai::ImgDetections& outDetections, DetectionParserProperties& runtimeProperties) {
     std::shared_ptr<spdlog::async_logger>& logger = ThreadedNode::pimpl->logger;
     switch(properties.parser.decodingFamily) {
-        case YoloDecodingFamily::R1AF:  // anchor free center/size: yolo v6, v6r1
+        case YoloDecodingFamily::R1AF:
             utilities::DetectionParserUtils::decodeR1AF(nnData, outDetections, runtimeProperties, logger);
             break;
-        case YoloDecodingFamily::v3AB:  // anchor based yolo v3 v3-Tiny
+        case YoloDecodingFamily::v3AB:
             utilities::DetectionParserUtils::decodeV3AB(nnData, outDetections, runtimeProperties, logger);
             break;
-        case YoloDecodingFamily::v5AB:  // anchor based yolo v5, v7, P
+        case YoloDecodingFamily::v5AB:
             utilities::DetectionParserUtils::decodeV5AB(nnData, outDetections, runtimeProperties, logger);
             break;
         case YoloDecodingFamily::TLBR:  // top left bottom right anchor free: yolo v6r2, v8, v10, v11
             utilities::DetectionParserUtils::decodeTLBR(nnData, outDetections, runtimeProperties, logger);
             break;
-        case YoloDecodingFamily::YOLO26:  // already decoded TLBR model
+        case YoloDecodingFamily::YOLO26:
             utilities::DetectionParserUtils::decodeEndToEnd(nnData, outDetections, runtimeProperties, logger);
             break;
         default:

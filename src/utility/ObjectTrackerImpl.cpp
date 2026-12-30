@@ -152,7 +152,7 @@ class OCSTracker::State {
             Eigen::VectorXf x_post;
             Eigen::MatrixXf P_post;
             bool observed = false;
-            bool IsInitialized = false;  // True when the data was saved due to freezing
+            bool IsInitialized = false;
         };
         struct Data attr_saved;
     };
@@ -177,7 +177,7 @@ class OCSTracker::State {
         Eigen::VectorXf get_state();
 
        public:
-        Eigen::VectorXf bbox;  // [5,1]
+        Eigen::VectorXf bbox;
         std::shared_ptr<KalmanFilterNew> kf;
         std::shared_ptr<KalmanFilterNew> kf_spatial;
         int time_since_update;
@@ -188,8 +188,8 @@ class OCSTracker::State {
         int cls;
         Eigen::RowVectorXf last_observation = Eigen::RowVectorXf::Zero(5);
         std::map<int, Eigen::VectorXf> observations;
-        Eigen::RowVectorXf velocity = Eigen::RowVectorXf::Zero(2);   // [2,1]
-        Eigen::Vector3f spatial_velocity = Eigen::Vector3f::Zero();  // [vx,vy,vz]
+        Eigen::RowVectorXf velocity = Eigen::RowVectorXf::Zero(2);
+        Eigen::Vector3f spatial_velocity = Eigen::Vector3f::Zero();
         SpatialPosition spatial_observation;
         SpatialPosition spatial_prediction;
         bool has_spatial_state = false;
@@ -307,7 +307,7 @@ class OCSTracker::State {
                     ++id;
                 }
                 if(id >= max_id) {
-                    max_id = id + 1;  // Ensure max_id is always greater than the largest id
+                    max_id = id + 1;
                 }
                 return id;
             }
@@ -553,12 +553,12 @@ std::vector<Eigen::RowVectorXf> OCSTracker::State::ClassState::update(const std:
 
     for(size_t i = 0; i < detections.size(); i++) {
         const auto& detection = detections[i];
-        dets(i, 0) = detection.roi.x;                         // x1
-        dets(i, 1) = detection.roi.y;                         // y1
-        dets(i, 2) = detection.roi.x + detection.roi.width;   // x2
-        dets(i, 3) = detection.roi.y + detection.roi.height;  // y2
-        dets(i, 4) = detection.source.confidence;             // confidence
-        dets(i, 5) = detection.source.label;                  // class_id
+        dets(i, 0) = detection.roi.x;
+        dets(i, 1) = detection.roi.y;
+        dets(i, 2) = detection.roi.x + detection.roi.width;
+        dets(i, 3) = detection.roi.y + detection.roi.height;
+        dets(i, 4) = detection.source.confidence;
+        dets(i, 5) = detection.source.label;
         dets(i, 6) = i;
         const SpatialPosition spatialMeasurement(spatialData[i]);
         dets_spatial.row(i) << spatialMeasurement.position(0), spatialMeasurement.position(1), spatialMeasurement.position(2),
@@ -908,7 +908,7 @@ std::pair<Eigen::MatrixXf, Eigen::MatrixXf> computeIouAndUnion(const Eigen::Matr
 Eigen::MatrixXf iou_batch(const Eigen::MatrixXf& bboxes1, const Eigen::MatrixXf& bboxes2) {
     return computeIouAndUnion(bboxes1, bboxes2).first;
 }
-Eigen::MatrixXf giou_batch(const Eigen::MatrixXf& bboxes1, const Eigen::MatrixXf& bboxes2) {  // Shapes: bboxes1 (n1,7), bboxes2 (n2,5), result (n1,n2)
+Eigen::MatrixXf giou_batch(const Eigen::MatrixXf& bboxes1, const Eigen::MatrixXf& bboxes2) {
     const Eigen::Index n1 = bboxes1.rows();
     const Eigen::Index n2 = bboxes2.rows();
     if(n1 == 0 || n2 == 0) {
@@ -1256,7 +1256,7 @@ void OCSTracker::State::KalmanFilterNew::unfreeze(const Eigen::VectorXf& observa
             this->P_post = this->P;
             if(i != (reconstructionSteps - 1)) predict();
         }
-    } /* if attr_saved is null, do nothing */
+    }
 }
 
 Eigen::VectorXf convert_bbox_to_z(Eigen::VectorXf bbox) {
@@ -1466,7 +1466,7 @@ int_t _scan_dense(const uint_t n, cost_t* cost[], uint_t* plo, uint_t* phi, cost
     return -1;
 }
 
-int_t find_path_dense(const uint_t n, cost_t* cost[], const int_t start_i, int_t* y, cost_t* v, int_t* pred) {  // Returns the closest free column index
+int_t find_path_dense(const uint_t n, cost_t* cost[], const int_t start_i, int_t* y, cost_t* v, int_t* pred) {
     uint_t lo = 0, hi = 0;
     int_t final_j = -1;
     uint_t n_ready = 0;

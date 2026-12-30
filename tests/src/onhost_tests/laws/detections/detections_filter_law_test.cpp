@@ -12,7 +12,7 @@ TEST_CASE("two cameras can be compared when they are on the same device and one 
     for(const auto from : {Socket::AUTO, Socket::CAM_A, Socket::CAM_B})
         for(const auto to : {Socket::AUTO, Socket::CAM_A, Socket::CAM_B})
             for(const std::string device : {"one", "two"})
-                for(const int count : {0, 1}) {  // A message without detections has a camera too
+                for(const int count : {0, 1}) {
                     CAPTURE(int(from), int(to), device, count);
                     FilterSettings settings;
                     settings.reference = on(cropped(transformation(), 8, 0, 256, 256), to, device);
@@ -25,7 +25,7 @@ TEST_CASE("two cameras can be compared when they are on the same device and one 
                     else
                         CHECK_THROWS_AS(h.receive(), dai::MessageQueue::QueueException);
                     h.pipeline.stop();
-                    h.pipeline.wait();  // The thread of the stopped node must not release the pipeline
+                    h.pipeline.wait();
                 }
 }
 
@@ -37,7 +37,7 @@ TEST_CASE("a box stays when the centre of a visible pixel is in it or on its bor
     h.pipeline.start();
     const auto kept = [&](float x0, float y0, float x1, float y1, bool all = false) {
         cv::Mat visible(4, 8, CV_8U, cv::Scalar(all ? 1 : 0));
-        visible.at<uint8_t>(1, 2) = 1;  // Its centre is (2.5, 1.5)
+        visible.at<uint8_t>(1, 2) = 1;
         const auto mask = frameOf(visible);
         mask->transformation = *settings.reference;
         h.sendMask(mask);
@@ -46,5 +46,5 @@ TEST_CASE("a box stays when the centre of a visible pixel is in it or on its bor
     };
     CHECK((kept(2, 1, 3, 2) && kept(0, 0, 8, 4) && !kept(3, 1, 8, 4) && !kept(2, 2, 8, 4)));
     CHECK((kept(2.5f, 1, 4, 2) && kept(1, 1, 2.5f, 2) && kept(2, 1.5f, 3, 3) && kept(2, 0, 3, 1.5f)));
-    CHECK((!kept(2.5f, 0, 2.5f, 4, true) && !kept(0, 1.5f, 8, 1.5f, true) && !kept(-4, 0, 0, 4, true)));  // Boxes without an area in the picture
+    CHECK((!kept(2.5f, 0, 2.5f, 4, true) && !kept(0, 1.5f, 8, 1.5f, true) && !kept(-4, 0, 0, 4, true)));
 }

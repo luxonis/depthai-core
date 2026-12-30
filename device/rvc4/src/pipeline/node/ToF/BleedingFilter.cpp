@@ -30,7 +30,7 @@ void BleedingFilter::configure(const Parameters& p) {
     parameters = p;
     meanWeight = 0;
     for(size_t a = 0; a < weight.size(); ++a) {
-        const double activation = std::clamp((a - p.lambdaB) / std::min(32.0, 255 - p.lambdaB), 0.0, 1.0);  // Ramp over 32 levels, not a jump to full strength
+        const double activation = std::clamp((a - p.lambdaB) / std::min(32.0, 255 - p.lambdaB), 0.0, 1.0);
         lambda[a] = a < p.lambdaB ? 0 : p.lambdaA * std::pow((a - p.lambdaB) / (255 - p.lambdaB), p.lambdaC) * activation * activation * (3 - 2 * activation);
         weight[a] = a < p.histogramB ? 0 : p.histogramA * std::pow((a - p.histogramB) / (255 - p.histogramB), p.histogramC);
         meanWeight += weight[a];

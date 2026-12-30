@@ -66,7 +66,7 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
 	  "inputControl",
 	  DEFAULT_GROUP,
 	  NON_BLOCKING_QUEUE,
-	  5,  // Queue_size -> only one command at the time
+	  5,
 	  {{{DatatypeEnum::DynamicCalibrationControl, false}}},
 	  DEFAULT_WAIT_FOR_MESSAGE
 	}
@@ -221,8 +221,8 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
 
     std::vector<ConnectedSensor> connectedSensors;
     std::vector<CameraBoardSocket> socketsInHandler;
-    std::vector<ConnectedSensor> auxiliarySensors;        // Marker-distance sockets that are not image inputs; DCL uses only their pose
-    std::deque<MarkerObservationSet> markerObservations;  // Newest last
+    std::vector<ConnectedSensor> auxiliarySensors;  // Marker-distance sockets that are not image inputs; DCL uses only their pose
+    std::deque<MarkerObservationSet> markerObservations;
     std::optional<CoverageData::MarkerCoverage> lastMarkerCoverage;
     std::shared_ptr<CoverageData> lastCoverageMessage;
     std::optional<CameraBoardSocket> leftQueueSocket;
@@ -240,7 +240,7 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
         CALIBRATION_DOES_NOT_EXIST = 7,
         STOP_LOADING_IMAGES_DURING_CALIBRATION = 8,
         INVALID_COMMAND = 9,
-        MARKERS_NOT_VISIBLE = 10,  // World constraints set and a required marker was not seen by two cameras
+        MARKERS_NOT_VISIBLE = 10,
     };
 
     void onStart() override;
@@ -282,7 +282,7 @@ class DynamicCalibration : public DeviceNodeCRTP<DeviceNode, DynamicCalibration,
     bool slept = false;
     std::optional<DynamicCalibrationControl::Commands::StartCalibration> startCalibrationCommand;
 
-    bool runOnHostVar = true;  // Device placement only on RVC4
+    bool runOnHostVar = true;
 
     bool oldCalibrationWarningIssued = false;
 

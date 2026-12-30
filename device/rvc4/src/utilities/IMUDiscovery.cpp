@@ -23,14 +23,14 @@ IMUDiscovery::IMUDiscovery() {
 }
 
 IMUDiscovery& IMUDiscovery::getInstance() {
-    static IMUDiscovery instance;  // Guaranteed to be destroyed, instantiated on first use.
+    static IMUDiscovery instance;
     return instance;
 }
 
 IMUDescription IMUDiscovery::forceEnumerateIMU() {
     std::unique_lock<std::mutex> lock(mtx);
 
-    bool found = false;  // atm we support only 1 IMU per board
+    bool found = false;
     IMUDescription description;
 
     if(!found) {

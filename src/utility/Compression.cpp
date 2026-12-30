@@ -29,7 +29,7 @@ static void archiveFilesImpl(const std::filesystem::path& archivePath,
     std::ifstream fileStream;
 
     a = archive_write_new();
-    if(gzip) archive_write_add_filter_gzip(a);  // add gzip filter if requested
+    if(gzip) archive_write_add_filter_gzip(a);
     archive_write_set_format_pax_restricted(a);
 #ifdef _WIN32
     archive_write_open_filename_w(a, archivePath.c_str());

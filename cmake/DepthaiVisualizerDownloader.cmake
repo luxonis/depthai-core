@@ -1,4 +1,3 @@
-# This script downloads depthai device side artifacts for different device types
 include(DownloadAndChecksum)
 function(DepthaiVisualizerDownloader)
 
@@ -16,7 +15,6 @@ function(DepthaiVisualizerDownloader)
     string(CONFIGURE "${DOWNLOADER_BASE_URL}/${repo}" _download_directory_url)
     message(STATUS "Downloading ${repo}-${visualizer_hash}")
 
-    # Prints error message
     macro(PrintErrorMessage status)
         if(${status} EQUAL 22)
             message(STATUS "Resource not found, check if commit hash is correctly specified.\n")
@@ -30,11 +28,10 @@ function(DepthaiVisualizerDownloader)
     endmacro()
 
 
-    # Download firmware package
     message(STATUS "Downloading and checking ${device_type}-fwp.tar.xz")
     DownloadAndChecksum(
-        "${_download_directory_url}/${visualizer_hash}/depthai-visualizer-${visualizer_hash}.tar.xz" # File
-        "${_download_directory_url}/${visualizer_hash}/depthai-visualizer-${visualizer_hash}.tar.xz.sha256" # File checksum
+        "${_download_directory_url}/${visualizer_hash}/depthai-visualizer-${visualizer_hash}.tar.xz"
+        "${_download_directory_url}/${visualizer_hash}/depthai-visualizer-${visualizer_hash}.tar.xz.sha256"
         "${folder}/depthai-visualizer-${visualizer_hash}.tar.xz"
         status
     )

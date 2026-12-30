@@ -25,5 +25,5 @@ TEST_CASE("RVC2 TCP device opens by name right after abrupt host exit") {
     const auto seconds = std::chrono::duration<double>(Clock::now() - owner.exited).count();
     CAPTURE(seconds);
     REQUIRE(reopened.getDeviceInfo().getDeviceId() == id);
-    REQUIRE(seconds < 40.0);  // Found within 25 s, then the firmware boots
+    REQUIRE(seconds < 40.0);
 }
