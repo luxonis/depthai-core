@@ -256,7 +256,7 @@ TEST_CASE("a send on a full blocking queue returns only after there is space") {
         return released.load();
     });
     REQUIRE(next() == Status::BLOCKED);
-    CHECK(q.getSize() == 1);  // The sender gave the lock of the queue back, so it waits
+    CHECK(q.getSize() == 1);  // Without the message of the sender
     released = true;
     release.call(q);
     const bool returned = sender.wait_for(20s) == std::future_status::ready;
@@ -270,7 +270,7 @@ TEST_CASE("a send on a full blocking queue returns only after there is space") {
 static long threadId() {
     return syscall(SYS_gettid);
 }
-// All threads are asleep at one moment. Then none of them only waits for a short lock of another one: each is in the wait of the queue
+// All threads are asleep at one moment. The only other thread is here and holds no lock, so each of them is in the wait of the queue
 static bool sleepTogether(const std::vector<std::atomic<long>>& threads) {
     std::array<std::string, 2> switches;  // Two looks. The same numbers: no thread ran between them
     for(auto& look : switches) {
@@ -296,6 +296,7 @@ static bool sleepTogether(const std::vector<std::atomic<long>>&) {
 #endif
 TEST_CASE("close() ends each waiting call") {
     static std::atomic<int> found;  // Messages that waitAny() reported
+    static const auto message = numbered(1);
     const auto wait = GENERATE(Call{"get", [](auto& q) { q.get(); }},
                                Call{"get with a timeout",
                                     [](auto& q) {
@@ -308,8 +309,8 @@ TEST_CASE("close() ends each waiting call") {
                                         bool timedOut;
                                         q.getAll(1h, timedOut);
                                     }},
-                               Call{"send", [](auto& q) { q.send(numbered(1)); }},
-                               Call{"send with a timeout", [](auto& q) { q.send(numbered(1), 1h); }},
+                               Call{"send", [](auto& q) { q.send(message); }},
+                               Call{"send with a timeout", [](auto& q) { q.send(message, 1h); }},
                                Call{"waitAny", [](auto& q) { found += MessageQueue::waitAny({q}); }},
                                Call{"waitAny with a timeout", [](auto& q) { found += MessageQueue::waitAny({q}, 1h); }});
     const int waiters = GENERATE(1, 8);
