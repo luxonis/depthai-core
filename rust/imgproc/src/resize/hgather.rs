@@ -175,7 +175,8 @@ mod neon {
             .map(|g| {
                 let (base, last) = (*g.iter().min().unwrap(), g.iter().max().unwrap() + CN as u32);
                 let regs = (last - base) as usize / 16 + 1;
-                let ok = regs <= 4 && base as usize + 16 * regs <= len;
+                let base = base.min(len.saturating_sub(16 * regs) as u32);
+                let ok = regs <= 4 && 16 * regs <= len;
                 let mut idx = [0u8; 16];
                 for (k, &o) in g.iter().enumerate() {
                     idx[k] = (o - base) as u8;

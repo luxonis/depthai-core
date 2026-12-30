@@ -37,6 +37,9 @@ overloaded(Ts...) -> overloaded<Ts...>;
 inline bool floatEq(float a, float b) {
     return fabsf(a - b) <= 1e-6f;
 }
+inline float zeroIfTiny(float value) {
+    return fabsf(value) < 1e-6f ? 0.f : value;
+}
 
 #ifndef RVC2_FW
 namespace {
@@ -693,8 +696,8 @@ void dai::impl::getTransformImpl(const ManipOp& op,
                        mat = {{{1, 0, o.offsetX}, {0, 1, o.offsetY}, {0, 0, 1}}};
                    },
                    [&](Rotate o) {
-                       float cos = std::cos(o.angle);
-                       float sin = std::sin(o.angle);
+                       float cos = zeroIfTiny(std::cos(o.angle));
+                       float sin = zeroIfTiny(std::sin(o.angle));
                        if(o.normalized) {
                            o.offsetX *= width;
                            o.offsetY *= height;
@@ -822,8 +825,8 @@ void dai::impl::getTransformImpl(const ManipOp& op,
                        }
 
                        const float angle = -o.angle * (float)M_PI / 180.0f;
-                       const float cos = std::cos(angle);
-                       const float sin = std::sin(angle);
+                       const float cos = zeroIfTiny(std::cos(angle));
+                       const float sin = zeroIfTiny(std::sin(angle));
                        const float centerX = o.width / 2;
                        const float centerY = o.height / 2;
                        mat = {{{cos, -sin, centerX - cos * centerX + sin * centerY}, {sin, cos, centerY - sin * centerX - cos * centerY}, {0, 0, 1}}};

@@ -1670,7 +1670,8 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
         const bool dstImported = target.view().data() == rawDst.data();
         const imgproc::GatherPlane plane{aligned, target.view(), bg};
         const auto& m = warpMatrix;
-        if(!perspective && (gpu != nullptr || (m[1] == 0.f && m[3] == 0.f && !std::isnan(m[0] * m[4])))) {
+        const bool largeOutput = dstSpecs.width > AUTO_GPU_MIN_FRAME_WIDTH && dstSpecs.height > AUTO_GPU_MIN_FRAME_HEIGHT;
+        if(!perspective && (gpu != nullptr || largeOutput || (m[1] == 0.f && m[3] == 0.f && !std::isnan(m[0] * m[4])))) {
             const imgproc::Affine affine{m[0], m[1], m[2], m[3], m[4], m[5]};
             if(gpu != nullptr) {
                 const imgproc::Size size{static_cast<int>(dstWidth), static_cast<int>(dstHeight)};
