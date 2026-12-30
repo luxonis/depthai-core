@@ -1792,7 +1792,8 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
                                  imgproc::Interp::Linear);
                     const auto ox = static_cast<std::size_t>(std::max(offsetX, 0.f));
                     const auto oy = static_cast<std::size_t>(std::max(offsetY, 0.f));
-                    if(gpu != nullptr && ox + dstContentWidth <= dstWidth && oy + dstContentHeight <= dstHeight) {
+                    if(gpu != nullptr && (appliedSrcWidth != dstContentWidth || appliedSrcHeight != dstContentHeight) && ox + dstContentWidth <= dstWidth
+                       && oy + dstContentHeight <= dstHeight) {
                         const auto rawSrc = rawSrcView();
                         const auto aligned = bpp == 1 ? rawSrc : imgproc::alignedView(rawSrc, gpuSrcCopies.emplace_back());
                         const auto rawDst = dstView(0, dstWidth, dstHeight);
