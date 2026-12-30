@@ -976,6 +976,29 @@ if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
     dai_set_test_labels(dynamic_calibration_distortion_refinement_test onhost ci)
 endif()
 
+# Rule tests of dynamic calibration, auto calibration and distortion refinement (src/helpers/law_test.hpp)
+# The test beds switch pipeline debugging on for all tests. It adds nodes to each pipeline, and these tests compare the exact graph
+if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_MERGED_TARGET)  # Some of these nodes need OpenCV in depthai::core
+    foreach(name assembled_calibration_law_test distortion_refinement_law_test refinement_nodes_law_test)
+        dai_add_test(${name} src/onhost_tests/laws/dynamic_calibration/${name}.cpp)
+        dai_set_test_labels(${name} onhost ci)
+        set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "DEPTHAI_PIPELINE_DEBUGGING=0")
+    endforeach()
+    if(NOT WIN32)
+        dai_add_test(refinement_store_law_test src/onhost_tests/laws/dynamic_calibration/refinement_store_law_test.cpp)
+        dai_set_test_labels(refinement_store_law_test onhost ci nowindows)
+        target_sources(refinement_store_law_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/DistortionRefinementStore.cpp)
+        target_include_directories(refinement_store_law_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+    endif()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
+        foreach(name auto_calibration_law_test calibration_commands_law_test dynamic_calibration_law_test marker_constraints_law_test)
+            dai_add_test(${name} src/onhost_tests/laws/dynamic_calibration/${name}.cpp)
+            dai_set_test_labels(${name} onhost ci)
+            set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "DEPTHAI_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/law_cache/${name}" "DEPTHAI_PIPELINE_DEBUGGING=0")
+        endforeach()
+    endif()
+endif()
+
 dai_add_test(flash_eeprom_fields_test src/ondevice_tests/flash_eeprom_fields_test.cpp)
 dai_set_test_labels(flash_eeprom_fields_test ondevice rvc2_all rvc4 ci_nightly)
 
@@ -1085,9 +1108,6 @@ if(DEPTHAI_BUILD_BETA)
     dai_add_test(multi_device_calibration_origin_test src/ondevice_tests/multi_device_calibration_origin_test.cpp)
     dai_set_test_labels(multi_device_calibration_origin_test ondevice rvc2_all ci noreplayci)  # Replayed frames keep their recorded extrinsics
 
-    dai_add_test(beta_parser_config_test src/onhost_tests/beta_parser_config_test.cpp)
-    dai_set_test_labels(beta_parser_config_test onhost ci)
-
     dai_add_test(beta_parser_properties_test src/onhost_tests/beta_parser_properties_test.cpp)
     dai_set_test_labels(beta_parser_properties_test onhost ci)
 
@@ -1096,6 +1116,22 @@ if(DEPTHAI_BUILD_BETA)
     target_compile_definitions(beta_parser_test PRIVATE
         BETA_PARSER_TEST_DATA_PATH="${beta_parser_test_nndata}"
     )
+endif()
+
+# Rule tests of the beta parsers (src/helpers/law_test.hpp)
+if(DEPTHAI_BUILD_BETA AND DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_MERGED_TARGET AND DEPTHAI_XTENSOR_SUPPORT)  # Some parsers need OpenCV in depthai::core
+    foreach(name beta_boxes_law_test beta_dense_law_test beta_masks_law_test beta_messages_law_test beta_points_law_test beta_runtime_config_law_test
+                 beta_settings_law_test beta_xfeat_law_test)
+        dai_add_test(${name} src/onhost_tests/laws/beta_parsers/${name}.cpp)
+        dai_set_test_labels(${name} onhost ci)
+    endforeach()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND DEPTHAI_ENABLE_CURL)  # The fake camera is only for Linux, the local model zoo needs curl
+        dai_add_test(beta_nodes_camera_law_test src/onhost_tests/laws/beta_parsers/beta_nodes_camera_law_test.cpp)
+        target_link_libraries(beta_nodes_camera_law_test PRIVATE httplib::httplib)
+        dai_set_test_labels(beta_nodes_camera_law_test onhost ci)
+        set_property(TEST beta_nodes_camera_law_test APPEND PROPERTY ENVIRONMENT
+                     "DEPTHAI_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/law_cache/beta_nodes_camera_law_test")
+    endif()
 endif()
 
 # Subnode test

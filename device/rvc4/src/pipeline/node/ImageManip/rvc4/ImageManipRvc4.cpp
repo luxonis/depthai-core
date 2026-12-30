@@ -1613,12 +1613,17 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
     const std::size_t planeSourceMaxX = std::min(ceilDiv(this->sourceMaxX, static_cast<std::size_t>(ssF)), srcWidth);
     const std::size_t planeSourceMaxY = std::min(ceilDiv(this->sourceMaxY, static_cast<std::size_t>(ssF)), srcHeight);
     float appliedMatrix[9] = {
-        matrix[0][0], matrix[0][1], matrix[0][2] / ssF, matrix[1][0], matrix[1][1], matrix[1][2] / ssF, matrix[2][0], matrix[2][1], matrix[2][2]};
+        matrix[0][0], matrix[0][1], matrix[0][2] / ssF, matrix[1][0], matrix[1][1], matrix[1][2] / ssF, matrix[2][0] * ssF, matrix[2][1] * ssF, matrix[2][2]};
     if(this->sourceMinX != 0 || this->sourceMinY != 0) {
         appliedMatrix[2] += appliedMatrix[0] * static_cast<float>(planeSourceMinX) + appliedMatrix[1] * static_cast<float>(planeSourceMinY);
         appliedMatrix[5] += appliedMatrix[3] * static_cast<float>(planeSourceMinX) + appliedMatrix[4] * static_cast<float>(planeSourceMinY);
         appliedMatrix[8] += appliedMatrix[6] * static_cast<float>(planeSourceMinX) + appliedMatrix[7] * static_cast<float>(planeSourceMinY);
     }
+    const auto centers = atPixelCenters({{{appliedMatrix[0], appliedMatrix[1], appliedMatrix[2]},
+                                          {appliedMatrix[3], appliedMatrix[4], appliedMatrix[5]},
+                                          {appliedMatrix[6], appliedMatrix[7], appliedMatrix[8]}}});
+    const float warpMatrix[9] = {
+        centers[0][0], centers[0][1], centers[0][2], centers[1][0], centers[1][1], centers[1][2], centers[2][0], centers[2][1], centers[2][2]};
     float offsetX = std::clamp(appliedMatrix[2] / appliedMatrix[8], 0.f, static_cast<float>(dstWidth));  // Clamp: an out-of-frame shift would underflow size_t
     float offsetY = std::clamp(appliedMatrix[5] / appliedMatrix[8], 0.f, static_cast<float>(dstHeight));
     float scaleX = appliedMatrix[0];
@@ -1678,7 +1683,7 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
         const bool srcImported = aligned.data() == rawSrc.data();
         const bool dstImported = target.view().data() == rawDst.data();
         const imgproc::GatherPlane plane{aligned, target.view(), bg};
-        const auto& m = appliedMatrix;
+        const auto& m = warpMatrix;
         if(!perspective && (gpu != nullptr || (m[1] == 0.f && m[3] == 0.f && !std::isnan(m[0] * m[4])))) {
             const imgproc::Affine affine{m[0], m[1], m[2], m[3], m[4], m[5]};
             if(gpu != nullptr) {
