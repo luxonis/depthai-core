@@ -41,13 +41,6 @@ void XLinkGlobalProfilingLogger::enable(bool en) {
         });
     }
 }
-void XLinkGlobalProfilingLogger::setRate(float rate) {
-    this->rate = rate;
-}
-
-float XLinkGlobalProfilingLogger::getRate() {
-    return rate;
-}
 XLinkGlobalProfilingLogger::~XLinkGlobalProfilingLogger() {
     enable(false);
 }
