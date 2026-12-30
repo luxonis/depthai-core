@@ -1,4 +1,7 @@
 #include "GPIOBindings.hpp"
+#include "pipeline/node/Script/ConnectorGpio.hpp"
+#include "utilities/AuxConnector.hpp"
+#include "utilities/ErrorMacros.hpp"
 #include "utilities/GpioLine.hpp"
 
 #include <atomic>
@@ -6,6 +9,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
 
 #include <pybind11/chrono.h>
@@ -51,6 +55,9 @@ enum class Edge {
 
 std::unordered_map<int, dai::gpio::Line> gpioHandleMap;
 std::unordered_map<int, py::object> gpioCallbackMap;
+
+dai::aux::ConnectorGpio connectorGpio([](const std::string& warning) { DAI_WARN("{}", warning); });
+
 std::thread interruptHandlerThread;
 
 std::condition_variable gpioCv;
@@ -58,6 +65,43 @@ std::mutex gpioMutex;
 
 std::bitset<256> gpioEventMap;
 std::bitset<256> gpioEventCallbackMask;
+
+dai::gpio::Direction toDirection(Direction dir) {
+    switch(dir) {
+        case Direction::IN:
+            return dai::gpio::Direction::Input;
+        case Direction::OUT:
+            return dai::gpio::Direction::Output;
+        default:
+            throw std::runtime_error("Invalid direction set for gpio!");
+    }
+}
+
+dai::gpio::Bias toBias(PullDownUp pud) {
+    switch(pud) {
+        case PullDownUp::PULL_NONE:
+            return dai::gpio::Bias::Disabled;
+        case PullDownUp::PULL_DOWN:
+            return dai::gpio::Bias::PullDown;
+        case PullDownUp::PULL_UP:
+            return dai::gpio::Bias::PullUp;
+        default:
+            throw std::runtime_error("Invalid pull setting for gpio!");
+    }
+}
+
+dai::aux::Bias toConnectorBias(PullDownUp pud) {
+    switch(pud) {
+        case PullDownUp::PULL_NONE:
+            return dai::aux::Bias::Disabled;
+        case PullDownUp::PULL_DOWN:
+            return dai::aux::Bias::PullDown;
+        case PullDownUp::PULL_UP:
+            return dai::aux::Bias::PullUp;
+        default:
+            throw std::runtime_error("Invalid pull setting for gpio!");
+    }
+}
 
 void bind(py::module_ m) {
     if(initialized.exchange(true)) {
@@ -85,36 +129,30 @@ void bind(py::module_ m) {
         "setup",
         [](int gpio, Direction dir, PullDownUp pud, bool exclusive) -> int {
             (void)exclusive;
-
-            dai::gpio::Direction direction;
-            switch(dir) {
-                case Direction::IN:
-                    direction = dai::gpio::Direction::Input;
-                    break;
-                case Direction::OUT:
-                    direction = dai::gpio::Direction::Output;
-                    break;
-                default:
-                    throw std::runtime_error("Invalid direction set for gpio!");
-            }
-
-            dai::gpio::Bias bias;
-            switch(pud) {
-                case PullDownUp::PULL_NONE:
-                    bias = dai::gpio::Bias::Disabled;
-                    break;
-                case PullDownUp::PULL_DOWN:
-                    bias = dai::gpio::Bias::PullDown;
-                    break;
-                case PullDownUp::PULL_UP:
-                    bias = dai::gpio::Bias::PullUp;
-                    break;
-                default:
-                    throw std::runtime_error("Invalid pull setting for gpio!");
-            }
-
+            auto direction = toDirection(dir);
+            auto bias = toBias(pud);
             gpioHandleMap.erase(gpio);
-            gpioHandleMap.emplace(gpio, dai::gpio::Line(GPIO_CHIP_PATH, gpio, direction, bias, "depthai-device"));
+            try {
+                gpioHandleMap.emplace(gpio, dai::gpio::Line(GPIO_CHIP_PATH, gpio, std::to_string(gpio), direction, bias, "depthai-device"));
+            } catch(const std::exception& error) {
+                auto hint = dai::aux::connectorHintForTlmm(gpio, dai::aux::lineConsumer(GPIO_CHIP_PATH, gpio));
+                if(!hint) {
+                    throw;
+                }
+                throw std::runtime_error(std::string(error.what()) + ". " + *hint);
+            }
+            return 0;
+        },
+        py::arg("gpio"),
+        py::arg("dir") = Direction::IN,
+        py::arg("pud") = PullDownUp::PULL_NONE,
+        py::arg("exclusive") = false);
+
+    m.def(
+        "setup",
+        [](const std::string& name, Direction dir, PullDownUp pud, bool exclusive) -> int {
+            (void)exclusive;
+            connectorGpio.setup(name, toDirection(dir), toConnectorBias(pud));
             return 0;
         },
         py::arg("gpio"),
@@ -147,6 +185,12 @@ void bind(py::module_ m) {
         }
         return -1;
     });
+
+    m.def("release", [](const std::string& name) -> int { return connectorGpio.release(name) ? 0 : 1; });
+
+    m.def("write", [](const std::string& name, int value) -> int { return connectorGpio.write(name, value) ? 0 : 1; });
+
+    m.def("read", [](const std::string& name) -> int { return connectorGpio.read(name); });
 }
 
 }  // namespace gpio
