@@ -67,7 +67,7 @@ void bind_stitching(pybind11::module& m, void* pCallstack) {
         .def_property_readonly(
             "sync", [](Stitching& node) { return std::static_pointer_cast<dai::node::Sync>(node.sync->shared_from_this()); }, DOC(dai, node, Stitching, sync))
         .def_property_readonly(
-            "inputs", [](Stitching& node) { return &node.inputs; }, py::return_value_policy::reference_internal, DOC(dai, node, Stitching, inputs))
+            "inputs", [](Stitching& node) { return &node.inputs; }, DOC(dai, node, Stitching, inputs))
         .def_readonly("out", &Stitching::out, DOC(dai, node, Stitching, out))
         .def_readonly("outSourceMasks", &Stitching::outSourceMasks, DOC(dai, node, Stitching, outSourceMasks))
         .def("build",

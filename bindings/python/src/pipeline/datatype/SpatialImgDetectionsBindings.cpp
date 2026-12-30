@@ -126,8 +126,7 @@ void bind_spatialimgdetections(pybind11::module& m, void* pCallstack) {
             "detections",
             [](SpatialImgDetections& det) -> std::vector<SpatialImgDetection>& { return det.detections; },
             [](SpatialImgDetections& det, std::vector<SpatialImgDetection>& val) { det.detections = val; },
-            DOC(dai, ImgDetectionsT, detections),
-            py::return_value_policy::reference_internal)
+            DOC(dai, ImgDetectionsT, detections))
         .def("getTransformation", [](SpatialImgDetections& msg) { return msg.transformation; })
         .def("setTransformation",
              [](SpatialImgDetections& msg, const std::optional<ImgTransformation>& transformation) { msg.transformation = transformation; })

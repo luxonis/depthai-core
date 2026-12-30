@@ -24,22 +24,20 @@ void bind_script(pybind11::module& m, void* pCallstack) {
         .def_readonly("inputs", &Script::inputs)
         .def_readonly("outputs", &Script::outputs)
 #ifdef DEPTHAI_SCRIPT_NODE_ADD_IO
-        .def_property_readonly(
-            "io",
-            [](Node& n) -> py::object {
-                auto dict = py::dict();
-                for(auto& output : n.getOutputRefs()) {
-                    dict[py::str(output->getName())] = output;
-                }
-                for(auto& input : n.getInputRefs()) {
-                    if(dict.contains(py::str(input->getName()))) {
-                        throw std::runtime_error("Input with name '" + input->getName() + "' already exists in the node");
-                    }
-                    dict[py::str(input->getName())] = input;
-                }
-                return dict;
-            },
-            py::return_value_policy::reference_internal)
+        .def_property_readonly("io",
+                               [](Node& n) -> py::object {
+                                   auto dict = py::dict();
+                                   for(auto& output : n.getOutputRefs()) {
+                                       dict[py::str(output->getName())] = output;
+                                   }
+                                   for(auto& input : n.getInputRefs()) {
+                                       if(dict.contains(py::str(input->getName()))) {
+                                           throw std::runtime_error("Input with name '" + input->getName() + "' already exists in the node");
+                                       }
+                                       dict[py::str(input->getName())] = input;
+                                   }
+                                   return dict;
+                               })
 #endif
         .def("setScriptPath", &Script::setScriptPath, DOC(dai, node, Script, setScriptPath))
         .def("setScript",

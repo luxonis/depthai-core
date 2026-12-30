@@ -81,10 +81,7 @@ void bind_tof(pybind11::module& m, void* pCallstack) {
 
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     tof.def_property_readonly(
-           "inputConfig",
-           [](ToF& self) -> Node::Input& { return self.inputConfig; },
-           py::return_value_policy::reference_internal,
-           DOC(dai, node, ToF, inputConfig))
+           "inputConfig", [](ToF& self) -> Node::Input& { return self.inputConfig; }, DOC(dai, node, ToF, inputConfig))
         .def_property_readonly(
             "rawDepth", [](const ToF& self) -> const dai::DeviceNode::Output& { return self.rawDepth; }, DOC(dai, node, ToF, rawDepth))
         .def_property_readonly(
