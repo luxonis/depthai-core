@@ -71,3 +71,14 @@ TEST_CASE("spatial utils: a segmentation mask with less data than its size throw
         dai::utilities::SpatialUtils::computeSpatialDetections(*depthFrame(SIZE * SIZE * 2), config, withShortMask, spatialDetections, logger()),
         Catch::Matchers::ContainsSubstring("Segmentation mask has 2 bytes of data"));
 }
+
+TEST_CASE("spatial utils: a ROI centered on the principal point gives a point on the optical axis", "[SpatialUtils]") {
+    const auto depth = depthFrame(SIZE * SIZE * 2);
+    dai::SpatialLocationCalculatorConfigData roi;
+    roi.roi = dai::Rect(dai::Point2f(12, 12), dai::Point2f(21, 21));
+    std::vector<dai::SpatialLocations> locations;
+    dai::utilities::SpatialUtils::computeSpatialData(depth, {roi}, locations, logger());
+    REQUIRE(locations.size() == 1);
+    CHECK(locations[0].spatialCoordinates.x == 0.0f);
+    CHECK(locations[0].spatialCoordinates.y == 0.0f);
+}

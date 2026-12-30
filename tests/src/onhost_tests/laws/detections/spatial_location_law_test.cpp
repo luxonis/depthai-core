@@ -190,10 +190,9 @@ static std::optional<Scene> randomScene(Rand& r) {
     s.message->setSequenceNum(r.integer(0, 1000));
     return s;
 }
-// A pixel (x, y) and its depth z give the point K^-1 * (x, y, 1) * z of the camera. Tolerance: 0.01 px, from the float32 matrices
 static void checkPoint(const View& v, const Vec& pixel, double z, const dai::Point3f& p) {
     CHECK_THAT(p.z, WithinAbs(z, 1e-6 * z));
-    const Vec ray = (v.m * K).inv() * pixel;
+    const Vec ray = K.inv() * Mat(1, 0, -0.5, 0, 1, -0.5, 0, 0, 1) * v.m.inv() * pixel;
     CHECK_THAT(p.x, WithinAbs(ray[0] / ray[2] * z, 0.01 / 90 * z));
     CHECK_THAT(p.y, WithinAbs(ray[1] / ray[2] * z, 0.01 / 90 * z));
 }

@@ -32,7 +32,7 @@ double error(const cv::Mat& raw, const cv::Mat& out, const Lens& lens, const dai
     std::vector<cv::Point3d> rays;
     for(int y = 0; y < out.rows; y += 3) {
         for(int x = 0; x < out.cols; x += 3) {
-            const double a = (x / scale - k[0][2]) / k[0][0], b = (y / scale - k[1][2]) / k[1][1];
+            const double a = ((x + 0.5) / scale - 0.5 - k[0][2]) / k[0][0], b = ((y + 0.5) / scale - 0.5 - k[1][2]) / k[1][1];
             pixels.emplace_back(x, y);
             rays.emplace_back(r[0][0] * a + r[0][1] * b + r[0][2], r[1][0] * a + r[1][1] * b + r[1][2], r[2][0] * a + r[2][1] * b + r[2][2]);
         }
@@ -43,7 +43,7 @@ double error(const cv::Mat& raw, const cv::Mat& out, const Lens& lens, const dai
     size_t inside = 0;
     for(size_t i = 0; i < pixels.size(); ++i) {
         const auto u = lens.r ? refine(*lens.r, lensed[i]) : lensed[i];
-        const double x = scale * (lens.k[0][0] * u.x + lens.k[0][2]), y = scale * (lens.k[1][1] * u.y + lens.k[1][2]);
+        const double x = scale * (lens.k[0][0] * u.x + lens.k[0][2] + 0.5) - 0.5, y = scale * (lens.k[1][1] * u.y + lens.k[1][2] + 0.5) - 0.5;
         const int x0 = static_cast<int>(std::floor(x)), y0 = static_cast<int>(std::floor(y));
         if(x0 < 1 || y0 < 1 || x0 > raw.cols - 3 || y0 > raw.rows - 3) continue;
         const auto at = [&](int dx, int dy) { return static_cast<double>(raw.at<uint8_t>(y0 + dy, x0 + dx)); };

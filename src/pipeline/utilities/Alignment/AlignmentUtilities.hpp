@@ -16,6 +16,8 @@ dai::Point2f rayToPixel(const std::array<float, 3>& ray, const dai::ImgTransform
 
 std::array<float, 3> pixelToRay(dai::Point2f px, const dai::ImgTransformation& transformation);
 
+std::array<std::array<float, 3>, 3> pointCameraMatrix(const dai::ImgTransformation& transformation);
+
 std::array<float, 3> distortPerspective(std::array<float, 3> point, const std::vector<float>& coeffs);
 
 std::array<float, 3> distortFisheye(std::array<float, 3> point, const std::vector<float>& coeffs);

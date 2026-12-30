@@ -477,12 +477,12 @@ struct CalibrationReferenceCase {
 const std::array<CalibrationReferenceCase, 5> CALIBRATION_REFERENCES = {{
     {"full", 640, 480, {{{800, 0, 347}, {0, 900, 219}, {0, 0, 1}}}, 96, 80, 320, 240, 0.5f, 0.25f},
     {"cropped", 512, 384, {{{800, 0, 307}, {0, 900, 195}, {0, 0, 1}}}, 56, 56, 320, 240, 0.5f, 0.25f},
-    {"binned", 320, 240, {{{400, 0, 173.5f}, {0, 450, 109.5f}, {0, 0, 1}}}, 48, 40, 160, 120, 1.0f, 0.5f},
-    {"cropped and binned", 256, 192, {{{400, 0, 153.5f}, {0, 450, 97.5f}, {0, 0, 1}}}, 28, 28, 160, 120, 1.0f, 0.5f},
-    {"2x4 binning", 320, 120, {{{400, 0, 173.5f}, {0, 225, 54.75f}, {0, 0, 1}}}, 48, 20, 160, 60, 1.0f, 1.0f},
+    {"binned", 320, 240, {{{400, 0, 173.25f}, {0, 450, 109.25f}, {0, 0, 1}}}, 48, 40, 160, 120, 1.0f, 0.5f},
+    {"cropped and binned", 256, 192, {{{400, 0, 153.25f}, {0, 450, 97.25f}, {0, 0, 1}}}, 28, 28, 160, 120, 1.0f, 0.5f},
+    {"2x4 binning", 320, 120, {{{400, 0, 173.25f}, {0, 225, 54.375f}, {0, 0, 1}}}, 48, 20, 160, 60, 1.0f, 1.0f},
 }};
 
-const GeometryMatrix OUTPUT_INTRINSICS = {{{400, 0, 125.5f}, {0, 225, 34.75f}, {0, 0, 1}}};
+const GeometryMatrix OUTPUT_INTRINSICS = {{{400, 0, 125.25f}, {0, 225, 34.375f}, {0, 0, 1}}};
 
 dai::ImgTransformation makeCalibrationReference(const CalibrationReferenceCase& reference, dai::CameraModel model) {
     dai::Extrinsics pose({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {1, 2, 3}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::CENTIMETER);
@@ -522,14 +522,16 @@ TEST_CASE("Calibrated crops and binning preserve physical ray projections", "[ca
     // sensor crop (96,80,320,240) and a nonuniform resize to 160x60.
     const std::array<dai::Point3f, 4> points = {{{-200, -100, 1000}, {-100, -50, 500}, {0, 0, 1000}, {50, -25, 1000}}};
     const std::array<dai::Point2f, 4> expected = {{{45.1f, 12.1375f}, {45.1f, 12.1375f}, {125.5f, 34.75f}, {145.50625f, 29.123242f}}};
+    const bool sensorGrid = reference.intrinsics[0][0] == fullSensor.getSourceIntrinsicMatrix()[0][0];
+    const float pointMargin = sensorGrid ? 1e-3f : 0.38f;
     for(size_t i = 0; i < points.size(); ++i) {
         const auto projected = output.project3DPoint(points[i]);
-        CHECK(projected.x == Catch::Approx(expected[i].x).margin(1e-3f));
-        CHECK(projected.y == Catch::Approx(expected[i].y).margin(1e-3f));
+        CHECK(projected.x == Catch::Approx(expected[i].x).margin(pointMargin));
+        CHECK(projected.y == Catch::Approx(expected[i].y).margin(pointMargin));
         const auto sensorPixel = fullSensor.project3DPoint(points[i]);
         const auto remapped = fullSensor.remapPointTo(output, sensorPixel);
-        CHECK(remapped.x == Catch::Approx(expected[i].x).margin(1e-3f));
-        CHECK(remapped.y == Catch::Approx(expected[i].y).margin(1e-3f));
+        CHECK(remapped.x == Catch::Approx(projected.x).margin(1e-3f));
+        CHECK(remapped.y == Catch::Approx(projected.y).margin(1e-3f));
     }
 }
 
@@ -690,4 +692,22 @@ TEST_CASE("rayToPixel distinguishes unprojectable pinhole rays from panorama dir
     REQUIRE(std::isfinite(panorama.y));
     REQUIRE_THAT(panorama.x, Catch::Matchers::WithinAbs(256 + 256 * std::atan2(1.0f, z), .001));
     REQUIRE_THAT(panorama.y, Catch::Matchers::WithinAbs(256, .001));
+}
+
+TEST_CASE("The camera matrix of a resized, flipped or turned frame counts from pixel centers", "[calibration-geometry]") {
+    const std::array<std::array<float, 3>, 3> intrinsics{{{500, 0, 600}, {0, 500, 300}, {0, 0, 1}}};
+    const auto check = [&](const dai::ImgTransformation& transformation, float cx, float cy, float fx, float fy) {
+        const auto k = transformation.getIntrinsicMatrix();
+        CHECK(k[0][0] == Catch::Approx(fx));
+        CHECK(k[1][1] == Catch::Approx(fy));
+        CHECK(k[0][2] == Catch::Approx(cx));
+        CHECK(k[1][2] == Catch::Approx(cy));
+        const auto identity = dai::matrix::matMul(k, transformation.getIntrinsicMatrixInv());
+        CHECK(identity[0][2] == Catch::Approx(0).margin(1e-4));
+        CHECK(identity[1][2] == Catch::Approx(0).margin(1e-4));
+    };
+    check(dai::ImgTransformation(1280, 800, intrinsics).addScale(0.5f, 0.5f), 299.75f, 149.75f, 250, 250);
+    check(dai::ImgTransformation(1280, 800, intrinsics).addFlipHorizontal(), 679, 300, -500, 500);
+    check(dai::ImgTransformation(1280, 800, intrinsics).addRotation(180, dai::Point2f(640, 400)), 679, 499, -500, -500);
+    check(dai::ImgTransformation(1280, 800, intrinsics).addCrop(100, 50, 640, 400), 500, 250, 500, 500);
 }

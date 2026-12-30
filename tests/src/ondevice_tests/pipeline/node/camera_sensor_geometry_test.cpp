@@ -228,10 +228,13 @@ TEST_CASE("Camera ISP intrinsics follow sensor readout geometry", "[camera-senso
                             auto expectedK = expectedFullK;
                             expectedK[0][2] -= fov.x;
                             expectedK[1][2] -= fov.y;
+                            const float scaleX = frame->getWidth() / fov.width, scaleY = frame->getHeight() / fov.height;
                             for(size_t column = 0; column < 3; ++column) {
-                                expectedK[0][column] *= frame->getWidth() / fov.width;
-                                expectedK[1][column] *= frame->getHeight() / fov.height;
+                                expectedK[0][column] *= scaleX;
+                                expectedK[1][column] *= scaleY;
                             }
+                            expectedK[0][2] += 0.5f * (scaleX - 1);
+                            expectedK[1][2] += 0.5f * (scaleY - 1);
                             CAPTURE(frame->getWidth(), frame->getHeight(), actualK, expectedK);
                             for(size_t row = 0; row < 3; ++row) {
                                 for(size_t column = 0; column < 3; ++column) {
@@ -326,6 +329,8 @@ TEST_CASE("RVC4 preserves calibration from a processed full-FOV readout", "[came
             outputCalibrationK[0][column] *= scale;
             outputCalibrationK[1][column] *= scale;
         }
+        outputCalibrationK[0][2] += 0.5f * (scale - 1);
+        outputCalibrationK[1][2] += 0.5f * (scale - 1);
         auto calibration = device->readCalibration();
         calibration.setCameraIntrinsics(camera.socket, outputCalibrationK, cropped->width, cropped->height);
         calibration.setDistortionCoefficients(camera.socket, std::vector<float>(14, 0));
@@ -349,10 +354,13 @@ TEST_CASE("RVC4 preserves calibration from a processed full-FOV readout", "[came
         REQUIRE(frame->getWidth() == full->width);
         REQUIRE(frame->getHeight() == full->height);
         auto expected = fullK;
+        const float scaleX = static_cast<float>(full->width) / camera.width, scaleY = static_cast<float>(full->height) / camera.height;
         for(size_t column = 0; column < 3; ++column) {
-            expected[0][column] *= static_cast<float>(full->width) / camera.width;
-            expected[1][column] *= static_cast<float>(full->height) / camera.height;
+            expected[0][column] *= scaleX;
+            expected[1][column] *= scaleY;
         }
+        expected[0][2] += 0.5f * (scaleX - 1);
+        expected[1][2] += 0.5f * (scaleY - 1);
         const auto actual = frame->getTransformation().getIntrinsicMatrix();
         CAPTURE(actual, expected);
         for(size_t row = 0; row < 3; ++row)

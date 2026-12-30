@@ -114,6 +114,7 @@ class CalibrationHandler {
      * @param keepAspectRatio Enabling this will scale on width or height depending on which provides the max resolution and crops the remaining part of the
      * other side
      * @return Represents the 3x3 intrinsics matrix of the respective camera at the requested size and crop dimensions.
+     * A resized matrix keeps the pixel centers in place: c' = (c + 0.5) * scale - 0.5.
      *
      * Matrix representation of intrinsic matrix
      * \f[ \text{Intrinsic Matrix} = \left [ \begin{matrix}
@@ -142,6 +143,7 @@ class CalibrationHandler {
      * @param keepAspectRatio Enabling this will scale on width or height depending on which provides the max resolution and crops the remaining part of the
      * other side
      * @return Represents the 3x3 intrinsics matrix of the respective camera at the requested size and crop dimensions.
+     * A resized matrix keeps the pixel centers in place: c' = (c + 0.5) * scale - 0.5.
      *
      * Matrix representation of intrinsic matrix
      * \f[ \text{Intrinsic Matrix} = \left [ \begin{matrix}
@@ -169,6 +171,7 @@ class CalibrationHandler {
      * @param keepAspectRatio Enabling this will scale on width or height depending on which provides the max resolution and crops the remaining part of the
      * other side
      * @return Represents the 3x3 intrinsics matrix of the respective camera at the requested size and crop dimensions.
+     * A resized matrix keeps the pixel centers in place: c' = (c + 0.5) * scale - 0.5.
      *
      * Matrix representation of intrinsic matrix
      * \f[ \text{Intrinsic Matrix} = \left [ \begin{matrix}

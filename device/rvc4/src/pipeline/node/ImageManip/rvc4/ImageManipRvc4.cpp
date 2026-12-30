@@ -455,7 +455,10 @@ void setDstMetadata(const impl::ImageManipOperations<DmaHeapMemory, ColorChangeQ
         const auto sourceSize = srcFrame.transformation.getSourceSize();
         const auto undistortBaseIntrinsics =
             getUndistortBaseIntrinsics(srcFrame.transformation, srcFrame.getWidth(), srcFrame.getHeight(), manip.getUndistortAlpha());
-        const auto undistortMatrix = impl::matmul(undistortBaseIntrinsics, srcFrame.transformation.getSourceIntrinsicMatrixInv());
+        constexpr std::array<std::array<float, 3>, 3> toEdges{{{1, 0, 0.5f}, {0, 1, 0.5f}, {0, 0, 1}}};
+        constexpr std::array<std::array<float, 3>, 3> toCenters{{{1, 0, -0.5f}, {0, 1, -0.5f}, {0, 0, 1}}};
+        const auto undistortMatrix =
+            impl::matmul(impl::matmul(toEdges, impl::matmul(undistortBaseIntrinsics, srcFrame.transformation.getSourceIntrinsicMatrixInv())), toCenters);
 
         dstFrame.transformation = ImgTransformation(sourceSize.first,  // From source metadata, so the full source-to-output transform applies directly
                                                     sourceSize.second,
@@ -493,7 +496,7 @@ void ImageManip::run() {
             manip.build(config.base, config.outputFrameType, srcFrameSpecs, frame.getType());
             if(config.base.undistort) {
                 auto undistortBaseIntrinsics = getUndistortBaseIntrinsics(frame.transformation, frame.getWidth(), frame.getHeight(), std::nullopt);
-                auto newCameraMatrix = impl::matmul(manip.getMatrix(), undistortBaseIntrinsics);
+                auto newCameraMatrix = impl::matmul(impl::atPixelCenters(manip.getMatrix()), undistortBaseIntrinsics);
                 if(refine) {
                     manip.setDistortionRefinement(
                         refinements.find(static_cast<CameraBoardSocket>(frame.getInstanceNum()), frame.transformation.getDistortionCoefficients()));
@@ -573,7 +576,7 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
                     auto srcFrameSpecs = impl::getSrcFrameSpecs(msg->fb);
                     manip.build(cfg.base, cfg.outputFrameType, srcFrameSpecs, msg->getType());
                     auto undistortBaseIntrinsics = getUndistortBaseIntrinsics(msg->transformation, msg->getWidth(), msg->getHeight(), alphaScaling);
-                    auto newCameraMatrix = impl::matmul(manip.getMatrix(), undistortBaseIntrinsics);
+                    auto newCameraMatrix = impl::matmul(impl::atPixelCenters(manip.getMatrix()), undistortBaseIntrinsics);
                     if(refinements) {
                         manip.setDistortionRefinement(
                             refinements->find(static_cast<CameraBoardSocket>(msg->getInstanceNum()), msg->transformation.getDistortionCoefficients()));

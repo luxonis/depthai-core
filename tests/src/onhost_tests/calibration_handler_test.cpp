@@ -1,5 +1,6 @@
 #include <catch2/catch_all.hpp>
 #include <cmath>
+#include <depthai/common/ImgTransformations.hpp>
 #include <depthai/device/CalibrationHandler.hpp>
 #include <filesystem>
 #include <fstream>
@@ -650,8 +651,8 @@ TEST_CASE("Valid downscale; same aspect ratio", "[getCameraIntrinsics]") {
     auto K_expected = K_native;
     K_expected[0][0] *= sx;
     K_expected[1][1] *= sy;
-    K_expected[0][2] *= sx;
-    K_expected[1][2] *= sy;
+    K_expected[0][2] = (K_expected[0][2] + 0.5f) * sx - 0.5f;
+    K_expected[1][2] = (K_expected[1][2] + 0.5f) * sy - 0.5f;
 
     auto K_down = handler.getCameraIntrinsics(CameraBoardSocket::CAM_B, downW, downH);
 
@@ -659,6 +660,30 @@ TEST_CASE("Valid downscale; same aspect ratio", "[getCameraIntrinsics]") {
     REQUIRE(K_down[1][1] == Catch::Approx(K_expected[1][1]).margin(1e-6));
     REQUIRE(K_down[0][2] == Catch::Approx(K_expected[0][2]).margin(1e-6));
     REQUIRE(K_down[1][2] == Catch::Approx(K_expected[1][2]).margin(1e-6));
+}
+
+TEST_CASE("Scaled camera intrinsics equal the camera matrix of the scaled frame", "[getCameraIntrinsics]") {
+    auto handler = loadInvalidHandler();
+    const auto [native, width, height] = handler.getDefaultIntrinsics(CameraBoardSocket::CAM_B);
+    REQUIRE(width == 1920);
+    REQUIRE(height == 1200);
+    std::array<std::array<float, 3>, 3> intrinsics{};
+    for(size_t row = 0; row < 3; ++row)
+        for(size_t column = 0; column < 3; ++column) intrinsics[row][column] = native[row][column];
+    const auto check = [&](int resizeWidth, int resizeHeight, bool keepAspectRatio, const ImgTransformation& frame) {
+        CAPTURE(resizeWidth, resizeHeight, keepAspectRatio);
+        const auto scaled = handler.getCameraIntrinsics(CameraBoardSocket::CAM_B, resizeWidth, resizeHeight, {}, {}, keepAspectRatio);
+        const auto expected = frame.getIntrinsicMatrix();
+        for(size_t row = 0; row < 2; ++row)
+            for(size_t column = 0; column < 3; ++column) CHECK(scaled[row][column] == Catch::Approx(expected[row][column]).margin(1e-3));
+    };
+    check(640, 400, true, ImgTransformation(width, height, intrinsics).addScale(1 / 3.0f, 1 / 3.0f));
+    check(640, 480, false, ImgTransformation(width, height, intrinsics).addScale(1 / 3.0f, 0.4f));
+    check(640, 480, true, ImgTransformation(width, height, intrinsics).addScale(1 / 3.0f, 1 / 3.0f).addPadding(40, 40, 0, 0));
+    check(960, 540, true, ImgTransformation(width, height, intrinsics).addScale(0.5f, 0.5f).addCrop(0, 30, 960, 540));
+    const auto third = handler.getCameraIntrinsics(CameraBoardSocket::CAM_B, 640, 400);
+    CHECK(third[0][2] == Catch::Approx((native[0][2] + 0.5f) / 3 - 0.5f));
+    CHECK(third[1][2] == Catch::Approx((native[1][2] + 0.5f) / 3 - 0.5f));
 }
 
 TEST_CASE("Cropping updates principal point correctly", "[getCameraIntrinsics]") {

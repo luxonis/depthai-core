@@ -395,6 +395,8 @@ std::vector<std::vector<float>> CalibrationHandler::getCameraIntrinsics(
                 scaleW = std::min(scaleW, scaleH);
                 scaleMat = {{scaleW, 0, 0}, {0, scaleW, 0}, {0, 0, 1}};
                 intrinsicMatrix = matMul(scaleMat, intrinsicMatrix);
+                intrinsicMatrix[0][2] += 0.5f * (scaleMat[0][0] - 1);
+                intrinsicMatrix[1][2] += 0.5f * (scaleMat[1][1] - 1);
 
                 if(scaleW * eepromData.cameraData.at(cameraId).height < resizeHeight) {
                     intrinsicMatrix[1][2] += static_cast<float>(resizeHeight - eepromData.cameraData.at(cameraId).height * scaleW) / 2.0f;
@@ -409,6 +411,8 @@ std::vector<std::vector<float>> CalibrationHandler::getCameraIntrinsics(
 
                 scaleMat = {{scale, 0, 0}, {0, scale, 0}, {0, 0, 1}};
                 intrinsicMatrix = matMul(scaleMat, intrinsicMatrix);
+                intrinsicMatrix[0][2] += 0.5f * (scaleMat[0][0] - 1);
+                intrinsicMatrix[1][2] += 0.5f * (scaleMat[1][1] - 1);
                 if(scale * eepromData.cameraData.at(cameraId).height > resizeHeight) {
                     intrinsicMatrix[1][2] -= (eepromData.cameraData.at(cameraId).height * scale - resizeHeight) / 2;
                 } else if(scale * eepromData.cameraData.at(cameraId).width > resizeWidth) {
@@ -420,6 +424,8 @@ std::vector<std::vector<float>> CalibrationHandler::getCameraIntrinsics(
             float scaleY = resizeHeight / static_cast<float>(eepromData.cameraData.at(cameraId).height);
             scaleMat = {{scaleX, 0, 0}, {0, scaleY, 0}, {0, 0, 1}};
             intrinsicMatrix = matMul(scaleMat, intrinsicMatrix);
+            intrinsicMatrix[0][2] += 0.5f * (scaleMat[0][0] - 1);
+            intrinsicMatrix[1][2] += 0.5f * (scaleMat[1][1] - 1);
         }
     }
     if(resizeWidth != -1 || resizeHeight != -1) {

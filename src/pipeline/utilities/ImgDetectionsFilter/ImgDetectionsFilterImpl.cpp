@@ -10,6 +10,7 @@
 
 #include "depthai/utility/ImageManipImpl.hpp"
 #include "depthai/utility/Serialization.hpp"
+#include "pipeline/utilities/Alignment/AlignmentUtilities.hpp"
 #include "pipeline/utilities/Alignment/PointRemap.hpp"
 
 namespace dai {
@@ -219,7 +220,7 @@ class DetectionRound {
     }
     void findJoin(const ImgTransformation& target) {
         const auto model = target.getDistortionModel();
-        const auto intrinsics = target.getIntrinsicMatrix();
+        const auto intrinsics = pointCameraMatrix(target);
         upright = (model == CameraModel::Cylindrical || model == CameraModel::Equirectangular) && intrinsics[0][1] == 0 && intrinsics[1][0] == 0
                   && intrinsics[2][0] == 0 && intrinsics[2][1] == 0;
         const float wrap = 2 * std::acos(-1.0f) * std::abs(intrinsics[0][0] / intrinsics[2][2]);
@@ -288,7 +289,7 @@ class DetectionRound {
         return std::abs(winding) > period / 2 ? enclosePole(box, target) : box;
     }
     RotatedRect enclosePole(const RotatedRect& samples, const ImgTransformation& target) const {  // Rays span one hemisphere: sample middle is on the pole side
-        const auto intrinsics = target.getIntrinsicMatrix();
+        const auto intrinsics = pointCameraMatrix(target);
         const float equator = intrinsics[1][2] / intrinsics[2][2];
         const bool above = samples.center.y < equator;
         float pole = above ? 0.0f : static_cast<float>(size.second);  // Cylindrical poles lie at infinity: extend to the canvas edge

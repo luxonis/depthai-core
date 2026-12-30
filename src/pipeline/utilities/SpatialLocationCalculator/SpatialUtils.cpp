@@ -121,7 +121,7 @@ float DepthStats::calculateDepth(SpatialLocationCalculatorAlgorithm algo) {
 }
 
 dai::Point3f calculateSpatialCoordinates(float z, const dai::ImgTransformation& transformation, dai::Point2f center) {
-    const auto ray = matrix::matVecMul(transformation.getIntrinsicMatrixInv(), {center.x, center.y, 1.0f});
+    const auto ray = matrix::matVecMul(transformation.getIntrinsicMatrixInv(), {center.x - 0.5f, center.y - 0.5f, 1.0f});
     return dai::Point3f(ray[0] / ray[2] * z, ray[1] / ray[2] * z, z);
 }
 

@@ -33,10 +33,10 @@ uint16_t depthAt(const dai::ImgFrame& image, size_t index) {
 TEST_CASE("Align MessageGroup preserves registered colors, depth and metadata", "[align][group]") {
     const std::array<std::array<float, 3>, 3> k = {{{8, 0, 4}, {0, 8, 4}, {0, 0, 1}}};
     const dai::Extrinsics extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
-    const dai::ImgTransformation source(8, 8, k, dai::CameraModel::Perspective, {}, extrinsics);
+    const dai::ImgTransformation source(9, 9, k, dai::CameraModel::Perspective, {}, extrinsics);
     auto target = source;
     const bool downscale = GENERATE(false, true);
-    if(downscale) target.addScale(0.5f, 0.5f);
+    if(downscale) target.addScale(1 / 3.0f, 1 / 3.0f);
 
     dai::Pipeline pipeline(false);
     auto align = pipeline.create<dai::node::Align>();
@@ -48,16 +48,16 @@ TEST_CASE("Align MessageGroup preserves registered colors, depth and metadata", 
     auto output = align->outputAligned.createOutputQueue();
     auto passthrough = align->passthroughInput.createOutputQueue();
 
-    std::vector<uint16_t> depths(64, 0);
-    std::vector<uint8_t> gray(64, 0);
-    std::vector<uint8_t> planar(64 * 3, 0);
-    depths[4 * 8 + 3] = 2000;
-    depths[4 * 8 + 4] = 1000;
-    gray[4 * 8 + 3] = 50;
-    gray[4 * 8 + 4] = 200;
+    std::vector<uint16_t> depths(81, 0);
+    std::vector<uint8_t> gray(81, 0);
+    std::vector<uint8_t> planar(81 * 3, 0);
+    depths[4 * 9 + 3] = 2000;
+    depths[4 * 9 + 4] = 1000;
+    gray[4 * 9 + 3] = 50;
+    gray[4 * 9 + 4] = 200;
     for(size_t plane = 0; plane < 3; ++plane) {
-        planar[plane * 64 + 4 * 8 + 3] = 10 + plane;
-        planar[plane * 64 + 4 * 8 + 4] = 100 + plane;
+        planar[plane * 81 + 4 * 9 + 3] = 10 + plane;
+        planar[plane * 81 + 4 * 9 + 4] = 100 + plane;
     }
     auto group = std::make_shared<dai::MessageGroup>();
     group->setSequenceNum(123);
@@ -89,7 +89,7 @@ TEST_CASE("Align MessageGroup preserves registered colors, depth and metadata", 
     CHECK(depth->getWidth() == width);
     CHECK(depth->getHeight() == height);
     CHECK(depth->transformation.isEqualTransformation(target));
-    const size_t pixel = downscale ? 2 * width + 2 : 4 * width + 4;
+    const size_t pixel = downscale ? width + 1 : 4 * width + 4;
     CHECK(depthAt(*depth, pixel) == 1000);
     CHECK(color->getData()[pixel] == 200);
     for(size_t plane = 0; plane < 3; ++plane) CHECK(rgb->getData()[plane * width * height + pixel] == 100 + plane);
@@ -98,7 +98,7 @@ TEST_CASE("Align MessageGroup preserves registered colors, depth and metadata", 
     CHECK(passthrough->get<dai::MessageGroup>(std::chrono::seconds(5), timedOut) == group);
     REQUIRE_FALSE(timedOut);
 
-    reference->send(frame(dai::ImgFrame::Type::GRAY8, source, std::vector<uint8_t>(64)));
+    reference->send(frame(dai::ImgFrame::Type::GRAY8, source, std::vector<uint8_t>(81)));
     input->send(frame(dai::ImgFrame::Type::GRAY8, source, gray));
     auto single = output->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
     REQUIRE_FALSE(timedOut);

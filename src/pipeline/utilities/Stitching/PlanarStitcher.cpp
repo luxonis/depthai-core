@@ -198,6 +198,9 @@ void PlanarStitcher::prepare(const std::vector<ImgTransformation>& transformatio
 
         ImgTransformation cachedTransformation = transformations[i];  // Mutable copy: prime the crop cache before the parallel read-only lookups
         cachedTransformation.getDstMaskPt(0, 0);
+        const auto cameraMatrix = transformations[i].getIntrinsicMatrix();
+        const auto model = transformations[i].getDistortionModel();
+        const auto coefficients = transformations[i].getDistortionCoefficients();
         const Mat3 toCamera = poses[i].rotation.transposed();
         imgproc::parallelFor(height, PLANE_MAP_NS_PER_PIXEL * width * height, [&](int y) {
             auto* mapRow = mapView.row<float>(y);
@@ -218,8 +221,10 @@ void PlanarStitcher::prepare(const std::vector<ImgTransformation>& transformatio
                 const Vec3 inCamera = detail::mul(toCamera, toPoint);
                 if(inCamera[2] <= DEPTH_EPS) continue;
 
-                const auto projected =
-                    transformations[i].project3DPoint({static_cast<float>(inCamera[0]), static_cast<float>(inCamera[1]), static_cast<float>(inCamera[2])});
+                const auto distorted =
+                    distortPoint({static_cast<float>(inCamera[0] / inCamera[2]), static_cast<float>(inCamera[1] / inCamera[2]), 1.0f}, model, coefficients);
+                const auto pixel = matrix::matVecMul(cameraMatrix, distorted);
+                const Point2f projected(pixel[0] / pixel[2], pixel[1] / pixel[2]);
                 if(projected.x < 0.0f || projected.y < 0.0f || projected.x > static_cast<float>(sourceWidth) - 1.0f
                    || projected.y > static_cast<float>(sourceHeight) - 1.0f) {
                     continue;
