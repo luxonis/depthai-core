@@ -105,7 +105,6 @@ TEST_CASE("Rect remap through a horizontal flip returns the form nearest to the 
     REQUIRE_THAT(result.angle, Catch::Matchers::WithinAbs(expectedAngle, 1e-2));
     REQUIRE_THAT(result.size.width, Catch::Matchers::WithinAbs(expectedWidth, 0.1));
     REQUIRE_THAT(result.size.height, Catch::Matchers::WithinAbs(expectedHeight, 0.1));
-    // The geometry is the mirror image of the source.
     const auto sourceOuter = rect.getOuterRect();
     const std::array<float, 4> expectedOuter{800 - sourceOuter[2], sourceOuter[1], 800 - sourceOuter[0], sourceOuter[3]};
     const auto outer = result.getOuterRect();

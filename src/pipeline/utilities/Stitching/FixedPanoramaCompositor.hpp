@@ -19,11 +19,11 @@ class FixedPanoramaCompositor {
    public:
     enum class Composition { BLENDED, DIRECT };
 
-    struct Ground {                 // Plane out to wallDistance from the eye, a vertical wall beyond; panorama frame, centimeters
-        detail::Vec3 point{};       ///< A point on the ground
-        detail::Vec3 up{};          ///< Unit normal of the ground, on the side of the cameras
-        double wallDistance = 0.0;  ///< Horizontal distance from the eye to the wall, beyond every camera
-        detail::Vec3 eye{};         ///< Center the panorama is seen from
+    struct Ground {  // Plane out to wallDistance from the eye, a vertical wall beyond; panorama frame, centimeters
+        detail::Vec3 point{};
+        detail::Vec3 up{};
+        double wallDistance = 0.0;
+        detail::Vec3 eye{};
     };
 
     struct Config {
@@ -32,7 +32,7 @@ class FixedPanoramaCompositor {
         double compositingResolution = -1.0;
         double seamEstimationResolution = 0.1;
         Composition composition = Composition::BLENDED;
-        std::optional<Ground> ground;  // Projects onto the ground using the camera centers; without it they share one center
+        std::optional<Ground> ground;
     };
 
     void setConfig(const Config& config);
@@ -49,7 +49,7 @@ class FixedPanoramaCompositor {
 
     imgproc::RectI getCanvas() const;  // In warper coordinates; its top-left is panorama pixel (0, 0)
 
-    double getWarperScale() const;  // Radius of the projection surface in pixels
+    double getWarperScale() const;
 
     void getSourceMask(size_t sourceIndex, const imgproc::ImageView& dst) const;
 

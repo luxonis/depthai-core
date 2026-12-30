@@ -34,8 +34,7 @@ class FixedBlender {
                                                double seamResolution,
                                                imgproc::Border borderMode);
 
-    void blend(const std::vector<imgproc::ConstImageView>& images,
-               const imgproc::ImageView& dst);  // Also moves the exposure gains toward this group's overlaps
+    void blend(const std::vector<imgproc::ConstImageView>& images, const imgproc::ImageView& dst);
 
    private:
     struct Part {

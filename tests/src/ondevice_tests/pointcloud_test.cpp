@@ -117,7 +117,6 @@ TEST_CASE("PointCloud compensates perspective distortion in depth rays") {
     const auto points = pointCloudData->getPoints();
     REQUIRE(points.size() == W * H);
 
-    // The centre pixel has no radial distortion and lies on the optical axis.
     const auto& centre = points[CY_PIXEL * W + CX_PIXEL];
     REQUIRE(centre.x == Catch::Approx(0.f));
     REQUIRE(centre.y == Catch::Approx(0.f));
@@ -130,7 +129,6 @@ TEST_CASE("PointCloud compensates perspective distortion in depth rays") {
     REQUIRE(right.y == Catch::Approx(0.f));
     REQUIRE(right.z == Catch::Approx(DEPTH_MM));
 
-    // Radial distortion is symmetric around the principal point.
     const auto& left = points[1 * W + 0];
     REQUIRE(left.x == Catch::Approx(-EXPECTED_UNDISTORTED_X_MM).epsilon(0.0001f));
     REQUIRE(left.y == Catch::Approx(0.f));
@@ -139,15 +137,7 @@ TEST_CASE("PointCloud compensates perspective distortion in depth rays") {
     pipeline.stop();
 }
 
-// ============================================================================
-// Colorization proceeds with mismatched extrinsics (warning logged, no skip)
-// ============================================================================
 TEST_CASE("Colorization proceeds despite mismatched frame extrinsics") {
-    // This test verifies that when depth and color frames have different
-    // toCameraSocket extrinsics, the PointCloud node still produces a
-    // colorized point cloud (with a warning log) rather than falling back to
-    // depth-only output.
-
     dai::Pipeline pipeline;
 
     auto pc = pipeline.create<dai::node::PointCloud>();
@@ -162,15 +152,12 @@ TEST_CASE("Colorization proceeds despite mismatched frame extrinsics") {
     constexpr unsigned W = 4, H = 4;
     std::array<std::array<float, 3>, 3> intrinsics = {{{100.f, 0.f, 2.f}, {0.f, 100.f, 2.f}, {0.f, 0.f, 1.f}}};
 
-    // Depth extrinsics → CAM_B
     dai::Extrinsics depthExt({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, 0}, dai::CameraBoardSocket::CAM_B);
     dai::ImgTransformation depthTransform(W, H, intrinsics, dai::CameraModel::Perspective, {}, depthExt);
 
-    // Color extrinsics → CAM_A (mismatched!)
     dai::Extrinsics colorExt({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, 0}, dai::CameraBoardSocket::CAM_A);
     dai::ImgTransformation colorTransform(W, H, intrinsics, dai::CameraModel::Perspective, {}, colorExt);
 
-    // Create synthetic depth frame (RAW16)
     auto depthFrame = std::make_shared<dai::ImgFrame>();
     depthFrame->setWidth(W);
     depthFrame->setHeight(H);
@@ -181,31 +168,27 @@ TEST_CASE("Colorization proceeds despite mismatched frame extrinsics") {
     depthFrame->setData(std::move(depthBytes));
     depthFrame->setTransformation(depthTransform);
 
-    // Create synthetic color frame (RGB888i) — same size
     auto colorFrame = std::make_shared<dai::ImgFrame>();
     colorFrame->setWidth(W);
     colorFrame->setHeight(H);
     colorFrame->setType(dai::ImgFrame::Type::RGB888i);
     std::vector<uint8_t> colorData(W * H * 3, 0);
     for(unsigned i = 0; i < W * H; ++i) {
-        colorData[i * 3 + 0] = 100;  // R
-        colorData[i * 3 + 1] = 150;  // G
-        colorData[i * 3 + 2] = 200;  // B
+        colorData[i * 3 + 0] = 100;
+        colorData[i * 3 + 1] = 150;
+        colorData[i * 3 + 2] = 200;
     }
     colorFrame->setData(std::move(colorData));
     colorFrame->setTransformation(colorTransform);
 
-    // Send frames
     depthInQ->send(depthFrame);
     colorInQ->send(colorFrame);
 
-    // Get output — should be colorized despite extrinsics mismatch
     auto pcd = outQ->get<dai::PointCloudData>();
     REQUIRE(pcd != nullptr);
     REQUIRE(pcd->isColor());
     REQUIRE(pcd->getWidth() > 0);
 
-    // Verify color data is present
     auto points = pcd->getPointsRGB();
     REQUIRE(!points.empty());
     for(const auto& p : points) {
@@ -219,14 +202,7 @@ TEST_CASE("Colorization proceeds despite mismatched frame extrinsics") {
     pipeline.stop();
 }
 
-// ============================================================================
-// Colorization proceeds with mismatched intrinsics (warning logged, no skip)
-// ============================================================================
 TEST_CASE("Colorization proceeds despite mismatched frame intrinsics") {
-    // This test verifies that when depth and color frames have different
-    // intrinsic matrices, the PointCloud node still produces a colorized
-    // point cloud (with a warning log) rather than falling back to depth-only.
-
     dai::Pipeline pipeline;
 
     auto pc = pipeline.create<dai::node::PointCloud>();
@@ -240,7 +216,6 @@ TEST_CASE("Colorization proceeds despite mismatched frame intrinsics") {
 
     constexpr unsigned W = 4, H = 4;
 
-    // Different intrinsics for depth and color
     std::array<std::array<float, 3>, 3> depthIntrinsics = {{{100.f, 0.f, 2.f}, {0.f, 100.f, 2.f}, {0.f, 0.f, 1.f}}};
     std::array<std::array<float, 3>, 3> colorIntrinsics = {{{200.f, 0.f, 3.f}, {0.f, 200.f, 3.f}, {0.f, 0.f, 1.f}}};
 
@@ -248,7 +223,6 @@ TEST_CASE("Colorization proceeds despite mismatched frame intrinsics") {
     dai::ImgTransformation depthTransform(W, H, depthIntrinsics, dai::CameraModel::Perspective, {}, ext);
     dai::ImgTransformation colorTransform(W, H, colorIntrinsics, dai::CameraModel::Perspective, {}, ext);
 
-    // Create synthetic depth frame (RAW16)
     auto depthFrame = std::make_shared<dai::ImgFrame>();
     depthFrame->setWidth(W);
     depthFrame->setHeight(H);
@@ -259,7 +233,6 @@ TEST_CASE("Colorization proceeds despite mismatched frame intrinsics") {
     depthFrame->setData(std::move(depthBytes));
     depthFrame->setTransformation(depthTransform);
 
-    // Create synthetic color frame (RGB888i)
     auto colorFrame = std::make_shared<dai::ImgFrame>();
     colorFrame->setWidth(W);
     colorFrame->setHeight(H);
@@ -294,15 +267,7 @@ TEST_CASE("Colorization proceeds despite mismatched frame intrinsics") {
     pipeline.stop();
 }
 
-// ============================================================================
-// Colorization proceeds with mismatched distortion (warning logged, no skip)
-// ============================================================================
 TEST_CASE("Colorization proceeds despite mismatched frame distortion") {
-    // This test verifies that when depth and color frames have different
-    // distortion models or coefficients, the PointCloud node still produces
-    // a colorized point cloud (with a warning log) rather than falling back
-    // to depth-only.
-
     dai::Pipeline pipeline;
 
     auto pc = pipeline.create<dai::node::PointCloud>();
@@ -319,11 +284,9 @@ TEST_CASE("Colorization proceeds despite mismatched frame distortion") {
 
     dai::Extrinsics ext({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, 0}, dai::CameraBoardSocket::CAM_B);
 
-    // Different distortion: depth has no distortion, color has some coefficients
     dai::ImgTransformation depthTransform(W, H, intrinsics, dai::CameraModel::Perspective, {}, ext);
     dai::ImgTransformation colorTransform(W, H, intrinsics, dai::CameraModel::Fisheye, {0.1f, -0.2f, 0.0f, 0.0f, 0.05f}, ext);
 
-    // Create synthetic depth frame (RAW16)
     auto depthFrame = std::make_shared<dai::ImgFrame>();
     depthFrame->setWidth(W);
     depthFrame->setHeight(H);
@@ -334,7 +297,6 @@ TEST_CASE("Colorization proceeds despite mismatched frame distortion") {
     depthFrame->setData(std::move(depthBytes));
     depthFrame->setTransformation(depthTransform);
 
-    // Create synthetic color frame (RGB888i)
     auto colorFrame = std::make_shared<dai::ImgFrame>();
     colorFrame->setWidth(W);
     colorFrame->setHeight(H);
@@ -369,13 +331,7 @@ TEST_CASE("Colorization proceeds despite mismatched frame distortion") {
     pipeline.stop();
 }
 
-// ============================================================================
-// Colorization proceeds with mismatched distortion coefficients (same model)
-// ============================================================================
 TEST_CASE("Colorization proceeds despite mismatched distortion coefficients") {
-    // This test exercises the coefficient-comparison branch: same distortion
-    // model on both frames but different coefficient values.
-
     dai::Pipeline pipeline;
 
     auto pc = pipeline.create<dai::node::PointCloud>();
@@ -392,11 +348,9 @@ TEST_CASE("Colorization proceeds despite mismatched distortion coefficients") {
 
     dai::Extrinsics ext({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, 0}, dai::CameraBoardSocket::CAM_B);
 
-    // Same model (Fisheye) but different coefficients
     dai::ImgTransformation depthTransform(W, H, intrinsics, dai::CameraModel::Fisheye, {0.1f, -0.2f, 0.0f, 0.0f, 0.05f}, ext);
     dai::ImgTransformation colorTransform(W, H, intrinsics, dai::CameraModel::Fisheye, {0.3f, -0.1f, 0.01f, 0.0f, 0.02f}, ext);
 
-    // Create synthetic depth frame (RAW16)
     auto depthFrame = std::make_shared<dai::ImgFrame>();
     depthFrame->setWidth(W);
     depthFrame->setHeight(H);
@@ -407,7 +361,6 @@ TEST_CASE("Colorization proceeds despite mismatched distortion coefficients") {
     depthFrame->setData(std::move(depthBytes));
     depthFrame->setTransformation(depthTransform);
 
-    // Create synthetic color frame (RGB888i)
     auto colorFrame = std::make_shared<dai::ImgFrame>();
     colorFrame->setWidth(W);
     colorFrame->setHeight(H);

@@ -43,7 +43,7 @@
     #include "depthai/pipeline/datatype/AutoCalibrationResult.hpp"
     #include "depthai/pipeline/datatype/DynamicCalibrationControl.hpp"
     #include "depthai/pipeline/datatype/DynamicCalibrationResults.hpp"
-#endif  // DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
+#endif
 #include "PacketizedData.hpp"
 #include "depthai/pipeline/datatype/AlignConfig.hpp"
 #include "depthai/pipeline/datatype/DatatypeEnum.hpp"
@@ -173,7 +173,7 @@ std::shared_ptr<ADatatype> StreamMessageParser::parseMessage(streamPacketDesc_t*
     auto* const metadataStart = packet->data + bufferLength;
 
     switch(objectType) {
-        case DatatypeEnum::ADatatype: {  // No metadata is serialized for ADatatype
+        case DatatypeEnum::ADatatype: {
             auto pBuf = std::make_shared<ADatatype>();
             return pBuf;
         }
@@ -418,7 +418,7 @@ std::shared_ptr<ADatatype> StreamMessageParser::parseMessage(streamPacketDesc_t*
         case DatatypeEnum::MultiDeviceCalibrationControl:
         case DatatypeEnum::MultiDeviceCalibrationResult:
             throw std::runtime_error("Cannot parse beta datatype: depthai-core was built without beta support");
-#endif  // DEPTHAI_HAVE_BETA
+#endif
 #ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
         case DatatypeEnum::DynamicCalibrationControl:
             return parseDatatype<DynamicCalibrationControl>(metadataStart, serializedObjectSize, data);
@@ -456,7 +456,7 @@ std::shared_ptr<ADatatype> StreamMessageParser::parseMessage(streamPacketDesc_t*
         case DatatypeEnum::CalibrationMetrics:
         case DatatypeEnum::CoverageData:
             break;
-#endif  // DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
+#endif
         case DatatypeEnum::RecordControl:
             return parseDatatype<RecordControl>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::RecordStatus:

@@ -4,18 +4,18 @@ using dai::DeviceBase;
 using dai::DeviceInfo;
 using dai::XLinkConnection;
 
-static void noFilter() {  // Of the environment of the user
+static void noFilter() {
     for(auto name : {"DEPTHAI_DEVICE_ID_LIST", "DEPTHAI_DEVICE_NAME_LIST", "DEPTHAI_DEVICE_MXID_LIST", "DEPTHAI_PLATFORM", "DEPTHAI_PROTOCOL"}) unsetenv(name);
 }
 
-struct Lab {  // One camera in each state
+struct Lab {
     std::array<FakeCamera, 6> cameras{FakeCamera(X_LINK_MYRIAD_X),
                                       FakeCamera(X_LINK_MYRIAD_X),
                                       FakeCamera(X_LINK_RVC4),
                                       FakeCamera(X_LINK_RVC4),
                                       FakeCamera(X_LINK_RVC4),
                                       FakeCamera(X_LINK_RVC4)};
-    std::set<std::string> permitted, available;  // The environment permits the cameras 0 to 4. A host can take them when they are not booted
+    std::set<std::string> permitted, available;
 
     Lab() {
         const std::array<XLinkDeviceState_t, 6> states = {
@@ -47,7 +47,7 @@ struct Lab {  // One camera in each state
                 const bool ours = std::any_of(cameras.begin(), cameras.end(), [&](const auto& c) { return c.id == d.getDeviceId(); });
                 if(ours || alone()) mine.push_back(d), found.insert(d.getDeviceId());
             }
-            CHECK(std::includes(wanted.begin(), wanted.end(), found.begin(), found.end()));  // Never a camera that is not permitted
+            CHECK(std::includes(wanted.begin(), wanted.end(), found.begin(), found.end()));
             return found == wanted;
         });
         CHECK(complete);
@@ -82,14 +82,14 @@ TEST_CASE("a search for a bootloader finds the free cameras, and takes one with 
 }
 TEST_CASE("a host takes a camera with a bootloader first, then a camera that started from its flash", "[.]") {
     Lab lab;
-    for(size_t n : {0, 1}) {  // Then the camera is in use
+    for(size_t n : {0, 1}) {
         CAPTURE(n);
         CHECK(soon([&] { return std::get<1>(DeviceBase::getFirstAvailableDevice()).getDeviceId() == lab.cameras[n].id; }));
         lab.cameras[n].state = X_LINK_GATE_BOOTED;
     }
     const auto [found, info] = DeviceBase::getAnyAvailableDevice(20s);
     CHECK(found);
-    CHECK((info.getDeviceId() == lab.cameras[2].id || info.getDeviceId() == lab.cameras[3].id));  // The others are in use
+    CHECK((info.getDeviceId() == lab.cameras[2].id || info.getDeviceId() == lab.cameras[3].id));
 }
 
 TEST_CASE("a camera is found by its id in the state that the host wants", "[.]") {
@@ -138,7 +138,7 @@ TEST_CASE("a host waits for a camera that is in use until it is free, but not lo
     Joined other;
     if(mode() == "released") {
         other.t = std::thread([&] {
-            soon([&] { return fake.camera.searches > 1; });  // The host saw that it is in use
+            soon([&] { return fake.camera.searches > 1; });
             fake.camera.state = X_LINK_BOOTLOADER;
         });
     }
@@ -150,7 +150,7 @@ TEST_CASE("a host waits for a camera that is in use until it is free, but not lo
     CHECK(device.getDeviceInfo().getDeviceId() == fake.camera.id);
     CHECK(device.getPlatform() == dai::Platform::RVC2);
     CHECK(fake.booted.empty() == (mode() == "held"));
-    if(mode() == "held") CHECK(time >= 300ms);  // DEPTHAI_SEARCH_TIMEOUT. Then the host tries it
+    if(mode() == "held") CHECK(time >= 300ms);
 }
 
 TEST_CASE("the search time comes from the environment, and a bad value gives 10 seconds", "[.]") {
@@ -170,7 +170,7 @@ TEST_CASE("a connection to a camera that is away ends after the boot time", "[.]
 TEST_CASE("the watchdog can be off", "[.]") {
     FakeCamera camera;
     dai::Device device(camera.info());
-    CHECK_FALSE(soon([&] { return camera.pings > 0; }, 100ms));  // With a watchdog, the first ping comes at once
+    CHECK_FALSE(soon([&] { return camera.pings > 0; }, 100ms));
     CHECK_FALSE(device.isClosed());
     CHECK(device.getDeviceId() == camera.id);
 }

@@ -32,7 +32,6 @@ TEST_CASE("Send large messages") {
 
     bool hasTimedOut = false;
     auto msg = queue->get<dai::MessageGroup>(std::chrono::seconds(20), hasTimedOut);
-    // Check that all messages are received
     REQUIRE(!hasTimedOut);
     REQUIRE(msg != nullptr);
     REQUIRE(msg->getNumMessages() == 3);
@@ -41,7 +40,6 @@ TEST_CASE("Send large messages") {
     }
 }
 
-// // TODO(asahtik): Does not work on windows[issue](https://github.com/luxonis/depthai-core/issues/929) is fixed
 TEST_CASE("Sync - demux") {
     auto buf1Ts = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
     auto buf2Ts = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
@@ -86,9 +84,8 @@ TEST_CASE("MessageGroup ping-pong without XLink") {
     auto buf2Ts = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
 
     dai::Pipeline pipeline;
-    // Create nodes that are required
     auto sync = pipeline.create<dai::node::Sync>();
-    sync->setSyncThreshold(std::chrono::milliseconds(100));  // Should let the messages through
+    sync->setSyncThreshold(std::chrono::milliseconds(100));
     auto demux = pipeline.create<dai::node::MessageDemux>();
     sync->out.link(demux->input);
 
@@ -97,40 +94,32 @@ TEST_CASE("MessageGroup ping-pong without XLink") {
     auto outQ1 = demux->outputs["msg1"].createOutputQueue();
     auto outQ2 = demux->outputs["msg2"].createOutputQueue();
     pipeline.start();
-    // Buffer 1
     auto buf1 = std::make_shared<dai::Buffer>();
     std::vector<uint8_t> buf1Data = {1, 2, 3, 4, 5};
     buf1->setData(buf1Data);
     buf1->setTimestamp(buf1Ts);
 
-    // Image Frame
     auto img1 = std::make_shared<dai::ImgFrame>();
     std::vector<uint8_t> buf2Data = {6, 7, 8, 9, 10};
     img1->setData(buf2Data);
     img1->setTimestamp(buf2Ts);
     img1->setSize({5, 6});
 
-    // Sending the data to queues
     inQ1->send(buf1);
     inQ2->send(img1);
 
-    // Receiving the data back
     auto out1 = outQ1->get<dai::Buffer>();
     auto out2 = outQ2->get<dai::ImgFrame>();
 
-    // Verify buffer data
     REQUIRE(out1 != nullptr);
     REQUIRE(out2 != nullptr);
 
-    // Compare timestamps
     REQUIRE(out1->getTimestamp() == buf1Ts);
     REQUIRE(out2->getTimestamp() == buf2Ts);
 
-    // Compare data using dai::span
     REQUIRE((out1->getData() == buf1Data));
     REQUIRE((out2->getData() == buf2Data));
 
-    // Check image frame size
     REQUIRE(out2->getWidth() == 5);
     REQUIRE(out2->getHeight() == 6);
 }

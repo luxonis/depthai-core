@@ -48,7 +48,6 @@ double calculateImageDifference(const cv::Mat& img1, const cv::Mat& img2, int bl
 
     int numChannels = img1.channels();
 
-    // Resize images to be the same size and divisible by blockSize
     cv::Size commonSize = img1.size();
     commonSize.width -= commonSize.width % blockSize;
     commonSize.height -= commonSize.height % blockSize;
@@ -70,8 +69,7 @@ double calculateImageDifference(const cv::Mat& img1, const cv::Mat& img2, int bl
 
             cv::Mat hist1, hist2;
             if(numChannels == 3) {
-                // Compute color histograms
-                int histSize[] = {8, 8, 8};  // BGR histogram
+                int histSize[] = {8, 8, 8};
                 float range[] = {0, 256};
                 const float* ranges[] = {range, range, range};
                 int channels[] = {0, 1, 2};
@@ -79,7 +77,6 @@ double calculateImageDifference(const cv::Mat& img1, const cv::Mat& img2, int bl
                 cv::calcHist(&block1, 1, channels, cv::Mat(), hist1, 3, histSize, ranges, true, false);
                 cv::calcHist(&block2, 1, channels, cv::Mat(), hist2, 3, histSize, ranges, true, false);
             } else if(numChannels == 1) {
-                // Compute grayscale histogram
                 int histSize = 256;
                 float range[] = {0, 256};
                 const float* ranges[] = {range};
@@ -268,7 +265,6 @@ void runCpuGpuBackendComparison(
 
 TEST_CASE("Host and Device impl comparison") {
     dai::Pipeline p;
-    // Use multiple manips to properly check DS for different types
     auto manipDeviceGRAY8 = p.create<dai::node::ImageManip>();
     manipDeviceGRAY8->setRunOnHost(false);
     manipDeviceGRAY8->inputConfig.setReusePreviousMessage(false);
@@ -397,16 +393,13 @@ TEST_CASE("Host and Device impl comparison") {
 
     p.start();
 
-    // Check operations: crop, scale up, scale down, background
     {
-        // Full scale down
         std::cout << "FSD" << std::endl;
         auto cfg = std::make_shared<dai::ImageManipConfig>();
         cfg->setOutputSize(300, 300, dai::ImageManipConfig::ResizeMode::STRETCH);
         doConfig(cfg);
     }
     {
-        // Full scale up
         std::cout << "FSU" << std::endl;
         auto cfg = std::make_shared<dai::ImageManipConfig>();
         cfg->setOutputSize(1000, 1000, dai::ImageManipConfig::ResizeMode::STRETCH);
@@ -415,26 +408,22 @@ TEST_CASE("Host and Device impl comparison") {
     {
         std::cout << "C" << std::endl;
         auto cfg = std::make_shared<dai::ImageManipConfig>();
-        // Lenna should be 512x512
         cfg->addCrop(100, 50, 400, 400);
         doConfig(cfg);
     }
     {
-        // Letterbox scale up
         std::cout << "LSU" << std::endl;
         auto cfg = std::make_shared<dai::ImageManipConfig>();
         cfg->setOutputSize(1000, 800, dai::ImageManipConfig::ResizeMode::LETTERBOX);
         doConfig(cfg);
     }
     {
-        // Letterbox scale down
         std::cout << "LSD" << std::endl;
         auto cfg = std::make_shared<dai::ImageManipConfig>();
         cfg->setOutputSize(400, 300, dai::ImageManipConfig::ResizeMode::LETTERBOX);
         doConfig(cfg);
     }
     {
-        // Setting background
         std::cout << "BS" << std::endl;
         auto cfg = std::make_shared<dai::ImageManipConfig>();
         cfg->setOutputSize(1000, 1000, dai::ImageManipConfig::ResizeMode::NONE);
@@ -442,7 +431,6 @@ TEST_CASE("Host and Device impl comparison") {
         doConfig(cfg);
     }
     {
-        // Setting background
         std::cout << "BM" << std::endl;
         auto cfg = std::make_shared<dai::ImageManipConfig>();
         cfg->setOutputSize(1000, 1000, dai::ImageManipConfig::ResizeMode::NONE);
@@ -573,7 +561,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
     p.start();
     inputQueue->send(inputFrame);
 
-    // Scale up
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(2048, 1024);
@@ -584,7 +571,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
         REQUIRE(outFrame->getHeight() == 1024);
     }
 
-    // Scale up crop
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(1500, 1500, dai::ImageManipConfig::ResizeMode::CENTER_CROP);
@@ -595,7 +581,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
         REQUIRE(outFrame->getHeight() == 1500);
     }
 
-    // Scale up letterbox
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(1500, 1500, dai::ImageManipConfig::ResizeMode::LETTERBOX);
@@ -606,7 +591,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
         REQUIRE(outFrame->getHeight() == 1500);
     }
 
-    // Scale up letterbox bg
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(1500, 1500, dai::ImageManipConfig::ResizeMode::LETTERBOX);
@@ -618,7 +602,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
         REQUIRE(outFrame->getHeight() == 1500);
     }
 
-    // Scale down
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(600, 400);
@@ -629,7 +612,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
         REQUIRE(outFrame->getHeight() == 400);
     }
 
-    // Scale down crop
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(600, 400, dai::ImageManipConfig::ResizeMode::CENTER_CROP);
@@ -640,7 +622,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
         REQUIRE(outFrame->getHeight() == 400);
     }
 
-    // Scale down letterbox
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(600, 400, dai::ImageManipConfig::ResizeMode::LETTERBOX);
@@ -651,7 +632,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
         REQUIRE(outFrame->getHeight() == 400);
     }
 
-    // Scale down letterbox bg
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(600, 400, dai::ImageManipConfig::ResizeMode::LETTERBOX);
@@ -663,7 +643,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
         REQUIRE(outFrame->getHeight() == 400);
     }
 
-    // Crop
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->addCrop(100, 200, 600, 400);
@@ -674,7 +653,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
         REQUIRE(outFrame->getHeight() == 400);
     }
 
-    // Affine
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->addCropRotatedRect(dai::RotatedRect(dai::Point2f(350, 250), dai::Size2f(600, 400), 20));
@@ -685,7 +663,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
         REQUIRE(outFrame->getHeight() == 400);
     }
 
-    // Scale down small
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->addCrop(100, 100, 199, 199);

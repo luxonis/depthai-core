@@ -56,8 +56,8 @@ class DeviceReplayCache;
  * The core of depthai device for RAII, connects to device and maintains watchdog, timesync, ...
  */
 class DeviceBase {
-    friend class PipelineImpl;      // Needed for reconnections
-    friend class CrashDumpManager;  // Needed for gate access during crash dump collection
+    friend class PipelineImpl;
+    friend class CrashDumpManager;
     friend class DeviceReplayCache;
 
    public:
@@ -1504,7 +1504,7 @@ class DeviceBase {
     void setActiveTelemetryPipeline(std::string telemetryPipelineId, nlohmann::json imuNode);
     std::atomic<DeviceState> pipelineDeviceState{DeviceState::RUNNING};
     std::atomic<bool> crashDumpHandled{false};
-    std::atomic<bool> isClosing{false};  // if true, don't attempt to reconnect
+    std::atomic<bool> isClosing{false};
     std::function<void(ReconnectionStatus)> reconnectionCallback = nullptr;
 
     void notifyPipelineDeviceState(DeviceState state);

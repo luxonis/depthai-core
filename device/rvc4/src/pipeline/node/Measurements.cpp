@@ -60,7 +60,7 @@ void Measurements::readStatsCpu(std::vector<cpuData>& entries, cpuData& total) {
     std::string fileStatName = "/proc/stat";
     std::ifstream fileStat(fileStatName);
 
-    if(!fileStat) {  // Check if file was opened successfully
+    if(!fileStat) {
         logger->warn("Cannot get info about CPU load");
         logger->warn("Couldn't open file: {}", fileStatName);
         return;
@@ -91,7 +91,7 @@ void Measurements::readStatsCpu(std::vector<cpuData>& entries, cpuData& total) {
 
             if(entry.cpu == strTot) {
                 total = entry;
-                entries.pop_back();  // Store total separately
+                entries.pop_back();
             }
         }
     }
@@ -115,7 +115,7 @@ dai::MemoryInfo Measurements::getMemoryInfo() {
         std::string value;
         if(iss >> name >> value) {
             name.pop_back();
-            params[name] = std::stol(value) * 1024;  // Convert to bytes from kilobytes
+            params[name] = std::stol(value) * 1024;
         } else {
             std::cout << meminfoFileName << "has wrong format: " << line << '\n';
             return memoryInfo;
@@ -179,7 +179,7 @@ dai::ChipTemperatureRVC4 Measurements::getChipTemperature() {
         chipTemp.video = chipTemps.at("video");
         chipTemp.ddr = chipTemps.at("ddr");
         chipTemp.camera = chipTemps.at("camera-0");
-        chipTemp.average = .0f;  // Init average to 0
+        chipTemp.average = .0f;
         for(auto& el : chipTemps) {
             chipTemp.average += el.second;
         }
@@ -200,12 +200,12 @@ void Measurements::readSystemInformation(dai::SystemInformationRVC4& pSysInfo,
     using namespace std::chrono;
 
     dai::CpuUsage cpuAvgUsage;
-    cpuAvgUsage.average = getAvgCpuLoad(totalStart, totalEnd);  // Between 0..1
+    cpuAvgUsage.average = getAvgCpuLoad(totalStart, totalEnd);
     cpuAvgUsage.msTime = static_cast<int32_t>(duration_cast<milliseconds>(sleepPeriod).count());
     pSysInfo.cpuAvgUsage = cpuAvgUsage;
 
     dai::CpuUsage processCpuAvgUsage;
-    processCpuAvgUsage.average = getProcessAvgCpuLoad(totalStart, totalEnd);  // Between 0..1
+    processCpuAvgUsage.average = getProcessAvgCpuLoad(totalStart, totalEnd);
     processCpuAvgUsage.msTime = static_cast<int32_t>(duration_cast<milliseconds>(sleepPeriod).count());
     pSysInfo.processCpuAvgUsage = processCpuAvgUsage;
 
@@ -213,7 +213,7 @@ void Measurements::readSystemInformation(dai::SystemInformationRVC4& pSysInfo,
         dai::CpuUsage cpuUsage;
         auto start = entriesStart[i];
         auto end = entriesEnd[i];
-        cpuUsage.average = getAvgCpuLoad(start, end);  // Between 0..1
+        cpuUsage.average = getAvgCpuLoad(start, end);
         cpuUsage.msTime = static_cast<int32_t>(duration_cast<milliseconds>(sleepPeriod).count());
         pSysInfo.cpuUsages.push_back(cpuUsage);
     }

@@ -23,10 +23,10 @@ class CameraPool {
         unsigned int offset;
         int bufferType;
         int format;
-        int width;             // holds aligned width of the actual buffer allocated
-        int height;            // holds aligned height of the  actual buffer allocated
-        int unaligned_width;   // holds width client asked to allocate
-        int unaligned_height;  // holds height client asked to allocate
+        int width;   // holds aligned width of the actual buffer allocated
+        int height;  // holds aligned height of the  actual buffer allocated
+        int unaligned_width;
+        int unaligned_height;
 
         static const int sNumFds = 2;
         static inline int sNumInts() {
@@ -73,13 +73,13 @@ class CameraPool {
         void* cachedMapping{nullptr};
         std::size_t cachedMappingSize{0};
         std::chrono::time_point<std::chrono::steady_clock> lastUsed;
-        bool inHal{false};  // probably better to do this without the wrap with the fences in camera3_stream_buffer_t
+        bool inHal{false};
     };
 
     std::mutex bufferPoolLock;
     std::vector<BufferWrap> bufferPool;
-    size_t maxSize{10ul * 1024 * 1024 * 1024};  // Default to 10GB per stream max
-    int maxFrames{7};                           // Default to lucky 7 frames max
+    size_t maxSize{10ul * 1024 * 1024 * 1024};
+    int maxFrames{7};
     std::condition_variable freeBufferWait;
 
     static buffer_handle_t* allocateBuffer(int32_t buf_width, int32_t buf_height, int format, BufferWrap& buf);

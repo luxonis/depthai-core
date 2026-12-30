@@ -141,7 +141,7 @@ void ImageAlign::extractCalibrationData(int depthWidth, int depthHeight) {
         calibHandler = getParentPipeline().getCalibrationData();
         inputToAlignRotation = matrix::vectorMatrixToMatrix3x3(calibHandler.getCameraRotationMatrix(alignFrom, alignTo));
         auto tempVector = calibHandler.getCameraTranslationVector(alignFrom, alignTo, false);
-        translationVec = {tempVector[0] * 10, tempVector[1] * 10, tempVector[2] * 10};  // convert from cm to mm
+        translationVec = {tempVector[0] * 10, tempVector[1] * 10, tempVector[2] * 10};
     }
 
     const auto& M1 = depthSourceIntrinsics;

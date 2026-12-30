@@ -4,7 +4,6 @@ static const int fastWatchdog = setenv("DEPTHAI_WATCHDOG", std::to_string(watchd
 
 TEST_CASE("the cameras that give the frame sync start before the others, and a start that fails closes each camera that it started") {
     using Role = dai::ExternalFrameSyncRole;
-    // The roles of the RVC4 cameras, and the camera that fails. The last camera is an RVC2, it has no role
     const auto [roles, bad] = GENERATE(table<std::vector<Role>, int>({{{Role::MASTER, Role::ISOLATED, Role::SLAVE}, -1},
                                                                       {{Role::ISOLATED, Role::SLAVE}, 1},
                                                                       {{Role::SLAVE, Role::AUTO_DETECT}, 1},
@@ -36,7 +35,7 @@ TEST_CASE("the cameras that give the frame sync start before the others, and a s
     if(bad < 0) CHECK_NOTHROW(rig.p.start());
     if(bad >= 0) CHECK_THROWS_WITH(rig.p.start(), ContainsSubstring(rig.cameras[bad]->id) && ContainsSubstring("no memory"));
     CHECK(rig.p.isRunning() == (bad < 0));
-    if(expected.erase(bad) == 0) expected.insert(late.begin(), late.end());  // No other camera starts after an error of the first group
+    if(expected.erase(bad) == 0) expected.insert(late.begin(), late.end());
     expected.erase(bad);
     CHECK_FALSE(tooEarly);
     CHECK(rig.cameras[rvc2]->calls("getExternalFrameSyncRole").empty());
@@ -57,11 +56,11 @@ struct WatchedRig : Rig {
             throw std::runtime_error("the callback fails on purpose");
         });
     }
-    ~WatchedRig() {  // The callback uses the members
+    ~WatchedRig() {
         p.stop();
         p.wait();
     }
-    Events take(size_t count) {  // Waits for count events
+    Events take(size_t count) {
         soon([&] {
             std::lock_guard<std::mutex> lock(mtx);
             return events.size() >= count;
@@ -69,16 +68,16 @@ struct WatchedRig : Rig {
         std::lock_guard<std::mutex> lock(mtx);
         return std::exchange(events, {});
     }
-    bool stops(bool expected) {  // A wrong stop has the time to begin
+    bool stops(bool expected) {
         return soon([&] { return !p.isRunning(); }, expected ? 20s : 50ms);
     }
 };
 
 TEST_CASE("the loss of a camera stops the pipeline if it receives from another camera, or if it is the last one with nodes, or with stopOnDeviceLoss") {
     struct Row {
-        bool strict, relay;                          // With relay, camera 1 receives from camera 0
-        std::vector<int> order;                      // Of the losses. Camera 2 has no node
-        std::vector<bool> stops = {}, stopped = {};  // At each loss: expected, and what happens
+        bool strict, relay;
+        std::vector<int> order;
+        std::vector<bool> stops = {}, stopped = {};
         std::vector<Events> events = {};
         std::unique_ptr<WatchedRig> rig = std::make_unique<WatchedRig>(3);
     };
@@ -91,7 +90,7 @@ TEST_CASE("the loss of a camera stops the pipeline if it receives from another c
         rig.p.setStopOnDeviceLoss(strict);
         rig.p.start();
     }
-    std::vector<std::future<void>> done;  // All rows at the same time: each loss needs 0.5 s
+    std::vector<std::future<void>> done;
     for(auto& row : rows)
         done.push_back(std::async(std::launch::async, [&row] {
             auto& rig = *row.rig;
@@ -118,12 +117,12 @@ TEST_CASE("the loss of a camera stops the pipeline if it receives from another c
 }
 
 TEST_CASE("a camera that is lost while another camera starts counts as lost after the start") {
-    std::array<WatchedRig, 2> rigs{WatchedRig(2), WatchedRig(2)};  // Without and with stopOnDeviceLoss, at the same time
+    std::array<WatchedRig, 2> rigs{WatchedRig(2), WatchedRig(2)};
     std::vector<std::future<void>> starts;
     for(auto& rig : rigs) {
         rig.script(0), rig.script(1);
         rig.p.setStopOnDeviceLoss(&rig == &rigs[1]);
-        rig.cameras[1]->on("getExternalFrameSyncRole", dai::ExternalFrameSyncRole::SLAVE);  // Starts last
+        rig.cameras[1]->on("getExternalFrameSyncRole", dai::ExternalFrameSyncRole::SLAVE);
         rig.cameras[1]->on("startPipeline", [&](const Json&) {
             rig.cameras[1]->pipelineRunning = true;
             rig.cameras[0]->drop();

@@ -113,7 +113,7 @@ void WarpDispatcher::SetWarpMeshFromMaps(const dai::imgproc::ConstImageView& map
         throw std::invalid_argument("Warp mesh requires two float maps of one size and a mesh step");
     }
     struct Position {
-        int first;       // The map sample before the position, so that first + 1 is a sample too
+        int first;
         float fraction;  // From first to the position; outside 0..1 where the map is extrapolated
     };
     const auto position = [meshPointOffsetFromPixelCenter](uint32_t point, int samples) {

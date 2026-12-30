@@ -138,9 +138,8 @@ Vec3 meanCameraCenter(const std::vector<CameraParams>& cameras) {
     return center / static_cast<double>(cameras.size());
 }
 
-std::pair<Mat3, std::optional<FixedPanoramaCompositor::Ground>> alignCalibratedPanorama(
-    std::vector<CameraParams>& cameras,  // With a plane the panorama is levelled with it and projected onto it
-    const StitchingProperties& properties) {
+std::pair<Mat3, std::optional<FixedPanoramaCompositor::Ground>> alignCalibratedPanorama(std::vector<CameraParams>& cameras,
+                                                                                        const StitchingProperties& properties) {
     using detail::dot;
     if(!properties.plane) {
         if(properties.cameraModel != CameraModel::Cylindrical) return {Mat3::identity(), std::nullopt};
@@ -243,13 +242,13 @@ class Stitching::Impl {
     bool transformFixed = false;
     FixedPanoramaCompositor fixedPanorama;
     std::vector<ImgTransformation> fixedPanoramaTransformations;
-    ImgTransformation fixedPanoramaView;  // Virtual camera of the fixedPanorama output; set when the composition is prepared
+    ImgTransformation fixedPanoramaView;
     PlanarStitcher planar;
     std::vector<imgproc::Image> decoded, decodedWide;
 
     struct PanoramaGeometry {
         imgproc::RectI canvas;  // In warper coordinates; its top-left is panorama pixel (0, 0)
-        double scale = 0.0;     // Radius of the projection surface in pixels
+        double scale = 0.0;
     };
 
     void invalidate() {
@@ -414,7 +413,7 @@ class Stitching::Impl {
                              estimatedPanoramaExtrinsics(cameras.front(), referenceInput));
     }
 
-    PanoramaGeometry panoramaGeometry(const std::vector<ConstImageView>& images,  // Derived as cv::Stitcher and FixedPanoramaCompositor do
+    PanoramaGeometry panoramaGeometry(const std::vector<ConstImageView>& images,
                                       const std::vector<CameraParams>& cameras,
                                       double registrationScale,
                                       const StitchingProperties& properties,

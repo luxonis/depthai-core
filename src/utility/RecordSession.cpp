@@ -373,7 +373,7 @@ bool Session::writeVideo(const std::shared_ptr<Buffer>& message) {
 #endif
     }
     auto view = message->getData();
-    if(!video->write(view)) return false;  // The writer waits for a keyframe
+    if(!video->write(view)) return false;
     rememberH264(message);
 #ifdef DEPTHAI_ENABLE_PROTOBUF
     if(metadata) {
@@ -869,7 +869,7 @@ void Session::run() {
         throw;
     } catch(const std::exception& error) {
         if(fatal) throw;
-        fail(error.what());  // An error outside the frame writes: still a FAILED status
+        fail(error.what());
     }
 }
 

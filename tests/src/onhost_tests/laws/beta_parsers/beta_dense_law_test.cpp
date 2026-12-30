@@ -5,11 +5,10 @@ static std::vector<std::string> names(int n) {
     for(int i = 0; i < n; ++i) v.push_back("c" + std::to_string(i));
     return v;
 }
-// One row of probabilities, also as the logits log(p) + c with |logit| < 16
 static std::pair<Floats, Floats> probabilities(Rand& r, int n) {
     Floats p(n), logits(n);
     double sum = 0;
-    for(auto& x : p) sum += x = r.integer(1, 99) / 100.f;  // Often two equal classes
+    for(auto& x : p) sum += x = r.integer(1, 99) / 100.f;
     const double c = r.real(-5, 5);
     for(int i = 0; i < n; ++i) {
         p[i] = static_cast<float>(p[i] / sum);
@@ -25,8 +24,7 @@ TEST_CASE("ClassificationParser gives all classes with their own probability, th
     const int n = r.integer(0, 5) ? r.integer(2, 64) : 1;
     const bool softmax = r.integer(0, 1);
     auto [p, logits] = probabilities(r, n);
-    const float sum =
-        static_cast<float>(r.real(.901, std::min(1.099, 1. / *std::max_element(p.begin(), p.end()))));  // The sum of a real network is not exactly 1
+    const float sum = static_cast<float>(r.real(.901, std::min(1.099, 1. / *std::max_element(p.begin(), p.end()))));
     if(softmax)
         for(auto& v : p) v *= sum;
     Host<dai::beta::Classifications, node::ClassificationParser> host({{"classes", names(n)}, {"n_classes", n}, {"is_softmax", softmax}}, {"scores"});
@@ -38,7 +36,7 @@ TEST_CASE("ClassificationParser gives all classes with their own probability, th
     for(int i = 0, last = 0; i < n; ++i) {
         const int c = std::stoi(out->classes[i].substr(1));
         CHECK_THAT(out->scores[i], WithinAbs(p[c], softmax ? 0 : SOFTMAX_EPS));
-        if(i > 0 && out->scores[i] == out->scores[i - 1]) CHECK(c > last);  // Equal classes keep their order
+        if(i > 0 && out->scores[i] == out->scores[i - 1]) CHECK(c > last);
         last = c;
     }
     CHECK(out->getTopClass() == out->classes[0]);
@@ -55,7 +53,7 @@ struct Word {
     std::string text;
     std::vector<double> scores;
 };
-static const std::vector<std::string> LETTERS{"", "a", "b", " ", "\xC3\xA9"};  // Blank, letters, space, one letter of 2 bytes
+static const std::vector<std::string> LETTERS{"", "a", "b", " ", "\xC3\xA9"};
 static std::vector<Word> letters(
     const std::vector<int>& classes, const Floats& scores, bool removeDuplicates, const std::vector<int>& ignored, const std::vector<std::string>& alphabet) {
     std::vector<Word> v;
@@ -121,7 +119,7 @@ TEST_CASE("ClassificationSequenceParser gives back the text that was written ste
         classes[i] = i > 0 && r.integer(0, 2) == 0 ? classes[i - 1] : r.integer(0, 4);
         scores.push_back(static_cast<float>(r.real(0.4, 0.99)));
     }
-    if(classes.size() == 1) classes[0] = 3;  // One space alone stays
+    if(classes.size() == 1) classes[0] = 3;
     auto expected = letters(classes, scores, removeDuplicates, ignored, alphabet);
     bool irregularSpace = !expected.empty() && expected[0].text == " ";
     for(size_t i = 1; i < expected.size(); ++i) {
@@ -132,7 +130,7 @@ TEST_CASE("ClassificationSequenceParser gives back the text that was written ste
     if(concatenate && expected.size() > 1) expected = joined(expected, singleLetters);
     twoWords += concatenate && singleLetters && expected.size() > 1;
     const Json metadata{{"is_softmax", softmax}, {"ignored_indexes", ignored}, {"remove_duplicates", removeDuplicates}, {"concatenate_classes", concatenate}};
-    const int shape = r.integer(0, classes.size() > 1 ? 2 : 1);  // {1, C, 1} is one tensor of C steps for the parser
+    const int shape = r.integer(0, classes.size() > 1 ? 2 : 1);
     const auto out = parseSequence(classes, scores, metadata, alphabet, shape, softmax ? r.real(.991, 1.009) : 1);
     const double eps = softmax ? 6e-8 : SOFTMAX_EPS;
     checkSequence(out, expected, eps, irregularSpace);
@@ -163,7 +161,7 @@ TEST_CASE("EmbeddingsParser and RegressionParser give back the values of the ten
                                                                 {Type::FP64, -(1 << 24), 1 << 24}}));
     const unsigned n = r.integer(1, 40);
     Floats raw(n);
-    for(auto& v : raw) v = static_cast<float>(r.integer(lo, hi));  // These integers are exact in the type
+    for(auto& v : raw) v = static_cast<float>(r.integer(lo, hi));
     auto nn = nnData({{"other", {1}, {9}}});
     addTensor(*nn, "values", r.integer(0, 1) ? Dims{1, n} : Dims{n, 1, 1}, raw, type);
     auto& info = nn->tensors.back();
@@ -176,7 +174,7 @@ TEST_CASE("EmbeddingsParser and RegressionParser give back the values of the ten
     for(unsigned i = 0; i < n; ++i) CHECK(out->predictions[i].prediction == (info.quantization ? (raw[i] - info.qpZp) * info.qpScale : raw[i]));
     Host<dai::NNData, node::EmbeddingsParser> forward(Json::object(), {"values"});
     const std::vector<uint8_t> data(nn->getData().begin(), nn->getData().end()), metadata = dai::utility::serialize(*nn);
-    const auto same = forward(nn);  // The same object: compare it with the copies
+    const auto same = forward(nn);
     CHECK(std::equal(data.begin(), data.end(), same->getData().begin(), same->getData().end()));
     CHECK((dai::utility::serialize(*same) == metadata));
 }
@@ -209,7 +207,7 @@ TEST_CASE("ImageOutputParser gives back the picture that was written, in BGR ord
     const unsigned w = r.integer(4, 40), h = r.integer(4, 40), channels = r.integer(0, 2) ? 3 : 1;
     const bool chw = r.integer(0, 1), bgr = r.integer(0, 1);
     const float a = static_cast<float>(r.real(0.1, 9)), b = static_cast<float>(r.real(-5, 5));
-    std::vector<uint8_t> picture(w * h * channels);  // B, G, R of each pixel
+    std::vector<uint8_t> picture(w * h * channels);
     for(auto& v : picture) v = r.integer(0, 255);
     picture[0] = 0;
     picture.back() = 255;

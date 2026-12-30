@@ -19,7 +19,7 @@ class TarXzAccessor {
     std::optional<std::vector<std::uint8_t>> getFile(const std::string& path) const;
 
    private:
-    std::map<std::string, std::vector<std::uint8_t>> resourceMap;  // Path to file data
+    std::map<std::string, std::vector<std::uint8_t>> resourceMap;
 };
 
 class Resources {

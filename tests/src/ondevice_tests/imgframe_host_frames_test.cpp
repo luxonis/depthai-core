@@ -57,7 +57,6 @@ TEST_CASE("Frames built with setCvFrame are read correctly by a device node", "[
     const int border = rvc2 ? 4 : 0;
     const cv::Rect interior(border, border, WIDTH - 2 * border, HEIGHT - 2 * border);
 
-    // Each encoding of one picture must give the same BGR on the device as on the host.
     std::map<Type, cv::Mat> deviceBgr;
     for(const auto type : {Type::BGR888i, Type::RGB888i, Type::BGR888p, Type::RGB888p, Type::NV12, Type::YUV420p, Type::GRAY8}) {
         CAPTURE(static_cast<int>(type));
@@ -65,7 +64,6 @@ TEST_CASE("Frames built with setCvFrame are read correctly by a device node", "[
         frame->setCvFrame(type == Type::GRAY8 ? gray : source, type);
         const cv::Mat hostDecoded = frame->getCvFrame();
 
-        // An identity config keeps the type, so a wrong plane layout shows up as different pixels.
         const cv::Mat identity = manip.run(frame, type)->getCvFrame();
         REQUIRE(identity.type() == hostDecoded.type());
         const bool yuv = type == Type::NV12 || type == Type::YUV420p;

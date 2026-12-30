@@ -51,7 +51,7 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     friend class Node::Input;
     friend class DeviceBase;
     friend class utility::PipelineImplHelper;
-    friend class utility::Telemetry;  // reads telemetryPipelineId and defaultDevice
+    friend class utility::Telemetry;
 
    public:
     PipelineImpl(bool createImplicitDevice = true) : assetManager("/pipeline/") {
@@ -129,7 +129,7 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     void setCameraTuningBlobPath(CameraBoardSocket socket, const fs::path& path);
     void setXLinkChunkSize(int sizeBytes);
 
-    std::shared_ptr<Device> resolvePipelineDevice(const std::shared_ptr<Device>& device) const;  // Device must be in this pipeline; no-device forms use master
+    std::shared_ptr<Device> resolvePipelineDevice(const std::shared_ptr<Device>& device) const;
     Device::Config getDeviceConfig(const std::shared_ptr<Device>& device) const;
     void setCameraTuningBlobPath(const std::shared_ptr<Device>& device, const fs::path& path);
     void setCameraTuningBlobPath(const std::shared_ptr<Device>& device, CameraBoardSocket socket, const fs::path& path);
@@ -218,7 +218,7 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     AtomicBool stopping{false};   // Set during stop(): state changes while closing devices must not re-trigger stop or callbacks
     std::thread asyncStopThread;  // Owns no pipeline reference; wait(), start() and the destructor join it
     std::mutex asyncStopMtx;
-    void stopAsync();  // No-op when a stop on asyncStopThread was already requested
+    void stopAsync();
     void joinAsyncStop();
     std::thread devicePipelineMonitorThread;
     std::mutex devicePipelineMonitorMtx;
@@ -249,11 +249,11 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
 
     std::vector<std::shared_ptr<Device>> devices;  // defaultDevice (the master) is not necessarily in this list
 
-    mutable std::mutex serializeMtx;  // Devices start in parallel
+    mutable std::mutex serializeMtx;
 
-    std::unordered_map<const Node::Input*, std::vector<std::shared_ptr<Device>>> inputSourceDevices;  // nullptr entry = host; set at build() before bridges
+    std::unordered_map<const Node::Input*, std::vector<std::shared_ptr<Device>>> inputSourceDevices;
 
-    std::shared_ptr<Device> getInputSourceDevice(const Node::Input* input) const;  // nullptr if the upstream node runs on host
+    std::shared_ptr<Device> getInputSourceDevice(const Node::Input* input) const;
 
     mutable std::mutex deviceStateMtx;
     std::unordered_map<const DeviceBase*, DeviceState> deviceStates;
@@ -269,7 +269,7 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     std::shared_ptr<Device> registerDevice(std::shared_ptr<Device> device);  // First device becomes master if none; registering twice is a no-op
     void promoteToMaster(const std::shared_ptr<Device>& device);
 
-    std::vector<std::shared_ptr<Device>> getDevices() const;  // Master first, then the rest in registration order
+    std::vector<std::shared_ptr<Device>> getDevices() const;
 
     void addTask(std::function<void()> task) {
         tasks.push(std::move(task));
@@ -398,8 +398,8 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     void stop();
     void run();
 
-    void resetConnections(DeviceBase* device = nullptr);      // nullptr = all devices; also re-sends the pipeline
-    void disconnectXLinkHosts(DeviceBase* device = nullptr);  // nullptr = all devices
+    void resetConnections(DeviceBase* device = nullptr);
+    void disconnectXLinkHosts(DeviceBase* device = nullptr);
 
    private:
     std::vector<uint8_t> loadResource(const fs::path& uri);
@@ -811,7 +811,7 @@ class Pipeline {
     void run() {
         impl()->run();
     }
-    std::shared_ptr<Device> getDefaultDevice() {  // nullptr for a host-only pipeline
+    std::shared_ptr<Device> getDefaultDevice() {
         return impl()->defaultDevice;
     }
     std::shared_ptr<const Device> getDefaultDevice() const {

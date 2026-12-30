@@ -87,24 +87,15 @@ py::class_<Map, holder_type> bindNodeMap(py::handle scope, const std::string& na
 
     cl.def("__bool__", [](const Map& m) -> bool { return !m.empty(); }, "Check whether the map is nonempty");
 
-    cl.def(
-        "__iter__", [](Map& m) { return make_key_iterator(m.begin(), m.end()); }, keep_alive<0, 1>() /* Essential: keep list alive while iterator exists */
-    );
+    cl.def("__iter__", [](Map& m) { return make_key_iterator(m.begin(), m.end()); }, keep_alive<0, 1>());
 
-    cl.def(
-        "items", [](Map& m) { return make_iterator(m.begin(), m.end()); }, keep_alive<0, 1>() /* Essential: keep list alive while iterator exists */
-    );
+    cl.def("items", [](Map& m) { return make_iterator(m.begin(), m.end()); }, keep_alive<0, 1>());
 
     cl.def(  // Overload order matters
         "__getitem__",
         [](Map& m, const std::string& k) -> MappedType& { return m[k]; },
-        return_value_policy::reference_internal  // ref + keepalive
-    );
-    cl.def(
-        "__getitem__",
-        [](Map& m, const KeyType& k) -> MappedType& { return m[k]; },
-        return_value_policy::reference_internal  // ref + keepalive
-    );
+        return_value_policy::reference_internal);
+    cl.def("__getitem__", [](Map& m, const KeyType& k) -> MappedType& { return m[k]; }, return_value_policy::reference_internal);
 
     cl.def("__contains__", [](Map& m, const std::string& k) -> bool {  // Overload order matters
         auto it = m.find({m.name, k});

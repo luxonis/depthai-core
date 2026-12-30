@@ -321,7 +321,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
 
     pipeline
         .def(py::init([](bool createImplicitDevice) {
-                 if(createImplicitDevice) {  // deviceSearchHelper: it checks for Python interrupts while it searches
+                 if(createImplicitDevice) {
                      dai::DeviceInfo deviceInfo = deviceSearchHelper<dai::Device>();
                      auto device = std::make_shared<dai::Device>(deviceInfo);
                      return new Pipeline(device);
@@ -581,7 +581,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                     }
                     return hostNode;
                 }
-                const auto explicitDevice = parseBoundNodeCreateArgs(class_, args, kwargs);  // Strict: a wrong argument raises, never a silent default device
+                const auto explicitDevice = parseBoundNodeCreateArgs(class_, args, kwargs);
                 auto node = createNode(p, class_, explicitDevice);
                 if(node == nullptr) {
                     throw std::invalid_argument(std::string(py::str(class_)) + " is not a subclass of depthai.node");

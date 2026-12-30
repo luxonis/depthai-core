@@ -90,7 +90,6 @@ def test_p1_public_api(_case):
         assert config is not None
         for name in ("inputs", "inputSourceMasks", "inputReference", "inputConfig", "out", "initialConfig"):
             assert hasattr(node, name)
-        # Exercise the public node as well as inspecting its shape.
         queue = node.inputs["cam"].createInputQueue()
         output = node.out.createOutputQueue()
         pipeline.start()

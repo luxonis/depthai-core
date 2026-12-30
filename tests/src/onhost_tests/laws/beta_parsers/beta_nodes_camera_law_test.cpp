@@ -6,9 +6,9 @@
 #include "parser_archive.hpp"
 using Catch::Matchers::ContainsSubstring;
 
-struct Hub {  // The model zoo: the model S is the file S
+struct Hub {
     const std::filesystem::path folder = std::filesystem::temp_directory_path() / ("dai-law-hub-" + std::to_string(std::random_device{}()));
-    std::string platform;  // Of the last request
+    std::string platform;
     httplib::Server server;
     std::future<bool> listener;
     Hub() {
@@ -22,7 +22,7 @@ struct Hub {  // The model zoo: the model S is the file S
         });
         listener = std::async(std::launch::async, [this] { return server.listen_after_bind(); });
         server.wait_until_ready();
-        for(const auto* name : {"DEPTHAI_ZOO_CACHE_PATH", "DEPTHAI_ZOO_INTERNET_CHECK"}) unsetenv(name);  // They are stronger than the settings below
+        for(const auto* name : {"DEPTHAI_ZOO_CACHE_PATH", "DEPTHAI_ZOO_INTERNET_CHECK"}) unsetenv(name);
         dai::modelzoo::setHealthEndpoint(url + "/health");
         dai::modelzoo::setDownloadEndpoint(url + "/download");
         dai::modelzoo::setDefaultCachePath(folder / "cache");
@@ -32,7 +32,6 @@ struct Hub {  // The model zoo: the model S is the file S
         std::filesystem::remove_all(folder);
     }
 };
-// f(shared_ptr of the node class, outputs of the smallest head, metadata of the smallest head)
 template <class F>
 static void eachParser(F f) {
     const std::vector<std::string> one{"a"};
@@ -135,7 +134,7 @@ TEST_CASE("ImageOutputParser runs on the host of an RVC2 camera and gives the pi
     p.start();
     REQUIRE(parser->runOnHost());
     const unsigned w = 5, h = 4;
-    Floats values(3 * w * h);  // 0 .. 59, so that the picture has the steps 255 / 59
+    Floats values(3 * w * h);
     std::iota(values.begin(), values.end(), 0.f);
     in->send(nnData({{"t", {3, h, w}, values}}));
     bool timedOut = false;
@@ -147,7 +146,7 @@ TEST_CASE("ImageOutputParser runs on the host of an RVC2 camera and gives the pi
     REQUIRE(frame->getData().size() == values.size());
     for(unsigned i = 0; i < values.size(); ++i) {
         const unsigned plane = i / (w * h), from = (bgr ? plane : 2 - plane) * w * h + i % (w * h);
-        CHECK(std::abs(frame->getData()[i] - values[from] * 255 / 59) <= 1);  // The node cuts the fraction
+        CHECK(std::abs(frame->getData()[i] - values[from] * 255 / 59) <= 1);
     }
 }
 

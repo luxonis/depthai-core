@@ -52,7 +52,7 @@ class Session {
     Session(Session&&) = delete;
     Session& operator=(Session&&) = delete;
 
-    uint64_t handle = static_cast<uint64_t>(-1);  // remote_handle64 of the FastRPC session
+    uint64_t handle = static_cast<uint64_t>(-1);
 
    private:
     std::string getURI() {
@@ -172,5 +172,4 @@ dai_status dai_device_dsp_combine_disparity_maps(const dai_device_buf* disparity
                                  "StereoDepthDsp_combineDisparityMaps");
     });
 }
-
-}  // extern "C"
+}

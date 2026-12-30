@@ -79,7 +79,7 @@ constexpr unsigned kVideoMinor = 200;
 constexpr unsigned kSensorI2cAddress = 0x10;  // the SDK finds its media device by the sensor entity "sefpa <bus>-0010"
 constexpr uint32_t kPitchAlignment = 16;      // bytesperline alignment of the RP1 CFE capture node
 constexpr int kFlashBuffers = 4;
-constexpr auto kFlashWarmup = std::chrono::milliseconds(500);  // longest wait for a new flash session's first frame
+constexpr auto kFlashWarmup = std::chrono::milliseconds(500);
 constexpr int kFlashReadAttempts = 4;                          // SDK reads of a table over MIPI before it uses I2C
 constexpr const char* kLenientRxParam = "/sys/module/camera/parameters/lux_lenient_rx_phys";
 constexpr uint16_t kFlashAddrReg = 0x5001;        // 3 bytes: flash address the core streams from
@@ -90,30 +90,30 @@ constexpr auto kShutdownWait = std::chrono::milliseconds(3000);
 constexpr auto kCalibrationLogInterval = std::chrono::seconds(60);
 
 constexpr unsigned long kResetIoctl = _IOW('s', 0x01, uint32_t);  // seekfpa SEFPA_IOCTL_SET_RESET_GPIO
-constexpr const char* kSeekHome = "/home/root";                   // persistent calibration cache in $HOME/.seekthermal
+constexpr const char* kSeekHome = "/home/root";
 constexpr const char* kDacSweepFile = "/tmp/dac-sweep.bin";
 
-constexpr uint32_t kIoTypeVideo = 0x04;              // SEEKCAMERA_IO_TYPE_VIDEO
-constexpr uint32_t kFormatThermographyFloat = 0x10;  // SEEKCAMERA_FRAME_FORMAT_THERMOGRAPHY_FLOAT
-constexpr uint32_t kFormatColorYuy2 = 0x400;         // SEEKCAMERA_FRAME_FORMAT_COLOR_YUY2
-constexpr uint32_t kFormatPreAgc = 0x08;             // SEEKCAMERA_FRAME_FORMAT_PRE_AGC
-constexpr int kEventConnect = 0;                     // SEEKCAMERA_MANAGER_EVENT_CONNECT
-constexpr int kEventDisconnect = 1;                  // SEEKCAMERA_MANAGER_EVENT_DISCONNECT
-constexpr int kEventError = 2;                       // SEEKCAMERA_MANAGER_EVENT_ERROR
-constexpr int kTemperatureUnitCelsius = 0;           // SEEKCAMERA_TEMPERATURE_UNIT_CELSIUS
-constexpr int kColorPaletteWhiteHot = 0;             // SEEKCAMERA_COLOR_PALETTE_WHITE_HOT
-constexpr int kShutterModeAuto = 0;                  // SEEKCAMERA_SHUTTER_MODE_AUTO
-constexpr int kShutterModeManual = 1;                // SEEKCAMERA_SHUTTER_MODE_MANUAL
-constexpr int kFilterGradientCorrection = 0;         // SEEKCAMERA_FILTER_GRADIENT_CORRECTION
-constexpr int kFilterFlatSceneCorrection = 1;        // SEEKCAMERA_FILTER_FLAT_SCENE_CORRECTION
-constexpr int kFilterSharpen = 2;                    // SEEKCAMERA_FILTER_SHARPEN_CORRECTION
+constexpr uint32_t kIoTypeVideo = 0x04;
+constexpr uint32_t kFormatThermographyFloat = 0x10;
+constexpr uint32_t kFormatColorYuy2 = 0x400;
+constexpr uint32_t kFormatPreAgc = 0x08;
+constexpr int kEventConnect = 0;
+constexpr int kEventDisconnect = 1;
+constexpr int kEventError = 2;
+constexpr int kTemperatureUnitCelsius = 0;
+constexpr int kColorPaletteWhiteHot = 0;
+constexpr int kShutterModeAuto = 0;
+constexpr int kShutterModeManual = 1;
+constexpr int kFilterGradientCorrection = 0;
+constexpr int kFilterFlatSceneCorrection = 1;
+constexpr int kFilterSharpen = 2;
 constexpr int kFilterDisabled = 0, kFilterEnabled = 1;
-constexpr int kFscId = 0;                            // SEEKCAMERA_FLAT_SCENE_CORRECTION_ID_0
-constexpr int kFscStoreHostOnly = 1;                 // SEEKCAMERA_FLAT_SCENE_CORRECTION_STORE_MODE_HOST_ONLY
-constexpr uint32_t kFormats = kFormatThermographyFloat | kFormatColorYuy2 | kFormatPreAgc;  // every output; setup() picks what is published
+constexpr int kFscId = 0;
+constexpr int kFscStoreHostOnly = 1;
+constexpr uint32_t kFormats = kFormatThermographyFloat | kFormatColorYuy2 | kFormatPreAgc;
 
 struct SdkSetting {
-    const char* name;  // seekcamera_get_<name> and seekcamera_set_<name>
+    const char* name;
     char type;         // f float, i enum, u uint32_t, b bool
 };
 constexpr std::array<SdkSetting, 20> kSdkSettings{{{"color_palette", 'i'},
@@ -138,10 +138,10 @@ constexpr std::array<SdkSetting, 20> kSdkSettings{{{"color_palette", 'i'},
                                                    {"histeq_agc_roi_enable", 'b'}}};
 constexpr size_t kSettingPalette = 0;
 constexpr std::array<int, 3> kSdkFilters{kFilterGradientCorrection, kFilterFlatSceneCorrection, kFilterSharpen};
-using MemoryAccessCallback = void (*)(size_t progress, void* user);  // seekcamera_memory_access_callback_t
+using MemoryAccessCallback = void (*)(size_t progress, void* user);
 
 struct Sdk {
-    void* handle{nullptr};  // the SDK copy; its setters are looked up by name (sdkSet)
+    void* handle{nullptr};
     int (*managerCreate)(void** manager, uint32_t discoveryMode);
     int (*managerRegisterEventCallback)(void* manager, void (*cb)(void*, int, int, void*), void* user);
     int (*registerFrameAvailableCallback)(void* camera, void (*cb)(void*, void*, void*), void* user);
@@ -191,10 +191,10 @@ struct State {
     void* manager{nullptr};
     bool loaded{false};
     bool failed{false};
-    std::string failure;                // why the SDK could not be loaded
-    std::string i2cDevice;              // the slot's I2C adapter, from the device tree
+    std::string failure;
+    std::string i2cDevice;
     std::vector<MediaEntity> entities;  // built once before the SDK is loaded, never changed afterwards
-    std::string resetChipLabel;         // reset line of the slot: gpiochip label and line, from the device tree
+    std::string resetChipLabel;
     unsigned resetGpio{0};
     gpiod_chip* resetChip{nullptr};
     gpiod_line* resetLine{nullptr};
@@ -204,18 +204,18 @@ struct State {
     std::vector<int> i2cFds;
     std::chrono::steady_clock::time_point lastI2c{};
     uint64_t i2cReadBytes{0};
-    int socket{-1};  // depthai socket of the Eagle
+    int socket{-1};
     int cameraId{-1};
-    int flashSensorMode{-1};     // the driver's sensor mode of the flash capture, as discovery found it
-    bool startCancelled{false};  // cancelStart(): the node stopped while start() waits
-    std::string startError;      // why the SDK could not start capturing after it connected; start() throws it
-    int csiPhy{-1};  // CSIPHY of the Eagle's socket (its "csi" in the camera configuration)
+    int flashSensorMode{-1};
+    bool startCancelled{false};
+    std::string startError;
+    int csiPhy{-1};
     bool flashCloseRequested{false};
     uint32_t flashAddr{0}, flashReadAddr{UINT32_MAX};
     int64_t flashReadStart{INT64_MAX};
     uint32_t flashReadRows{0};
-    uint64_t flashInAtOpen{UINT64_MAX};  // nFlashIn when the camx flash session was opened, UINT64_MAX while closed
-    std::vector<uint8_t> flashPrev;  // the last camx frame of that read, as the SDK gets it
+    uint64_t flashInAtOpen{UINT64_MAX};
+    std::vector<uint8_t> flashPrev;
     std::vector<uint8_t> flashGood;  // a frame of that read the core sent twice in a row
     uint32_t width{328}, height{248}, bytesPerLine{672}, sizeImage{672 * 248};
     std::vector<VideoBuffer> bufs;
@@ -230,25 +230,25 @@ struct State {
     uint64_t nWire{0}, nNoBuffer{0}, nOut{0}, nFlashIn{0}, nPublishErrors{0};
     CameraSensor::FrameCallback cb;
     bool publishTemperature{false}, publishColor{false}, publishRaw{false};
-    bool resetPending{false};                              // a later setup(): the SDK settings go back to the ones read at connect, before its initial config
-    std::array<uint32_t, kSdkSettings.size()> defaults{};  // the SDK settings at connect, as its getters wrote them
+    bool resetPending{false};
+    std::array<uint32_t, kSdkSettings.size()> defaults{};
     std::array<bool, kSdkSettings.size()> defaultsRead{};
     std::array<int, kSdkFilters.size()> defaultFilters{};
     std::array<bool, kSdkFilters.size()> defaultFiltersRead{};
-    bool defaultsTaken{false};         // the defaults are read at the first connect only
-    std::atomic<bool> fscBusy{false};  // a flat scene correction is being stored or cleared
+    bool defaultsTaken{false};
+    std::atomic<bool> fscBusy{false};
     dai::ThermalConfig initialConfig;
-    std::optional<dai::ThermalConfig> pendingConfig;  // the configs since the last SDK frame, merged
+    std::optional<dai::ThermalConfig> pendingConfig;
     bool pendingTrigger{false};                       // ffcParams.triggerFFC since the last SDK frame; commands are not merged
-    std::deque<dai::ThermalConfig::ThermalFSCAction> pendingFsc;  // fscParams.action commands, run one after the other
-    std::set<std::string> warnedFields;  // ThermalConfig fields the Eagle does not support, warned about once
+    std::deque<dai::ThermalConfig::ThermalFSCAction> pendingFsc;
+    std::set<std::string> warnedFields;
     void* camera{nullptr};
     uint32_t outWidth{kOutputWidth}, outHeight{kOutputHeight};
     bool linearAgc{false};
     dai::ThermalConfig::ThermalLinearAGCLockMode linearLockMode{dai::ThermalConfig::ThermalLinearAGCLockMode::AUTO};
     std::optional<float> linearMin, linearMax;
     std::array<std::array<uint8_t, 3>, 256> paletteYuv{};
-    bool flipH{true}, flipV{false};  // the Seek SDK's frame flips, see setOrientation()
+    bool flipH{true}, flipV{false};
 };
 
 thread_local int tEagle = 0;
@@ -486,7 +486,7 @@ class FlashSession : public camera3_callback_ops_t {
         std::lock_guard<std::mutex> l(m);
         if(dev != nullptr) return true;
         if(failed) return false;
-        std::lock_guard<std::mutex> build(CameraSensor::buildMtx);  // camx sessions are set up one at a time
+        std::lock_guard<std::mutex> build(CameraSensor::buildMtx);
         eagle = tEagle;
         phy = csiPhy;
         const auto t0 = std::chrono::steady_clock::now();
@@ -510,7 +510,7 @@ class FlashSession : public camera3_callback_ops_t {
             return false;
         }
         android::hardware::camera::common::V1_0::helper::CameraMetadata params;
-        HalUtil::setIspRouteParameters(params, 0, false);  // realtime IFE
+        HalUtil::setIspRouteParameters(params, 0, false);
         camera3_stream_t* streams[] = {&stream};
         camera3_stream_configuration_t config{};
         config.num_streams = 1;
@@ -631,7 +631,7 @@ class FlashSession : public camera3_callback_ops_t {
     std::atomic<bool> running{false};
     std::atomic<uint64_t> frames{0}, errors{0};
     bool failed{false};
-    int eagle{0};  // the Eagle the session belongs to
+    int eagle{0};
     int phy{-1};
     std::mutex shutterMtx;
     std::array<std::pair<uint32_t, int64_t>, 8> shutters{};  // frame number -> start of frame (QTimer ns)
@@ -651,7 +651,7 @@ void submitFlashFrame(const uint8_t* data, int stride, int64_t sofNs) {
     const size_t rowBytes = std::min(kFlashWireWidth, s.bytesPerLine);
     const auto row = [&](uint32_t y) { return data + static_cast<size_t>(y) * stride; };
     const bool hadPrev = s.flashPrev.size() == rows * rowBytes;
-    uint32_t same = 0;  // leading rows equal to the last frame's
+    uint32_t same = 0;
     while(hadPrev && same < rows && std::memcmp(s.flashPrev.data() + same * rowBytes, row(same), rowBytes) == 0) same++;
     const bool confirmed = hadPrev && same == rows;
     const bool newGood = confirmed && s.flashGood.empty();
@@ -679,7 +679,7 @@ void FlashSession::onResult(const camera3_callback_ops* ops, const camera3_captu
         const camera3_stream_buffer_t& b = result->output_buffers[i];
         if(b.status == CAMERA3_BUFFER_STATUS_OK) {
             const auto* hnd = static_cast<const CameraPool::private_handle_t*>(*b.buffer);
-            const int stride = CameraPool::camxRawOpaqueStride(kFlashWireWidth);  // as CameraSensor reads the raw frames of the Eagle
+            const int stride = CameraPool::camxRawOpaqueStride(kFlashWireWidth);
             void* p =
                 static_cast<size_t>(stride) * kFlashCaptureHeight <= hnd->size ? ::mmap(nullptr, hnd->size, PROT_READ, MAP_SHARED, hnd->fd, 0) : MAP_FAILED;
             if(p != MAP_FAILED) {
@@ -693,7 +693,7 @@ void FlashSession::onResult(const camera3_callback_ops* ops, const camera3_captu
                 ::munmap(p, hnd->size);
                 self->frames++;
             } else {
-                self->errors++;  // a buffer smaller than the rows at the camera's stride, or not mappable
+                self->errors++;
             }
         } else {
             self->errors++;
@@ -702,7 +702,7 @@ void FlashSession::onResult(const camera3_callback_ops* ops, const camera3_captu
     }
 }
 
-std::string i2cDeviceOf(uint32_t csi) {  // the I2C adapter of the port's CCI master
+std::string i2cDeviceOf(uint32_t csi) {
     const auto bus = DeviceTreeDiscovery::i2cBusForCsi(csi);
     return bus ? "/dev/i2c-" + std::to_string(*bus) : std::string();
 }
@@ -1120,7 +1120,7 @@ int hookReadFlashRegion(void* ctx, uint32_t addr, uint8_t* out, uint32_t len, vo
         r = s.sdk.readFlashRegion(ctx, addr, out, len, setup, setupArg, windows, maxWindows, nWindows);
         if(r != 0 || nWindows == nullptr || *nWindows == 0 || ++attempts >= kFlashReadAttempts) break;
         std::lock_guard<std::mutex> l(s.m);
-        if(s.flashInAtOpen == UINT64_MAX) break;  // no flash session
+        if(s.flashInAtOpen == UINT64_MAX) break;
     }
     SEEK_LOG(info,
              "Seek Eagle: flash 0x{:06x}: {} bytes read in {} ms ({} repeats), {} of them left for I2C (status {})",
@@ -1221,7 +1221,7 @@ struct RoiPixels {
     float left, top, right, bottom;
     bool clipped;
 };
-std::optional<RoiPixels> roiPixels(const dai::Rect& roi, uint32_t width, uint32_t height) {  // std::nullopt: not finite, or no pixel in the output
+std::optional<RoiPixels> roiPixels(const dai::Rect& roi, uint32_t width, uint32_t height) {
     const auto r = roi.denormalize(static_cast<int>(width), static_cast<int>(height));
     if(!std::isfinite(r.x + r.y + r.width + r.height)) return std::nullopt;
     const auto w = static_cast<float>(width), h = static_cast<float>(height);
@@ -1231,7 +1231,7 @@ std::optional<RoiPixels> roiPixels(const dai::Rect& roi, uint32_t width, uint32_
     return p;
 }
 
-void sanitize(dai::ThermalConfig& c) {  // drops the values outside their field's documented range, with a warning
+void sanitize(dai::ThermalConfig& c) {
     const auto inRange = [](auto& field, const char* name, double lo, double hi) {
         if(!field || (std::isfinite(static_cast<double>(*field)) && *field >= lo && *field <= hi)) return;
         SEEK_LOG(warn, "Seek Eagle: ThermalConfig {} {} is outside {}-{}, ignored", name, static_cast<double>(*field), lo, hi);
@@ -1434,7 +1434,7 @@ void onFrame(void* camera, void* cameraFrame, void* user) noexcept {
         config = std::exchange(s.pendingConfig, std::nullopt);
         reset = std::exchange(s.resetPending, false);
         trigger = std::exchange(s.pendingTrigger, false);
-        if(!s.pendingFsc.empty() && !s.fscBusy.exchange(true)) {  // the next one at a frame after this one ended
+        if(!s.pendingFsc.empty() && !s.fscBusy.exchange(true)) {
             fsc = s.pendingFsc.front();
             s.pendingFsc.pop_front();
         }
@@ -1481,7 +1481,7 @@ void onFrame(void* camera, void* cameraFrame, void* user) noexcept {
     if(src == nullptr || w == 0 || h == 0 || w % 2 != 0) return;
     s.outWidth = static_cast<uint32_t>(w);
     s.outHeight = static_cast<uint32_t>(h);
-    const auto temperatureAt = [&](size_t x, size_t y) {  // x, y of the output frame
+    const auto temperatureAt = [&](size_t x, size_t y) {
         return reinterpret_cast<const float*>(src + (s.flipV ? h - 1 - y : y) * stride)[s.flipH ? w - 1 - x : x];
     };
     if(s.publishTemperature) {
@@ -1579,7 +1579,7 @@ void onEvent(void* camera, int event, int status, void* user) {
         dai::ThermalConfig manual;
         manual.ffcParams.autoFFC = false;
         std::lock_guard<std::mutex> l(s.m);
-        if(s.pendingConfig) {  // the configs sent since the start win
+        if(s.pendingConfig) {
             nlohmann::json merged = manual;
             overlay(merged, *s.pendingConfig);
             merged.get_to(manual);
@@ -1929,7 +1929,7 @@ struct Rail {
 template <typename... Args>
 void supplyLog(spdlog::level::level_enum level, fmt::format_string<Args...> format, Args&&... args) {
     const auto message = fmt::format(format, std::forward<Args>(args)...);
-    if(const auto logger = PipelineBuilder::getInstance().getSystemLogger()) {  // the host gets it too; this runs before any node exists
+    if(const auto logger = PipelineBuilder::getInstance().getSystemLogger()) {
         logger->log(level, "Seek Eagle: {}", message);
     } else {
         std::printf("Seek Eagle: %s\n", message.c_str());
@@ -1950,7 +1950,7 @@ bool prepareSlot(int csi) {
         return true;
     }
     const auto railName = [](const std::filesystem::path& dir) { return dir.filename().string().substr(dir.filename().string().rfind('-') + 1); };
-    const auto ioName = railName(io);  // e.g. pm8010i_l4
+    const auto ioName = railName(io);
     const auto pmic = ioName.substr(0, ioName.find('_'));
     Rail vin{io, ioName}, pwrEn{af, railName(af)}, chipEn{regulatorDir(pmic + "-chip-en"), pmic + "-chip-en"};
     if(chipEn.dir.empty()) {
@@ -2038,7 +2038,7 @@ bool start(std::shared_ptr<spdlog::async_logger> logger, int timeoutMs, int came
     AsEagle e(eagle);
     struct CloseFlash {
         ~CloseFlash() {
-            flashSession().close();  // normally closed already, when the SDK ended the passthrough
+            flashSession().close();
         }
     } closeFlash;
     return waitForImaging(std::move(logger), timeoutMs, cameraId, flashSensorMode);
@@ -2158,7 +2158,7 @@ void shutdown() {
         }
         auto* destroy = reinterpret_cast<int (*)(void**)>(dlsym(s.sdk.handle, "seekcamera_manager_destroy"));
         if(manager == nullptr || destroy == nullptr) continue;
-        const auto fscDeadline = std::chrono::steady_clock::now() + kShutdownWait;  // its thread uses the camera
+        const auto fscDeadline = std::chrono::steady_clock::now() + kShutdownWait;
         while(s.fscBusy && std::chrono::steady_clock::now() < fscDeadline) std::this_thread::sleep_for(std::chrono::milliseconds(10));
         auto result = std::make_shared<std::promise<int>>();
         auto done = result->get_future();

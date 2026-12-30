@@ -1,4 +1,3 @@
-# This script downloads depthai device side artifacts for different device types
 include(DownloadAndChecksum)
 include(VerifyLicense)
 function(DepthaiDeviceDownloader)
@@ -8,8 +7,7 @@ function(DepthaiDeviceDownloader)
     set(DOWNLOADER_TIMEOUT_S 300)
     set(DOWNLOADER_INACTIVE_TIMEOUT_S 60)
     set(DOWNLOADER_RETRY_NUM 5)
-    
-    # PARSE ARGUMENTS
+
     set(device_type ${ARGV0})
     set(repo_snapshot ${ARGV1})
     set(repo_release ${ARGV2})
@@ -19,8 +17,7 @@ function(DepthaiDeviceDownloader)
     set(output_list_var "${ARGV6}")
     set(maturity "${ARGV7}")
     set(commit_version_arg "${ARGV8}")
-    # END PARSE ARGUMENTS
-    
+
     message(STATUS "Downloading ${device_type}")
 
     set(DOWNLOADER_REPO_SNAPSHOT "${repo_snapshot}")
@@ -29,7 +26,6 @@ function(DepthaiDeviceDownloader)
     set(DOWNLOADER_ARTIFACT_PREFIX "${device_type}")
 
 
-    #DEBUG
     message(STATUS "folder: ${folder}")
     message(STATUS "maturity: ${maturity}")
     message(STATUS "commit_version_arg: ${commit_version_arg}")
@@ -59,7 +55,6 @@ function(DepthaiDeviceDownloader)
         return()
     endif()
 
-    # Prints error message
     macro(PrintErrorMessage status)
         if(${status} EQUAL 22)
             message(STATUS "Resource not found, check if commit hash is correctly specified.\n")
@@ -72,12 +67,11 @@ function(DepthaiDeviceDownloader)
         endif()
     endmacro()
 
-    # Check if shared commit matches
     if(_depthai_shared_commit)
         message(STATUS "${device_type} shared commit: ${_depthai_shared_commit}")
         DownloadAndChecksum(
-            "${_download_directory_url}/depthai-shared-commit-hash-${_version_commit_identifier}.txt" # File
-            "${_download_directory_url}/depthai-shared-commit-hash-${_version_commit_identifier}.txt.sha256" # File checksum
+            "${_download_directory_url}/depthai-shared-commit-hash-${_version_commit_identifier}.txt"
+            "${_download_directory_url}/depthai-shared-commit-hash-${_version_commit_identifier}.txt.sha256"
             "${folder}/depthai-shared-commit-hash-${_version_commit_identifier}.txt"
             status
         )
@@ -95,13 +89,11 @@ function(DepthaiDeviceDownloader)
                 set(_message_mode FATAL_ERROR)
             endif()
 
-            # Read commit hash file
             file(READ "${folder}/depthai-shared-commit-hash-${_version_commit_identifier}.txt" _device_depthai_shared_commit_hash)
             string(REGEX REPLACE "\n$" "" _device_depthai_shared_commit_hash "${_device_depthai_shared_commit_hash}")
             string(REGEX REPLACE "\n$" "" _depthai_shared_commit "${_depthai_shared_commit}")
             string(COMPARE EQUAL "${_device_depthai_shared_commit_hash}" "${_depthai_shared_commit}" _is_same)
 
-            # If commits dont match
             if(NOT ${_is_same})
                 message(${_message_mode} "${device_type}-shared codebases differ between device and host. Enforce (CI): ${_enforce_depthai_shared_commit} (device: ${_device_depthai_shared_commit_hash}, host: ${_depthai_shared_commit}")
             else()
@@ -112,12 +104,11 @@ function(DepthaiDeviceDownloader)
 
     endif()
 
-    # Download firmware package
     message(STATUS "Downloading and checking ${device_type}-fwp.tar.xz")
     message(STATUS "Download URL: ${_download_directory_url}/${device_type}-fwp-${_version_commit_identifier}.tar.xz")
     DownloadAndChecksum(
-        "${_download_directory_url}/${device_type}-fwp-${_version_commit_identifier}.tar.xz" # File
-        "${_download_directory_url}/${device_type}-fwp-${_version_commit_identifier}.tar.xz.sha256" # File checksum
+        "${_download_directory_url}/${device_type}-fwp-${_version_commit_identifier}.tar.xz"
+        "${_download_directory_url}/${device_type}-fwp-${_version_commit_identifier}.tar.xz.sha256"
         "${folder}/${device_type}-fwp-${_version_commit_identifier}.tar.xz"
         status
     )
@@ -132,8 +123,8 @@ function(DepthaiDeviceDownloader)
         message(STATUS "Downloading and checking ${device_type}-fwp-LICENSE")
         message(STATUS "Download URL: ${_download_directory_url}/${device_type}-fwp-${_version_commit_identifier}-LICENSE")
         DownloadAndChecksum(
-            "${_download_directory_url}/${device_type}-fwp-${_version_commit_identifier}-LICENSE" # File
-            "${_download_directory_url}/${device_type}-fwp-${_version_commit_identifier}-LICENSE.sha256" # File checksum
+            "${_download_directory_url}/${device_type}-fwp-${_version_commit_identifier}-LICENSE"
+            "${_download_directory_url}/${device_type}-fwp-${_version_commit_identifier}-LICENSE.sha256"
             "${folder}/${device_type}-fwp-${_version_commit_identifier}-LICENSE"
             status
         )
@@ -159,8 +150,8 @@ function(DepthaiDeviceDownloader)
                 continue()
             endif()
             DownloadAndChecksum(
-                "${_download_directory_url}/${device_type}-fwp-${_version_commit_identifier}.${_sbom_extension}" # File
-                "${_download_directory_url}/${device_type}-fwp-${_version_commit_identifier}.${_sbom_extension}.sha256" # File checksum
+                "${_download_directory_url}/${device_type}-fwp-${_version_commit_identifier}.${_sbom_extension}"
+                "${_download_directory_url}/${device_type}-fwp-${_version_commit_identifier}.${_sbom_extension}.sha256"
                 "${_sbom_file}"
                 status
             )

@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <cstring>
 
-// Include depthai library
 #include <depthai/depthai.hpp>
 #include <depthai/pipeline/datatype/ImgDetectionsFilterConfig.hpp>
 #include <depthai/pipeline/datatype/StreamMessageParser.hpp>

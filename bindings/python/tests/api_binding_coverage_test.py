@@ -432,7 +432,6 @@ def test_record_configuration_enums():
 def test_binary_asset_overloads():
     manager = dai.AssetManager()
     for value in ([1, 2, 3], b"\x01\x02\x03", bytearray([1, 2, 3])):
-        # The data keyword distinguishes bytes from existing byte-string paths.
         asset = manager.set("binary", data=value)
         assert bytes(asset.getData()) == b"\x01\x02\x03"
         asset.setData(value)

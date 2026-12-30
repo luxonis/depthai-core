@@ -44,7 +44,6 @@ TEST_CASE("ImageManipConfig getters return the values of the setters") {
     config.setBackgroundColor(7);
     REQUIRE(config.getBackgroundColor() == std::array<uint32_t, 3>{7, 7, 7});
 
-    // setOutputCenter() clears the output size and the resize mode.
     config.setOutputCenter(false);
     REQUIRE(config.getOutputSize() == std::pair<uint32_t, uint32_t>{0, 0});
     REQUIRE(config.getResizeMode() == ResizeMode::NONE);

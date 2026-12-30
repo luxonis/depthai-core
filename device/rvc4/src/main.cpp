@@ -481,7 +481,7 @@ void parseAssetsToAssetManager(dai::Pipeline& pipeline, dai::Assets& assets) {
         auto assetName = assetView.first;
         std::string parent;
 
-        assetName = assetName.substr(1);  // Remove the first slash
+        assetName = assetName.substr(1);
         int identifierPosition = assetName.find('/');
         std::string identifier = assetName.substr(0, identifierPosition);
 
@@ -883,7 +883,7 @@ int main(int argc, char** args) {
                     XLinkReleaseData(streamId);
                     if(watchdogFd != -1) {
                         std::string message{"ALIVE"};
-                        ssize_t ret = write(watchdogFd, message.c_str(), message.size());  // Bump gate
+                        ssize_t ret = write(watchdogFd, message.c_str(), message.size());
                         if(ret <= 0) {
                             std::cout << "Bumping the watchdog failed. Couldn't write to file, error: " << ret << std::endl;
                         }

@@ -33,12 +33,12 @@ class RGBDData : public Buffer, public ProtoSerializable {
     void setRGBFrame(const FrameVariant& frame);
     void setDepthFrame(const FrameVariant& frame);
 
-    std::optional<FrameVariant> getRGBFrame() const;  // std::nullopt if no frame is set, else a non-null FrameVariant
+    std::optional<FrameVariant> getRGBFrame() const;
     std::optional<FrameVariant> getDepthFrame() const;
 
    private:
-    std::shared_ptr<ADatatype> colorFrame;  // nullptr if not set; ImgFrame or EncodedFrame are both ADatatype
-    std::shared_ptr<ADatatype> depthFrame;  // nullptr if not set; ImgFrame or EncodedFrame are both ADatatype
+    std::shared_ptr<ADatatype> colorFrame;
+    std::shared_ptr<ADatatype> depthFrame;
 
    public:
     void serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& datatype) const override;

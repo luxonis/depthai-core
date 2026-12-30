@@ -309,7 +309,7 @@ def _combine_wheels_linux(input_folder, output_folder, strip):
             extra_libs = [f for f in os.listdir(wheel_extract_dir) if f.endswith(".so") and not _is_python_extension_so(f)]
             _logger.debug(f"Found extra libs: {extra_libs}. Removing them.")
             for lib in extra_libs:
-                os.remove(os.path.join(wheel_extract_dir, lib))  # Duplicates: each .so is already in the .libs folder
+                os.remove(os.path.join(wheel_extract_dir, lib))
 
             extracted_wheels.append(ExtractedWheel(wheel_info, wheel_extract_dir, cpython_lib, libs_folder, dist_info_dir))
 
@@ -330,7 +330,7 @@ def _combine_wheels_linux(input_folder, output_folder, strip):
                 os.rename(rename_from, rename_to)
 
             libs = os.listdir(os.path.join(wheel_extract_dir, libs_folder))
-            for lib in libs:  # for each library, relink it to the new name
+            for lib in libs:
                 _replace_needed(os.path.join(wheel_extract_dir, libs_folder, lib), name_map)
 
             _replace_needed(os.path.join(wheel_extract_dir, cpython_lib), name_map)
@@ -477,7 +477,7 @@ def _combine_wheels_macos(input_folder, output_folder, strip):
             dist_info_dir = dist_info_dirs[0]
             _logger.debug(f"Found dist-info directory: {dist_info_dir}")
 
-            extra_libs = [f for f in os.listdir(wheel_extract_dir) if f.endswith(".dylib")]  # Already in palace.dylibs
+            extra_libs = [f for f in os.listdir(wheel_extract_dir) if f.endswith(".dylib")]
             _logger.debug(f"Found extra libs: {extra_libs}. Removing them.")
             for lib in extra_libs:
                 os.remove(os.path.join(wheel_extract_dir, lib))
@@ -603,7 +603,7 @@ def _combine_wheels_windows(input_folder, output_folder, strip):
         ext = "." + lib.split(".")[-1]
         base = (
             "".join(base.split("-")[:-1]) if len(base.split("-")) > 1 else base
-        )  # remove existing hash, or reuse base name if there is no hash
+        )
         return f"{base}-{new_hash}{ext}"
 
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -644,7 +644,7 @@ def _combine_wheels_windows(input_folder, output_folder, strip):
             dist_info_dir = dist_info_dirs[0]
             _logger.debug(f"Found dist-info directory: {dist_info_dir}")
 
-            extra_dlls = [f for f in extracted_files if f.endswith(".dll")]  # Already in .data/platlib, or python3X.dll
+            extra_dlls = [f for f in extracted_files if f.endswith(".dll")]
             _logger.debug(f"Found extra DLLs: {extra_dlls}. Removing them.")
             for dll in extra_dlls:
                 os.remove(os.path.join(wheel_extract_dir, dll))

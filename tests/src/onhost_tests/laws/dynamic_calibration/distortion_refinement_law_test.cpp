@@ -6,7 +6,6 @@
 using Socket = dai::CameraBoardSocket;
 const auto B = Socket::CAM_B, C = Socket::CAM_C;
 
-// The nodes show the same rule with 8 bit images only. This one has the full precision
 TEST_CASE("a refined pixel is H K (u + d(u)) for each image H of the camera, where d is the sum over all control points") {
     Rand r(1);
     int outside = 0;
@@ -18,7 +17,7 @@ TEST_CASE("a refined pixel is H K (u + d(u)) for each image H of the camera, whe
     for(int trial = 0; trial < 300; ++trial) {
         CAPTURE(trial);
         const auto c = randomRefinement(r, trial % 50 ? 12 : 128);
-        const auto dyadic = [&](double limit, double unit) { return std::round(r.real(-limit, limit) / unit) * unit; };  // H * K has no rounding in float32
+        const auto dyadic = [&](double limit, double unit) { return std::round(r.real(-limit, limit) / unit) * unit; };
         const auto whole = [&](int lo, int hi) { return static_cast<double>(r.integer(lo, hi)); };
         // Braces keep the order of the random numbers on each compiler, parentheses do not
         const cv::Matx33d k{whole(400, 900), 0, whole(300, 700), 0, whole(400, 900), whole(200, 500), 0, 0, 1};
@@ -37,12 +36,12 @@ TEST_CASE("a refined pixel is H K (u + d(u)) for each image H of the camera, whe
         for(int i = 0; i < 9; ++i) image[i / 3][i % 3] = static_cast<float>(hk.val[i]);
         auto source = c;
         const dai::utility::DistortionRefinementEvaluator evaluator(source, image);
-        source.coefficients.assign(source.coefficients.size(), std::nan(""));  // The evaluator has its own copy
+        source.coefficients.assign(source.coefficients.size(), std::nan(""));
         CHECK_THROWS_AS(dai::utility::DistortionRefinementEvaluator(c, Mat3{}), std::invalid_argument);
         const auto& b = c.gridBounds;
-        std::vector<cv::Point2d> rays = {{b[0], b[1]}, {b[2], b[3]}, {b[0], b[3]}, {b[2], b[1]}};  // The corners of the grid
+        std::vector<cv::Point2d> rays = {{b[0], b[1]}, {b[2], b[3]}, {b[0], b[3]}, {b[2], b[1]}};
         for(int i = 0; i < 6; ++i) rays.push_back(cv::Point2d{r.real(-1, 1), r.real(-1, 1)});
-        for(int i = 0; i < 3; ++i)  // Knots
+        for(int i = 0; i < 3; ++i)
             rays.push_back(cv::Point2d{b[0] + r.integer(0, c.nx - 3) * (b[2] - b[0]) / (c.nx - 3), b[1] + r.integer(0, c.ny - 3) * (b[3] - b[1]) / (c.ny - 3)});
         for(const auto& u : rays) {
             outside += u.x < b[0] || u.x > b[2] || u.y < b[1] || u.y > b[3];
@@ -84,7 +83,7 @@ TEST_CASE("a calibration refuses each invalid refinement and accepts the nearest
                                          bound(1, -inf),
                                          bound(2, inf),
                                          bound(3, nan),
-                                         [](auto& c) { c.gridBounds = {-1e308, -1, 1e308, 1}; },  // The span is not finite
+                                         [](auto& c) { c.gridBounds = {-1e308, -1, 1e308, 1}; },
                                          [](auto& c) { c.gridBounds = {-1, -1e308, 1, 1e308}; },
                                          [](auto& c) { c.coefficients.pop_back(); },
                                          [](auto& c) { c.coefficients.push_back(0); },
@@ -155,7 +154,7 @@ TEST_CASE("a refinement lives exactly as long as the OpenCV model of its camera"
             check(!change, [&](auto& h) { h.setCameraType(B, change ? dai::CameraModel::Fisheye : dai::CameraModel::Perspective); });
         }
         check(true, [&](auto& h) { h.setDistortionCoefficients(B, withoutZeros); });
-        check(true, [&](auto& h) {  // Not a part of the OpenCV model
+        check(true, [&](auto& h) {
             h.setFov(B, 70);
             h.setLensPosition(B, 3);
             h.setCameraExtrinsics(B, C, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {1, 2, 3});
@@ -189,7 +188,7 @@ TEST_CASE("each calibration format returns each refinement bit for bit and chang
                 const auto& x = expected[s];
                 CHECK((c->nx == x.nx && c->ny == x.ny && c->gridBounds == x.gridBounds));
                 REQUIRE(c->coefficients.size() == x.coefficients.size());
-                CHECK(std::memcmp(c->coefficients.data(), x.coefficients.data(), sizeof(double) * x.coefficients.size()) == 0);  // -0.0 == 0.0
+                CHECK(std::memcmp(c->coefficients.data(), x.coefficients.data(), sizeof(double) * x.coefficients.size()) == 0);
                 copy.clearDistortionRefinement(s);
             }
             CHECK(copy.eepromToJson() == plain.eepromToJson());
@@ -206,7 +205,7 @@ struct Stereo : dai::node::StereoDepth {  // Pipeline::create() refuses a device
 TEST_CASE("a pipeline refuses to start exactly when a refinement is invalid or a node cannot apply it") {
     Rand r(5);
     const bool enabled = GENERATE(true, false);
-    const int calibration = GENERATE(0, 1, 2);  // Without a refinement, with a valid one, with an invalid one of CAM_C
+    const int calibration = GENERATE(0, 1, 2);
     const std::string conflict = GENERATE("", "custom mesh", "homography rectification");
     CAPTURE(enabled, calibration, conflict);
     dai::EepromData e;
@@ -232,5 +231,5 @@ TEST_CASE("a pipeline refuses to start exactly when a refinement is invalid or a
     else if(enabled && calibration == 1 && !conflict.empty())
         CHECK_THAT(message, ContainsSubstring("Distortion refinement is enabled") && ContainsSubstring(conflict));
     else
-        CHECK_THAT(message, !ContainsSubstring("efinement"));  // There is no device for the StereoDepth
+        CHECK_THAT(message, !ContainsSubstring("efinement"));
 }

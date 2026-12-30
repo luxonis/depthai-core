@@ -42,7 +42,7 @@ TEST_CASE("each question to a segmentation mask has the answer of a plain loop o
         if(!centre) continue;
         CHECK(*gotArea == area);
         CHECK(centre->isNormalized());
-        CHECK(std::hypot(centre->x - x / area / w, centre->y - y / area / h) < 4 * FLT_EPSILON);  // Two divisions below 1 for each axis
+        CHECK(std::hypot(centre->x - x / area / w, centre->y - y / area / h) < 4 * FLT_EPSILON);
     }
 }
 
@@ -51,7 +51,7 @@ TEST_CASE("the contours and the boxes of a mask are the rectangles that were dra
     const int columns = r.integer(1, 4), rows = r.integer(1, 3), W = 11 * columns, H = 8 * rows;
     cv::Mat picture(H, W, CV_8U, cv::Scalar(255));
     std::multiset<std::array<int, 4>> drawn;
-    for(int cell = 0; cell < columns * rows; ++cell) {  // One free pixel between the cells
+    for(int cell = 0; cell < columns * rows; ++cell) {
         const int index = r.integer(0, 2), w = r.integer(1, 10), h = r.integer(1, 7);
         const cv::Rect box(cell % columns * 11 + r.integer(0, 10 - w), cell / columns * 8 + r.integer(0, 7 - h), w, h);
         picture(box) = index;
@@ -71,7 +71,7 @@ TEST_CASE("the contours and the boxes of a mask are the rectangles that were dra
     for(const bool rotation : {false, true})
         for(const auto& box : mask.getBoundingBoxes(1, rotation)) {
             REQUIRE(box.isNormalized());
-            const auto b = box.denormalize(W, H).getOuterRect();  // A box with rotation goes through the centres of the border pixels
+            const auto b = box.denormalize(W, H).getOuterRect();
             const int more = rotation ? 1 : 0;
             for(const float side : b) CHECK_THAT(side, WithinAbs(std::round(side), 8 * 44 * FLT_EPSILON));  // Not more than 8 roundings of numbers up to 44
             (rotation ? turned : boxes).insert({cvRound(b[0]), cvRound(b[1]), cvRound(b[2]) + more, cvRound(b[3]) + more});
@@ -81,7 +81,7 @@ TEST_CASE("the contours and the boxes of a mask are the rectangles that were dra
     CHECK(turned == drawn);
 }
 
-static std::shared_ptr<dai::ImgFrame> paddedFrame(Rand& r, const cv::Mat& picture, int stride) {  // The last row has no padding
+static std::shared_ptr<dai::ImgFrame> paddedFrame(Rand& r, const cv::Mat& picture, int stride) {
     auto frame = std::make_shared<dai::ImgFrame>();
     Bytes data(stride * (picture.rows - 1) + picture.cols, 99);
     for(int y = 0; y < picture.rows; ++y) std::memcpy(&data[y * stride], picture.ptr(y), picture.cols);

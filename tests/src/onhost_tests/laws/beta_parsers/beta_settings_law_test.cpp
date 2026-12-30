@@ -17,7 +17,7 @@ static void check(const std::vector<std::string>& outputs,
     layers(*bySetters), layers(*named);
     if(values) values(*bySetters);
     if(size) size(*bySetters);
-    typename Node::Properties received;  // As a camera reads them
+    typename Node::Properties received;
     dai::utility::deserialize(wire(*bySetters), received);
     CHECK((dai::utility::serialize(received) == wire(*bySetters)));
     const Json other{{"parser", "OtherParser"}, {"outputs", {"o"}}, {"metadata", {{"conf_threshold", .99}}}};
@@ -33,7 +33,7 @@ static void check(const std::vector<std::string>& outputs,
         CHECK_THROWS_WITH(p.create<Node>()->setNNArchive(archiveOf(heads, inputs)), Catch::Matchers::ContainsSubstring(reason));
     };
     const Shapes image{{"NCHW", {1, 3, 96, 160}}};
-    if(!size) {  // The gaze network of the zoo has three inputs
+    if(!size) {
         const auto node = p.create<Node>();
         node->setNNArchive(archiveOf(Json::array({head}), {image[0], image[0], {"NC", {1, 3}}}));
         CHECK((wire(*node) == wire(*bySetters)));
@@ -85,13 +85,12 @@ static void check(const std::vector<std::string>& outputs,
     CHECK((wire(*integers) == wire(*floats)));
     const auto none = p.create<Node>();
     none->setNNArchiveHead(headOf(Node::NAME, outputs, Json::object()));
-    for(const auto& [key, value] : metadata.items()) {  // Each key alone changes what the device gets
-        if(key == "prompt") continue;                   // Not possible without the data of the prompt
+    for(const auto& [key, value] : metadata.items()) {
+        if(key == "prompt") continue;
         const auto node = p.create<Node>();
         node->setNNArchiveHead(headOf(Node::NAME, outputs, {{key, value}}));
         CHECK_FALSE((wire(*node) == wire(*none)));
     }
-    // A key that is missing or null leaves the default, or the value of the setter
     Json nulls = metadata;
     for(auto& v : nulls) v = nullptr;
     for(const auto& m : {Json::object(), nulls}) {
@@ -235,7 +234,6 @@ TEST_CASE("the archive gives the number of classes without names, no layer with 
     xfeat(p.create<node::XFeatStereoParser>());
 }
 
-// The setter refuses the values outside of its domain and keeps the last valid one. Each valid value changes what the device gets.
 template <class Node, class Set, class T>
 static void checkDomain(const char* setting, Set set, const std::vector<T>& valid, const std::vector<T>& invalid) {
     INFO(Node::NAME << " " << setting);
@@ -303,7 +301,7 @@ TEST_CASE("a setter of a parser accepts the limits of its domain and refuses the
     CHECK_DOMAIN(PPTextDetection, MaxDetections, counts, noCounts);
     CHECK_DOMAIN(RFDETR, MaxDetections, counts, noCounts);
     CHECK_DOMAIN(SCRFD, MaxDetections, counts, noCounts);
-    CHECK_DOMAIN(YuNet, MaxDetections, Ints{1, 0, -1}, Ints{});  // 0 and less: no limit
+    CHECK_DOMAIN(YuNet, MaxDetections, Ints{1, 0, -1}, Ints{});
     CHECK_DOMAIN(XFeatMono, MaxKeypoints, counts, noCounts);
     CHECK_DOMAIN(XFeatStereo, MaxKeypoints, counts, noCounts);
     CHECK_DOMAIN(SuperAnimal, NumKeypoints, manyCounts, manyNoCounts);
@@ -328,7 +326,7 @@ TEST_CASE("a setter of a parser accepts the limits of its domain and refuses the
 
     dai::Pipeline p(false);
     const auto sam = p.create<node::FastSAMParser>();
-    CHECK_THROWS_AS(sam->setPrompt("bbox"), std::runtime_error);  // The data of the prompt is missing
+    CHECK_THROWS_AS(sam->setPrompt("bbox"), std::runtime_error);
     const auto noLabel = p.create<node::FastSAMParser>();
     noLabel->setPoints(17, -23);
     CHECK_THROWS_AS(noLabel->setPrompt("point"), std::runtime_error);

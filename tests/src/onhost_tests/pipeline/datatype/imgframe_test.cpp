@@ -292,7 +292,7 @@ TEST_CASE("ImgFrame OpenCV support", "[ImgFrame][OpenCV]") {
             }
         }
         cv::Mat roi = big(cv::Rect(3, 2, cols, rows));
-        return continuous ? roi.clone() : roi;  // clone makes it continuous, otherwise ROI keeps a stride
+        return continuous ? roi.clone() : roi;
     };
 
     auto matsClose = [](const cv::Mat& a, const cv::Mat& b, double tol) {
@@ -347,7 +347,7 @@ TEST_CASE("ImgFrame OpenCV support", "[ImgFrame][OpenCV]") {
         ImgFrame frame;
         auto bgrCopy = bgr16f.clone();
         REQUIRE_NOTHROW(frame.setCvFrame(bgr16f, ImgFrame::Type::BGR888i));
-        REQUIRE(matsClose(bgr16f, bgrCopy, 0.1));  // ensure input not modified
+        REQUIRE(matsClose(bgr16f, bgrCopy, 0.1));
 
         auto restored = frame.getFrame();
         REQUIRE(restored.type() == CV_8UC3);
@@ -375,9 +375,9 @@ TEST_CASE("ImgFrame OpenCV support", "[ImgFrame][OpenCV]") {
     SECTION("Planar offsets are handled correctly") {
         ImgFrame frame;
         frame.setType(ImgFrame::Type::RGB888p).setSize(2, 1).setStride(2);
-        frame.fb.p1Offset = 10;  // R
-        frame.fb.p2Offset = 20;  // G
-        frame.fb.p3Offset = 30;  // B
+        frame.fb.p1Offset = 10;
+        frame.fb.p2Offset = 20;
+        frame.fb.p3Offset = 30;
 
         std::vector<uint8_t> data(40, 0);
         data[frame.fb.p1Offset + 0] = 5;
@@ -409,15 +409,7 @@ TEST_CASE("ImgFrame OpenCV support", "[ImgFrame][OpenCV]") {
         frame.fb.p2Offset = 0;
         frame.fb.p3Offset = 0;
 
-        // Default layout: R plane (2 bytes), G plane (2 bytes), B plane (2 bytes)
-        std::vector<uint8_t> data = {
-            7,
-            8,  // R
-            9,
-            10,  // G
-            11,
-            12  // B
-        };
+        std::vector<uint8_t> data = {7, 8, 9, 10, 11, 12};
         frame.setData(data);
 
         auto restored = frame.getCvFrame();
@@ -575,7 +567,6 @@ TEST_CASE("ImgFrame OpenCV support", "[ImgFrame][OpenCV]") {
             REQUIRE(frame.getStride() == static_cast<unsigned int>(cols * 2));
             REQUIRE(frame.getData().size() == static_cast<size_t>(cols * rows * 2));
 
-            // Bytes are copied unchanged
             auto raw = frame.getFrame();
             REQUIRE(raw.type() == CV_8UC2);
             REQUIRE(matsClose(raw, src.clone(), 0.0));
@@ -585,7 +576,6 @@ TEST_CASE("ImgFrame OpenCV support", "[ImgFrame][OpenCV]") {
             REQUIRE(matsClose(frame.getCvFrame(), expected, 0.0));
         }
 
-        // getFrame() output of a YUV422i frame round-trips byte for byte
         ImgFrame fromBgr;
         fromBgr.setCvFrame(contiguousBgr, ImgFrame::Type::YUV422i);
         ImgFrame roundTrip;
@@ -594,7 +584,6 @@ TEST_CASE("ImgFrame OpenCV support", "[ImgFrame][OpenCV]") {
         const auto b = roundTrip.getData();
         REQUIRE(std::vector<uint8_t>(a.begin(), a.end()) == std::vector<uint8_t>(b.begin(), b.end()));
 
-        // Packed input must be 8-bit and have an even width
         REQUIRE_THROWS_AS(ImgFrame().setCvFrame(cv::Mat(2, 4, CV_16UC2, cv::Scalar::all(0)), ImgFrame::Type::YUV422i), cv::Exception);
         REQUIRE_THROWS_AS(ImgFrame().setCvFrame(cv::Mat(2, 3, CV_8UC2, cv::Scalar::all(0)), ImgFrame::Type::YUV422i), cv::Exception);
     }
@@ -674,7 +663,7 @@ TEST_CASE("setCvFrame stores the same bytes as plain OpenCV conversions", "[ImgF
     };
     auto input = [](int cvType, cv::Size size, bool continuous) {
         cv::Mat big(size.height + 3, size.width + 5, CV_MAKETYPE(CV_32F, CV_MAT_CN(cvType)));
-        cv::RNG(size.area() + cvType).fill(big, cv::RNG::UNIFORM, cv::Scalar::all(-20), cv::Scalar::all(300));  // out of range values exercise saturation
+        cv::RNG(size.area() + cvType).fill(big, cv::RNG::UNIFORM, cv::Scalar::all(-20), cv::Scalar::all(300));
         big.convertTo(big, cvType);
         cv::Mat roi = big(cv::Rect(2, 1, size.width, size.height));
         return continuous ? roi.clone() : roi;
@@ -891,7 +880,7 @@ TEST_CASE("getCvFrame reads NV12 planes at their offsets and checks that both fi
         frame.setType(type).setSize(width, height).setStride(width);
         frame.fb.p1Offset = 0;
         frame.fb.p2Offset = frame.fb.p3Offset = planeStride;
-        frame.setData(makeSequential(planeStride + width * (height / 2 - 1) + width));  // fits the chroma rows only
+        frame.setData(makeSequential(planeStride + width * (height / 2 - 1) + width));
         REQUIRE_THROWS_AS(frame.getCvFrame(), std::runtime_error);
     }
     SECTION("stride that does not fit in an int") {
@@ -984,7 +973,7 @@ TEST_CASE("Depth colorization preserves shared input and matches Mat colorizatio
 TEST_CASE("colorizeDepthFrame gives integer depth the colors of the same depth in float", "[ImgFrame][OpenCV]") {
     const auto type = GENERATE(CV_16UC1, CV_8UC1);
     const auto range = GENERATE(std::pair{300.0f, 12000.0f},
-                                std::pair{0.0f, 0.0f},  // From the depth itself
+                                std::pair{0.0f, 0.0f},
                                 std::pair{20.0f, 200.5f},
                                 std::pair{-5.0f, 3000.0f},
                                 std::pair{-5.0f, -3.0f},
@@ -1038,7 +1027,7 @@ TEST_CASE("RGBD converts color without modifying shared input frames", "[ImgFram
     cv::Vec3b expected(33, 22, 11);
     if(colorType == Type::RGB161616) {
         cvType = CV_16UC3;
-        pixel = cv::Scalar(300, 22, 11);  // setCvFrame takes BGR input and stores native RGB.
+        pixel = cv::Scalar(300, 22, 11);
         expected = cv::Vec3b(11, 22, 255);
     } else if(colorType == Type::BGRF16F16F16i) {
         cvType = CV_16FC3;
@@ -1175,24 +1164,24 @@ TEST_CASE("ImgFrame getCvFrame NV12/NV21 matches OpenCV across supported resolut
 
     const int threadsBefore = cv::getNumThreads();
     const std::vector<std::pair<int, int>> resolutions = {
-        {12, 4},       // < 16px width fallback
-        {16, 2},       // minimum AVX2 size
-        {18, 4},       // AVX2 + 2px tail
-        {300, 300},    // NN preview (non-multiple of 16)
-        {416, 416},    // YOLO preview
-        {640, 400},    // THE_400_P
-        {640, 480},    // THE_480_P
-        {804, 672},    // VD55H1 (non-multiple of 16)
-        {1280, 720},   // THE_720_P
-        {1280, 800},   // THE_800_P
-        {1920, 1080},  // THE_1080_P
-        {1920, 1200},  // THE_1200_P
-        {2592, 1944},  // THE_5_MP
-        {3840, 2160},  // THE_4_K
-        {4000, 3000},  // THE_4000X3000
-        {4056, 3040},  // THE_12_MP (non-multiple of 16)
-        {4208, 3120},  // THE_13_MP
-        {4224, 3136},  // THE_4224X3136
+        {12, 4},
+        {16, 2},
+        {18, 4},
+        {300, 300},
+        {416, 416},
+        {640, 400},
+        {640, 480},
+        {804, 672},
+        {1280, 720},
+        {1280, 800},
+        {1920, 1080},
+        {1920, 1200},
+        {2592, 1944},
+        {3840, 2160},
+        {4000, 3000},
+        {4056, 3040},
+        {4208, 3120},
+        {4224, 3136},
     };
 
     cv::RNG rng(12345);
@@ -1224,7 +1213,6 @@ TEST_CASE("ImgFrame getCvFrame NV12/NV21 matches OpenCV across supported resolut
         }
     }
 
-    // Padded input stride + padded custom allocator output for NV12, NV21, and BGR888i. The larger size is converted in several bands.
     PaddedAllocator paddedAlloc;
     for(const auto& [w, h] : {std::pair{302, 64}, std::pair{2594, 1946}}) {
         const size_t stride = static_cast<size_t>(w) + 67;
@@ -1421,7 +1409,6 @@ TEST_CASE("Buffer::setData(const vector&) updates size on grow, shrink, empty, r
     REQUIRE(buffer.getData().size() == afterFailedMap.size());
     REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == afterFailedMap);
 
-    // A Memory backing whose setSize() throws or ignores resizes must fall back to VectorMemory with the requested bytes and size.
     struct FixedSizeMemory : public dai::Memory {
         std::vector<uint8_t> storage = std::vector<uint8_t>(64, 0xEE);
         bool throwOnResize = false;
@@ -1460,7 +1447,6 @@ TEST_CASE("Buffer::setData(const vector&) updates size on grow, shrink, empty, r
     REQUIRE(std::vector<uint8_t>(buffer.getData().begin(), buffer.getData().end()) == afterIgnoredResize);
 
 #if defined(__linux__) && defined(MFD_ALLOW_SEALING) && defined(F_ADD_SEALS) && defined(F_SEAL_SHRINK)
-    // SharedMemory-backed buffers must not be truncated or mutated in place by Buffer::setData(const vector&).
     const int shmFd = memfd_create("dai_test_shm_preserve", 0);
     REQUIRE(shmFd >= 0);
     REQUIRE(ftruncate(shmFd, 8192) == 0);

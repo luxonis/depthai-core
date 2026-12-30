@@ -46,7 +46,7 @@ XLinkGlobalProfilingLogger::~XLinkGlobalProfilingLogger() {
 }
 
 XLinkGlobalProfilingLogger& XLinkGlobalProfilingLogger::getInstance() {
-    static XLinkGlobalProfilingLogger instance;  // Guaranteed to be destroyed, instantiated on first use.
+    static XLinkGlobalProfilingLogger instance;
     return instance;
 }
 

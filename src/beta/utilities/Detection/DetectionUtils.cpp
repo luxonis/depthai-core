@@ -17,7 +17,7 @@ namespace DetectionUtils {
 
 namespace {
 
-float rectOverlap(const std::array<double, 4>& a, const std::array<double, 4>& b) {  // Matches OpenCV rectOverlap on cv::Rect2d, float cast included
+float rectOverlap(const std::array<double, 4>& a, const std::array<double, 4>& b) {
     const double areaA = a[2] * a[3];
     const double areaB = b[2] * b[3];
     double jaccardDistance = 0.0;

@@ -83,7 +83,7 @@ bool ImageAlign::runOnHost() const {
 void ImageAlign::run() {
     throw std::runtime_error("ImageAlign node requires OpenCV support to run. Please enable OpenCV support in your build configuration.");
 }
-#else  // DEPTHAI_HAVE_OPENCV_SUPPORT
+#else
 
 namespace {
 
@@ -186,7 +186,7 @@ void ImageAlign::run() {
 
         const auto& M1 = depthSourceIntrinsics;
         const auto& M2 = alignSourceIntrinsics;
-        const std::vector<float> noDistortion(alignDistortionCoefficients.size(), 0.0f);  // No distortion for aligned frame
+        const std::vector<float> noDistortion(alignDistortionCoefficients.size(), 0.0f);
 
         const imgproc::Size imageSize{depthWidth, depthHeight};
         const auto rectification = detail::computeRectificationMatrices(M1, depthDistortionCoefficients, M2, noDistortion, imageSize, depthToAlignRotation, T);
@@ -489,7 +489,7 @@ void ImageAlign::run() {
     }
 }
 
-#endif  // DEPTHAI_HAVE_OPENCV_SUPPORT
+#endif
 
 }  // namespace node
 }  // namespace dai

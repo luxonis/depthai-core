@@ -19,7 +19,7 @@ uint32_t toDeviceScaledownInterpolation(dai::gate::ScaledownInterpolation interp
         case dai::gate::ScaledownInterpolation::BICUBIC:
             return DAI_INTERPOLATION_BICUBIC;
     }
-    return static_cast<uint32_t>(interpolation);  // Unknown value: the vendor module rejects it
+    return static_cast<uint32_t>(interpolation);
 }
 
 uint32_t checkBytes(uint32_t bytes, const char* call) {

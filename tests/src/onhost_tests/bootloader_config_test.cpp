@@ -1,15 +1,12 @@
 #include <catch2/catch_all.hpp>
 
-// std
 #include <array>
 
-// Include depthai library
 #include <depthai/depthai.hpp>
 
 TEST_CASE("Bootloader Config retain") {
     auto config = dai::DeviceBootloader::Config::fromJson({{"my_custom_value", "hi"}});
 
-    // By default IPv4 is 0.0.0.0 (invalid)
     REQUIRE("0.0.0.0" == config.getIPv4());
 
     std::string ipv4 = "192.168.1.150";
@@ -41,17 +38,12 @@ TEST_CASE("Bootloader Config retain") {
     REQUIRE(config.getDnsIPv4() == dns);
     REQUIRE(config.getDnsAltIPv4() == dnsAlt);
 
-    // MAC address
     std::string mac = "FF:AA:BB:CC:00:11";
     config.setMacAddress(mac);
-    // std::cout << "Orig mac address: " << mac << " len: " << mac.length() << std::endl;
-    // std::cout << "Get  mac address: " << config.getMacAddress() << " len: " << config.getMacAddress().length() << std::endl;
     REQUIRE(config.getMacAddress() == mac);
 
-    // At the end check that value is retained
     REQUIRE(config.toJson()["my_custom_value"].get<std::string>() == "hi");
 
-    // Check roundtrip
     auto j1 = config.toJson();
     REQUIRE(config.fromJson(j1).toJson() == j1);
 }

@@ -11,7 +11,7 @@ using dai::StreamMessageParser;
 using Bytes = std::vector<uint8_t>;
 using Message = std::shared_ptr<dai::ADatatype>;
 
-static Bytes packetOf(const Message& m) {  // Data, then metadata, type, size and end marker
+static Bytes packetOf(const Message& m) {
     Bytes bytes;
     if(const auto buffer = std::dynamic_pointer_cast<dai::Buffer>(m)) bytes.assign(buffer->getData().begin(), buffer->getData().end());
     const auto meta = StreamMessageParser::serializeMetadata(m);
@@ -57,7 +57,6 @@ static Message anyMessage(Rand& r) {
         }
     }
 }
-// The three entry points of the parser must agree. Empty: the packet was refused
 static std::optional<Bytes> parse(const Bytes& bytes) {
     std::vector<std::optional<Bytes>> results(3);
     for(int i = 0; i < 3; ++i) {
@@ -68,7 +67,7 @@ static std::optional<Bytes> parse(const Bytes& bytes) {
                                     : StreamMessageParser::parseMessage(bytes);
             REQUIRE(m != nullptr);
             results[static_cast<size_t>(i)] = packetOf(m);
-        } catch(const std::runtime_error&) {  // Another type of exception or a crash is a failure
+        } catch(const std::runtime_error&) {
         }
     }
     REQUIRE(results[0] == results[1]);
@@ -112,7 +111,7 @@ TEST_CASE("a packet gives its message again, and a cut or damaged packet gives a
         const auto once = parse(bad);
         if(!once) continue;
         ++accepted;
-        REQUIRE(parse(*once) == once);  // The second pass changes nothing
+        REQUIRE(parse(*once) == once);
     }
     CHECK(accepted > 0);
 }
@@ -146,7 +145,7 @@ static std::vector<Message> allMessages() {
         beta::MultiDeviceCalibrationResult, dai::SyncConfig, dai::RecordControl, dai::RecordStatus>();
     // clang-format on
 }
-static DatatypeEnum typeOf(const Message& m) {  // The type that goes into the packet
+static DatatypeEnum typeOf(const Message& m) {
     Bytes metadata;
     DatatypeEnum type;
     m->serialize(metadata, type);
@@ -166,16 +165,16 @@ TEST_CASE("each message type goes through the parser and comes back with its cla
     for(const auto& message : allMessages()) {
         const auto& object = *message;
         CAPTURE(typeid(object).name());
-        REQUIRE(withoutClass.erase(typeOf(message)) == 1);  // No two classes with one value
+        REQUIRE(withoutClass.erase(typeOf(message)) == 1);
         std::static_pointer_cast<dai::Buffer>(message)->setData(Bytes{1, 2, 3});
         const auto packet = packetWithNumber(message, 7);
         const auto parsed = StreamMessageParser::parseMessage(packet);
         const auto& result = *parsed;
         CHECK(typeid(result) == typeid(object));
-        if(packetWithNumber(message, 8) != packet) CHECK(numberOf(parsed) == 7);  // Not all types put their number in the packet
+        if(packetWithNumber(message, 8) != packet) CHECK(numberOf(parsed) == 7);
         CHECK(packetOf(parsed) == packet);
     }
-    const auto config = std::make_shared<dai::ImgDetectionsFilterConfig>();  // Also with values that are not the default
+    const auto config = std::make_shared<dai::ImgDetectionsFilterConfig>();
     config->minConfidence = 0.42f, config->labelsToKeep = std::vector<uint32_t>{2, 7};
     const auto got = std::dynamic_pointer_cast<dai::ImgDetectionsFilterConfig>(StreamMessageParser::parseMessage(packetOf(config)));
     REQUIRE(got != nullptr);

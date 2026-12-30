@@ -4,12 +4,12 @@
 #include "pipeline_rig.hpp"
 namespace fs = std::filesystem;
 using dai::node::RecordVideo;
-using Files = std::map<std::string, std::string>;  // Relative path and content
+using Files = std::map<std::string, std::string>;
 
-static const fs::path base = fs::temp_directory_path();  // One test changes TMPDIR
+static const fs::path base = fs::temp_directory_path();
 struct TempFolder {
     const fs::path path = base / ("recordings-law-" + std::to_string(std::random_device{}()));
-    explicit TempFolder(bool forProduct = false) {  // The product uses it for its temporary files
+    explicit TempFolder(bool forProduct = false) {
         fs::create_directories(path);
         if(forProduct) setenv("TMPDIR", path.c_str(), 1);
     }
@@ -29,12 +29,12 @@ struct TempFolder {
     }
 };
 enum Fault { NONE, READ, REMOVE, ALREADY_REMOVED, PREPARE };
-struct Store {  // The recordings on one camera
+struct Store {
     std::mutex mtx;
     std::map<std::string, Files> recordings;
     std::map<std::string, Fault> faults;
-    std::vector<int64_t> nodes;                    // Their last status comes with the preparation of the download
-    bool prepareFails = false, faultsEnd = false;  // faultsEnd: a fault comes one time
+    std::vector<int64_t> nodes;
+    bool prepareFails = false, faultsEnd = false;
     std::multiset<std::string> downloaded, removed;
     Fault fault(const std::string& name) {
         return faultsEnd ? std::exchange(faults[name], NONE) : faults[name];
@@ -91,7 +91,7 @@ struct Store {  // The recordings on one camera
 TEST_CASE("each recording comes to the host one time when its pipeline ends, and stays on the camera only if the program or an error says so") {
     const auto seed = seeds(4);
     Rand r(seed);
-    const bool endsBySelf = seed % 3 == 1;  // The pipeline of the camera ends before stop(), and an error goes away: the host tries again
+    const bool endsBySelf = seed % 3 == 1;
     TempFolder host;
     std::array<Store, 2> stores;
     Rig rig(2);
@@ -106,7 +106,7 @@ TEST_CASE("each recording comes to the host one time when its pipeline ends, and
         for(int g = r.integer(3, 5); g > 0; --g) {
             const std::string name = "rec" + std::to_string(c) + std::to_string(g), folder = "camera" + std::to_string(c);
             const bool legacy = r.integer(0, 1), videoIsThere = endsBySelf || r.integer(0, 3) > 0;
-            const bool failsOnce = endsBySelf && g == 1;  // The second try must remove it
+            const bool failsOnce = endsBySelf && g == 1;
             bool transfer = failsOnce, keep = false;
             const auto fault = store.faults[name] = failsOnce ? REMOVE : Fault(r.integer(0, 3));
             Files onHost;
@@ -119,13 +119,13 @@ TEST_CASE("each recording comes to the host one time when its pipeline ends, and
                 transfer |= nodeTransfer, keep |= nodeKeep;
                 const auto video = "legacy/" + std::to_string(n) + "/" + stream, metadata = "meta/" + stream + ".mcap";
                 if(legacy) node->setRecordVideoFile(host.path / (video + ".mp4"));
-                CHECK_FALSE(node->runOnHost());  // Also before the node is in a pipeline
+                CHECK_FALSE(node->runOnHost());
                 rig.p.add(node);
                 store.nodes.push_back(node->id);
                 if(!legacy) {
                     node->setStreamName(stream);
-                    files[stream + "/0.mp4"] = std::string(static_cast<size_t>(r.integer(0, 4) == 0 ? 1200000 : r.integer(0, 5000)),
-                                                           static_cast<char>('a' + n));  // More than one part of 1 MB
+                    files[stream + "/0.mp4"] =
+                        std::string(static_cast<size_t>(r.integer(0, 4) == 0 ? 1200000 : r.integer(0, 5000)), static_cast<char>('a' + n));
                     files[stream + "/more/index.json"] = stream;
                     for(const auto& [file, content] : files) onHost[folder + "/" + name + "/" + file] = content;
                     continue;
@@ -232,11 +232,11 @@ TEST_CASE("a holistic recording ends in one archive with all its files and leave
         }
         CHECK(soon([&] { return received == 3 * int(inputs.size()) && inputs.back()->getSize() + inputs[0]->getSize() == 0; }));
         if(waits) p.stop(), p.wait();
-        if(waits && fault == NONE) CHECK(out.files().size() == 1);  // The archive is there before the end of the pipeline object
+        if(waits && fault == NONE) CHECK(out.files().size() == 1);
     }
     CHECK(store.names().size() == (fault == NONE ? 0 : 1));
     if(fault != NONE) {
-        for(const auto& [file, _] : out.files()) CHECK(file.rfind("recording_", 0) != 0);  // No archive
+        for(const auto& [file, _] : out.files()) CHECK(file.rfind("recording_", 0) != 0);
         return;
     }
     REQUIRE(out.files().size() == 1);
@@ -256,7 +256,7 @@ TEST_CASE("a holistic recording ends in one archive with all its files and leave
     std::vector<fs::path> paths;
     for(const auto& name : names) paths.push_back(folder.path / name);
     dai::utility::extractFiles(recording, names, paths);
-    for(const std::string end : {"stop from the API", "stop", "wrong text"}) {  // The others come from the environment
+    for(const std::string end : {"stop from the API", "stop", "wrong text"}) {
         const auto source = end == "stop" ? folder.path : recording;
         const auto archive = out.files(), files = folder.files(), others = temp.files();
         {
@@ -265,7 +265,7 @@ TEST_CASE("a holistic recording ends in one archive with all its files and leave
             const auto before = camera.calls("overrideCameraFeatures").size();
             if(end == "stop from the API") {
                 p.enableHolisticReplay(source.string(), dai::HolisticReplayOnEnd::STOP);
-                CHECK(camera.calls("overrideCameraFeatures").size() > before);  // The program can ask for the sensors of the recording before the start
+                CHECK(camera.calls("overrideCameraFeatures").size() > before);
             }
             if(end != "stop from the API") setenv("DEPTHAI_REPLAY", source.c_str(), 1), setenv("DEPTHAI_REPLAY_ON_END", end.c_str(), 1);
             p.start();
@@ -276,7 +276,7 @@ TEST_CASE("a holistic recording ends in one archive with all its files and leave
             CHECK(p.isHolisticReplayEnabled() == replays);
             REQUIRE((videos.size() == replays && messages.size() == replays));
             if(replays) CHECK((!videos[0]->getLoop() && !messages[0]->getLoop()));
-            CHECK((camera.calls("overrideCameraFeatures").size() > before) == replays);  // The sensors of the recording
+            CHECK((camera.calls("overrideCameraFeatures").size() > before) == replays);
         }
         CHECK((out.files() == archive && folder.files() == files));
         CHECK(temp.files() == others);

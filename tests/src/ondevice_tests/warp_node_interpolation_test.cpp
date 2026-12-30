@@ -11,7 +11,6 @@
 namespace {
 constexpr int inWidth = 128, inHeight = 96, outWidth = 64, outHeight = 48, left = 8, top = 6;
 
-// Output (x, y) samples input (x + left, y + top)
 std::shared_ptr<dai::node::Warp> cropWarp(dai::Pipeline& pipeline) {
     auto warp = pipeline.create<dai::node::Warp>();
     warp->setOutputSize(outWidth, outHeight);

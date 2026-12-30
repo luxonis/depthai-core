@@ -78,8 +78,8 @@ class StereoDepth : public dai::node::StereoDepth {
 
     void initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, const std::shared_ptr<const dai::ImgFrame>& rightIn);
     struct RectifiedModel {
-        detail::Matrix3x3f rotation{};    // rectified extrinsic rotation
-        detail::Matrix3x3f intrinsics{};  // rectified intrinsics
+        detail::Matrix3x3f rotation{};
+        detail::Matrix3x3f intrinsics{};
     };
     void setRectifiedTransformations(dai::ImgTransformation& transformation, const std::optional<RectifiedModel>& model) const;
 

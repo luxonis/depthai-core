@@ -4,7 +4,7 @@
 #include "parser_law.hpp"
 
 struct Object {
-    double x, y, w, h;  // Centre and size in pixels
+    double x, y, w, h;
     float score;
     int label;
     std::vector<std::array<double, 2>> points;
@@ -72,9 +72,9 @@ inline void checkBox(const dai::ImgDetection& d, const Object& o, double width, 
     CHECK_THAT(d.ymax, WithinAbs((o.y + o.h / 2) / height, 2 * eps));
 }
 
-using Box = std::array<double, 4>;  // x, y, width, height
+using Box = std::array<double, 4>;
 
-inline std::vector<int> best(const Floats& scores) {  // Indices, the best score first
+inline std::vector<int> best(const Floats& scores) {
     std::vector<int> v(scores.size());
     std::iota(v.begin(), v.end(), 0);
     std::stable_sort(v.begin(), v.end(), [&](int a, int b) { return scores[a] > scores[b]; });

@@ -125,7 +125,7 @@ TEST_CASE("vecToCvMat copies a float vector into a 1xN CV_32FC1 row") {
     const cv::Mat mat = dai::matrix::vecToCvMat(v);
     REQUIRE(mat.type() == CV_32FC1);
     REQUIRE(mat.size() == cv::Size(3, 1));
-    v[0] = 99.0f;  // The result owns its data.
+    v[0] = 99.0f;
     CHECK(mat.at<float>(0, 0) == 1.5f);
     CHECK(mat.at<float>(0, 1) == -2.0f);
     CHECK(mat.at<float>(0, 2) == 3.25f);
@@ -154,7 +154,6 @@ TEST_CASE("computeRectificationMatrices gives parallel rectified cameras with th
     REQUIRE(R1.type() == CV_32FC1);
     REQUIRE(R2.type() == CV_32FC1);
 
-    // R1 and R2 depend only on R and T: other intrinsics, size, and empty vs zero distortion change nothing.
     const auto [otherR1, otherR2] = dai::matrix::computeRectificationMatrices(M2, cv::Mat(), M1, cv::Mat::zeros(1, 14, CV_32FC1), cv::Size(640, 480), R, T);
     CHECK(cv::norm(R1, otherR1, cv::NORM_INF) < 1e-6);
     CHECK(cv::norm(R2, otherR2, cv::NORM_INF) < 1e-6);

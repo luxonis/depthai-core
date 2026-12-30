@@ -20,7 +20,6 @@ struct Seen {
         std::lock_guard<std::mutex> lock(mutex);
         return all;
     }
-    // Each loss may need more than one attempt: equal values that follow each other count one time
     std::vector<T> changes() const {
         auto v = get();
         v.erase(std::unique(v.begin(), v.end()), v.end());
@@ -28,7 +27,7 @@ struct Seen {
     }
 };
 
-struct Echo {  // A pipeline with one device node that sends back what it gets, also after a new connection
+struct Echo {
     FakeCamera& camera;
     std::thread thread;
     std::shared_ptr<dai::node::Script> script;
@@ -48,7 +47,7 @@ struct Echo {  // A pipeline with one device node that sends back what it gets, 
         camera.end();
         thread.join();
     }
-    bool works(int64_t n) {  // Messages that were on the way at a loss of the link can be lost
+    bool works(int64_t n) {
         return soon([&] {
             in->send(numbered(n));
             bool timedOut = false;
@@ -78,7 +77,7 @@ TEST_CASE("after each loss of the link the device connects again, and the pipeli
     for(int loss = 1; loss <= 2; ++loss) {
         CAPTURE(loss);
         camera.drop();
-        if(loss == 1) REQUIRE(soon([&] { return device->getDeviceState() == State::RECONNECTING; }));  // The other time it is back before the host looks
+        if(loss == 1) REQUIRE(soon([&] { return device->getDeviceState() == State::RECONNECTING; }));
         camera.restore();
         for(auto s : {Status::RECONNECTING, Status::RECONNECTED}) expectedStatuses.push_back(s);
         for(auto s : {State::DISCONNECTED, State::RECONNECTING, State::RUNNING}) expectedStates.push_back(s);
@@ -94,7 +93,7 @@ TEST_CASE("after each loss of the link the device connects again, and the pipeli
     CHECK(states.changes() == expectedStates);
     p.stop();
     CHECK(device->isClosed());
-    CHECK(states.changes() == expectedStates);  // The user closed the device: no loss
+    CHECK(states.changes() == expectedStates);
     CHECK(statuses.changes() == expectedStatuses);
 }
 
@@ -126,7 +125,7 @@ TEST_CASE("a device that does not come back fails one time and stops the pipelin
 }
 
 namespace {
-struct Source : dai::node::CustomThreadedNode<Source> {  // One host node that sends to the nodes of the two devices
+struct Source : dai::node::CustomThreadedNode<Source> {
     Output out{*this, {"out", DEFAULT_GROUP, {{{dai::DatatypeEnum::Buffer, true}}}}};
     void run() override {
         for(int64_t n = 0; mainLoop(); ++n) out.send(numbered(n));
@@ -162,7 +161,7 @@ TEST_CASE("the loss of one device does not disturb the other device, unless the 
             }
         });
     }
-    const auto checkOrder = [&] {  // Of all messages: first the readers end
+    const auto checkOrder = [&] {
         for(int d = 0; d < 2; ++d) cameras[d].end(), readers[d].t.join();
         CHECK(inOrder);
     };
@@ -175,7 +174,7 @@ TEST_CASE("the loss of one device does not disturb the other device, unless the 
         return checkOrder();
     }
     const auto before = last[0].load();
-    CHECK(soon([&] { return last[0] > before + 300; }));  // More than all queues hold: the lost device does not block the source
+    CHECK(soon([&] { return last[0] > before + 300; }));
     CHECK(p.isRunning());
     CHECK(p.getDeviceState(devices[0]) == State::RUNNING);
     p.stop();
@@ -201,7 +200,7 @@ TEST_CASE("a camera that is silent is a lost camera", "[.]") {
 TEST_CASE("close and the loss of the link at any time end the device without a hang", "[.]") {
     const auto seed = static_cast<unsigned>(std::stoi(mode()));
     Rand r(seed);
-    const int dropAt = r.integer(0, 12), closeAt = r.integer(0, 3);  // The remote call that the loss interrupts, and the messages before the close
+    const int dropAt = r.integer(0, 12), closeAt = r.integer(0, 3);
     CAPTURE(seed, dropAt, closeAt);
     const auto start = std::chrono::steady_clock::now();
     {
@@ -221,7 +220,7 @@ TEST_CASE("close and the loss of the link at any time end the device without a h
             for(int k = 0; k < closeAt; ++k) echo.in->send(numbered(k));
             p.stop();
             CHECK(device->isClosed());
-        } catch(const std::exception& e) {  // The loss came during the start
+        } catch(const std::exception& e) {
             INFO(e.what());
             CHECK_NOTHROW(device->close());
         }
@@ -230,7 +229,7 @@ TEST_CASE("close and the loss of the link at any time end the device without a h
     CHECK(std::chrono::steady_clock::now() - start < 15s);
 }
 
-TEST_CASE("a device that loses its link") {  // The host waits between its searches
+TEST_CASE("a device that loses its link") {
     inNewProcesses({{"after each loss of the link the device connects again, and the pipeline carries messages again", {"LAW_MODE=rvc2", "LAW_MODE=rvc4"}},
                     {"a device that does not come back fails one time and stops the pipeline", {"LAW_RECONNECT=50 LAW_MODE=0", "LAW_RECONNECT=50 LAW_MODE=2"}},
                     {"close and the loss of the link at any time end the device without a hang", {"LAW_MODE=0", "LAW_MODE=1", "LAW_MODE=2", "LAW_MODE=3"}},
@@ -248,7 +247,7 @@ TEST_CASE("an error of the device or a loss of the link in the constructor of th
         throw std::runtime_error("bad board");
     });
     const auto open = [&] { dai::Device device(camera.info()); };
-    if(call == "getOSVersion") CHECK_NOTHROW(open());  // The device works also without the version
+    if(call == "getOSVersion") CHECK_NOTHROW(open());
     if(call != "getOSVersion" && drop) CHECK_THROWS(open());
     if(call != "getOSVersion" && !drop) CHECK_THROWS_WITH(open(), Catch::Matchers::ContainsSubstring("bad board"));
 }

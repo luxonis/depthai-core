@@ -21,7 +21,7 @@ uint32_t toDeviceSearchDir(dai::gate::StereoSearchDir dir) {
         case dai::gate::StereoSearchDir::R2L:
             return DAI_STEREO_SEARCH_R2L;
     }
-    return static_cast<uint32_t>(dir);  // Unknown value: the vendor module rejects it
+    return static_cast<uint32_t>(dir);
 }
 
 }  // namespace

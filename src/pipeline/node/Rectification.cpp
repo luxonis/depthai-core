@@ -45,7 +45,7 @@ Rectification& Rectification::setOutputSize(uint32_t width, uint32_t height) {
 
 void Rectification::buildInternal() {
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
-    sync->setProcessor(ProcessorType::LEON_MSS);  // RVC2: the processor that Rectification runs on
+    sync->setProcessor(ProcessorType::LEON_MSS);
 
     for(auto* input : {&input1, &input2}) {
         input->setPossibleDatatypes({{DatatypeEnum::ImgFrame, true}});
@@ -117,7 +117,7 @@ void Rectification::remapFrame(const RemapFrame&) {
 void Rectification::run() {
     throw std::runtime_error("Rectification node requires OpenCV support to run. Please enable OpenCV support in your build configuration.");
 }
-#else   // DEPTHAI_HAVE_OPENCV_SUPPORT
+#else
 
 using dai::detail::Matrix3x3f;
 
@@ -134,7 +134,7 @@ dai::ImgTransformation createRectifiedImgTransformation(const dai::Extrinsics& e
                                                         uint32_t outputWidth,
                                                         uint32_t outputHeight) {
     dai::ImgTransformation outputImgTransformation;
-    outputImgTransformation.setSourceSize(outputWidth, outputHeight);  // Rectified frame is a new camera: source size equals output size
+    outputImgTransformation.setSourceSize(outputWidth, outputHeight);
     outputImgTransformation.setSize(outputWidth, outputHeight);
     outputImgTransformation.setIntrinsicMatrix(intrinsicMatrix);
     outputImgTransformation.setExtrinsics(extrinsics);
@@ -178,7 +178,7 @@ OutputSize outputSize(const RectificationProperties& properties, const ImgFrame&
 }
 
 struct RectificationMaps {
-    bool bypass = false;  // Already rectified at the output size: forward the inputs unchanged
+    bool bypass = false;
     RectificationMap map1, map2;
     ImgTransformation output1Transformation, output2Transformation;
 };
@@ -313,7 +313,7 @@ std::shared_ptr<ImgFrame> makeOutputFrame(const ImgFrame& input, OutputSize size
     output->sourceFb.width = size.width;
     output->sourceFb.height = size.height;
     output->setType(input.getType());
-    output->fb.stride = output->fb.width;  // 8-bit gray layout; the other remap paths set their own
+    output->fb.stride = output->fb.width;
     return output;
 }
 
@@ -342,7 +342,7 @@ void Rectification::run() {
             refinements[side] = utility::findDistortionRefinement(eeprom, socket);
             const auto distortion = frame.transformation.getDistortionCoefficients();
             if(refinements[side] && !utility::hasCalibratedDistortion(eeprom, socket, distortion)) {
-                if(std::any_of(distortion.begin(), distortion.end(), [](float value) { return value != 0; })) {  // An undistorted image needs no refinement
+                if(std::any_of(distortion.begin(), distortion.end(), [](float value) { return value != 0; })) {
                     logger->warn("Rectification: input{} is not a raw image of the current calibration; the distortion refinement of {} is not applied",
                                  side + 1,
                                  toString(socket));
@@ -427,7 +427,7 @@ void Rectification::run() {
         this->logTiming(logger, tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);
     }
 }
-#endif  // DEPTHAI_HAVE_OPENCV_SUPPORT
+#endif
 
 }  // namespace node
 }  // namespace dai

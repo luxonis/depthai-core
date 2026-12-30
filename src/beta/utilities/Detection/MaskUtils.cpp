@@ -44,7 +44,7 @@ std::vector<T> resizeNearestImpl(const std::vector<T>& src, std::size_t srcHeigh
     DAI_CHECK(srcHeight > 0 && srcWidth > 0, "Nearest-neighbor resize requires a non-empty source mask.");
     DAI_CHECK_V(src.size() == srcHeight * srcWidth, "Mask size {} does not match the mask shape ({}, {}).", src.size(), srcHeight, srcWidth);
 
-    const double inverseScaleX = 1.0 / (static_cast<double>(dstWidth) / static_cast<double>(srcWidth));  // Same index mapping as OpenCV resizeNN
+    const double inverseScaleX = 1.0 / (static_cast<double>(dstWidth) / static_cast<double>(srcWidth));
     const double inverseScaleY = 1.0 / (static_cast<double>(dstHeight) / static_cast<double>(srcHeight));
 
     std::vector<std::size_t> columnOffsets(dstWidth);

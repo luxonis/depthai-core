@@ -5,12 +5,8 @@ using Platform = dai::Platform;
 using Zoo = dai::DeviceModelZoo;
 using Size = std::pair<uint32_t, uint32_t>;
 
-inline const std::vector<Zoo> firstModels = {  // Of an older OS
-    Zoo::NEURAL_DEPTH_768X480,
-    Zoo::NEURAL_DEPTH_576X360,
-    Zoo::NEURAL_DEPTH_480X300,
-    Zoo::NEURAL_DEPTH_384X240,
-    Zoo::TOF_NEURAL_FUSION_672X804};
+inline const std::vector<Zoo> firstModels = {
+    Zoo::NEURAL_DEPTH_768X480, Zoo::NEURAL_DEPTH_576X360, Zoo::NEURAL_DEPTH_480X300, Zoo::NEURAL_DEPTH_384X240, Zoo::TOF_NEURAL_FUSION_672X804};
 inline const std::vector<Zoo> allModels = {Zoo::TOF_NEURAL_FUSION_672X804,
                                            Zoo::NEURAL_DEPTH_1248X780,
                                            Zoo::NEURAL_DEPTH_1056X660,
@@ -30,11 +26,10 @@ struct Hardware {
     std::vector<Zoo> models = allModels;
 };
 
-// A camera with a colour sensor on CAM_A, a stereo pair on CAM_B and CAM_C, and a ToF sensor on CAM_D. set() changes its answers, the connection stays
 struct Board {
     FakeCamera camera;
     std::shared_ptr<dai::Device> device;
-    std::vector<dai::StereoPair> pairs;  // That the calibration gives
+    std::vector<dai::StereoPair> pairs;
     std::vector<dai::CameraFeatures> features;
     std::vector<Zoo> models;
 
@@ -53,7 +48,6 @@ struct Board {
         camera.on("getConnectedCameras", sockets);
     }
     void set(const Hardware& h) {
-        // The modes of a sensor: the complete sensor, the default mode of a Camera, a small mode
         static const std::array<std::vector<std::pair<int, int>>, 3> modes = {
             {{{1280, 800}, {1280, 800}, {640, 400}}, {{2592, 1944}, {2592, 1944}, {1296, 972}}, {{8000, 6000}, {4000, 3000}, {2000, 1500}}}};
         std::vector<dai::CameraFeatures> all = {FakeCamera::sensor(Socket::CAM_A, Sensor::COLOR, modes[LARGE]),
@@ -61,7 +55,7 @@ struct Board {
                                                 FakeCamera::sensor(Socket::CAM_C, Sensor::MONO, modes[h.stereo])};
         for(auto& f : all) {
             if(f.width != 8000) continue;
-            f.configs.push_back(f.configs[1]);  // A larger mode that is not the default, because it does not see the complete scene
+            f.configs.push_back(f.configs[1]);
             f.configs.back().width = 4800, f.configs.back().height = 3600, f.configs.back().fov = dai::Rect(0.2f, 0.2f, 0.6f, 0.6f, true);
         }
         if(h.tof) all.push_back(FakeCamera::sensor(Socket::CAM_D, Sensor::TOF, {rvc4() ? std::pair{1344, 7244} : std::pair{1280, 960}}));

@@ -26,7 +26,7 @@ struct Progress {
     void check(size_t steps) {
         CHECK(seen.size() == steps);
         CHECK(std::is_sorted(seen.begin(), seen.end()));
-        if(steps) CHECK_THAT(seen.back(), WithinAbs(1, 1e-6));  // Up to n rounding steps of float
+        if(steps) CHECK_THAT(seen.back(), WithinAbs(1, 1e-6));
         seen.clear();
     }
 };
@@ -106,11 +106,11 @@ TEST_CASE("the flash memory holds what was written to it, for data, files, confi
     fake.flash = model = Bytes(model.size(), 7);
     CHECK(bl.flashClear() == good);
     const auto application = static_cast<size_t>(structure.offset.at(Section::APPLICATION));
-    CHECK(fake.flash[application] == 0xFF);  // The first header of the application
+    CHECK(fake.flash[application] == 0xFF);
     CHECK(size_t(std::count(fake.flash.begin(), fake.flash.end(), 0xFF)) == SBR_RAW_SIZE);
     CHECK(fake.flash[application + SBR_RAW_SIZE] == 7);
 
-    CHECK_THROWS_AS(bl.flashBootloader(nullptr), std::invalid_argument);  // Not allowed in the constructor
+    CHECK_THROWS_AS(bl.flashBootloader(nullptr), std::invalid_argument);
     fake.error = "worn out";
     const Result bad = {false, "worn out"};
     CHECK(bl.flashCustom(Memory::FLASH, 0, Bytes{1}) == bad);
@@ -187,7 +187,7 @@ TEST_CASE("a flashed bootloader is at its place in the flash, and a user bootloa
     Bytes model = fake.flash;
     Rand r(3);
     const auto apply = [&](size_t offset, const Bytes& data) { std::copy(data.begin(), data.end(), model.begin() + offset); };
-    DeviceBootloader bl(fake.camera.info(), true);  // It starts its own bootloader in the memory of the camera
+    DeviceBootloader bl(fake.camera.info(), true);
     CHECK(bl.isEmbeddedVersion());
     CHECK(bl.isAllowedFlashingBootloader());
     CHECK((fake.booted == DeviceBootloader::getEmbeddedBootloaderBinary(Type::NETWORK)));
@@ -198,8 +198,8 @@ TEST_CASE("a flashed bootloader is at its place in the flash, and a user bootloa
     progress.check(3);
     apply(place(Type::NETWORK, Section::BOOTLOADER), network);
     CHECK((fake.flash == model));
-    CHECK(fake.commands.back() == dai::bootloader::request::UPDATE_FLASH);  // Also an old bootloader knows it
-    CHECK_FALSE(bl.getFlashedVersion());                                    // Nobody knows the version of a file
+    CHECK(fake.commands.back() == dai::bootloader::request::UPDATE_FLASH);
+    CHECK_FALSE(bl.getFlashedVersion());
     CHECK_THROWS(bl.flashUserBootloader(progress.callback, TemporaryFile(user).path));
     CHECK(bl.flashBootloader(Memory::FLASH, Type::USB, progress.callback, TemporaryFile(usb).path) == good);
     progress.check(3);
@@ -224,7 +224,7 @@ TEST_CASE("a flashed bootloader is at its place in the flash, and a user bootloa
     CHECK(bl.readConfigData() == wanted);
     const auto configPlace = place(Type::NETWORK, Section::BOOTLOADER_CONFIG);
     CHECK(std::equal(fake.flash.begin(), fake.flash.begin() + configPlace, model.begin()));
-    CHECK_THROWS(bl.flashUserBootloader(progress.callback, TemporaryFile(Bytes((4 << 20) - (16 << 10) + 1)).path));  // More than its section
+    CHECK_THROWS(bl.flashUserBootloader(progress.callback, TemporaryFile(Bytes((4 << 20) - (16 << 10) + 1)).path));
     fake.error = "worn out";
     CHECK(bl.flashBootloader(nullptr) == Result(false, "worn out"));
     CHECK(bl.flashUserBootloader(nullptr) == Result(false, "worn out"));
@@ -234,24 +234,24 @@ TEST_CASE("a bootloader object pings the camera, and the loss of the link closes
     FakeBootloader fake({0, 0, 28}, Type::USB);
     DeviceBootloader bl(fake.camera.ip);
     CHECK(bl.getFlashedVersion()->toString() == "0.0.28+0123abcd");
-    CHECK(soon([&] { return fake.camera.pings >= 2; }));  // Each 750 ms
+    CHECK(soon([&] { return fake.camera.pings >= 2; }));
     CHECK_FALSE(bl.isClosed());
     fake.camera.drop();
     CHECK(soon([&] { return bl.isClosed(); }));  // Less than the 6 s of the monitor thread
     CHECK_THROWS(bl.getMemoryInfo(Memory::FLASH));
-    CHECK_THROWS(DeviceBootloader(dai::DeviceInfo(fake.camera.id)));  // It is away
+    CHECK_THROWS(DeviceBootloader(dai::DeviceInfo(fake.camera.id)));
 }
 
 TEST_CASE("a camera with a bootloader starts the firmware of the host and is then a usual device", "[.]") {
     FakeBootloader fake({0, 0, 28}, Type::NETWORK);
     Rand r(4);
-    const auto firmware = bytes(r, 6 << 20);  // Two packets
+    const auto firmware = bytes(r, 6 << 20);
     dai::DeviceBase::Config config;
     config.board.logPath = "a_law";
     dai::Device device(config, fake.camera.info(), TemporaryFile(firmware).path);
     CHECK(device.getDeviceId() == fake.camera.id);
     CHECK(device.getBootloaderVersion()->toString() == "0.0.28+0123abcd");
-    REQUIRE(fake.booted.size() > firmware.size());  // The configuration comes with the firmware
+    REQUIRE(fake.booted.size() > firmware.size());
     const auto size = std::search(fake.booted.begin(), fake.booted.end(), firmware.begin(), firmware.begin() + 1000);
     CHECK(size != fake.booted.end());
     const std::string path = "a_law";

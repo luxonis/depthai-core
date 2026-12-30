@@ -1,5 +1,4 @@
 #pragma once
-// Helpers for law tests: a rule that must hold for each input, checked with random inputs
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <cstdlib>
@@ -23,7 +22,7 @@ struct Rand {  // The same numbers on each compiler: std::uniform_*_distribution
     double real(double lo, double hi) {
         return lo + (hi - lo) * (g() / 4294967296.0);
     }
-    int integer(int lo, int hi) {  // Closed interval
+    int integer(int lo, int hi) {
         return lo + static_cast<int>(g() % static_cast<unsigned>(hi - lo + 1));
     }
 };
@@ -65,7 +64,7 @@ double maxDiff(const std::array<std::array<float, N>, N>& a, const std::array<st
     return m;
 }
 
-inline cv::Mat randomImage(Rand& r, int w, int h, int type = CV_8UC1) {  // Each pixel is different: no error can hide
+inline cv::Mat randomImage(Rand& r, int w, int h, int type = CV_8UC1) {
     cv::Mat m(h, w, type);
     cv::RNG rng(r.g());
     rng.fill(m, cv::RNG::UNIFORM, 0, 256);

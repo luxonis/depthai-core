@@ -66,7 +66,6 @@ double valueNoise(double u, double v, uint32_t seed) {
     return top * (1.0 - fv) + bottom * fv;
 }
 
-/// A random texture with detail from 8 cm down to 5 mm, as a function of the position on a surface in meters.
 double texture(double x, double y, uint32_t seed) {
     double value = 0.0;
     double amplitude = 1.0;
@@ -81,13 +80,11 @@ double texture(double x, double y, uint32_t seed) {
     return value / total;
 }
 
-/// Intensity of the wall, kWallDistance away and parallel to the image planes, along the ray origin + s * direction in camera A's frame.
 double shade(const Vec3& origin, const Vec3& direction) {
     const double s = (kWallDistance - origin[2]) / direction[2];
     return texture(origin[0] + s * direction[0], origin[1] + s * direction[1], 1);
 }
 
-/// The wall as seen by a camera at `center` (camera A's frame) that looks along +z like camera A.
 dcl::ImageData render(const Vec3& center) {
     std::vector<double> intensity(static_cast<size_t>(kWidth) * kHeight);
     double lowest = std::numeric_limits<double>::max();
@@ -134,15 +131,11 @@ Pose planarTwinPoseB(double sign) {
 struct Outcome {
     unsigned int errorCode = 0;
     std::string errorMessage;
-    /// Angle between the returned and the true relative rotation, in degrees.
     double rotationErrorDegrees = 0.0;
-    /// Angle between the returned and the true baseline direction, in degrees.
     double baselineTurnDegrees = 0.0;
     double baselineLength = 0.0;
 };
 
-/// Recalibrates the pair from one rendered frame of the wall, the way the DynamicCalibration node does: one image
-/// set loaded, then the multi-sensor findNewCalibration with all checks on the amount of data skipped.
 Outcome recalibrate(const Pose& registeredPoseB, bool keepCameraCenters) {
     dcl::DynamicCalibration dynamicCalibration;
     const auto device = dynamicCalibration.addDevice();
@@ -162,7 +155,6 @@ Outcome recalibrate(const Pose& registeredPoseB, bool keepCameraCenters) {
     }
     REQUIRE(result.value.calibrations.size() == 2);
 
-    // T_B * T_A^-1: the pose of camera B relative to camera A. The true one has no rotation and its baseline along -x.
     using dai::node::DclUtils;
     auto inverseA = DclUtils::calibrationHandleToTransform(result.value.calibrations[0]);
     dai::matrix::invertSe3Matrix4x4InPlace(inverseA);
@@ -183,7 +175,6 @@ void requireTruePose(const Outcome& outcome) {
     REQUIRE(outcome.baselineLength == Catch::Approx(kBaseline).epsilon(0.01));
 }
 
-/// A calibration a device could carry after a knock: camera B turned by 0.3 and 0.4 degrees about x and y.
 const Pose kKnockedPoseB{{0.3 * kPi / 180.0, 0.4 * kPi / 180.0, 0.0}, kTruePoseB.tvec};
 
 }  // namespace
@@ -195,7 +186,6 @@ TEST_CASE("DynamicCalibration rejects the planar twin of a wall", "[DynamicCalib
     const auto outcome = recalibrate(planarTwinPoseB(sign), true);
     INFO("Baseline turned by " << outcome.baselineTurnDegrees << " deg, rotation off by " << outcome.rotationErrorDegrees << " deg");
     REQUIRE(outcome.errorCode == FINDNEWCALIBRATION_CHEIRALITY_FAILED);
-    // The node forwards this text in DynamicCalibrationResult::info.
     REQUIRE(outcome.errorMessage.find("in front of both cameras") != std::string::npos);
 }
 

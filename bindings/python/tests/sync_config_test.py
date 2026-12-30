@@ -19,7 +19,7 @@ def test_sync_node_deprecated_sync_attempts_keyword():
         with pytest.warns(FutureWarning, match="maxDataSize"):
             sync.setSyncAttempts(maxDataSize=3)  # The keyword of older releases
         assert sync.getSyncAttempts() == 3
-        sync.setSyncAttempts(syncAttempts=2)  # The keyword is the name of the C++ parameter
+        sync.setSyncAttempts(syncAttempts=2)
         assert sync.getSyncAttempts() == 2
         sync.setSyncAttempts(4)
         assert sync.getSyncAttempts() == 4
@@ -61,5 +61,4 @@ def test_sync_applies_config_on_host():
             if group is not None:
                 break
         assert group is not None
-        # Both messages come from the same pair
         assert group["left"].getSequenceNum() + 1 == group["right"].getSequenceNum()

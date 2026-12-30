@@ -23,10 +23,6 @@ constexpr int VIEW_WIDTH = 640;
 constexpr int VIEW_HEIGHT = 480;
 constexpr double FOCAL = 600.0;
 
-/**
- * Render the view a pinhole camera with the given yaw would see of a distant scene, so that the
- * resulting images are related by a pure rotation and can be stitched with the panorama model.
- */
 cv::Mat renderView(const cv::Mat& scene, double yawDegrees) {
     cv::Mat viewIntrinsics = (cv::Mat_<double>(3, 3) << FOCAL, 0, VIEW_WIDTH / 2.0, 0, FOCAL, VIEW_HEIGHT / 2.0, 0, 0, 1);
     cv::Mat sceneIntrinsics = (cv::Mat_<double>(3, 3) << FOCAL, 0, scene.cols / 2.0, 0, FOCAL, scene.rows / 2.0, 0, 0, 1);
@@ -133,7 +129,6 @@ double rotationAngleDegrees(const dai::Extrinsics& extrinsics) {
     return std::acos(cosine) * 180.0 / CV_PI;
 }
 
-/// Pixel a direction in the virtual camera frame projects to, following the projection formulas documented for dai::CameraModel.
 cv::Point2d projectDirection(const dai::ImgTransformation& transformation, const cv::Vec3d& direction) {
     const auto intrinsics = transformation.getIntrinsicMatrix();
     const double fx = intrinsics[0][0];
@@ -156,7 +151,6 @@ cv::Point2d projectDirection(const dai::ImgTransformation& transformation, const
     }
 }
 
-/// Direction with the given yaw about the Y axis, rising by `slope` per unit of horizontal distance.
 cv::Vec3d rayAt(double yawDegrees, double slope) {
     const double yaw = yawDegrees * CV_PI / 180.0;
     return {std::sin(yaw), slope, std::cos(yaw)};
@@ -201,7 +195,6 @@ TEST_CASE("Calibrated cylindrical panorama uses the mean camera Y axis", "[Stitc
     const double meanAbsoluteDifference = cv::norm(pitchedRig, levelRig, cv::NORM_L1) / static_cast<double>(pitchedRig.total() * pitchedRig.channels());
     REQUIRE(meanAbsoluteDifference < 1e-3);
 
-    // The virtual camera reports the tilt: its Y axis is the mean input Y axis, 20 degrees off the destination frame
     const auto pitched = composeCalibratedPanorama(views, yaws, pitchedRigPitches, dai::CameraModel::Cylindrical);
     const auto& rotation = pitched->getTransformation().getExtrinsics().rotationMatrix;
     REQUIRE(rotation.size() == 3);
@@ -225,12 +218,10 @@ TEST_CASE("Calibrated panorama describes the virtual camera that rendered it", "
         REQUIRE(transformation.getDistortionModel() == cameraModel);
         REQUIRE(transformation.getDistortionCoefficients().empty());
 
-        // The inputs share one focal length, which becomes the radius of the projection surface
         const auto intrinsics = transformation.getIntrinsicMatrix();
         REQUIRE_THAT(intrinsics[0][0], WithinAbs(FOCAL, 1e-3));
         REQUIRE_THAT(intrinsics[1][1], WithinAbs(FOCAL, 1e-3));
 
-        // Expressed in the destination frame of the inputs, looking along its Z axis from the mean of the input centers
         const auto extrinsics = transformation.getExtrinsics();
         REQUIRE(extrinsics.toCameraSocket == dai::CameraBoardSocket::CAM_A);
         REQUIRE(extrinsics.toDeviceId == "reference-device");
@@ -240,7 +231,6 @@ TEST_CASE("Calibrated panorama describes the virtual camera that rendered it", "
         REQUIRE_THAT(translation[1], WithinAbs(50.0, 1e-3));
         REQUIRE_THAT(translation[2], WithinAbs(-25.0, 1e-3));
 
-        // Directions only the outer inputs see project onto their colors, so the intrinsics place the content correctly
         const auto image = panorama->getCvFrame();
         const auto sample = [&](const cv::Vec3d& direction) {
             const auto pixel = projectDirection(transformation, direction);
@@ -523,7 +513,6 @@ TEST_CASE("Registered panorama describes the virtual camera through its first in
         const auto& transformation = panorama->getTransformation();
         requireSizeMatches(transformation, *panorama);
         REQUIRE(transformation.getDistortionModel() == dai::CameraModel::Cylindrical);
-        // The registration recovers the focal length the views were rendered with
         REQUIRE_THAT(transformation.getIntrinsicMatrix()[0][0], WithinRel(FOCAL, 0.15));
         return panorama;
     };
@@ -532,7 +521,6 @@ TEST_CASE("Registered panorama describes the virtual camera through its first in
         const auto extrinsics = stitch(false)->getTransformation().getExtrinsics();
         REQUIRE(extrinsics.toCameraSocket == dai::CameraBoardSocket::AUTO);
         REQUIRE(extrinsics.toDeviceId.empty());
-        // The first input looks 15 degrees away from the middle of the panorama
         REQUIRE_THAT(rotationAngleDegrees(extrinsics), WithinAbs(15.0, 2.0));
         const auto translation = extrinsics.getTranslationVector(false, dai::LengthUnit::CENTIMETER);
         REQUIRE(translation == std::vector<float>{0.0f, 0.0f, 0.0f});
@@ -542,7 +530,6 @@ TEST_CASE("Registered panorama describes the virtual camera through its first in
         const auto extrinsics = stitch(true)->getTransformation().getExtrinsics();
         REQUIRE(extrinsics.toCameraSocket == dai::CameraBoardSocket::CAM_A);
         REQUIRE(extrinsics.toDeviceId == "reference-device");
-        // The first input's extrinsics undo its 15 degree yaw, so the panorama looks along the destination Z axis from its center
         REQUIRE(rotationAngleDegrees(extrinsics) < 2.0);
         const auto translation = extrinsics.getTranslationVector(false, dai::LengthUnit::CENTIMETER);
         REQUIRE_THAT(translation[0], WithinAbs(-15.0, 1e-3));
@@ -593,7 +580,6 @@ TEST_CASE("Stitching reuses the selected transform once the estimation frames ar
     REQUIRE(!scene.empty());
 
     const std::vector<cv::Mat> views = {renderView(scene, -6.0), renderView(scene, 6.0)};
-    // Views the transform is deliberately not estimated for, to show it is no longer re-estimated
     const std::vector<cv::Mat> unseenViews = {renderView(scene, -10.0), renderView(scene, 10.0)};
     constexpr uint32_t ESTIMATION_FRAMES = 2;
     constexpr int64_t NUM_GROUPS = 4;
@@ -619,7 +605,6 @@ TEST_CASE("Stitching reuses the selected transform once the estimation frames ar
     std::optional<dai::ImgTransformation> fixedView;
     for(int64_t group = 0; group < NUM_GROUPS; ++group) {
         const bool panoramaExpected = continuous || group + 1 >= ESTIMATION_FRAMES;
-        // Once the transform is fixed, images the node never estimated on still get warped by it
         const auto& groupViews = group == NUM_GROUPS - 1 ? unseenViews : views;
         for(size_t i = 0; i < groupViews.size(); ++i) {
             inputQueues[i]->send(toFrame(groupViews[i], group));
@@ -645,7 +630,6 @@ TEST_CASE("Stitching reuses the selected transform once the estimation frames ar
         if(continuous) {
             REQUIRE(panorama->getWidth() > static_cast<unsigned int>(VIEW_WIDTH));
             REQUIRE(panorama->getWidth() < static_cast<unsigned int>(2 * VIEW_WIDTH));
-            // The default spherical surface is an equirectangular camera
             REQUIRE(panorama->getTransformation().getDistortionModel() == dai::CameraModel::Equirectangular);
         }
     }
@@ -782,14 +766,14 @@ TEST_CASE("Stitching freezes the strongest of multiple estimation candidates", "
 }
 
 TEST_CASE("Stitching renders all of an input that sees a pole of the sphere", "[Stitching]") {
-    const double pitch = GENERATE(-100.0, -80.0, 80.0, 100.0);  // One pole in each half of the input
+    const double pitch = GENERATE(-100.0, -80.0, 80.0, 100.0);
     CAPTURE(pitch);
     const std::vector<double> yaws = {-5.0, 5.0};
     const cv::Vec3b color(40, 60, 80);
     const std::vector<cv::Mat> views(yaws.size(), cv::Mat(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, color));
     const auto panorama = composeCalibratedPanorama(views, yaws, {pitch, pitch}, dai::CameraModel::Equirectangular);
     const auto pixels = panorama->getCvFrame();
-    CHECK(pixels.rows < pixels.cols / 4);  // Not up to the opposite pole
+    CHECK(pixels.rows < pixels.cols / 4);
     for(const double yaw : yaws) {
         const auto rotation = calibratedTransformation(yaw, "reference-device", {}, pitch).getExtrinsics().rotationMatrix;
         for(int y = 20; y < VIEW_HEIGHT; y += 40) {

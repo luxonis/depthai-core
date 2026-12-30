@@ -36,4 +36,4 @@ std::array<float, 3> undistortPoint(std::array<float, 3> point, dai::CameraModel
 
 bool hasNonZeroDistortion(const std::vector<float>& coeffs);
 
-float coeffAt(const std::vector<float>& coeffs, size_t idx);  // 0 if idx is out of range
+float coeffAt(const std::vector<float>& coeffs, size_t idx);

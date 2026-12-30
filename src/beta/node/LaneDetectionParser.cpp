@@ -237,7 +237,7 @@ void LaneDetectionParser::run() {
                                                                 properties.inputSize->first,
                                                                 properties.inputSize->second);
 
-        auto message = utilities::LaneDetectionUtils::createClustersMessage(points);  // Every lane gives one cluster, empty lanes too, labeled from 0
+        auto message = utilities::LaneDetectionUtils::createClustersMessage(points);
         const auto& transformation = nnData->transformation;
         if(transformation.has_value()) {
             message->setTransformation(*transformation);

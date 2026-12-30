@@ -67,7 +67,7 @@ void TemporalFilter<T>::process(uint8_t* currentFrame, size_t frameHeight, size_
             currFrameIdx);
     }
 
-    currFrameIdx = (currFrameIdx + 1) % 8;  // at end of cycle
+    currFrameIdx = (currFrameIdx + 1) % 8;
 }
 
 template class TemporalFilter<uint16_t>;

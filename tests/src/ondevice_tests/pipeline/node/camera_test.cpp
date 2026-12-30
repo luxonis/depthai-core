@@ -17,7 +17,6 @@
 #include "depthai/xlink/XLinkConnection.hpp"
 
 TEST_CASE("Test raw camera output") {
-    // Create pipeline
     dai::Pipeline p;
     auto fpsToRun = GENERATE(10.5, 20.0, 30.0);
     auto camera = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::AUTO, std::nullopt, fpsToRun);
@@ -37,13 +36,11 @@ TEST_CASE("Test raw camera output") {
 
     for(int i = 0; i < 3; i++) {
         auto benchmarkReport = benchmarkQueue->get<dai::BenchmarkReport>();
-        // Allow +-10% difference
         REQUIRE(benchmarkReport->fps == Catch::Approx(fpsToRun).margin(fpsToRun * 0.1));
     }
 }
 
 TEST_CASE("Test camera with multiple outputs with different FPS") {
-    // Create pipeline
     dai::Pipeline p;
     auto camera = p.create<dai::node::Camera>()->build();
     std::map<float, std::shared_ptr<dai::MessageQueue>> fpsToReportQueue;
@@ -75,12 +72,10 @@ TEST_CASE("Test camera with multiple outputs with different FPS") {
     for(int i = 0; i < 3; i++) {
         for(auto& [fps, queue] : fpsToReportQueue) {
             auto benchmarkReport = queue->get<dai::BenchmarkReport>();
-            // Allow +-10% difference
             REQUIRE(benchmarkReport->fps == Catch::Approx(fps).margin(fps * 0.1));
         }
         if(haveRaw) {
             auto benchmarkReport = rawQueue->get<dai::BenchmarkReport>();
-            // Allow +-10% difference
             REQUIRE(benchmarkReport->fps == Catch::Approx(30.0).margin(30.0 * 0.1));
         }
     }
@@ -202,7 +197,6 @@ TEST_CASE("Camera start/stop stream") {
 
 TEST_CASE("Test how default FPS is generated for a specific output") {
     constexpr float FPS_TO_SET = 20.0;
-    // Create pipeline
     dai::Pipeline p;
     auto camera = p.create<dai::node::Camera>()->build();
     auto benchmarkIn = p.create<dai::node::BenchmarkIn>();
@@ -210,7 +204,7 @@ TEST_CASE("Test how default FPS is generated for a specific output") {
     REQUIRE(output1 != nullptr);
     auto* output2 = camera->requestOutput(std::make_pair(640, 400), std::nullopt, dai::ImgResizeMode::CROP, FPS_TO_SET);
     REQUIRE(output2 != nullptr);
-    output2->createOutputQueue();  // "Sink it"
+    output2->createOutputQueue();
     output1->link(benchmarkIn->input);
     benchmarkIn->sendReportEveryNMessages(FPS_TO_SET * 2);
     auto benchmarkQueue = benchmarkIn->report.createOutputQueue();
@@ -218,14 +212,13 @@ TEST_CASE("Test how default FPS is generated for a specific output") {
     p.start();
     for(int i = 0; i < 3; i++) {
         auto benchmarkReport = benchmarkQueue->get<dai::BenchmarkReport>();
-        // Allow +-10% difference
         REQUIRE(benchmarkReport->fps == Catch::Approx(FPS_TO_SET).margin(FPS_TO_SET * 0.1));
     }
 }
 
 TEST_CASE("Camera run without calibration") {
     dai::Pipeline p;
-    p.setCalibrationData(dai::CalibrationHandler());  // empty calibration data
+    p.setCalibrationData(dai::CalibrationHandler());
     std::vector<std::shared_ptr<dai::MessageQueue>> outputQueues;
     for(auto socket : p.getDefaultDevice()->getConnectedCameras()) {
         auto camera = p.create<dai::node::Camera>()->build(socket);
@@ -242,7 +235,6 @@ TEST_CASE("Camera run without calibration") {
 }
 
 TEST_CASE("Camera: Test isp output - Correct resolution") {
-    // This will run the entire TEST_CASE for each pair in the list
     auto testResolution = GENERATE(values<std::pair<unsigned int, unsigned int>>({{1280, 800}, {1280, 500}, {1000, 800}, {640, 400}, {540, 400}}));
 
     SECTION("Testing resolution: " + std::to_string(testResolution.first) + "x" + std::to_string(testResolution.second)) {
@@ -312,7 +304,6 @@ TEST_CASE("Camera: Test isp output - Isp fps lower then maxFPS") {
     int outCounter = 0;
     int outIspCounter = 0;
 
-    // wait for the first img
     outputQueue->get<dai::ImgFrame>();
     outputIspQueue->get<dai::ImgFrame>();
 
@@ -375,7 +366,6 @@ TEST_CASE("Camera: Test isp output - Isp fps bigger then maxFPS") {
     int outCounter = 0;
     int outIspCounter = 0;
 
-    // wait for the first img
     outputQueue->get<dai::ImgFrame>();
     outputIspQueue->get<dai::ImgFrame>();
 
@@ -432,7 +422,6 @@ TEST_CASE("Camera: Test isp output - Only Isp") {
     p.start();
     int outIspCounter = 0;
 
-    // wait for the first img
     outputIspQueue->get<dai::ImgFrame>();
 
     using clock = std::chrono::steady_clock;
@@ -481,7 +470,6 @@ TEST_CASE("Camera: Test isp output - Only Isp default fps") {
     p.start();
     int outIspCounter = 0;
 
-    // wait for the first img
     outputIspQueue->get<dai::ImgFrame>();
 
     using clock = std::chrono::steady_clock;
@@ -592,7 +580,6 @@ TEST_CASE("Camera: Test two isp outputs") {
     int outIspCounter1 = 0;
     int outIspCounter2 = 0;
 
-    // wait for the first img
     outputIspQueue1->get<dai::ImgFrame>();
     outputIspQueue2->get<dai::ImgFrame>();
 
@@ -645,7 +632,6 @@ TEST_CASE("Camera: Test two isp outputs FPS") {
     int outIspCounter1 = 0;
     int outIspCounter2 = 0;
 
-    // wait for the first img
     outputIspQueue1->get<dai::ImgFrame>();
     outputIspQueue2->get<dai::ImgFrame>();
 
@@ -701,7 +687,6 @@ TEST_CASE("Camera: Test three outputs + isp output") {
 
     p.start();
 
-    // wait for the first img
     auto output1 = outputIspQueue1->get<dai::ImgFrame>();
     auto output2 = outputIspQueue2->get<dai::ImgFrame>();
     auto output3 = outputIspQueue3->get<dai::ImgFrame>();

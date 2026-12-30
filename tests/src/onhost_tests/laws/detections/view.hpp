@@ -7,7 +7,7 @@ using Mat = cv::Matx33d;
 using Vec = cv::Vec3d;
 
 const Mat K{120, 0, 71, 0, 90, 40, 0, 0, 1};
-struct View {  // A picture of one camera and the matrix from the pixels of the camera to its pixels, calculated in the test
+struct View {
     dai::ImgTransformation t;
     Mat m = Mat::eye();
     double w, h;
@@ -45,7 +45,7 @@ struct View {  // A picture of one camera and the matrix from the pixels of the 
 struct Outer {
     double x0, y0, x1, y1;
 };
-inline std::array<Vec, 4> corners(const Mat& m, double cx, double cy, double w, double h, double degrees) {  // Of a turned box, after the map m
+inline std::array<Vec, 4> corners(const Mat& m, double cx, double cy, double w, double h, double degrees) {
     const double c = std::cos(degrees * CV_PI / 180), s = std::sin(degrees * CV_PI / 180);
     std::array<Vec, 4> q;
     for(int i = 0; i < 4; ++i) {
@@ -62,7 +62,7 @@ inline Outer outer(const std::array<Vec, 4>& q) {
 inline Outer outer(const Mat& m, double cx, double cy, double w, double h, double degrees) {
     return outer(corners(m, cx, cy, w, h, degrees));
 }
-inline std::string errorOf(const std::function<void()>& call) {  // The call waits for a node that stops with an error: the text of this error from the log
+inline std::string errorOf(const std::function<void()>& call) {
     struct Log {
         std::mutex mutex;
         std::string text;

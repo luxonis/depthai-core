@@ -24,7 +24,6 @@ std::shared_ptr<dai::ImgFrame> packedFrame(const cv::Mat& image) {
     return frame;
 }
 
-// Rows of image placed every stride bytes after offset, with 0xFF in the padding.
 std::shared_ptr<dai::ImgFrame> stridedFrame(const cv::Mat& image, unsigned stride, unsigned offset) {
     const auto rowBytes = static_cast<unsigned>(image.cols * image.elemSize());
     REQUIRE(stride >= rowBytes);
@@ -41,7 +40,6 @@ std::shared_ptr<dai::ImgFrame> stridedFrame(const cv::Mat& image, unsigned strid
     return frame;
 }
 
-// Packed data with a stride field that cannot describe it (programs that worked before the stride was read).
 std::shared_ptr<dai::ImgFrame> packedFrameWithWrongStride(const cv::Mat& image, unsigned stride) {
     auto frame = packedFrame(image);
     frame->setStride(stride);

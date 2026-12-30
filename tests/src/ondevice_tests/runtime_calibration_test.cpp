@@ -138,7 +138,7 @@ TEST_CASE("Test device and pipeline setCalibration before pipeline build") {
     dai::CalibrationHandler calibHandler = p.getDefaultDevice()->getCalibration();
     calibHandler.validateCalibrationHandler();
 
-    {  // The intrinsics and the distortion of a new calibration come back as they were set
+    {
         constexpr auto socket = dai::CameraBoardSocket::CAM_B;
         std::vector<float> distortionCoefficients(14);
         std::iota(distortionCoefficients.begin(), distortionCoefficients.end(), 0.0f);

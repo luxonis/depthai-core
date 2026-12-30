@@ -239,7 +239,7 @@ std::vector<DeviceInfo> XLinkConnection::getAllConnectedDevices(XLinkDeviceState
         }
     }
 
-    if(!devicesFiltered.empty() && allDevicesInEnvVarsFound) {  // If a device from the list is found, return it without further searching
+    if(!devicesFiltered.empty() && allDevicesInEnvVarsFound) {
         return devicesFiltered;
     }
 
@@ -404,7 +404,7 @@ XLinkConnection::XLinkConnection(const DeviceInfo& deviceDesc, XLinkDeviceState_
     initDevice(deviceDesc, expectedState);
 }
 
-bool XLinkConnection::isClosed() const {  // The result can be outdated at once: closed can change after the lock is released
+bool XLinkConnection::isClosed() const {
     std::lock_guard<std::mutex> lock(closedMtx);
     return closed;
 }

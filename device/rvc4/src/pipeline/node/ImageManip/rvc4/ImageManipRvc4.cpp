@@ -814,7 +814,7 @@ void simpleSetBackground(uint8_t* dst,
     uint8_t* dstStart = dst + offsetTop * dstStride + offsetLeft;
     const bool uniformBackground = numChannels == 1 || numChannels == 2 && background[0] == background[1]
                                    || numChannels == 3 && background[0] == background[1] && background[1] == background[2];
-    if(contentWidth == 0 || contentHeight == 0) {  // The border fills below need at least one content row and column
+    if(contentWidth == 0 || contentHeight == 0) {
         if(uniformBackground) {
             memset(dst, background[0], dstSize);
         } else {
@@ -1594,7 +1594,7 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
     const uint8_t* src = srcData->getOffsetData().data();
     uint8_t* dst = dstData->getOffsetData().data();
     int ssF = this->srcSpecs.width / srcWidth;
-    assert(ssF == (int)(this->srcSpecs.height / srcHeight) && (ssF == 1 || ssF == 2));  // Sanity check
+    assert(ssF == (int)(this->srcSpecs.height / srcHeight) && (ssF == 1 || ssF == 2));
     const std::size_t planeSourceMinX = this->sourceMinX / ssF;
     const std::size_t planeSourceMinY = this->sourceMinY / ssF;
     const std::size_t planeSourceMaxX = std::min(ceilDiv(this->sourceMaxX, static_cast<std::size_t>(ssF)), srcWidth);

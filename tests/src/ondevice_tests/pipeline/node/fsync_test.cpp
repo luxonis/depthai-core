@@ -245,14 +245,12 @@ void requireStartThrows(std::shared_ptr<dai::Device> device, const std::vector<C
 }  // namespace
 
 void testFsync(float fps, Thresholds thresholds, std::shared_ptr<dai::Device> device) {
-    // Create pipeline
     dai::Pipeline p(std::move(device));
     auto rgb = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
     auto left = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
     auto right = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
 
     auto sync = p.create<dai::node::Sync>();
-    // Convert frame sync threshold to nanoseconds
     auto thresholdNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double>(0.5 / fps));
 
     sync->setSyncThreshold(thresholdNs);
@@ -286,10 +284,8 @@ void testFsync(float fps, Thresholds thresholds, std::shared_ptr<dai::Device> de
         auto leftTimestamp = leftFrame->getTimestampDevice();
         auto rightTimestamp = rightFrame->getTimestampDevice();
 
-        // Compute the absolute difference between left and right timestamps.
         auto diffLeftRight = (leftTimestamp > rightTimestamp) ? (leftTimestamp - rightTimestamp) : (rightTimestamp - leftTimestamp);
 
-        // Compute the difference between the maximum and minimum timestamps among all frames.
         auto maxTimestamp = std::max({leftTimestamp, rightTimestamp, rgbTimestamp});
         auto minTimestamp = std::min({leftTimestamp, rightTimestamp, rgbTimestamp});
         auto diffAll = maxTimestamp - minTimestamp;
@@ -299,9 +295,6 @@ void testFsync(float fps, Thresholds thresholds, std::shared_ptr<dai::Device> de
                       << std::chrono::duration_cast<std::chrono::microseconds>(diffAll).count() << " us" << std::endl;
         }
 
-        // Verify that the differences are within the expected thresholds.
-        // 'thresholds.leftRight' applies to the left/right pair, while
-        // 'thresholds.all' applies to the overall synchronization among all frames.
         REQUIRE(diffLeftRight <= thresholds.leftRight);
         REQUIRE(diffAll <= thresholds.all);
     }
@@ -322,7 +315,6 @@ void testFsync(float fps, Thresholds thresholds, std::shared_ptr<dai::Device> de
 }
 
 void testFsyncIntegrated(float fps) {
-    // Create device
     auto device = std::make_shared<dai::Device>();
     if(device->getPlatform() == dai::Platform::RVC4) {
         testFsync(fps, RVC4_THRESHOLDS, device);
@@ -334,7 +326,6 @@ void testFsyncIntegrated(float fps) {
 }
 
 TEST_CASE("Test Fsync with different FPS values", "[fsync]") {
-    // Specify a list of FPS values to test with.
     auto fps = GENERATE(10.0f, 13.0f, 18.5f, 30.0f);
     CAPTURE(fps);
     testFsyncIntegrated(fps);
@@ -364,7 +355,7 @@ TEST_CASE("ISOLATED keeps on-board frame sync", "[fsync][isolated]") {
     const std::string isolatedLine = "This device runs FSync isolated, the FSYNC pin is not used.";
     const std::string masterLine = "This device is a FSync master!";
     auto logs = std::make_shared<DeviceLogLines>();
-    device->setLogLevel(dai::LogLevel::INFO);  // Each Camera node logs its frame sync role at INFO while the pipeline starts
+    device->setLogLevel(dai::LogLevel::INFO);
     device->addLogCallback([logs](dai::LogMessage message) { logs->add(message.payload); });
 
     // The pipeline closes the device when it stops, so the role and the logs are read while it runs

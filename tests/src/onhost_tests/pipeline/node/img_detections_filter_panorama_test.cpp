@@ -57,15 +57,12 @@ TEST_CASE("ImgDetectionsFilter splits boxes crossing the longitude join", "[ImgD
 }
 
 namespace {
-// Cameras looking at longitude 180, which is the join at the canvas edges of degreePanorama().
 const Rotation BACKWARD = {{{-1, 0, 0}, {0, 1, 0}, {0, 0, -1}}}, BACKWARD_UPSIDE_DOWN = {{{1, 0, 0}, {0, -1, 0}, {0, 0, -1}}};
 
-// One pixel is one degree.
 dai::ImgTransformation degreePanorama() {
     return transformation(360, 180, IDENTITY, dai::CameraModel::Equirectangular, {}, 360 / (2 * std::acos(-1.0f)));
 }
 
-// A 120 px high box between two angles from the optical axis of a 512 px camera with a 256 px focal length.
 ExpectedDetection span(float from, float to, float confidence = .9f) {
     const auto column = [](float degrees) { return 256 + 256 * std::tan(degrees * std::acos(-1.0f) / 180); };
     return {(column(from) + column(to)) / 2, 256, column(to) - column(from), 120, confidence, 5};
@@ -81,7 +78,6 @@ void requireColumns(const dai::ImgDetections& out, const std::vector<std::array<
     }
 }
 
-// A degreePanorama() source mask that shows only the right or only the left half of the canvas.
 std::shared_ptr<dai::ImgFrame> halfMask(bool right) {
     auto mask = std::make_shared<dai::ImgFrame>();
     mask->setType(dai::ImgFrame::Type::GRAY8);
@@ -97,7 +93,7 @@ std::shared_ptr<dai::ImgFrame> halfMask(bool right) {
 
 TEST_CASE("ImgDetectionsFilter finds duplicates of whole boxes across the longitude join", "[ImgDetectionsFilter][panorama]") {
     // Camera a sees longitudes 172 to 192 and camera b 178 to 198: the boxes have IoU 0.54, their parts left of the join only 0.25.
-    const bool upsideDown = GENERATE(false, true);  // Unwraps the box of camera b one period away from the box of camera a.
+    const bool upsideDown = GENERATE(false, true);
     FilterSettings s;
     s.reference = degreePanorama();
     s.mode = GENERATE(Mode::NMS, Mode::AVERAGE);
@@ -107,7 +103,6 @@ TEST_CASE("ImgDetectionsFilter finds duplicates of whole boxes across the longit
     h.send(upsideDown ? message(transformation(512, 512, BACKWARD_UPSIDE_DOWN), {span(-18, 2, .8f)})
                       : message(transformation(512, 512, BACKWARD), {span(-2, 18, .8f)}),
            "b");
-    // NMS keeps camera a. AVERAGE weights the box centers 182 and 188 by confidence.
     const float minX = *s.mode == Mode::NMS ? 352 : 354.824f;
     requireColumns(*h.receive(), {{0, minX - 340}, {minX, 360}});
 }
@@ -170,7 +165,7 @@ TEST_CASE("ImgDetectionsFilter groups a box across the longitude join with a box
     std::vector<std::array<float, 2>> expected;
     if(*s.mode == Mode::NMS)
         expected = aLeads ? std::vector<std::array<float, 2>>{{0, 12}, {352, 360}} : std::vector<std::array<float, 2>>{{351, 359.5f}};
-    else  // The confidence weighted average crosses the join in both cases.
+    else
         expected = aLeads ? std::vector<std::array<float, 2>>{{0, 7}, {351.6f, 360}} : std::vector<std::array<float, 2>>{{0, 4.5f}, {351.4f, 360}};
     requireColumns(*h.receive(), expected);
 }
@@ -189,7 +184,6 @@ TEST_CASE("ImgDetectionsFilter keeps a fragment that any camera of the duplicate
     h.sendMask(halfMask(false), "b");
     h.send(message(transformation(512, 512, BACKWARD), {span(-8, 12, .9f)}), "a");
     h.send(message(transformation(512, 512, BACKWARD), {span(-8, 12, .8f)}), "b");
-    // OFF keeps the part that each camera sees. Camera b leads the group, and camera a still shows the part at the right edge.
     if(*s.mode == Mode::OFF)
         requireColumns(*h.receive(), {{352, 360}, {0, 12}});
     else

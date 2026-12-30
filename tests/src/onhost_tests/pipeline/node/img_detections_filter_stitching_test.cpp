@@ -8,12 +8,10 @@ using namespace filtertest;
 
 TEST_CASE("ImgDetectionsFilter I-1: detections align with calibrated colored squares", "[ImgDetectionsFilter][RM-14]") {
     FilterHarness h({}, {"a", "b"});
-    // Stitching is in the public node namespace in this tree.
     auto stitching = h.pipeline.create<dai::node::Stitching>()->build(2);
     stitching->setMode(dai::node::Stitching::Mode::PANORAMA);
     stitching->setUseInputCalibration(true);
     stitching->setSeamFinder(dai::node::Stitching::SeamFinder::NONE);
-    // Deliver the reference before the observation queue, so its read is the synchronization point.
     h.linkReference(stitching->out);
     const auto panoramaQueue = stitching->out.createOutputQueue();
     std::array<std::shared_ptr<dai::InputQueue>, 2> imageQueues = {stitching->inputs["input0"].createInputQueue(),
@@ -97,7 +95,6 @@ TEST_CASE("ImgDetectionsFilter chooses boxes from visible panorama sources", "[I
     h.pipeline.start();
     for(std::size_t i = 0; i < imageQueues.size(); ++i) {
         cv::Mat pixels(512, 512, CV_8UC3, cv::Scalar(32, 32, 32));
-        // Simulate parallax: the hidden camera sees the same object 20 pixels to the right.
         cv::rectangle(pixels, cv::Rect(i == 0 ? 236 : 216, 216, 81, 81), i == 0 ? cv::Scalar(0, 0, 255) : cv::Scalar(0, 255, 0), cv::FILLED);
         auto frame = std::make_shared<dai::ImgFrame>();
         frame->setCvFrame(pixels, dai::ImgFrame::Type::BGR888i);
@@ -123,7 +120,6 @@ TEST_CASE("ImgDetectionsFilter chooses boxes from visible panorama sources", "[I
     FilterHarness::waitForMessage(h.node->inputReference);
     if(useMasks)
         for(const auto* key : {"a", "b"}) FilterHarness::waitForMessage(h.node->inputSourceMasks[key]);
-    // The hidden source has higher confidence; gating must happen before NMS or averaging.
     for(int round = 0; round < 2; ++round) {
         h.send(message(camera, {{276, 256, 80, 80, .9f, 1}}), "a");
         h.send(message(camera, {{256, 256, 80, 80, .8f, 1}}), "b");
@@ -196,7 +192,6 @@ TEST_CASE("ImgDetectionsFilter retains a person spanning a seam with both center
     for(std::size_t i = 0; i < keys.size(); ++i) {
         cv::Mat pixels(512, 512, CV_8U, cv::Scalar(0));
         pixels(cv::Rect(i == 0 ? 0 : 256, 0, 256, 512)).setTo(255);
-        // Parallax puts each box center on the other camera's side of the seam.
         REQUIRE(pixels.at<std::uint8_t>(256, i == 0 ? 280 : 232) == 0);
         auto mask = std::make_shared<dai::ImgFrame>();
         mask->setCvFrame(pixels, dai::ImgFrame::Type::GRAY8);
@@ -276,7 +271,6 @@ TEST_CASE("ImgDetectionsFilter source visibility respects rotated and clipped fo
     auto mask = std::make_shared<dai::ImgFrame>();
     mask->setCvFrame(pixels, dai::ImgFrame::Type::GRAY8);
     mask->setTransformation(*settings.reference);
-    // Exercise stride and plane offsets for every section, including clipping at x=0.
     mask->setStride(520);
     mask->fb.p1Offset = 3;
     std::vector<std::uint8_t> data(3 + 520 * 512, 0);

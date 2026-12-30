@@ -31,7 +31,7 @@ TEST_CASE("the pipeline sends each asset of itself and of its nodes at an aligne
         if(n > 0) nodes.push_back(p.create<Plain>());
         const auto root = n > 0 ? "/node/" + std::to_string(nodes.back()->id) + "/" : "/pipeline/";
         auto& manager = n > 0 ? nodes.back()->getAssetManager() : p.getAssetManager();
-        if(n > 0) manager.setRootPath(root);  // As the firmware does: it loads the assets
+        if(n > 0) manager.setRootPath(root);
         for(int i = r.integer(0, 3); i > 0; --i) {
             const auto key = "asset" + std::to_string(i);
             dai::Asset asset(key);
@@ -49,7 +49,7 @@ TEST_CASE("the pipeline sends each asset of itself and of its nodes at an aligne
                 continue;
             }
             const auto lazy = manager.setLazy(key, files.emplace_back(data).path, static_cast<int>(asset.alignment));
-            if(r.integer(0, 1)) lazy->getData().push_back(7), data.push_back(7);  // The change in the memory counts, not the file
+            if(r.integer(0, 1)) lazy->getData().push_back(7), data.push_back(7);
             CHECK(lazy->getSize() == data.size());
         }
     }
@@ -58,7 +58,7 @@ TEST_CASE("the pipeline sends each asset of itself and of its nodes at an aligne
     Bytes storage;
     p.serialize(schema, assets, storage);
     std::map<std::string, Bytes> got;
-    std::vector<std::array<int64_t, 3>> places;  // Start, alignment and end
+    std::vector<std::array<int64_t, 3>> places;
     const nlohmann::json map = nlohmann::json(assets)["map"];
     for(const auto& [name, a] : map.items()) {
         const size_t offset = a["offset"], size = a["size"];
@@ -100,9 +100,9 @@ TEST_CASE("the error for a missing file of an asset says that the file does not 
     dai::AssetManager other;
     other.addExisting({manager.set("b", Bytes{4})});
     CHECK((other.size() == 1 && other.get("b") == manager.get("b")));
-    CHECK_THROWS_AS(other.addExisting({manager.get("b")}), std::logic_error);  // The key exists
+    CHECK_THROWS_AS(other.addExisting({manager.get("b")}), std::logic_error);
     manager.remove("b");
-    const auto asset = manager.setLazy("a", TempFile({1, 2, 3}).path);  // The file is gone at once
+    const auto asset = manager.setLazy("a", TempFile({1, 2, 3}).path);
     CHECK_THROWS_WITH(asset->getData(), missing);
     dai::AssetsMutable assets;
     Bytes storage{9};

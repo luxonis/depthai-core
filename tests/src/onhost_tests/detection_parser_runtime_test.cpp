@@ -62,7 +62,6 @@ TEST_CASE("DetectionParser updates runtime thresholds", "[detection-parser-runti
         if(TEST_ON_DEVICE) {
             configInput->send(snapshot);
         } else {
-            // Deliver before the next frame without an InputQueue forwarding thread.
             parser->inputConfig.send(snapshot);
         }
     };
@@ -74,7 +73,6 @@ TEST_CASE("DetectionParser updates runtime thresholds", "[detection-parser-runti
         return result;
     };
 
-    // In synchronous mode, a tensor alone must not produce a result.
     if(syncConfig) {
         input->send(data);
         bool timedOut = false;
@@ -94,7 +92,6 @@ TEST_CASE("DetectionParser updates runtime thresholds", "[detection-parser-runti
                 getOutput();
             }
         }
-        // Only device transport still needs retries for asynchronous config delivery.
         const int attempts = TEST_ON_DEVICE && !syncConfig ? 3 : 1;
         for(int attempt = 0; attempt < attempts; ++attempt) {
             if(syncConfig) sendConfig();
@@ -109,11 +106,10 @@ TEST_CASE("DetectionParser updates runtime thresholds", "[detection-parser-runti
     checkCount(yolo ? 1 : 2, false);
     config->setConfidenceThreshold(0.9f);
     checkCount(0, true);
-    checkCount(0, false);  // Updated thresholds persist without another config.
+    checkCount(0, false);
     config->setConfidenceThreshold(0.25f);
     config->setIouThreshold(0.8f);
     checkCount(2, true);
-    // Runtime messages do not overwrite startup configuration.
     REQUIRE(parser->getConfidenceThreshold() == Catch::Approx(0.25f));
     REQUIRE(parser->getIouThreshold() == Catch::Approx(0.3f));
 }

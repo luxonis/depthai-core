@@ -477,7 +477,7 @@ TEST_CASE("Segmentation usage can be toggled") {
         const auto detection = runSpatial(false);
         const float segArea = static_cast<float>(segWidth * segHeight);
         const float bboxArea = static_cast<float>(bboxWidth * bboxHeight);
-        const float expectedDepth = ((segArea * 1400.0F) + ((bboxArea - segArea) * 2600.0F)) / bboxArea;  // mask ignored, so full bbox average applies
+        const float expectedDepth = ((segArea * 1400.0F) + ((bboxArea - segArea) * 2600.0F)) / bboxArea;
         CHECK(detection.spatialCoordinates.z == Approx(expectedDepth).margin(1.0F));
     }
 }
@@ -607,7 +607,7 @@ TEST_CASE("Spatial detections remap depth to detection transformations") {
                 }
             }
             if(!found) {
-                break;  // Device disappeared and went into reset
+                break;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
@@ -623,7 +623,7 @@ TEST_CASE("Spatial detections remap depth to detection transformations") {
 
     std::shared_ptr<dai::Device> device = std::make_shared<dai::Device>();
 
-    if(device->getPlatform() == dai::Platform::RVC2) {  // skipping test on RVC2
+    if(device->getPlatform() == dai::Platform::RVC2) {
         device->close();
         return;
     }
@@ -673,7 +673,7 @@ TEST_CASE("Spatial detections remap depth to detection transformations") {
     auto remappedRectPx = remappedRect.denormalize(width, height);
     const float remappedCenterX = remappedRectPx.center.x;
     const float remappedCenterY = remappedRectPx.center.y;
-    REQUIRE(remappedCenterX < static_cast<float>(width) / 2.0F);  // should land on the near-depth side
+    REQUIRE(remappedCenterX < static_cast<float>(width) / 2.0F);
     auto [unusedLegacy, unusedPassthrough, spatialDetections] = processDepthFrame(initialConfig, depthFrame, connectedDeviceInfo, detectionMsg, std::nullopt);
     static_cast<void>(unusedLegacy);
     static_cast<void>(unusedPassthrough);
@@ -701,12 +701,10 @@ TEST_CASE("Spatial detections remap depth to detection transformations") {
     const float expectedX = ray[0] / ray[2] * expectedDepth;
     const float expectedY = ray[1] / ray[2] * expectedDepth;
 
-    // Check bounding box mapping
     const auto outputBox = spatialDetection.getBoundingBox();
     CHECK(outputBox.center.x == Approx(bboxCenterXNorm).margin(1e-6F));
     CHECK(outputBox.center.y == Approx(bboxCenterYNorm).margin(1e-6F));
 
-    // Check spatial coordinates
     CHECK(spatialDetection.spatialCoordinates.z == Approx(expectedDepth).margin(1.0F));
     CHECK(spatialDetection.spatialCoordinates.x == Approx(expectedX).margin(1.0F));
     CHECK(spatialDetection.spatialCoordinates.y == Approx(expectedY).margin(1.0F));
@@ -833,8 +831,8 @@ TEST_CASE("Keypoint spatial calculation skips invalid or thresholded depth") {
     cv::Mat depthMat(height, width, CV_16UC1, cv::Scalar(0));
     const int kpX = 80;
     const int kpY = 60;
-    setDepthValue(depthMat, kpX - 8, kpY - 8, kpX, kpY, 4500);  // outside upper threshold
-    setDepthValue(depthMat, kpX, kpY, kpX + 8, kpY + 8, 0);     // outside lower threshold
+    setDepthValue(depthMat, kpX - 8, kpY - 8, kpX, kpY, 4500);
+    setDepthValue(depthMat, kpX, kpY, kpX + 8, kpY + 8, 0);
     setDepthValue(depthMat, kpX - 3, kpY - 3, kpX + 3, kpY + 3, 1500);
 
     auto depthFrame = createDepthFrame(depthMat, intrinsics);
@@ -883,14 +881,12 @@ TEST_CASE("Spatial detections handle segmentation and keypoints together") {
     const int bboxHeight = 160;
     setDepthValue(depthMat, bboxStartX, bboxStartY, bboxStartX + bboxWidth, bboxStartY + bboxHeight, 2800);
 
-    // Segmentation mask region with closer depth
     const int segStartX = bboxStartX + 40;
     const int segStartY = bboxStartY + 50;
     const int segWidth = 60;
     const int segHeight = 50;
     setDepthValue(depthMat, segStartX, segStartY, segStartX + segWidth, segStartY + segHeight, 1200);
 
-    // Keypoint located outside the segmentation blob, with different depth
     const int kpX = bboxStartX + 20;
     const int kpY = bboxStartY + 20;
     setDepthValue(depthMat, kpX - 5, kpY - 5, kpX + 5, kpY + 5, 2200);

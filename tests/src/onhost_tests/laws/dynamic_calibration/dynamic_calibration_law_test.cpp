@@ -27,7 +27,7 @@ TEST_CASE("DynamicCalibration turns each start into the true stereo pose, or ref
         }
         checkTruePose(*result, truth);
         for(const auto s : {Socket::CAM_B, Socket::CAM_C}) {
-            if(turned != 0) continue;  // Kept centres stay where they are in the housing. In centimeters
+            if(turned != 0) continue;
             const auto before = start.getHousingCalibration(s, dai::HousingCoordinateSystem::AUTO, false);
             const auto after = result->calibrationData->newCalibration.getHousingCalibration(s, dai::HousingCoordinateSystem::AUTO, false);
             for(size_t i = 0; i < 3; ++i) CHECK_THAT(after[i][3], WithinAbs(before[i][3], 1e-4));
@@ -45,7 +45,7 @@ TEST_CASE("DynamicCalibration finds the poses of three cameras") {
     const auto truth = rig.calibration();
     const bool keepCameraCenters = GENERATE(true, false);
     CAPTURE(keepCameraCenters);
-    Driver d(rig.images(3, !keepCameraCenters), std::nullopt, knocked(r, rig));  // No factory calibration is necessary
+    Driver d(rig.images(3, !keepCameraCenters), std::nullopt, knocked(r, rig));
     d.step(Control::loadImage());
     const auto result = d.step(Control::calibrate(true, keepCameraCenters)).results.at(0);
     checkTruePose(*result, truth);
@@ -61,7 +61,7 @@ TEST_CASE("a camera that the node does not see needs the factory calibration and
     for(const bool pair : {true, false}) {
         CAPTURE(pair);
         Driver d(images, pair ? std::nullopt : std::optional(truth), truth, [&](Driver& x) {
-            x.camera.on("readFromEeprom", unreadable);  // The node reads the name of the board there, and starts without it
+            x.camera.on("readFromEeprom", unreadable);
             if(!pair) x.camera.on("getConnectedCameraFeatures", std::vector<dai::CameraFeatures>{});
         });
         d.step(Control::loadImage());
@@ -92,6 +92,6 @@ TEST_CASE("only on a board with loose cameras the baseline may leave the plane o
         const auto t = poseOf(result->calibrationData->newCalibration, Socket::CAM_B, Socket::CAM_C).second,
                    trueT = poseOf(truth, Socket::CAM_B, Socket::CAM_C).second;
         const double error = std::acos(std::min(1., t.dot(trueT) / cv::norm(t) / cv::norm(trueT))) * 180 / CV_PI;
-        CHECK((error < 5) == loose);  // Else it is 15
+        CHECK((error < 5) == loose);
     }
 }

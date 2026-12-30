@@ -23,13 +23,13 @@ std::optional<ExternalMemoryInfo> getExternalMemoryInfo(const std::shared_ptr<Of
     }
 
     const auto source = ConvertedOffsetMemory::cast<Memory>(memory);
-    if(source == nullptr || std::dynamic_pointer_cast<AcceleratorMemory>(source) != nullptr) return std::nullopt;  // host frames are uploaded instead
+    if(source == nullptr || std::dynamic_pointer_cast<AcceleratorMemory>(source) != nullptr) return std::nullopt;
     info.dmaBufFd = AcceleratorMemory::dmaBufFd(*source);
     if(info.dmaBufFd < 0) return std::nullopt;
     if(const auto dmaHeapMemory = std::dynamic_pointer_cast<DmaHeapMemory>(source)) {
         info.allocationOwner = dmaHeapMemory->getAllocationOwner();
     } else if(const auto halMemory = std::dynamic_pointer_cast<HalBufferMemory>(source)) {
-        info.allocationOwner = halMemory->pool;  // The pool owns the buffers: every frame wraps one in a new HalBufferMemory
+        info.allocationOwner = halMemory->pool;
     } else {
         info.allocationOwner = source;
     }

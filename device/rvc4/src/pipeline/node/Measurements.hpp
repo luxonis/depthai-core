@@ -9,7 +9,7 @@
 
 class Measurements {
    public:
-    Measurements() = delete;  // Avoid checking if logger is present every time
+    Measurements() = delete;
     Measurements(std::shared_ptr<spdlog::logger> pLogger);
     static constexpr int NUM_CPU_STATES = 10;
     enum cpuStates { S_USER = 0, S_NICE, S_SYSTEM, S_IDLE, S_IOWAIT, S_IRQ, S_SOFTIRQ, S_STEAL, S_GUEST, S_GUEST_NICE };

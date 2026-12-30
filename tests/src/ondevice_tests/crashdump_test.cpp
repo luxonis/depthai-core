@@ -166,8 +166,6 @@ void waitForPipelineRunning(dai::DeviceBase& device, std::chrono::milliseconds t
 
 }  // namespace
 
-// Verifies the registration contract: if automatic crashdump collection is disabled
-// up front, the callback API should reject registration instead of failing later.
 TEST_CASE("Crashdump callback rejects disabled automatic collection") {
     ScopedEnvVar disableUpload("DEPTHAI_DISABLE_CRASHDUMP_COLLECTION", "1");
     ScopedEnvVar crashDevice("DEPTHAI_CRASH_DEVICE", "1");
@@ -190,8 +188,6 @@ TEST_CASE("Crashdump callback rejects disabled automatic collection") {
     }
 }
 
-// Verifies that automatic collection is controlled dynamically by the env vars:
-// a callback registered while enabled must stop firing once collection is disabled.
 TEST_CASE("Crashdump callback is not invoked after automatic collection is disabled") {
     ScopedEnvVar disableUpload("DEPTHAI_DISABLE_CRASHDUMP_COLLECTION", "1");
     ScopedEnvVar crashDevice("DEPTHAI_CRASH_DEVICE", "1");
@@ -231,8 +227,6 @@ TEST_CASE("Crashdump callback is not invoked after automatic collection is disab
     }
 }
 
-// Verifies the basic happy path for automatic collection: a device crash produces
-// a callback with a real payload, both with reconnect disabled and with default reconnect behavior.
 TEST_CASE("Crashdump callback is invoked on device crash regardless of reconnect timeout setting") {
     ScopedEnvVar disableUpload("DEPTHAI_DISABLE_CRASHDUMP_COLLECTION", "1");
     ScopedEnvVar crashDevice("DEPTHAI_CRASH_DEVICE", "1");
@@ -338,7 +332,6 @@ TEST_CASE("Crashdump callback is delivered once when processing fails") {
         REQUIRE(observer.waitForCount(1, CRASH_DUMP_CALLBACK_TIMEOUT));
         requireCrashDumpPayload(observer.get(0));
         REQUIRE_FALSE(observer.waitForCount(2, NO_CALLBACK_TIMEOUT));
-        // Closing joins collection and also exercises the shutdown fallback.
         device.close();
         REQUIRE(observer.count() == 1);
     }
@@ -377,8 +370,6 @@ TEST_CASE("Crashdump callback that throws when close collects the crash dump doe
     REQUIRE(observer.count() == 1);
 }
 
-// Verifies the file-output path of automatic collection: when DEPTHAI_CRASHDUMP points
-// to a directory, the collected archive is saved there and can be loaded back successfully.
 TEST_CASE("Crashdump is written to the configured path") {
     ScopedEnvVar disableUpload("DEPTHAI_DISABLE_CRASHDUMP_COLLECTION", "1");
     ScopedEnvVar crashDevice("DEPTHAI_CRASH_DEVICE", "1");
@@ -424,8 +415,6 @@ TEST_CASE("Crashdump is written to the configured path") {
     fs::remove_all(crashDumpDir);
 }
 
-// Verifies that crashdump collection is not a one-shot state: after a crash, reconnect,
-// and pipeline recovery, a later crash should still produce another crashdump callback.
 TEST_CASE("Crashdump can be collected more than once when reconnection is allowed") {
     ScopedEnvVar disableUpload("DEPTHAI_DISABLE_CRASHDUMP_COLLECTION", "1");
     ScopedEnvVar crashDevice("DEPTHAI_CRASH_DEVICE", "1");
@@ -492,8 +481,6 @@ TEST_CASE("Crashdump can be collected more than once when reconnection is allowe
     device->close();
 }
 
-// Verifies the lightweight crash-state surface separately from callback delivery:
-// after a crash, the host-side hasCrashed() flag should eventually become true.
 TEST_CASE("hasCrashed returns true after device crash") {
     ScopedEnvVar disableUpload("DEPTHAI_DISABLE_CRASHDUMP_COLLECTION", "1");
     ScopedEnvVar crashDevice("DEPTHAI_CRASH_DEVICE", "1");
@@ -530,7 +517,6 @@ TEST_CASE("Incomplete crashdump over USB invokes no callback and keeps the devic
 
         device.crashDevice();
         waitForCrashDetection(device, CRASH_DETECTION_TIMEOUT);
-        // Closing joins the crash dump collection, which gives up at its timeout.
         device.close();
         REQUIRE(observer.count() == 0);
     }

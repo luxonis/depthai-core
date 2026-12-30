@@ -20,7 +20,7 @@ void XLinkBindings::bind(pybind11::module& m, void* pCallstack) {
     py::enum_<XLinkError_t> xLinkError(m, "XLinkError_t");
     py::class_<XLinkConnection, std::shared_ptr<XLinkConnection> > xLinkConnection(m, "XLinkConnection", DOC(dai, XLinkConnection));
 
-    auto xlinkError = py::register_exception<XLinkError>(m, "XLinkError", PyExc_RuntimeError);  // pybind11 cannot bind exceptions with fields: what() only
+    auto xlinkError = py::register_exception<XLinkError>(m, "XLinkError", PyExc_RuntimeError);
     auto xlinkReadError = py::register_exception<XLinkReadError>(m, "XLinkReadError", xlinkError.ptr());
     auto xlinkWriteError = py::register_exception<XLinkWriteError>(m, "XLinkWriteError", xlinkError.ptr());
 

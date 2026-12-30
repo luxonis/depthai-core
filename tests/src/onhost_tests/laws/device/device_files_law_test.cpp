@@ -34,11 +34,11 @@ TEST_CASE("a downloaded recording has the same files, and an error leaves nothin
         return rows;
     });
     camera.on("recordStoreReadChunkStream", Json(0));
-    camera.on("recordStoreReadChunkStream", [&](const Json& a) {  // name, file, offset, length, stream
+    camera.on("recordStoreReadChunkStream", [&](const Json& a) {
         const auto& data = store.at(a.at(1));
         const size_t offset = a.at(2), length = a.at(3);
         if(offset + length > data.size() || length > MB) throw std::runtime_error("past the end");
-        size_t count = reply == NOTHING ? 0 : length - (offset % 3 == 0 && length > 1 ? 1 : 0);  // The camera may send less
+        size_t count = reply == NOTHING ? 0 : length - (offset % 3 == 0 && length > 1 ? 1 : 0);
         for(size_t at = 0; at < count;) {
             const size_t part = std::min(count - at, static_cast<size_t>(r.integer(1, static_cast<int>(MB))));
             const auto from = data.begin() + offset + at;
@@ -67,7 +67,7 @@ TEST_CASE("a downloaded recording has the same files, and an error leaves nothin
         reply = GOOD;
         device.downloadRecording("day-1", to);
         CHECK((filesIn(to / "day-1") == store));
-        CHECK_THROWS(device.downloadRecording("day-1", to));  // It is there
+        CHECK_THROWS(device.downloadRecording("day-1", to));
         CHECK((filesIn(to / "day-1") == store));
     }
     for(auto path : {"../x", "/x", "a/../../x"}) {
@@ -86,7 +86,7 @@ TEST_CASE("the replay cache of the camera gets the bytes and the names of the ho
     Rand r(2);
     std::map<std::string, Bytes> cache;
     bool broken = false;
-    camera.on("replayCacheWriteStream", [&](const Json& a) {  // hash, file, offset, size, stream
+    camera.on("replayCacheWriteStream", [&](const Json& a) {
         Bytes all;
         while(all.size() < a.at(3)) {
             const auto part = *camera.receive(a.at(4));

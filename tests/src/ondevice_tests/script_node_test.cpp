@@ -379,10 +379,8 @@ void setCommonMessageFields(dai::AprilTags& msg, int seqNo, int timestampMs) {
 }  // namespace
 
 TEST_CASE("New API Test") {
-    // Create pipeline
     dai::Pipeline pipeline;
 
-    // Setup script node
     auto script = pipeline.create<dai::node::Script>();
     script->setScript(R"(
     while True:
@@ -397,7 +395,6 @@ TEST_CASE("New API Test") {
     auto out = script->outputs["out"].createOutputQueue();
 
     pipeline.start();
-    // Send message and wait for response
     in->send(std::make_shared<dai::Buffer>());
     auto output = out->get<dai::Buffer>();
 
@@ -405,10 +402,8 @@ TEST_CASE("New API Test") {
 }
 
 TEST_CASE("Missing script exception test") {
-    // Create pipeline
     dai::Pipeline pipeline;
 
-    // Setup script node
     auto script = pipeline.create<dai::node::Script>();
 
     REQUIRE_THROWS_AS(pipeline.build(), std::runtime_error);

@@ -435,9 +435,9 @@ struct PyramidStereo::Impl {
 
         if(config.confidence_threshold > 0) {
             TIMING_START(confidence_filter);
-            const float cost_max = 2.0f;  // Winner cost is (1 - ZNCC_rho), typically in [0, 2]; 0 is the best match
+            const float cost_max = 2.0f;
             float cost_threshold = (1.0f - (float)config.confidence_threshold / 255.0f) * cost_max;
-            int cost_mode_conf = 1;  // ZNCC mode
+            int cost_mode_conf = 1;
             cl_mem desc_l = nullptr, desc_r = nullptr;
             int conf_disp_pack_bits = 0;
             err = clSetKernelArg(k_confidence_filter, 0, sizeof(cl_mem), &left_images[0]);

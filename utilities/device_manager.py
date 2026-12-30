@@ -462,7 +462,7 @@ class DeviceManager:
             icon=PLATFORM_ICON_PATH,
             layout=layout,
             size=(645, 380),
-            finalize=True # So we can do First search for devices
+            finalize=True
             )
 
         self.bl: dai.DeviceBootloader = None
@@ -501,12 +501,12 @@ class DeviceManager:
                     self.closeDevice()
                     self.resetGui()
             elif event == "Search":
-                self.getDevices() # Re-search devices for dropdown
+                self.getDevices()
                 selDev = SearchDevice(window=self.window)
                 di = selDev.wait()
                 if di is not None:
                     self.resetGui()
-                    self.addDeviceInfo(di)  # Add device info to devices, if it's not there yet
+                    self.addDeviceInfo(di)
                     self.window.Element('devices').update(di.getDeviceId())
                     _, self.values = self.window.read(1)
                     self.bl = connectToDevice(di)
@@ -522,8 +522,8 @@ class DeviceManager:
                     di = dai.DeviceInfo(ip)
                     di.state = dai.XLinkDeviceState.X_LINK_BOOTLOADER
                     di.protocol = dai.XLinkProtocol.X_LINK_TCP_IP
-                    self.devices[ip] = di # Add to devices dict
-                    self.window.Element('devices').update(ip) # Show to user
+                    self.devices[ip] = di
+                    self.window.Element('devices').update(ip)
                     _, self.values = self.window.read(1)
                     self.bl = connectToDevice(di)
                     if self.bl is None: continue
@@ -771,7 +771,7 @@ class DeviceManager:
         self.bl = None
 
     def getDevices(self):
-        self.closeDevice()  # If we are searching for new devices, first disconnect from the current one
+        self.closeDevice()
         try:
             listedDevices = []
             self.devices.clear()
@@ -782,7 +782,7 @@ class DeviceManager:
                 for deviceInfo in deviceInfos:
                     deviceTxt = deviceInfo.getDeviceId()
                     print(deviceInfo.state.name)
-                    if "GATE" in deviceInfo.state.name: continue # Skip RVC4 devices
+                    if "GATE" in deviceInfo.state.name: continue
                     listedDevices.append(deviceTxt)
                     self.devices[deviceTxt] = deviceInfo
 

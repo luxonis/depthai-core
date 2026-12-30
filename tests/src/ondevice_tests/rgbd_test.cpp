@@ -7,7 +7,6 @@ namespace {
 
 std::shared_ptr<dai::node::RGBD> buildManually(dai::Pipeline& pipeline) {
     auto platform = pipeline.getDefaultDevice()->getPlatform();
-    // Define sources and outputs
     auto left = pipeline.create<dai::node::Camera>();
     auto right = pipeline.create<dai::node::Camera>();
     auto stereo = pipeline.create<dai::node::StereoDepth>();
@@ -48,7 +47,6 @@ TEST_CASE("basic rgbd") {
     CAPTURE(static_cast<int>(build));
     const std::size_t width = build == Build::MANUAL ? 1280 : 640;
     const std::size_t height = build == Build::MANUAL ? 800 : 400;
-    // Create pipeline
     dai::Pipeline pipeline;
     std::shared_ptr<dai::node::RGBD> rgbd;
     if(build == Build::MANUAL) {

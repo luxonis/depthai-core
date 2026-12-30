@@ -10,7 +10,7 @@ struct Rig {  // The cameras end last: the pipeline closes its devices before
     dai::Pipeline p{false};
     std::vector<std::shared_ptr<dai::Device>> devices;
     explicit Rig(int count, XLinkPlatform_t platform = X_LINK_RVC4) {
-        std::vector<std::future<std::shared_ptr<dai::Device>>> opened;  // At the same time: each needs 50 ms
+        std::vector<std::future<std::shared_ptr<dai::Device>>> opened;
         for(int i = 0; i < count; ++i) {
             cameras.push_back(std::make_unique<FakeCamera>(platform));
             opened.push_back(std::async(std::launch::async, [camera = cameras.back().get()] { return std::make_shared<dai::Device>(camera->info()); }));
@@ -36,7 +36,7 @@ struct HostNode : dai::node::CustomThreadedNode<HostNode> {
 };
 }  // namespace
 
-inline std::string streamOf(const dai::NodeObjInfo& node) {  // Empty: the node is not a stream
+inline std::string streamOf(const dai::NodeObjInfo& node) {
     dai::internal::XLinkOutProperties out;
     dai::internal::XLinkInProperties in;
     if(node.name == "XLinkOut") dai::utility::deserialize(node.properties, out);

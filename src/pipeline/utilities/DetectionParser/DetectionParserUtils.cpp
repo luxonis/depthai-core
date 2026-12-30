@@ -733,7 +733,7 @@ bool isTensorOrderValid(dai::TensorInfo& tensorInfo, uint32_t channelSize, std::
     switch(tensorInfo.order) {
         case dai::TensorInfo::StorageOrder::CHW:
             return checkAndFix3DTensorOrder(tensorInfo, 0, channelSize, logger);
-        case dai::TensorInfo::StorageOrder::HWC:  // need to do the same but different ordering
+        case dai::TensorInfo::StorageOrder::HWC:
             return checkAndFix3DTensorOrder(tensorInfo, 2, channelSize, logger);
         case dai::TensorInfo::StorageOrder::HCW:
             return checkAndFix3DTensorOrder(tensorInfo, 1, channelSize, logger);
@@ -930,7 +930,7 @@ void segmentationDecode(const dai::NNData& nnData,
         imgproc::ImageView::wrap(indexMask.data(), indexMask.size(), inputWidth, inputHeight, static_cast<std::int64_t>(inputWidth), imgproc::Elem::U8, 1);
     imgproc::ResizePlan plan;
     const size_t maskedCount = std::min<size_t>(detectionCandidates.size(), unassigned);
-    for(size_t i = 0; i < maskedCount; ++i) {  // mask value = index in outDetections list
+    for(size_t i = 0; i < maskedCount; ++i) {
         const auto& c = detectionCandidates[i];
 
         NNDataViewer& mask = maskValues.at(c.headIndex);
@@ -996,7 +996,7 @@ void keypointDecode(const dai::NNData& nnData,
     std::map<int, NNDataViewer> keypointValues;
     for(int strideIdx = 0; strideIdx < static_cast<int>(kptsLayerNames.size()); ++strideIdx) {
         auto tensorInfo = *nnData.getTensorInfo(kptsLayerNames[strideIdx]);
-        if(!isTensorOrderValid(tensorInfo, nKeypoints * 3, logger)) {  // each keypoint has x, y, conf
+        if(!isTensorOrderValid(tensorInfo, nKeypoints * 3, logger)) {
             logger->error(
                 "Keypoint output layer has channel dimension size {} but expected size is 3 * number of keypoints ({}) because each keypoint has x, y, and "
                 "confidence values. Skipping keypoints decoding.",

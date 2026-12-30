@@ -50,7 +50,6 @@ TEST_CASE("startup notification requests can be canceled while waiting for a res
     const auto receivedStatus = received.wait_for(std::chrono::seconds(2));
     cancel.store(true);
     const auto canceledStatus = request.wait_for(std::chrono::seconds(2));
-    // Release the response and stop the server before asserting, including on failure.
     releaseResponse.set_value();
     server.stop();
     const auto listeningSucceeded = listener.get();

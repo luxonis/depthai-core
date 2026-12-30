@@ -1,6 +1,5 @@
 include_guard(GLOBAL)
 
-# Download files with SHA-256 verification and atomic staging
 function(DownloadAndChecksum url url_checksum output status_var)
     set(_sha256_file "${output}.sha256")
     set(_download_file "${output}.download")

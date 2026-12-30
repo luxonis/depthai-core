@@ -3,14 +3,14 @@
 #include "../../../helpers/fake_helpers.hpp"
 #include "depthai/build/version.hpp"
 
-struct FakeGate {  // The service on an RVC4 camera that starts the firmware
+struct FakeGate {
     FakeCamera camera{X_LINK_RVC4};
     std::mutex mutex;
     std::vector<std::string> requests;
-    Json body;  // Of the last request for a session
+    Json body;
     std::string upload, state = "NONE", createError, startError, version = "0.0.30", crash = "a crash";
     bool hasFirmware = true;
-    int destroyedPolls = 0;  // For how many polls the session is DESTROYED before it is STOPPED
+    int destroyedPolls = 0;
     int number = 0;
 
     FakeGate() {
@@ -99,7 +99,7 @@ TEST_CASE("one upload", "[.]") {
     std::shared_ptr<dai::Device> device;
     try {
         device = std::make_shared<dai::Device>(gate.camera.info());
-    } catch(const std::exception& e) {  // A library that is built without the RVC4 firmware
+    } catch(const std::exception& e) {
         REQUIRE(std::string(e.what()) == "DepthAI compiled without support for RVC4 Device FW");
         return;
     }

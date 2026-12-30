@@ -31,7 +31,7 @@ def walk(node):
 
 
 def parse(source, keep_conditionals=False):
-    directive = r"^[ \t]*#"  # Masked text becomes spaces to keep positions; headers keep #if for branch access
+    directive = r"^[ \t]*#"
     if keep_conditionals:
         directive += r"(?!\s*(?:if|ifdef|ifndef|elif|else|endif)\b)"
     pattern = (
@@ -176,7 +176,7 @@ def public_api(source, path):
                     visit(body, scope)
                 return
             if node.type != "enum_specifier" and name.lower() in INTERNAL_SCOPES:
-                return  # Nested implementation types, such as PointCloud::Impl, are not public API.
+                return
             qualified = "::".join((*scope, name))
             symbol = Symbol(qualified, "", path, node.start_point.row + 1)
             symbols[symbol.key] = symbol
@@ -202,9 +202,9 @@ def public_api(source, path):
                     current = next_decl
                 name = current.text.decode()
                 if not re.fullmatch(r"[A-Za-z_]\w*", name):
-                    continue  # Operators and destructors need manual review.
+                    continue
                 if re.fullmatch(r"DEPTHAI_SERIALIZE\w*", name):
-                    continue  # Serialization member-list macros declare no API.
+                    continue
                 if function is not None:
                     if "delete_method_clause" in {c.type for c in node.named_children}:
                         continue
@@ -216,7 +216,7 @@ def public_api(source, path):
                     template = template_structure(node.parent, template_names)
                 symbol = Symbol("::".join((*scope, name)), signature, path, node.start_point.row + 1, template)
                 symbols[symbol.key] = symbol
-            for child in node.named_children:  # Nested types occur inside field declarations; skip bodies, initializers
+            for child in node.named_children:
                 if child.type in ("class_specifier", "struct_specifier", "enum_specifier", "ERROR"):
                     visit(child, scope, access)
             return
@@ -352,7 +352,7 @@ def binding_evidence(source):
                         receiver = ref.child_by_field_name("argument")
                         if receiver.type != "identifier" or receiver.text != names[0]:
                             continue
-                        scope = ref.parent  # A nested lambda may shadow the instance parameter
+                        scope = ref.parent
                         while scope is not None and scope.type != "lambda_expression":
                             scope = scope.parent
                         if scope == callback:
@@ -378,7 +378,7 @@ def binding_evidence(source):
                 elif callee is not None and callee.type == "template_function" and callee.child_by_field_name("name").text == b"static_cast":
                     cast_type = callee.child_by_field_name("arguments").text[1:-1].decode()  # Tree-sitter misparses it
                     declaration, replaced = re.subn(r"\(\s*(?:[^()]*?::\s*)?\*\s*\)", " _binding_signature", cast_type, count=1)
-                    signature = ""  # An unresolved explicit cast cannot cover an arbitrary overload.
+                    signature = ""
                     if replaced:
                         tree = parse("struct Binding { " + declaration + "; };")
                         if not tree.has_error:
@@ -386,7 +386,7 @@ def binding_evidence(source):
                                 if function.type == "function_declarator" and function.child_by_field_name("declarator").text == b"_binding_signature":
                                     signature = function_signature(function)
                                     break
-                fingerprint = re.sub(r"\s+", "", callback.text.decode())  # Aliases of one callable are not overloads
+                fingerprint = re.sub(r"\s+", "", callback.text.decode())
                 for name in targets:
                     evidence[name].add((signature, fingerprint))
     return evidence

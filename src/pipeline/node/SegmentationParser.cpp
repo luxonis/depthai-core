@@ -267,7 +267,7 @@ void SegmentationParser::run() {
                 effectiveConfig.setConfidenceThreshold(0.0f);
             }
             utilities::SegmentationParserUtils::computeSegmentationMask(*outMask, *sharedNNData, *tensorInfo, effectiveConfig, backgroundClass, logger);
-        } else {  // Data is INT in shape N x H x W with N = 1
+        } else {
             DAI_CHECK_V(tensorInfo->dataType == dai::TensorInfo::DataType::INT, "When classes_in_one_layer is true, only INT data type is supported.");
             utilities::SegmentationParserUtils::copySingleLayerMaskData(*outMask, *sharedNNData, *tensorInfo, effectiveConfig, logger);
         }

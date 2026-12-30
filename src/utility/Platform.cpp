@@ -83,9 +83,9 @@ uint32_t getIPv4AddressAsBinary(const std::string& address) {
 
 #if defined(_WIN32) || defined(__USE_W32_SOCKETS)
     #if(_WIN32_WINNT <= 0x0501)
-    binary = inet_addr(address.c_str());  // for XP
+    binary = inet_addr(address.c_str());
     #else
-    inet_pton(AF_INET, address.c_str(), &binary);  // for Vista or higher
+    inet_pton(AF_INET, address.c_str(), &binary);
     #endif
 #else
     inet_pton(AF_INET, address.c_str(), &binary);
@@ -305,8 +305,8 @@ void setThreadName(JoiningThread& thread, const std::string& name) {
     auto handle = thread.native_handle();
     pthread_setname_np(handle, name.c_str());
 #else
-    (void)thread;  // unused
-    (void)name;    // unused
+    (void)thread;
+    (void)name;
 #endif
     return;
 }
@@ -321,7 +321,7 @@ std::filesystem::path getTempPath() {
     return path;
 #else
     char tmpTemplate[] = "/tmp/depthai_XXXXXX";
-    char* tmpName = mkdtemp(tmpTemplate);  // mkdtemp creates the directory automatically
+    char* tmpName = mkdtemp(tmpTemplate);
     if(tmpName == nullptr) {
         throw std::runtime_error("Failed to create a unique temporary directory");
     }
@@ -343,13 +343,7 @@ bool checkWritePermissions(const std::filesystem::path& path) {
         std::string uniqueName = std::to_string(std::time(nullptr)) + "_random_name";
         std::filesystem::path probe = path / uniqueName;
 
-        HANDLE h = CreateFileW(probe.c_str(),
-                               GENERIC_WRITE,
-                               0,
-                               nullptr,
-                               CREATE_NEW,  // will fail if it already exists
-                               FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE,
-                               nullptr);
+        HANDLE h = CreateFileW(probe.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
 
         if(h == INVALID_HANDLE_VALUE) {
             return false;
@@ -407,7 +401,7 @@ void FSLock::lock() {
 #ifdef _WIN32
     handle = CreateFileW(lockPath.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if(handle == INVALID_HANDLE_VALUE) {
-        threadLock.unlock();  // Release thread lock if file lock fails
+        threadLock.unlock();
         throw std::runtime_error("Failed to open file: " + lockPath.string());
     }
 
@@ -415,14 +409,14 @@ void FSLock::lock() {
     if(!LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &overlapped)) {
         CloseHandle(handle);
         handle = INVALID_HANDLE_VALUE;
-        threadLock.unlock();  // Release thread lock if file lock fails
+        threadLock.unlock();
         throw std::runtime_error("Failed to acquire lock on file: " + lockPath.string());
     }
 
 #else
     fd = open(lockPath.c_str(), O_RDWR | O_CREAT, 0666);
     if(fd == -1) {
-        threadLock.unlock();  // Release thread lock if file lock fails
+        threadLock.unlock();
         throw std::runtime_error("Failed to open file: " + lockPath.string());
     }
 
@@ -434,7 +428,7 @@ void FSLock::lock() {
     if(fcntl(fd, F_SETLKW, &fl) == -1) {
         close(fd);
         fd = -1;
-        threadLock.unlock();  // Release thread lock if file lock fails
+        threadLock.unlock();
         throw std::runtime_error("Failed to acquire lock on file: " + lockPath.string());
     }
 #endif
@@ -464,7 +458,7 @@ void FSLock::unlock() {
 #endif
 
     isLocked = false;
-    threadLock.unlock();  // Release the thread lock after file lock is released
+    threadLock.unlock();
 }
 
 bool FSLock::holding() const {

@@ -65,7 +65,6 @@ inline std::shared_ptr<dai::NNData> nnData(const std::vector<Tensor>& tensors, i
 inline dai::nn_archive::v1::Head headOf(const std::string& parser, const std::vector<std::string>& outputs, Json metadata) {
     return Json{{"parser", parser}, {"outputs", outputs}, {"metadata", std::move(metadata)}}.get<dai::nn_archive::v1::Head>();
 }
-// One parser on the host. The pipeline stops when run() throws, then out->get() throws too.
 template <class Out, class Parser>
 struct Host {
     HostPipeline pipeline;

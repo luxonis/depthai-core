@@ -88,7 +88,6 @@ TEST_CASE("DynamicCalibration factory link requirements", "[DynamicCalibrationTr
         poses.erase(Socket::CAM_B);
         const std::vector<dai::StereoPair> devicePairs = {{Socket::CAM_B, Socket::CAM_C}, {Socket::CAM_A, Socket::CAM_D}};
         const auto result = dai::node::detail::assembleDynamicCalibration(current, current, sockets, poses, true, devicePairs, dai::Platform::RVC2);
-        // CAM_B follows the CAM_A anchor through its factory transform, while the calibrated links keep the DCL poses.
         requireTransform(result.getCameraExtrinsics(Socket::CAM_A, Socket::CAM_B, false, dai::LengthUnit::METER),
                          current.getCameraExtrinsics(Socket::CAM_A, Socket::CAM_B, false, dai::LengthUnit::METER));
         requireTransform(result.getCameraExtrinsics(Socket::CAM_C, Socket::CAM_D, false, dai::LengthUnit::METER),
@@ -120,8 +119,6 @@ TEST_CASE("Stereo depth preserves requested alignment on the wire", "[DynamicCal
 }
 
 TEST_CASE("Stereo AUTO reference follows platform and measured CAM_A proximity", "[DynamicCalibrationTransforms]") {
-    // Left is 10 cm from CAM_A. These right distances cover both sides of
-    // the strict 80% boundary, including equal camera distances.
     const auto rightDistance = GENERATE(7.0f, 8.0f, 9.0f, 10.0f, 12.0f);
     auto calibration = factoryRig(Socket::CAM_A);
     const auto identity = dai::matrix::extractRotationMatrix(pose(0, 0, 0, 0));
@@ -141,7 +138,6 @@ TEST_CASE("Stereo AUTO reference follows platform and measured CAM_A proximity",
     REQUIRE_THROWS(dai::node::detail::stereoDepthReferenceCamera(stereoPairs.front(), calibration, dai::Platform::RVC4, Align::CENTER));
     REQUIRE(dai::node::detail::stereoDepthReferenceCamera(stereoPairs.front(), {}, dai::Platform::RVC4) == Socket::CAM_B);
 
-    // Selection uses active calibration, while passive-camera links use factory data.
     const auto factory = factoryRig(Socket::CAM_A);
     const std::vector<Socket> sockets = {Socket::CAM_A, Socket::CAM_B, Socket::CAM_C, Socket::CAM_D};
     const std::map<Socket, Transform> poses = {{Socket::CAM_B, pose(0.4f, 0.02f, 0.03f, -0.01f)}, {Socket::CAM_C, pose(-0.3f, 0.09f, -0.02f, 0.04f)}};

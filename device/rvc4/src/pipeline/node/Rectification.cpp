@@ -337,10 +337,10 @@ void Rectification::remapPairHardware(const RemapFrame& left, const RemapFrame& 
     const auto leftInput = warp.prepareBuffers(left, 0);
     warp.runAsync(left, leftInput, 0);
     try {
-        const auto rightInput = warp.prepareBuffers(right, 1);  // Copied while EVA warps the left image
+        const auto rightInput = warp.prepareBuffers(right, 1);
         wait();
         warp.runAsync(right, rightInput, 1);
-        WarpState::packRows(*left.output);  // While EVA warps the right image
+        WarpState::packRows(*left.output);
         wait();
         WarpState::packRows(*right.output);
     } catch(...) {
@@ -379,7 +379,7 @@ void Rectification::remapPair(const RemapFrame& left, const RemapFrame& right, b
             if(tryRemapPairGpu(left, right)) return;
             if(tryRemapPairHardware(left, right)) return;
             break;
-        case Backend::HW:  // Pairs that EVA does not support fall back like AUTO
+        case Backend::HW:
         case Backend::AUTO:
             if(tryRemapPairHardware(left, right)) return;
             if(tryRemapPairGpu(left, right)) return;

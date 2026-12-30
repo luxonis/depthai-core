@@ -6,7 +6,6 @@
 using Bytes = std::vector<uint8_t>;
 namespace fs = std::filesystem;
 
-// Private code of the RVC4 firmware, where Device::flashCalibration() keeps the refinements. No other way goes there without a camera
 TEST_CASE("a refinement file gives back its refinements bit for bit, and only when it is whole, unchanged, and of this EEPROM and device") {
     Rand r(1);
     const fs::path memory = "/dev/shm";  // The store syncs each file, which can take seconds on a busy disk
@@ -27,7 +26,7 @@ TEST_CASE("a refinement file gives back its refinements bit for bit, and only wh
     CHECK(load(eeprom).empty());
     for(int trial = 0; trial < 5; ++trial) {
         CAPTURE(trial);
-        const bool largest = trial == 4;  // 10 cameras with the largest grid
+        const bool largest = trial == 4;
         dai::DistortionRefinements all;
         for(int s = largest ? 9 : r.integer(0, 9); s >= 0; --s) {
             auto& c = all[dai::CameraBoardSocket(s)] = randomRefinement(r, 20);
@@ -41,14 +40,14 @@ TEST_CASE("a refinement file gives back its refinements bit for bit, and only wh
             const auto& x = loaded.at(s);
             CHECK((x.nx == c.nx && x.ny == c.ny && x.gridBounds == c.gridBounds && x.coefficients == c.coefficients));
         }
-        CHECK(files() == 1);  // No temporary file stays
+        CHECK(files() == 1);
     }
 
     dai::DistortionRefinements stored;
     stored[dai::CameraBoardSocket::CAM_B] = randomRefinement(r, 5);
     store(stored);
     const auto good = read();
-    for(size_t n = 0; n < good.size(); ++n) {  // A cut file
+    for(size_t n = 0; n < good.size(); ++n) {
         CAPTURE(n);
         write({good.begin(), good.begin() + static_cast<long>(n)});
         CHECK_THROWS_AS(load(eeprom), std::exception);
@@ -70,13 +69,13 @@ TEST_CASE("a refinement file gives back its refinements bit for bit, and only wh
     auto invalid = stored;
     invalid.begin()->second.coefficients.pop_back();
     CHECK_THROWS_AS(store(invalid), std::exception);
-    CHECK(read() == good);  // A refused store keeps the old file
+    CHECK(read() == good);
     for(int i = 0; i < 2; ++i) {
         store({});
         CHECK_FALSE(fs::exists(file));
         CHECK(load(eeprom).empty());
     }
-    fs::create_directories(file / "folder");  // The new file cannot take this place
+    fs::create_directories(file / "folder");
     CHECK_THROWS_AS(store(stored), std::runtime_error);
     CHECK(files() == 1);
     fs::remove_all(root);

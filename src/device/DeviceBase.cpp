@@ -231,7 +231,7 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
     do {
         int timeoutMs = XLINK_DEVICE_DEFAULT_SEARCH_TIMEOUT_MS;
         if(first) {
-            timeoutMs = DEVICE_SEARCH_FIRST_TIMEOUT_MS;  // for the first iteraton, have a shorter timeout
+            timeoutMs = DEVICE_SEARCH_FIRST_TIMEOUT_MS;
             first = false;
         }
         auto devices = XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, false, timeoutMs);
@@ -261,7 +261,7 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
             std::this_thread::sleep_for(timeout);
             break;
         } else {
-            std::this_thread::sleep_for(POOL_SLEEP_TIME);  // default pool rate
+            std::this_thread::sleep_for(POOL_SLEEP_TIME);
         }
     } while(steady_clock::now() - searchStartTime < timeout);
 
@@ -412,7 +412,7 @@ class DeviceBase::Impl {
     }
 
     std::mutex deviceIdMtx;
-    std::string deviceId;  // Cached: the ID cannot change while connected
+    std::string deviceId;
 
     mutable std::mutex osVersionMtx;
     std::optional<std::string> osVersion;
@@ -438,7 +438,7 @@ class DeviceBase::Impl {
     LogLevel getLogLevel();
     void setPattern(const std::string& pattern);
 
-    template <typename... Args>  // timeout 0 = wait forever
+    template <typename... Args>
     auto rpcCall(std::chrono::milliseconds timeout, std::string name, Args&&... args) -> decltype(rpcClient->call(std::string(name),
                                                                                                                   std::forward<Args>(args)...)) {
         ScopedRpcTimeout guard(timeout);
@@ -1005,7 +1005,7 @@ bool DeviceBase::isClosed() const {  // The result can be stale as soon as it re
 }
 
 bool DeviceBase::hasCrashed() const {
-    return crashed;  // buffered value
+    return crashed;
 }
 
 DeviceBase::~DeviceBase() {
@@ -1059,7 +1059,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
         auto startSearchTime = std::chrono::steady_clock::now();
         auto deadline = startSearchTime + timeout;
         constexpr auto SEARCH_INTERVAL = std::chrono::milliseconds(100);
-        const bool waitForHeldDevice = deviceInfo.state == X_LINK_ANY_STATE && timeout > std::chrono::milliseconds(0);  // 0: connect at once
+        const bool waitForHeldDevice = deviceInfo.state == X_LINK_ANY_STATE && timeout > std::chrono::milliseconds(0);
         const auto bootupTimeout = xlink::getBootupTimeout();
 
         deviceDesc_t foundDesc = {};
@@ -1087,7 +1087,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
             if(remaining <= std::chrono::steady_clock::duration::zero()) break;
             std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(SEARCH_INTERVAL, remaining));
         } while(std::chrono::steady_clock::now() < deadline);
-        if(reconnect && isClosing) throw std::runtime_error("Device closed during the reconnection");  // Set during the last search or sleep
+        if(reconnect && isClosing) throw std::runtime_error("Device closed during the reconnection");
 
         if(ret == X_LINK_SUCCESS) {
             if(sawHeldDevice && isHeldByAHost(foundDesc)) {
@@ -1272,7 +1272,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
                 return rpcStream->read(std::chrono::milliseconds(timeout));
             }
             logger::trace("Endless wait for RPC client.");
-            return rpcStream->read();  // endless wait
+            return rpcStream->read();
         } catch(const std::exception& e) {
             pimpl->logger.debug("RPC error: {}", e.what());
             if(writeTimedOut) {  // A write timeout does not mean that the link dropped
@@ -1328,7 +1328,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
             }
 
             setSystemInformationLoggingRate(DEFAULT_SYSTEM_INFORMATION_LOGGING_RATE_HZ);
-            hasMockedFeatures = false;  // Handle reconnection case
+            hasMockedFeatures = false;
             mockCameraFeatures(utility::getEnvAs<std::string>("DEPTHAI_REPLAY", ""));
         } catch(const std::exception&) {
             if(!reconnect) close();  // On reconnect the monitor thread rolls back; close() would join it from itself
@@ -1444,7 +1444,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
             }
             {
                 std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
-                pimpl->osVersion.reset();  // Reconnect: drop the previous connection's value
+                pimpl->osVersion.reset();
             }
             try {
                 getOSVersion();
@@ -1572,7 +1572,7 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
                 do {
                     if(isClosing) return false;  // close() joins this thread
                     if(lostDeviceId.empty()) {
-                        if(std::get<0>(getAnyAvailableDevice(std::chrono::milliseconds(500)))) return true;  // Short slices, so close() is honoured promptly
+                        if(std::get<0>(getAnyAvailableDevice(std::chrono::milliseconds(500)))) return true;
                     } else {
                         if(std::get<0>(XLinkConnection::getDeviceById(lostDeviceId, X_LINK_ANY_STATE, false))) return true;
                         std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -1607,7 +1607,7 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
                 profilingRunning = true;
             };
             for(attempts = 0; attempts < maxReconnectionAttempts; attempts++) {
-                if(isClosing) break;  // close() joins this thread: no further attempts, no RECONNECTING notifications
+                if(isClosing) break;
                 if(reconnectionCallback) reconnectionCallback(ReconnectionStatus::RECONNECTING);
                 notifyPipelineDeviceState(DeviceState::RECONNECTING);
                 restoreDeviceInfo();
@@ -1735,7 +1735,7 @@ std::vector<StereoPair> DeviceBase::getStereoPairs() {
         [this]() { return getCalibration(); }, [this]() { return readFactoryCalibration(); }, [this]() { return getConnectedCameraFeatures(); }, &outcome);
     if(outcome == detail::StereoPairSearch::NO_CALIBRATION) {
         pimpl->logger.info("No calibration found.");
-    } else if(outcome == detail::StereoPairSearch::FAILED) {  // no intrinsics / extrinsics stored
+    } else if(outcome == detail::StereoPairSearch::FAILED) {
         pimpl->logger.warn("No stereo pairs found: check calibration.");
     }
     return stereoPairs;
@@ -2647,7 +2647,7 @@ bool DeviceBase::startPipelineImpl(const Pipeline& pipeline) {
         if(writeError) std::rethrow_exception(writeError);
     }
 
-    this->pipelineSchema = schema;  // Save the schema so it can be saved alongside the crashdump
+    this->pipelineSchema = schema;
 
     bool success = false;
     std::string errorMsg;

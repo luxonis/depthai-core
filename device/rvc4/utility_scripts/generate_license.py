@@ -250,7 +250,7 @@ def generate_license_bundle(
     vcpkg_ports: VcpkgPorts | None = None,
 ) -> str:
     packages = sorted_packages(payload)
-    if vendor_license_text:  # The vendor license text lists its own third-party components
+    if vendor_license_text:
         packages = [package for package in packages if package.get("source_root") != PRIVATE_MODULE_NAME]
     lines = [
         license_text.rstrip(),
@@ -305,7 +305,7 @@ def main() -> int:
     args.install_root = args.install_root.resolve()
     generated_at = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
-    payload = collect_packages(args)  # the collector reports the private module that it found (or did not find)
+    payload = collect_packages(args)
 
     license_input = resolve_license_input(args.license_input)
     print(f"Firmware package license preamble: {license_input}")

@@ -177,7 +177,7 @@ void ObjectTracker::run() {
                         if(inputSpatialImgDetections) {
                             spatialData.push_back(inputSpatialImgDetections->detections[i].spatialCoordinates);
                         } else {
-                            spatialData.push_back(Point3f(0, 0, 0));  // No spatial data available
+                            spatialData.push_back(Point3f(0, 0, 0));
                         }
                     }
                 }

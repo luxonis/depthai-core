@@ -55,7 +55,6 @@ struct ExpectedKeypoint {
     float confidence = 0.9f;
 };
 
-// All coordinates are pixels, including keypoints. Keep angle and size literal.
 struct ExpectedDetection {
     float x, y, width, height;
     float confidence = 0.9f;

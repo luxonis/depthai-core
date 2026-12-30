@@ -11,7 +11,7 @@ namespace utility {
 std::vector<std::string> splitList(const std::string& list, const std::string& delimiter) {
     std::vector<std::string> result;
     if(list.empty()) {
-        return result;  // Return an empty vector if the input string is empty
+        return result;
     }
     size_t pos = 0;
     size_t end = 0;

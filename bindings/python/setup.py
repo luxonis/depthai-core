@@ -10,7 +10,7 @@ from setuptools import setup, Extension
 from setuptools.command.build_ext import build_ext
 try:
     from setuptools.command.bdist_wheel import bdist_wheel
-except ImportError:  # setuptools < 70.1
+except ImportError:
     from wheel.bdist_wheel import bdist_wheel
 from packaging.version import Version
 from pathlib import Path
@@ -166,7 +166,7 @@ def _generate_wheel_sbom(build_dir):
     if os.path.isdir(wheel_sbom_output_dir):
         shutil.rmtree(wheel_sbom_output_dir)
     script_path = os.path.join(repo_root, "scripts", "generate_sbom.py")
-    try:  # Best effort: a wheel without an SBOM works; CI checks it (scripts/verify_license_artifact.py)
+    try:
         subprocess.check_call([
             sys.executable,
             script_path,
@@ -256,7 +256,7 @@ class CMakeBuild(build_ext):
         if env.get('DEPTHAI_BUILD_BETA') == 'ON':
             cmake_args += ['-DDEPTHAI_BUILD_BETA=ON']
 
-        if env.get("CI") is not None:  # Shared libs only in CI, for downstream wheel bundling
+        if env.get("CI") is not None:
             cmake_args += ['-DBUILD_SHARED_LIBS=ON']
 
         cmake_args += ['-DDEPTHAI_MERGED_TARGET=ON']
@@ -296,7 +296,7 @@ class CMakeBuild(build_ext):
         cmake_args += ['-DCMAKE_BUILD_TYPE=' + cfg]
         cmake_args += ['-DDEPTHAI_VCPKG_INTERNAL_ONLY=OFF']
         cmake_args += ['-DDEPTHAI_EXCLUDE_ARCHIVE_LIBS_SYMBOLS=ON']
-        cmake_args += ['-DDEPTHAI_LINK_GC_SECTIONS=ON']  # Linux; removes much only with EXCLUDE_ARCHIVE_LIBS_SYMBOLS
+        cmake_args += ['-DDEPTHAI_LINK_GC_SECTIONS=ON']
         build_args += ['--config', cfg]
         if not self.debug:
             rootDirectory = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -366,7 +366,7 @@ class CMakeBuild(build_ext):
             os.makedirs(self.build_temp)
 
         subprocess.check_call(['cmake', ext.sourcedir] + cmake_args, cwd=self.build_temp, env=env)
-        if os.environ.get('DEPTHAI_CONFIGURE_ONLY') == '1':  # Configure installs the deps; for vcpkg_cache_warm.yml
+        if os.environ.get('DEPTHAI_CONFIGURE_ONLY') == '1':
             print('DEPTHAI_CONFIGURE_ONLY=1: dependencies installed and project configured, not building')
             return
         subprocess.check_call(['cmake', '--build', '.'] + build_args, cwd=self.build_temp, env=env)

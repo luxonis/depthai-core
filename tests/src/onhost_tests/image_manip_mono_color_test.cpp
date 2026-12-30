@@ -18,7 +18,6 @@ TEST_CASE("ImageManip converts full-range mono to RGB and BGR without touching p
     const bool packedSource = GENERATE(false, true);
     const bool packedDestination = GENERATE(false, true);
     const bool planar = outputType == ImgFrame::Type::RGB888p || outputType == ImgFrame::Type::BGR888p;
-    // Odd width, row padding, separate plane strides/offsets, and memory-view offsets.
     const FrameSpecs srcSpecs{5, 2, 3, 0, 0, packedSource ? 5U : 8U, 0, 0};
     const FrameSpecs dstSpecs{5, 2, 5, 31, 59, packedDestination ? (planar ? 5U : 15U) : (planar ? 9U : 19U), 5, packedDestination ? 5U : 11U};
     constexpr size_t memoryOffset = 7;
@@ -44,7 +43,6 @@ TEST_CASE("ImageManip converts full-range mono to RGB and BGR without touching p
             }
         }
     }
-    // Exercise the dispatcher used by ImageManip, including the RAW8/GRAY8 source type.
     ColorChangeH conversion;
     conversion.build(srcSpecs, dstSpecs, inputType, outputType);
     conversion.apply(src, dst);
@@ -345,7 +343,6 @@ TEST_CASE("ImageManip host color conversions produce known absolute pixel values
         convert(srcSpecs, graySpecs, from, ImgFrame::Type::GRAY8, in, out);
         REQUIRE(out->getData()[graySpecs.p1Offset] == expected);
     };
-    // Pure red has Y = round(0.299 * 255) = 76; pure blue has Y = round(0.114 * 255) = 29.
     checkGray(ImgFrame::Type::RGB888i, 255, 0, 0, 76);
     checkGray(ImgFrame::Type::RGB888i, 0, 0, 255, 29);
     checkGray(ImgFrame::Type::BGR888i, 0, 0, 255, 76);
@@ -355,7 +352,6 @@ TEST_CASE("ImageManip host color conversions produce known absolute pixel values
     checkGray(ImgFrame::Type::BGR888p, 0, 0, 255, 76);
     checkGray(ImgFrame::Type::BGR888p, 255, 0, 0, 29);
 
-    // Channel-order checks for RGB <-> BGR and round-trip through NV12/YUV420p.
     const auto [rgbSpecs, redRgb] = makeSolid(ImgFrame::Type::RGB888i, 255, 0, 0);
     const FrameSpecs bgrSpecs = getDstFrameSpecs(w, h, ImgFrame::Type::BGR888i);
     auto bgrOut = std::make_shared<ImageManipMemory>(getAlignedOutputFrameSize(ImgFrame::Type::BGR888i, w, h));

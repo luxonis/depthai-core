@@ -16,7 +16,7 @@ class DspCallError : public std::runtime_error {
     int aeeStatus;
 };
 
-dai_status toStatus(int aeeStatus, const char* call) noexcept;  // AEE_SUCCESS -> OK; positive AEE status = driver status; negative -> DAI_STATUS_INTERNAL
+dai_status toStatus(int aeeStatus, const char* call) noexcept;
 
 template <typename Fn>
 dai_status guard(const char* function, Fn&& fn) noexcept {

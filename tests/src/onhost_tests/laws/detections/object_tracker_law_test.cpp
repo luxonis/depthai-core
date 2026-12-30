@@ -6,12 +6,12 @@
 using Status = dai::Tracklet::TrackingStatus;
 using Policy = dai::TrackerIdAssignmentPolicy;
 
-struct Tracker {  // The host node. Each picture has its own detections and perhaps a list of IDs to remove
+struct Tracker {
     HostPipeline p;
     std::shared_ptr<dai::node::ObjectTracker> node = p.create<dai::node::ObjectTracker>();
     std::shared_ptr<dai::InputQueue> frames, detections;
     std::shared_ptr<dai::MessageQueue> out, outFrames, outDetections, outDetectionFrames;
-    int64_t n = 0, time = 0, step = 33;  // ms
+    int64_t n = 0, time = 0, step = 33;
     void start() {
         node->setRunOnHost(true);
         node->setLogLevel(dai::LogLevel::CRITICAL);
@@ -23,7 +23,6 @@ struct Tracker {  // The host node. Each picture has its own detections and perh
         outDetectionFrames = node->passthroughDetectionFrame.createOutputQueue();
         p.start();
     }
-    // detectionFrame: only for detections without a transformation
     std::vector<dai::Tracklet> operator()(const View& view,
                                           const std::shared_ptr<dai::Buffer>& message,
                                           const std::vector<int>& remove = {},
@@ -113,11 +112,11 @@ TEST_CASE("a new track has the outer rectangle of its detection, moved into the 
         CHECK(dai::utility::serialize(t.srcImgDetection)
               == dai::utility::serialize(spatial ? deep->detections[t.label].getImgDetection() : flat->detections[t.label]));
         CHECK(dist(t.spatialCoordinates, spatial ? dai::Point3f(t.label, 2, 3) : dai::Point3f()) == 0);
-        expected.erase(t.label);  // One track for each detection
+        expected.erase(t.label);
     }
 }
 
-struct Object {  // The truth: one object in its own lane, and the track that it must have
+struct Object {
     float x, speed;
     int born, gone, blindFrom, blindTo;
     int id = -1, age = 0, lost = 0;
@@ -128,7 +127,7 @@ struct Object {  // The truth: one object in its own lane, and the track that it
 };
 static dai::ImgDetection detection(int i, float x, int label) {
     dai::ImgDetection d(dai::RotatedRect(dai::Rect(x, 90.f * i + 10, 60, 40, false)), 0.9f, label);
-    d.labelName = std::to_string(i);  // The name is the identity
+    d.labelName = std::to_string(i);
     return d;
 }
 TEST_CASE("each object keeps one ID from its birth to its end, and the status follows from the frames in which it was seen") {
@@ -156,7 +155,7 @@ TEST_CASE("each object keeps one ID from its birth to its end, and the status fo
             if(o.id >= 0 && wish) remove.push_back(o.id), o.status = Status::REMOVED;
             if(gone || wish) o.id = -1;
         }
-        if(r.integer(0, 9) == 0 && n > 0) remove.push_back(777);  // Unknown
+        if(r.integer(0, 9) == 0 && n > 0) remove.push_back(777);
         std::set<int> living;
         for(const auto& o : objects) living.insert(o.id);
         auto message = std::make_shared<dai::ImgDetections>();
@@ -217,7 +216,7 @@ TEST_CASE("an object that changes its class keeps its ID, unless the tracker wor
         auto message = std::make_shared<dai::ImgDetections>();
         message->transformation = view.t;
         message->detections = {detection(0, 300, label)};
-        auto tracks = track(view, message);  // A lost track stays in the list with its last detection
+        auto tracks = track(view, message);
         const auto lost = [](const auto& t) { return t.status != Status::NEW && t.status != Status::TRACKED; };
         tracks.erase(std::remove_if(tracks.begin(), tracks.end(), lost), tracks.end());
         REQUIRE(tracks.size() == 1);
@@ -233,7 +232,7 @@ TEST_CASE("the tracker follows at most the permitted number of objects, also aft
     track.start();
     int id = track(view, row(view, 5)).at(1).id;
     for(int n = 0; n < 10; ++n) {
-        const auto tracks = track(view, row(view, 5), n % 3 ? std::vector<int>{} : std::vector<int>{id, id});  // Two times is one removal
+        const auto tracks = track(view, row(view, 5), n % 3 ? std::vector<int>{} : std::vector<int>{id, id});
         CHECK(tracks.size() == 3);
         id = tracks.at(1).id;
     }
@@ -289,7 +288,7 @@ TEST_CASE("two objects that change places keep their ID with the depth, and exch
     const auto at = [&, a = one, b = two](float x0, float x1, float closer = 0) {
         return track(view, spatialRow(view, {{x0, {a.x, a.y, a.z - closer}}, {x1, {b.x, b.y, b.z - closer}}}));
     };
-    if(side) track(view, spatialRow(view, {{66, one}})), track(view, spatialRow(view, {{83, one}}));  // The first object has a speed when the second one comes
+    if(side) track(view, spatialRow(view, {{66, one}})), track(view, spatialRow(view, {{83, one}}));
     for(int n = 0; n < 5; ++n)
         for(const auto& t : side ? at(100 + 17 * n, 100 + 17 * n + side) : at(100, 130))
             if(!first.emplace(isOne(t), t.id).second) CHECK(first[isOne(t)] == t.id);
@@ -305,7 +304,7 @@ TEST_CASE("the velocity of a track is the velocity of its object in m/s, and is 
     Rand r(seeds(20));
     const View view(900, 700);
     const cv::Vec3d velocity(r.real(-2, 2), r.real(-2, 2), r.real(-0.5, 2));
-    const double noise = r.integer(0, 1) * 30;  // mm
+    const double noise = r.integer(0, 1) * 30;
     const int first = r.integer(0, 5), step = r.integer(25, 40);
     Tracker track;
     track.time = 1000000;
@@ -313,8 +312,8 @@ TEST_CASE("the velocity of a track is the velocity of its object in m/s, and is 
     cv::Vec3d before, error, filtered, raw;
     for(int n = 0; n < 100; ++n) {
         track.step = step * r.integer(1, 2);
-        const bool hidden = n < first || (n > first && r.integer(0, 9) == 0);  // A detection without a depth
-        const double ms = track.time + track.step - 1000000;                   // 1 m/s = 1 mm/ms
+        const bool hidden = n < first || (n > first && r.integer(0, 9) == 0);
+        const double ms = track.time + track.step - 1000000;
         const cv::Vec3d at = cv::Vec3d(0, 0, 5000) + velocity * ms + cv::Vec3d(r.real(-noise, noise), r.real(-noise, noise), r.real(-noise, noise));
         const auto t = track(view, spatialRow(view, {{100, hidden ? dai::Point3f() : dai::Point3f(at[0], at[1], at[2])}})).at(0);
         REQUIRE((t.velocity.has_value() == (n >= first) && t.speed.has_value() == (n >= first)));
@@ -328,12 +327,12 @@ TEST_CASE("the velocity of a track is the velocity of its object in m/s, and is 
     }
     // The filter starts at 0 and swings around the velocity for about 2 s. After 100 frames of 25 ms or more, the swing is over
     if(noise == 0) CHECK(cv::norm(error) < 0.01);
-    for(int axis = 0; axis < 3 && noise > 0; ++axis) CHECK(filtered[axis] < raw[axis] / 4);  // Half of the error. Without a filter: the full error
+    for(int axis = 0; axis < 3 && noise > 0; ++axis) CHECK(filtered[axis] < raw[axis] / 4);
 }
 
-static std::vector<int> bestPairs(const cv::Mat1d& score) {  // For each row its column or -1: the largest sum of (score + 0.01) of all possibilities
+static std::vector<int> bestPairs(const cv::Mat1d& score) {
     std::vector<int> result(score.rows, -1);
-    if(score.cols > score.rows) {  // Faster: the time is 2 ^ columns
+    if(score.cols > score.rows) {
         const auto rows = bestPairs(score.t());
         for(int c = 0; c < score.cols; ++c)
             if(rows[c] >= 0) result[rows[c]] = c;
@@ -356,7 +355,7 @@ static std::vector<int> bestPairs(const cv::Mat1d& score) {  // For each row its
 TEST_CASE("with the depth alone, the tracker takes the pairs with the smallest sum of distances") {
     Rand r(1);
     const View view(900, 700);
-    const int gate = GENERATE(20000, 2000);  // mm
+    const int gate = GENERATE(20000, 2000);
     Tracker track;
     track.node->setSpatialAssociation(true);
     track.node->setSpatialAssociationWeight(1);
@@ -365,7 +364,7 @@ TEST_CASE("with the depth alone, the tracker takes the pairs with the smallest s
     track.start();
     int compared = 0;
     for(int n = 0; n < 300 || (n < 5000 && compared <= 120); ++n) {
-        const float mm = std::array{1000, 1}[n % 2];  // 1000: many distances are equal
+        const float mm = std::array{1000, 1}[n % 2];
         const auto place = [&] { return mm * r.integer(-2000 / mm, 2000 / mm); };
         const auto objects = [&] {
             std::vector<std::pair<float, dai::Point3f>> v(r.integer(1, 9));
@@ -391,7 +390,7 @@ TEST_CASE("with the depth alone, the tracker takes the pairs with the smallest s
             if(t.age == 2) sum += dist(before.at(t.id), t.spatialCoordinates), ++pairs;
         CHECK(pairs == score.rows - std::count(best.begin(), best.end(), -1));
         CHECK_THAT(sum, WithinAbs(expected, 0.03));  // 9 scores with a rounding step of float32 (1.2e-7), times 20000 mm
-        track(view, spatialRow(view, {}));           // Removes all tracks: they are NEW
+        track(view, spatialRow(view, {}));
         ++compared;
     }
     CHECK(compared > 120);

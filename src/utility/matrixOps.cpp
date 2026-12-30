@@ -213,12 +213,12 @@ static void getCofactor(std::vector<std::vector<float>>& A, std::vector<std::vec
 }
 
 static float determinant(std::vector<std::vector<float>>& A, size_t n) {
-    float D = 0;  // Initialize result
+    float D = 0;
 
     if(n == 1) return A[0][0];
 
-    std::vector<std::vector<float>> temp(n, std::vector<float>(n, 0));  // To store cofactors
-    int sign = 1;                                                       // To store sign multiplier
+    std::vector<std::vector<float>> temp(n, std::vector<float>(n, 0));
+    int sign = 1;
 
     for(size_t f = 0; f < n; ++f) {
         getCofactor(A, temp, 0, f, n);
@@ -276,7 +276,7 @@ bool matInv(std::vector<std::vector<float>>& A, std::vector<std::vector<float>>&
 }
 
 std::vector<std::vector<float>> createRotationMatrix(float theta) {
-    float radian = theta * static_cast<float>(M_PI) / 180.0f;  // convert degree to radian
+    float radian = theta * static_cast<float>(M_PI) / 180.0f;
     std::vector<std::vector<float>> rotationMatrix = {{std::cos(radian), -std::sin(radian), 0}, {std::sin(radian), std::cos(radian), 0}, {0, 0, 1}};
     return rotationMatrix;
 }

@@ -548,7 +548,7 @@ TEST_CASE("pipeline stop returns after the files are closed and the final status
         std::lock_guard<std::mutex> lock(statesMtx);
         return !sent.empty();
     };
-    REQUIRE(record_test::waitUntil(isStarted, kWait));  // stop() closes the status queue at once
+    REQUIRE(record_test::waitUntil(isStarted, kWait));
     for(int n = 1; n < 5; ++n) sendRaw(fx, n, n);
     fx.pipeline.stop();
 

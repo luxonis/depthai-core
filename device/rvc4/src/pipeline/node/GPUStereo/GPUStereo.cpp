@@ -113,7 +113,7 @@ __kernel void disp_to_depth(__global const ushort* disp, __global ushort* depth,
 }
 )CL";
 
-bool isGray8(const dai::ImgFrame& frame) {  // The same one-byte layout; Rectification keeps whichever the camera sends
+bool isGray8(const dai::ImgFrame& frame) {
     return frame.getType() == dai::ImgFrame::Type::RAW8 || frame.getType() == dai::ImgFrame::Type::GRAY8;
 }
 

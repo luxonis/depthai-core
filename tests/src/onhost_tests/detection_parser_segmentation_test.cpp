@@ -38,7 +38,7 @@ cv::Mat decode(const xt::xarray<float>& protoValues, int inputWidth, int inputHe
 }
 
 DetectionCandidate box(float x0, float y0, float x1, float y1) {
-    return DetectionCandidate{x0, y0, x1, y1, 0.9f, 0, 0, 0, 0};  // label, headIndex, rowIndex, columnIndex
+    return DetectionCandidate{x0, y0, x1, y1, 0.9f, 0, 0, 0, 0};
 }
 
 xt::xarray<float> positiveProto(int width, int height) {
@@ -47,7 +47,7 @@ xt::xarray<float> positiveProto(int width, int height) {
 }  // namespace
 
 TEST_CASE("Segmentation mask keeps instance values unique past 255 detections", "[detection-parser-segmentation]") {
-    constexpr int width = 20, height = 16, numDetections = width * height;  // 320 one-pixel detections
+    constexpr int width = 20, height = 16, numDetections = width * height;
 
     std::vector<DetectionCandidate> candidates;
     for(int i = 0; i < numDetections; ++i) {
@@ -58,7 +58,7 @@ TEST_CASE("Segmentation mask keeps instance values unique past 255 detections", 
 
     const cv::Mat mask = decode(positiveProto(width, height), width, height, candidates);
     for(int i = 0; i < numDetections; ++i) {
-        const int expected = i < 255 ? i : 255;  // 255 = unassigned; later detections get no pixels
+        const int expected = i < 255 ? i : 255;
         REQUIRE(int(mask.at<uint8_t>(i / width, i % width)) == expected);
     }
 }
@@ -75,7 +75,7 @@ TEST_CASE("Segmentation mask reads the proto cells under each box", "[detection-
     INFO("input " << inputSize << "x" << inputSize << ", proto 16x16");
     xt::xarray<float> protoValues = xt::zeros<float>({1, 1, 16, 16});
     for(int y = 0; y < 16; ++y) {
-        for(int x = 0; x < 16; ++x) protoValues(0, 0, y, x) = x < 8 ? 1.f : -1.f;  // positive in the left half only
+        for(int x = 0; x < 16; ++x) protoValues(0, 0, y, x) = x < 8 ? 1.f : -1.f;
     }
     const float left = inputSize * 0.05f, right = inputSize * 0.65f, width = inputSize * 0.3f;
     const cv::Mat mask =
@@ -92,19 +92,18 @@ TEST_CASE("Segmentation mask matches a per-pixel reference for random boxes and 
     std::mt19937 rng(seed);
     std::uniform_real_distribution<float> coord(-6.f, width + 6.f), proto(-1.f, 1.f);
     const size_t numDetections = GENERATE(0, 1, 254, 255, 256, 400);
-    // smaller, smaller non-multiple and larger protos are filled with one sign, so every pixel of a box has that sign
     const auto protoSize = GENERATE(std::pair{24, 18}, std::pair{6, 6}, std::pair{7, 5}, std::pair{1, 1}, std::pair{48, 36}, std::pair{31, 19});
     const int protoWidth = protoSize.first, protoHeight = protoSize.second;
     const bool sameSize = protoWidth == width && protoHeight == height;
     INFO("proto " << protoWidth << "x" << protoHeight);
 
     xt::xarray<float> protoValues = xt::zeros<float>({1, 1, protoHeight, protoWidth});
-    const float sign = sameSize ? 0.f : (proto(rng) > 0 ? 1.f : -1.f);  // drawn only here, so same-size seeds reproduce as before
+    const float sign = sameSize ? 0.f : (proto(rng) > 0 ? 1.f : -1.f);
     for(auto& v : protoValues) v = sameSize ? proto(rng) : sign;
 
     std::vector<DetectionCandidate> candidates;
     for(size_t i = 0; i < numDetections; ++i) {
-        candidates.push_back(box(coord(rng), coord(rng), coord(rng), coord(rng)));  // may be inverted or off-image
+        candidates.push_back(box(coord(rng), coord(rng), coord(rng), coord(rng)));
     }
 
     const cv::Mat mask = decode(protoValues, width, height, candidates);
@@ -243,14 +242,12 @@ TEST_CASE("SegmentationParserUtils rejects stepSize == 0 and out-of-bounds tenso
         singleEmptyStrides.strides.clear();
         REQUIRE_THROWS(dai::utilities::SegmentationParserUtils::copySingleLayerMaskData(mask, *intData, singleEmptyStrides, cfg, logger));
 
-        // Large stepSize must not overflow and produces an empty mask.
         dai::SegmentationParserConfig hugeStepCfg;
         hugeStepCfg.stepSize = kMaxU32;
         REQUIRE_NOTHROW(dai::utilities::SegmentationParserUtils::computeSegmentationMask(mask, *nnData, info, hugeStepCfg, false, logger));
         REQUIRE(mask.getWidth() == 0);
         REQUIRE(mask.getHeight() == 0);
 
-        // NCHW tensor whose unused batch stride (dims[0] == 1) is smaller than channel*height*width still fits in its 128-byte buffer.
         dai::TensorInfo smallBatchStrideInfo;
         smallBatchStrideInfo.name = "seg";
         smallBatchStrideInfo.order = dai::TensorInfo::StorageOrder::NCHW;
@@ -303,7 +300,6 @@ TEST_CASE("SegmentationParserUtils handles non-divisible stepSize without overfl
     constexpr int kHeight = 3;
     static constexpr int kChannels = 3;
 
-    // Class winner at (h, w) is (h + w) % kChannels.
     auto winnerAt = [](int h, int w) { return (h + w) % kChannels; };
     auto scoreAt = [&](int c, int h, int w) { return c == winnerAt(h, w) ? 1.0f : 0.1f; };
 
@@ -360,8 +356,6 @@ TEST_CASE("SegmentationParserUtils preserves negative logits when confidenceThre
     cfg.setConfidenceThreshold(-1.0f);
     cfg.setStepSize(1);
 
-    // Pixel (0, 0): {-2.0, -0.5, -3.0} -> class 1 wins.
-    // Pixel (0, 1): {-0.1, -0.5, -3.0} -> class 0 wins (or 255 when backgroundClass=true).
     auto valAt = [](int c, int, int w) -> double {
         if(w == 0) {
             return c == 0 ? -2.0 : (c == 1 ? -0.5 : -3.0);
@@ -417,7 +411,6 @@ TEST_CASE("SegmentationParser host node handles optional head outputs, missing t
         auto outQ = parser->out.createOutputQueue();
         pipeline.start();
 
-        // Single-channel input with no transformation attached.
         const auto singleChInfo = makeSegTensorInfo(dai::TensorInfo::StorageOrder::NCHW, dai::TensorInfo::DataType::FP32, 1, 3, 5, sizeof(float));
         auto singleChData = makeSegNNData<float>(singleChInfo, [](int, int h, int w) { return (h == 0 && w == 0) ? 0.5f : -0.5f; });
         singleChData->transformation = std::nullopt;
@@ -435,7 +428,6 @@ TEST_CASE("SegmentationParser host node handles optional head outputs, missing t
         pipeline.stop();
         pipeline.wait();
 
-        // State must not have been mutated in-place during run().
         REQUIRE(parser->getBackgroundClass() == true);
         REQUIRE(parser->initialConfig->getConfidenceThreshold() == Catch::Approx(-1.0f));
     }

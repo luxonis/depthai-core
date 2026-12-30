@@ -105,7 +105,7 @@ const std::unordered_map<std::string, LensUdoPackage> lensUdoPackagesByDlc = {
     {"/etc/models/luxonis/LENS_UDO_XL_input_540x864_output_540x864_v1_3_2410.dlc",
      {"/etc/models/luxonis/LENS_UDO_XL_input_540x864_output_540x864_v1_3_2410_libUdoExactLensPackageReg.so",
       "/etc/models/luxonis/LENS_UDO_XL_input_540x864_output_540x864_v1_3_2410_libUdoExactLensPackageImplDsp.so"}},
-};  // Models that are not in this map register no UDOs
+};
 
 std::optional<LensUdoPackage> getLensUdoPackage(const std::string& modelPath) {
     const auto it = lensUdoPackagesByDlc.find(modelPath);
@@ -275,7 +275,7 @@ void NeuralNetwork::setModelDataView(const uint8_t* data, std::size_t size, std:
 
 void NeuralNetwork::buildStage1() {
     if(properties.backend.empty()) {
-        properties.backend = "snpe";  // Default to SNPE
+        properties.backend = "snpe";
     }
     if(properties.backend != "snpe") {
         logger->error("Only snpe is supported");
@@ -398,9 +398,9 @@ void NeuralNetwork::threadedRun(int threadId) {
 
     InputVariant inputs;
     if(input.isConnected()) {
-        inputs = nullptr;  // Initialize the main input to nullptr
+        inputs = nullptr;
     } else {
-        inputs = std::map<std::string, std::shared_ptr<dai::Buffer>>();  // Initialize the inputs to an empty map
+        inputs = std::map<std::string, std::shared_ptr<dai::Buffer>>();
     }
 
     struct TaskQueueGuard {
@@ -448,7 +448,7 @@ void NeuralNetwork::threadedRun(int threadId) {
         TaskQueueGuard taskGuard{queueMtx, taskQueue, taskDoneCondVar};
         {
             std::lock_guard<std::mutex> uTaskMtx(commonTaskMtx);
-            taskId = ++lastTaskId;  // Wrap-around is fine
+            taskId = ++lastTaskId;
             auto tBeforeGetInputs = std::chrono::steady_clock::now();
             bool success = false;
             {
@@ -1184,7 +1184,7 @@ void fillOutTensorInfoFromSNPE(const DlSystem::IBufferAttributes& bufferAttribut
         tensorInfo.order = dai::TensorInfo::StorageOrder::C;
     }
 
-    tensorInfo.numDimensions = bufferShape.rank() - 1;  // The first dimension is the batch size, always 1
+    tensorInfo.numDimensions = bufferShape.rank() - 1;
 
     auto dataTypeOpt = snpeToDaiDatatype(bufferAttributes.getEncodingType());
     if(!dataTypeOpt) {

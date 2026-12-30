@@ -33,7 +33,7 @@ const std::vector<Row> depthTable = {
     {Alg::GPU_STEREO, std::monostate{}, 1280, 800, 30},
     {Alg::GPU_STEREO, std::monostate{}, 640, 400, 55},
 };
-const std::map<Zoo, float> nasFps = {{Zoo::NEURAL_DEPTH_1248X780, 8.5f},  // NAS with a model is slower than the model alone
+const std::map<Zoo, float> nasFps = {{Zoo::NEURAL_DEPTH_1248X780, 8.5f},
                                      {Zoo::NEURAL_DEPTH_1056X660, 12.5f},
                                      {Zoo::NEURAL_DEPTH_960X600, 14},
                                      {Zoo::NEURAL_DEPTH_864X540, 18},
@@ -55,7 +55,7 @@ bool fits(const Row& row, Size s) {
     if(row.algorithm == Alg::NEURAL) return inBand(s.first, row.width) && inBand(s.second, row.height);
     return s.first <= row.width && s.second <= row.height && (row.algorithm != Alg::STEREO || s.first % 16 == 0);
 }
-float limitOf(Alg algorithm, Size size) {  // 0: the algorithm cannot process the size
+float limitOf(Alg algorithm, Size size) {
     float limit = 0;
     for(const auto& row : depthTable)
         if(row.algorithm == algorithm && fits(row, size)) limit = std::max(limit, row.fps);
@@ -74,7 +74,7 @@ bool nasFits(Size s, const Depth::Config& config = {}) {
     return limitOf(Alg::NEURAL_ASSISTED_STEREO, s) > 0 && limitOf(Alg::NEURAL_ASSISTED_STEREO, nasCameraSize(s, config)) > 0;
 }
 
-struct User {  // What the program does with a stereo camera before it uses Depth
+struct User {
     bool exists = false;
     std::optional<float> fps = std::nullopt;
     bool smallMode = false;
@@ -90,7 +90,7 @@ struct Request {
 };
 struct Wired {
     Pick pick;
-    std::array<Size, 2> sizes;  // Of the new outputs of the left and the right camera
+    std::array<Size, 2> sizes;
     std::optional<float> fps;
 };
 
@@ -122,7 +122,7 @@ std::optional<Pick> best(const Board& board, const std::vector<Alg>& algorithms,
     const auto usable = [&](const Row& row, bool anySize) {
         const auto* model = std::get_if<Zoo>(&row.config);
         if(!contains(algorithms, row.algorithm) || (model && !contains(board.models, *model))) return false;
-        if(row.algorithm == Alg::NEURAL_ASSISTED_STEREO) return fps <= 60 && !(pinned && cameraFps > fps) && nasFits(size);  // It cannot drop frames
+        if(row.algorithm == Alg::NEURAL_ASSISTED_STEREO) return fps <= 60 && !(pinned && cameraFps > fps) && nasFits(size);
         return (anySize && model) || fits(row, size);
     };
     for(bool anySize : {false, anyModelSize})
@@ -136,7 +136,7 @@ std::optional<Pick> best(const Board& board, const std::vector<Alg>& algorithms,
     return contains(algorithms, Alg::STEREO) ? Pick{Alg::STEREO, Preset::FAST_ACCURACY} : Pick{Alg::NEURAL, Zoo::NEURAL_DEPTH_768X480};
 }
 
-std::optional<Wired> expected(const Board& board, const Request& q, const std::vector<Alg>& supported) {  // No value: refused
+std::optional<Wired> expected(const Board& board, const Request& q, const std::vector<Alg>& supported) {
     const bool rvc4 = board.rvc4();
     auto algorithm = q.algorithm;
     if(algorithm == Alg::AUTO && contains(supported, Alg::TOF) && (!rvc4 || !contains(supported, Alg::STEREO))) algorithm = Alg::TOF;
@@ -144,12 +144,12 @@ std::optional<Wired> expected(const Board& board, const Request& q, const std::v
     if(algorithm == Alg::TOF) return Wired{{Alg::TOF, std::monostate{}}, {}, {}};
     if(board.pairs.empty()) return {};
     const auto pair = q.pair.value_or(board.pairs[0]);
-    if(pair.left == Socket::CAM_C) return {};  // The reversed pair
+    if(pair.left == Socket::CAM_C) return {};
 
     const std::array users = {q.left, q.right};
     const std::array sockets = {pair.left, pair.right};
     const bool both = q.left.exists && q.right.exists;
-    float inferredFps = both ? 0 : 30, cameraFps = 0;  // The fastest camera or output that has a fixed FPS
+    float inferredFps = both ? 0 : 30, cameraFps = 0;
     std::array<Size, 2> modes, complete, defaults, requested{};
     for(int i = 0; i < 2; ++i) {
         const auto size = [&](int mode) { return Size{modesOf(board, sockets[i])[mode].width, modesOf(board, sockets[i])[mode].height}; };
@@ -168,7 +168,7 @@ std::optional<Wired> expected(const Board& board, const Request& q, const std::v
     const bool pinned = q.fps.has_value(), fromOutputs = both && requested[0] == requested[1];
     const float fps = q.fps.value_or(inferredFps);
     const Size size = q.size           ? *q.size
-                      : pinned && rvc4 ? smaller(modes[0], modes[1])  // Previews do not count
+                      : pinned && rvc4 ? smaller(modes[0], modes[1])
                       : fromOutputs    ? requested[0]
                       : rvc4           ? smaller(defaults[0], defaults[1])
                                        : smaller(complete[0], complete[1]);
@@ -204,8 +204,7 @@ std::optional<Wired> expected(const Board& board, const Request& q, const std::v
             const auto& row = rowOf(pick);
             if(pinned && row.fps < fps) return {};
             const auto [w, h] = smaller(modes[0], modes[1]);
-            const bool sameShape =
-                w >= row.width && static_cast<uint64_t>(w) * row.height == static_cast<uint64_t>(h) * row.width;  // Then the rectification scales the image
+            const bool sameShape = w >= row.width && static_cast<uint64_t>(w) * row.height == static_cast<uint64_t>(h) * row.width;
             return wired(sameShape ? Size{w, h} : Size{row.width, row.height}, q.fps);
         }
         case Alg::NEURAL_ASSISTED_STEREO: {
@@ -221,7 +220,7 @@ std::optional<Wired> expected(const Board& board, const Request& q, const std::v
         }
         case Alg::AUTO:
         case Alg::TOF:
-            break;  // Handled above
+            break;
     }
     return {};
 }
@@ -256,12 +255,12 @@ struct Program {
         q.config ? depth->build(q.algorithm, *q.config, q.fps, q.size) : depth->build(q.algorithm, q.fps, q.size);
         depth->setStereoPair(q.pair);
     }
-    std::vector<size_t> state() {  // The nodes, the nodes of Depth and the outputs of each camera
+    std::vector<size_t> state() {
         std::vector<size_t> all = {pipeline.getAllNodes().size(), depth->getNodeMap().size()};
         for(const auto& [socket, camera] : cameras) all.push_back(camera->properties.outputRequests.size());
         return all;
     }
-    std::string refusal() {  // Empty: Depth has an output
+    std::string refusal() {
         try {
             depth->depth();
         } catch(const std::exception& e) {
@@ -311,7 +310,7 @@ void checkWiring(const Board& board, Program& program, const Wired& want, const 
         CHECK_THROWS_WITH(depth.rectifiedLeft(), ContainsSubstring("TOF"));
         CHECK_THROWS_WITH(depth.rectifiedRight(), ContainsSubstring("TOF"));
         const auto after = program.state();
-        CHECK(std::equal(after.begin() + 2, after.end(), before.begin() + 2));  // The stereo cameras are not used
+        CHECK(std::equal(after.begin() + 2, after.end(), before.begin() + 2));
         return;
     }
     CHECK(&depth.rectifiedLeft() == backend.rectifiedLeft);
@@ -326,7 +325,7 @@ void checkWiring(const Board& board, Program& program, const Wired& want, const 
             cameras[camera->getBoardSocket()].push_back(camera);
     for(const bool left : {true, false}) {
         const auto& same = cameras[left ? pair.left : pair.right];
-        REQUIRE(same.size() == 1);  // An existing camera is used again
+        REQUIRE(same.size() == 1);
         const auto& requests = same[0]->properties.outputRequests;
         const auto old = program.cameras.find(left ? pair.left : pair.right);
         if(old != program.cameras.end()) CHECK(old->second == same[0]);
@@ -340,7 +339,6 @@ void checkWiring(const Board& board, Program& program, const Wired& want, const 
     }
 }
 
-// Common sizes, and sizes on both sides of each limit of the table
 Size randomSize(Rand& r) {
     const std::vector<Size> common = {{640, 400}, {640, 480}, {960, 600}, {1280, 800}, {1920, 1440}, {1280, 1280}, {2592, 1944}, {648, 400}};
     while(true) {
@@ -374,7 +372,7 @@ Request randomRequest(const Board& board, Rand& r, const std::vector<Alg>& suppo
         }
     }
     if(board.pairs.empty()) return q;
-    if(r.integer(0, 1)) q.pair = dai::StereoPair{r.integer(0, 1) ? Socket::CAM_A : Socket::CAM_B, Socket::CAM_C};  // Without its baseline
+    if(r.integer(0, 1)) q.pair = dai::StereoPair{r.integer(0, 1) ? Socket::CAM_A : Socket::CAM_B, Socket::CAM_C};
     if(!r.integer(0, 19)) q.pair = dai::StereoPair{Socket::CAM_C, Socket::CAM_B};
     const auto outputSize = [&] {
         auto size = randomSize(r);
@@ -392,7 +390,6 @@ Request randomRequest(const Board& board, Rand& r, const std::vector<Alg>& suppo
     }
     return q;
 }
-// A request that a small RVC4 with all sensors and models can serve with this algorithm
 Request servableRequest(const Board& board, Rand& r, Alg algorithm, bool withConfig) {
     auto q = randomRequest(board, r, {algorithm});
     q.algorithm = algorithm, q.fps = 5.f, q.size = {640, 400};
@@ -413,12 +410,12 @@ Request servableRequest(const Board& board, Rand& r, Alg algorithm, bool withCon
 
 TEST_CASE("a device has the depth algorithms that its cameras, its models and its hardware allow, and the default one is what AUTO wires") {
     auto neuralOnly = firstModels;
-    neuralOnly.pop_back();  // Without the fusion model
+    neuralOnly.pop_back();
     for(auto platform : {Platform::RVC2, Platform::RVC4}) {
         Board board(platform);
         for(int bits = 0; bits < 8; ++bits)
             for(const auto& models : {allModels, firstModels, neuralOnly, {Zoo::NEURAL_DEPTH_576X360, Zoo::NEURAL_DEPTH_384X240}, {}}) {
-                if(models != allModels && !(board.rvc4() && (bits & 2))) continue;  // Only a stereo pair of RVC4 uses the models
+                if(models != allModels && !(board.rvc4() && (bits & 2))) continue;
                 const Hardware h{StereoSensor(bits % 3), (bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, models};
                 board.set(h);
                 CAPTURE(int(platform), bits, models.size());
@@ -448,7 +445,7 @@ TEST_CASE("Depth wires the best algorithm that serves the request with one camer
     const unsigned first = seeds(1) * 60;
     for(unsigned n = first; n < first + 60; ++n) {
         Rand r(n);
-        const int turn = static_cast<int>(n - first);  // First each algorithm without and with a config of the user, then a refusal, then random requests
+        const int turn = static_cast<int>(n - first);
         const bool forced = turn < 13, rvc2 = !forced && !r.integer(0, 3);
         auto &board = boards[rvc2], &other = boards[!rvc2];
         Hardware h;
@@ -483,7 +480,7 @@ TEST_CASE("Depth wires the best algorithm that serves the request with one camer
         CHECK(program.refusal() == "");
         CHECK(program.depth->getNodeMap().size() == 1);
     }
-    for(int result : {-1, 1, 2, 3, 4, 5, 6}) {  // The refusal and the 6 algorithms
+    for(int result : {-1, 1, 2, 3, 4, 5, 6}) {
         CAPTURE(result);
         CHECK(seen[result] > 0);
     }
@@ -528,7 +525,7 @@ TEST_CASE("the size limits and the FPS limits of the depth table are exact") {
     for(const auto& row : depthTable) {
         if(row.algorithm != Alg::NEURAL) continue;
         board.set({SMALL, false, true, true, {std::get<Zoo>(row.config)}});
-        board.camera.on("isNeuralDepthSupported", true);  // With one model no other model hides the limit
+        board.camera.on("isNeuralDepthSupported", true);
         for(double scale : {M_SQRT1_2, M_SQRT2})
             for(auto [dw, dh] : {std::pair{0, 0}, {1, 0}, {0, 1}}) {
                 const int out = scale > 1 ? 1 : -1;
@@ -557,24 +554,24 @@ TEST_CASE("the outputs of the user choose the size of the depth, but on RVC4 the
         for(auto* board : {&rvc2, &rvc4}) {
             Program program(*board, withOutputs({640, 400}, board->rvc4() ? std::nullopt : std::optional(10.f)));
             CHECK(program.refusal() == "");
-            CHECK((program.depth->getResolvedConfig() == Depth::Config(Preset::DEFAULT)));  // Only for a size up to 1280x1280
+            CHECK((program.depth->getResolvedConfig() == Depth::Config(Preset::DEFAULT)));
             CHECK(program.cameras.at(Socket::CAM_B)->getMaxRequestedWidth() == 640);
         }
     }
     rvc4.set({});
     for(bool left : {true, false}) {
-        Request q{Alg::GPU_STEREO, {}, 40.f};  // Not at 1280x800
+        Request q{Alg::GPU_STEREO, {}, 40.f};
         q.left.exists = q.right.exists = true, (left ? q.left : q.right).smallMode = true;
         Program program(rvc4, q);
         CHECK(program.refusal() == "");
         for(const auto& [socket, camera] : program.cameras) CHECK(std::get<Size>(*camera->properties.outputRequests.back().size.value) == Size{640, 400});
     }
-    auto preview = withOutputs({1288, 800}, 10.f);  // A width that StereoDepth refuses
+    auto preview = withOutputs({1288, 800}, 10.f);
     preview.size = {640, 400};
     CHECK(Program(rvc4, preview).refusal() == "");
     Program alone(rvc4, {});
     CHECK(alone.refusal() == "");
-    CHECK((alone.depth->getResolvedConfig() == Depth::Config(Zoo::NEURAL_DEPTH_1056X660)));  // 30 FPS at 1280x800
+    CHECK((alone.depth->getResolvedConfig() == Depth::Config(Zoo::NEURAL_DEPTH_1056X660)));
     rvc4.setFeatures({FakeCamera::sensor(Socket::CAM_B, Sensor::MONO, {{5008, 4000}}), FakeCamera::sensor(Socket::CAM_C, Sensor::MONO, {{5000, 4004}})});
     CHECK_THAT(Program(rvc4, {Alg::STEREO, {}, 10.f}).refusal(), ContainsSubstring("no valid full resolution"));
 }
@@ -582,7 +579,7 @@ TEST_CASE("the outputs of the user choose the size of the depth, but on RVC4 the
 TEST_CASE("the selection gives the answers that a person reads from the depth table, and the same again when the program asks for the answer") {
     struct Example {
         Hardware hardware;
-        std::optional<float> fps;  // Else the FPS is that of the camera outputs
+        std::optional<float> fps;
         Size outputs;
         float outputFps;
         Pick want;
@@ -599,23 +596,23 @@ TEST_CASE("the selection gives the answers that a person reads from the depth ta
         {all, {}, {640, 400}, 30, neural(Zoo::NEURAL_DEPTH_864X540)},
         {old, {}, {640, 400}, 30, neural(Zoo::NEURAL_DEPTH_768X480)},
         {all, {}, {1280, 800}, 5, neural(Zoo::NEURAL_DEPTH_1248X780)},
-        {all, {}, {1248, 780}, 21, neural(Zoo::NEURAL_DEPTH_1248X780)},  // 20 FPS are near enough
+        {all, {}, {1248, 780}, 21, neural(Zoo::NEURAL_DEPTH_1248X780)},
         {all, 21.f, {1248, 780}, 21, neural(Zoo::NEURAL_DEPTH_1056X660), Size{1248, 780}},
         {all, 60.f, {640, 400}, 60, nas, Size{1280, 800}},
-        {old, 60.f, {640, 400}, 60, nas},                                // At the size of the sensor, before a model of another size
+        {old, 60.f, {640, 400}, 60, nas},
         {old, 50.f, {640, 400}, 60, neural(Zoo::NEURAL_DEPTH_768X480)},  // NAS cannot drop frames of the cameras
-        {all, {}, {1280, 800}, 61, neural(Zoo::NEURAL_DEPTH_960X600)},   // The same
+        {all, {}, {1280, 800}, 61, neural(Zoo::NEURAL_DEPTH_960X600)},
         {all, 60.f, {640, 400}, 60, neural(Zoo::NEURAL_DEPTH_768X480), Size{1280, 800}, Alg::NEURAL},
-        {medium, 30.f, {640, 400}, 30, neural(Zoo::NEURAL_DEPTH_1056X660)},  // A model does not depend on the size of the sensor
-        {all, 30.f, {640, 400}, 30, fast, Size{1280, 1000}},                 // Too high for NAS
+        {medium, 30.f, {640, 400}, 30, neural(Zoo::NEURAL_DEPTH_1056X660)},
+        {all, 30.f, {640, 400}, 30, fast, Size{1280, 1000}},
         {all, {}, {1920, 1440}, 30, gpu},
         {stereo, {}, {1920, 1440}, 30, fast},
         {stereo, 16.f, {640, 400}, 16, best, Size{640, 400}},
         {stereo, 16.1f, {640, 400}, 17, fast, Size{640, 400}},
         {withGpu, 30.f, {640, 400}, 30, fast, Size{640, 400}},
         {stereo, {}, {640, 400}, 100, fast},
-        {all, {}, {640, 400}, 100, neural(Zoo::NEURAL_DEPTH_768X480)},         // Nothing is fast enough: the fastest one
-        {without768, {}, {640, 400}, 100, neural(Zoo::NEURAL_DEPTH_576X360)},  // The fastest one that the device has
+        {all, {}, {640, 400}, 100, neural(Zoo::NEURAL_DEPTH_768X480)},
+        {without768, {}, {640, 400}, 100, neural(Zoo::NEURAL_DEPTH_576X360)},
         {withGpu, 50.f, {640, 400}, 60, gpu, Size{640, 400}},
         {withGpu, 5.f, {640, 400}, 5, gpu, Size{2592, 1944}},
         {withGpu, 5.f, {640, 400}, 5, gpu, Size{648, 400}},  // StereoDepth needs a multiple of 16
@@ -650,7 +647,7 @@ TEST_CASE("a stereo preset of the user stays also above the verified limits, wit
                                     {Preset::FACE, 60.f, {640, 400}},
                                     {Preset::DEFAULT, 5.f, {1920, 1440}}}) {
         Program program(board, {Alg::STEREO, preset, fps, size});
-        program.depth->ThreadedNode::setLogLevel(dai::LogLevel::WARN);  // DEPTHAI_LEVEL can hide the warnings
+        program.depth->ThreadedNode::setLogLevel(dai::LogLevel::WARN);
         CHECK(program.refusal() == "");
         CHECK((program.depth->getResolvedConfig() == Depth::Config(preset)));
     }
@@ -696,7 +693,7 @@ TEST_CASE("an aligned depth comes from StereoDepth on RVC2, else from an ImageAl
 }
 
 TEST_CASE("the error of a refused request names what is wrong") {
-    enum Device { RVC4, OLD_RVC4, ONLY_STEREO, RVC2 };  // The old one has the first models. Only the first one has a ToF sensor
+    enum Device { RVC4, OLD_RVC4, ONLY_STEREO, RVC2 };
     struct Refusal {
         Device device;
         Request request;
@@ -715,7 +712,7 @@ TEST_CASE("the error of a refused request names what is wrong") {
         auto q = cameras(Alg::AUTO, fps, cameraFps, cameraFps);
         return q.size = size, q;
     };
-    const std::string hint = "Configure both cameras at 40 FPS";  // NAS can serve the request, but not with these cameras
+    const std::string hint = "Configure both cameras at 40 FPS";
     std::vector<Refusal> rows = {
         {OLD_RVC4, {Alg::TOF}, {"TOF is not supported"}},
         {OLD_RVC4, {FUSION, none}, {"TOF_STEREO_FUSION is not supported on this device"}},
@@ -780,12 +777,12 @@ TEST_CASE("the first question for an output wires Depth, and later changes are r
     {
         const Board rvc4;
         dai::Pipeline p(false);
-        const auto simple = p.create<Depth>(rvc4.device);  // Without build(): AUTO
+        const auto simple = p.create<Depth>(rvc4.device);
         simple->depth();
         CHECK(simple->getResolvedAlgorithm() == Depth::getDefaultAlgorithm(rvc4.device));
     }
     dai::Pipeline p(false);
-    p.setAutoCalibrationMode(dai::PipelineAutoCalibrationMode::OFF);  // It reads the calibration of the camera
+    p.setAutoCalibrationMode(dai::PipelineAutoCalibrationMode::OFF);
     const auto depth = p.create<Depth>(board.device)->build(Alg::GPU_STEREO);
     CHECK_NOTHROW(p.build());
     CHECK(depth->getNodeMap().empty());
@@ -797,7 +794,7 @@ TEST_CASE("the first question for an output wires Depth, and later changes are r
     CHECK_FALSE(depth->getResolvedStereoPair());
     CHECK(depth->hasRectifiedOutputs());
     CHECK(depth->getResolvedStereoPair()->left == Socket::CAM_A);
-    CHECK(depth->getResolvedStereoPair()->isVertical);  // The camera knows it, the request did not say it
+    CHECK(depth->getResolvedStereoPair()->isVertical);
     CHECK((depth->getResolvedConfig() == Depth::Config(Preset::FAST_ACCURACY)));
     const std::string locked = "must be called before the graph is wired";
     CHECK_THROWS_WITH(depth->build(30), ContainsSubstring(locked));
@@ -807,12 +804,12 @@ TEST_CASE("the first question for an output wires Depth, and later changes are r
     CHECK_THROWS_WITH(depth->setConfig(Preset::DEFAULT), ContainsSubstring(locked));
     CHECK_THROWS_WITH(depth->setStereoPair(std::nullopt), ContainsSubstring(locked));
     CHECK_THROWS_WITH(depth->setAlignTo(depth->depth()), ContainsSubstring(locked));
-    CHECK(p.getAllNodes().size() == 4);  // Depth, StereoDepth and two cameras
+    CHECK(p.getAllNodes().size() == 4);
 
     board.set({SMALL, true});
     const auto tof = p.create<Depth>(board.device)->build(Alg::STEREO)->setStereoPair(dai::StereoPair{Socket::CAM_C, Socket::CAM_B});
     tof->setAlgorithm(Alg::TOF);
-    CHECK_NOTHROW(tof->confidence());  // ToF does not use the pair
+    CHECK_NOTHROW(tof->confidence());
     CHECK(tof->getRequestedStereoPair());
     CHECK_FALSE(tof->getResolvedStereoPair());
     const auto first = p.create<Depth>(board.device)->build(Alg::STEREO)->setConfig(Preset::FACE)->setStereoPair(board.pairs[1])->setStereoPair(std::nullopt);

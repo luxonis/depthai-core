@@ -11,7 +11,7 @@ namespace beta {
 
 namespace {
 
-const Color PRIMARY_COLOR{21.0f / 255.0f, 127.0f / 255.0f, 88.0f / 255.0f, 1.0f};  // Match the depthai-nodes implementation
+const Color PRIMARY_COLOR{21.0f / 255.0f, 127.0f / 255.0f, 88.0f / 255.0f, 1.0f};
 constexpr float LINE_THICKNESS = 2.0f;
 
 }  // namespace

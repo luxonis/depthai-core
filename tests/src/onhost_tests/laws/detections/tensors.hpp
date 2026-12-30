@@ -27,7 +27,7 @@ inline void store(uint8_t* p, Type t, double v) {
     if(t == Type::I8) put(static_cast<int8_t>(v));
     if(t == Type::U8F) put(static_cast<uint8_t>(v));
 }
-struct Tensor {  // One layer of an NNData. Each level of the layout can have padding, all bytes start as "poison"
+struct Tensor {
     dai::TensorInfo info;
     std::string letters;
     dai::NNData& nn;

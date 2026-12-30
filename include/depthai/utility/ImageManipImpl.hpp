@@ -789,7 +789,7 @@ ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>& ImageMani
     if(!(mode & MODE_WARP)) {
         base.outputWidth = srcFrameSpecs.width;
         base.outputHeight = srcFrameSpecs.height;
-        if((mode & MODE_COLORMAP) && (outType == ImgFrame::Type::NV12 || outType == ImgFrame::Type::YUV420p)) {  // An even size, as after a warp
+        if((mode & MODE_COLORMAP) && (outType == ImgFrame::Type::NV12 || outType == ImgFrame::Type::YUV420p)) {
             base.outputWidth -= base.outputWidth % 2;
             base.outputHeight -= base.outputHeight % 2;
         }
@@ -950,7 +950,7 @@ size_t ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::ge
         case ImgFrame::Type::BGR888p:
         case ImgFrame::Type::RGB888i:
         case ImgFrame::Type::BGR888i:
-            size = getOutputStride() * getOutputHeight();  // Do not do stride for RGB/BGRi/p
+            size = getOutputStride() * getOutputHeight();
             break;
         case ImgFrame::Type::GRAY8:
         case ImgFrame::Type::RAW8:
@@ -971,7 +971,7 @@ size_t ImageManipOperations<ImageManipData, ColorChangeBackend, WarpBackend>::ge
             }
             break;
         case ImgFrame::Type::RAW16:
-            size = getOutputStride() * getOutputHeight();  // Do not do stride for RGB/BGRi/p
+            size = getOutputStride() * getOutputHeight();
             break;
         case ImgFrame::Type::YUV422i:
         case ImgFrame::Type::YUV444p:

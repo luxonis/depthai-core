@@ -3,10 +3,8 @@ cmake_minimum_required(VERSION 3.14.3)
 project(StereoDepthDsp C CXX ASM)
 enable_language(ASM)
 
-# Set DSP to be used
 set(DSP_TYPE CDSP)
 
-# Use if-else logic
 if(DSP_TYPE STREQUAL "CDSP")
     message("-- CDSP is used")
     set(DOMAIN_ID 3)
@@ -75,17 +73,12 @@ target_link_libraries(StereoDepthDsp PRIVATE cdsprpc)
 
 add_dependencies(StereoDepthDsp dsp_StereoDepthDsp)
 
-# Add common HLOS-specific linker options
 link_options(${TARGET_DEVICE_KB_NAME})
 
-# Add include directories to the build
 include_directories(${common_incs})
 
-# Build interface files using user IDL
 build_idl(inc/StereoDepthDsp.idl dsp_StereoDepthDsp)
 
-# Find the DSP from provided domain value, default is CDSP
 choose_dsprpc(${DSP_TYPE} dsprpc)
 
-# Copy binaries from ship to CMAKE_CURRENT_BINARY_DIR folder
 copy_binaries(StereoDepthDsp)

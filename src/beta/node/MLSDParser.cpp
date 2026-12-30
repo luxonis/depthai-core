@@ -261,7 +261,7 @@ void MLSDParser::run() {
                                                               properties.inputSize.first,
                                                               properties.inputSize.second);
 
-        auto message = utilities::MLSDUtils::createLinesMessage(decoded);  // Lines are ordered by descending confidence score
+        auto message = utilities::MLSDUtils::createLinesMessage(decoded);
         const auto& transformation = nnData->transformation;
         if(transformation.has_value()) {
             message->setTransformation(*transformation);

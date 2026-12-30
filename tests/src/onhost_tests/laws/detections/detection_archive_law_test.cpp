@@ -14,7 +14,7 @@ using dai::node::SpatialDetectionNetwork;
 using nlohmann::json;
 using ModelType = dai::model::ModelType;
 
-struct TemporaryArchive {  // An archive with a DLC model and these heads: a tar file with two members
+struct TemporaryArchive {
     std::filesystem::path path = std::filesystem::temp_directory_path() / ("law-" + std::to_string(std::random_device{}()) + ".tar");
     explicit TemporaryArchive(const json& heads) {
         const json input = {
@@ -87,7 +87,7 @@ TEST_CASE("an archive gives a parser its head, or it is refused and changes noth
 }
 
 TEST_CASE("an archive with one wrong field in its head is refused with a reason, and changes nothing") {
-    const std::vector<std::tuple<std::string, std::string, json>> defects{{"", "/metadata/conf_threshold", 0.5},  // Correct
+    const std::vector<std::tuple<std::string, std::string, json>> defects{{"", "/metadata/conf_threshold", 0.5},
                                                                           {"must not be empty", "/metadata/strides", json::array()},
                                                                           {"must match number of YOLO outputs", "/metadata/strides", {8, 16}},
                                                                           {"must be positive", "/metadata/strides", {0}},

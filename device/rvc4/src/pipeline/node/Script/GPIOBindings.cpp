@@ -9,7 +9,7 @@
 #include <thread>
 
 #include <pybind11/chrono.h>
-#include <pybind11/embed.h>  // everything needed for embedding
+#include <pybind11/embed.h>
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>
 

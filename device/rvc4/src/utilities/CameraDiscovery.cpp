@@ -39,7 +39,7 @@ CameraDiscovery::CameraDiscovery() {
 }
 
 CameraDiscovery& CameraDiscovery::getInstance() {
-    static CameraDiscovery instance;  // Guaranteed to be destroyed, instantiated on first use.
+    static CameraDiscovery instance;
     return instance;
 }
 

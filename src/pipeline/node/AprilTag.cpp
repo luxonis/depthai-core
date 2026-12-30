@@ -161,7 +161,7 @@ void setDetectorConfig(apriltag_detector_t* td, apriltag_family_t*& tf, AprilTag
     td->decode_sharpening = static_cast<double>(config.decodeSharpening);
 
     td->qtp.min_cluster_pixels = config.quadThresholds.minClusterPixels;
-    td->qtp.critical_rad = static_cast<float>((static_cast<double>(config.quadThresholds.criticalDegree) * (M_PI / 180.0)));  // Convert degrees to radians
+    td->qtp.critical_rad = static_cast<float>((static_cast<double>(config.quadThresholds.criticalDegree) * (M_PI / 180.0)));
     td->qtp.cos_critical_rad = cos(td->qtp.critical_rad);
     td->qtp.max_line_fit_mse = config.quadThresholds.maxLineFitMse;
     td->qtp.deglitch = static_cast<int>(config.quadThresholds.deglitch);

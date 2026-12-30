@@ -97,7 +97,7 @@ ReconstructionCamera reconstructionCamera(const CalibrationHandler& calibration,
     return camera;
 }
 
-std::optional<Vec3> triangulate(const std::vector<std::pair<const ReconstructionCamera*, Point2>>& views) {  // nullopt: < 2 views or behind a camera
+std::optional<Vec3> triangulate(const std::vector<std::pair<const ReconstructionCamera*, Point2>>& views) {
     if(views.size() < 2) {
         return std::nullopt;
     }

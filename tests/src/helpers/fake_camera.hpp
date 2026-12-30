@@ -48,19 +48,19 @@ class FakeCamera {
 
     const XLinkPlatform_t platform;
     std::string ip, id;
-    std::atomic<int> pings{0}, sessions{0}, resets{0};     // sessions: links that a host opened
-    std::atomic<XLinkDeviceState_t> state{X_LINK_BOOTED};  // What the device search says
+    std::atomic<int> pings{0}, sessions{0}, resets{0};
+    std::atomic<XLinkDeviceState_t> state{X_LINK_BOOTED};
     std::atomic<bool> pipelineRunning{false};
-    std::atomic<bool> waiting{false};       // It has a packet, but it is silent
-    std::atomic<bool> visible{false};       // Answer a search without an address, also before the first session
-    std::atomic<int> searches{0};           // That it answered
-    std::atomic<int> interfaces{1};         // Networks between the camera and the host: it answers a search on each
-    std::atomic<int64_t> clockOffsetNs{0};  // Clock of the camera minus clock of the host
-    Bytes assetStorage;                     // Of the last pipeline
+    std::atomic<bool> waiting{false};
+    std::atomic<bool> visible{false};
+    std::atomic<int> searches{0};
+    std::atomic<int> interfaces{1};
+    std::atomic<int64_t> clockOffsetNs{0};
+    Bytes assetStorage;
 
     explicit FakeCamera(XLinkPlatform_t platform = X_LINK_RVC4) : platform(platform) {
         for(auto name : {"DEPTHAI_DISABLE_STARTUP_NOTIFICATIONS", "DEPTHAI_DISABLE_CRASHDUMP_COLLECTION"}) setenv(name, "1", 1);
-        setenv("DEPTHAI_TELEMETRY", "0", 0);  // Nothing goes to the servers of Luxonis
+        setenv("DEPTHAI_TELEMETRY", "0", 0);
         std::random_device random;
         for(int i = 0; i < 100 && listener < 0; ++i) {
             const auto address = (127u << 24) | (random() % 0xFFFF00u + 2);
@@ -176,24 +176,24 @@ class FakeCamera {
     }
 
     // For a thread that plays a device node: while(camera.waitForHost()) while(const auto data = camera.receive(stream)) ...
-    bool waitForHost() {  // False: the camera ended
+    bool waitForHost() {
         std::unique_lock<std::mutex> lock(mtx);
         changed.wait(lock, [this] { return stopping || (online && socket >= 0); });
         return !stopping;
     }
 
-    bool waitForPipeline(int& seen) {  // The next start of a pipeline, `seen` is the number of the last one. False: the camera ended
+    bool waitForPipeline(int& seen) {
         std::unique_lock<std::mutex> lock(mtx);
         changed.wait(lock, [&] { return stopping || starts > seen; });
         seen = starts;
         return !stopping;
     }
 
-    void waitForEnd(std::chrono::milliseconds limit) {  // Until the host closes the link
+    void waitForEnd(std::chrono::milliseconds limit) {
         std::unique_lock<std::mutex> lock(mtx);
         changed.wait_for(lock, limit, [&, session = sessions.load()] { return isLost(session); });
     }
-    void drop() {  // The cable is out: the host gets no message. The camera stays away until restore()
+    void drop() {
         online = false;
         std::lock_guard<std::mutex> lock(mtx);
         if(socket >= 0) shutdown(socket, SHUT_RDWR);
@@ -202,12 +202,12 @@ class FakeCamera {
     void restore() {
         online = true;
     }
-    void setSilent(bool on) {  // The link is open, but the camera does not answer
+    void setSilent(bool on) {
         std::lock_guard<std::mutex> lock(mtx);
         silent = on;
         changed.notify_all();
     }
-    void end() {  // The camera is away for ever: waitForHost() returns false
+    void end() {
         stopping = true;
         drop();
     }
@@ -222,7 +222,7 @@ class FakeCamera {
     dai::PipelineSchema schema() const {
         return lastArgs("setPipelineSchema").at(0).get<dai::PipelineSchema>();
     }
-    std::map<std::string, Bytes> assets() const {  // "/pipeline/<key>" and "/node/<id>/<key>"
+    std::map<std::string, Bytes> assets() const {
         std::map<std::string, Bytes> found;
         const auto all = lastArgs("setAssets");
         if(all.is_null()) return found;
@@ -234,7 +234,7 @@ class FakeCamera {
     }
 
    private:
-    enum Type : uint32_t {  // XLink/XLinkPrivateDefines.h
+    enum Type : uint32_t {
         WRITE_REQ,
         READ_REQ,
         READ_REL_REQ,
@@ -250,10 +250,10 @@ class FakeCamera {
         int32_t id;
         uint32_t type;
         char name[52];
-        uint32_t tnsec, tsecLow, tsecHigh, stream, size, flags;  // Bit 0 of the flags: the request was good
+        uint32_t tnsec, tsecLow, tsecHigh, stream, size, flags;
     };
     struct Stream {
-        bool open = false;  // For send()
+        bool open = false;
         std::optional<uint32_t> id;
         int inFlight = 0;
         std::deque<Bytes> packets;
@@ -272,7 +272,7 @@ class FakeCamera {
     std::vector<Call> log;
     std::thread searchThread, sessionThread;
 
-    static uint64_t hash(const std::string& name) {  // nanorpc::core::hash_id
+    static uint64_t hash(const std::string& name) {
         uint64_t h = 1125899906842597;
         for(char c : name) h = 31 * h + c;
         return h;
@@ -293,7 +293,7 @@ class FakeCamera {
         on("getMxId", id);
         on("getOSVersion", "1.50.0");
         on("isRunning", true);
-        on("sum", [](const Json& args) {  // The host uses it as an echo after a late answer
+        on("sum", [](const Json& args) {
             int64_t sum = 0;
             for(const auto& n : args.at(0)) sum += n.get<int64_t>();
             return Json(sum);
@@ -397,7 +397,7 @@ class FakeCamera {
             waiting = silent;
             changed.wait(lock, [this] { return !silent || !online; });
             waiting = false;
-            const bool restart = data == Bytes{1, 0, 0, 0} && streams[dai::device::XLINK_CHANNEL_WATCHDOG].id == h.stream;  // For the bootloader
+            const bool restart = data == Bytes{1, 0, 0, 0} && streams[dai::device::XLINK_CHANNEL_WATCHDOG].id == h.stream;
             const std::string name(h.name, strnlen(h.name, sizeof(h.name)));
             if(h.type == CREATE_STREAM_REQ || h.type == CREATE_STREAM_REQ + REQUEST_LAST + 1) {
                 for(auto& [other, stream] : streams)
@@ -415,7 +415,7 @@ class FakeCamera {
                     write(release);
                 } else {
                     stream.packets.push_back(std::move(data));
-                    break;  // Only one stream has this number
+                    break;
                 }
             }
             if(h.type == RESET_REQ) ++resets;  // Before the answer: the host can continue after it
@@ -482,7 +482,7 @@ class FakeCamera {
                 if(!(p.revents & POLLIN) || recvfrom(p.fd, &command, sizeof(command), 0, reinterpret_cast<sockaddr*>(&from), &length) != 4) continue;
                 const bool asked = p.fd == search || visible || (sessions > 0 && socket < 0);  // A host stops a search at 64 answers, also of other programs
                 if(!online || !asked) continue;
-                if(command == 3) state = X_LINK_BOOTLOADER;  // The host asks for a restart
+                if(command == 3) state = X_LINK_BOOTLOADER;
                 if(command != 1) continue;
                 static const std::map<XLinkDeviceState_t, uint32_t> states = {{X_LINK_BOOTED, 1},
                                                                               {X_LINK_UNBOOTED, 2},

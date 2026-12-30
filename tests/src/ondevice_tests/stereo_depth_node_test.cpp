@@ -49,7 +49,6 @@ void testStereoDepthPreset(dai::node::StereoDepth::PresetMode preset, dai::Proce
 
     p.start();
 
-    // Retrieve N messages
     constexpr size_t N = 20;
     for(size_t i = 0; i < N; ++i) {
         auto disparity = disparityQueue->get<dai::ImgFrame>();
@@ -105,7 +104,6 @@ TEST_CASE("Test StereoDepth node DSP backend matches CPU with extended disparity
     cal.setStereoLeft(dai::CameraBoardSocket::CAM_B, identity);
     cal.setStereoRight(dai::CameraBoardSocket::CAM_C, identity);
 
-    // Deterministic textured stereo pair with background disparity 12 and foreground disparity 32.
     std::vector<std::uint8_t> leftPixels(static_cast<size_t>(width) * static_cast<size_t>(height), 0);
     std::vector<std::uint8_t> rightPixels(static_cast<size_t>(width) * static_cast<size_t>(height), 0);
     std::uint32_t seed = 0x2468ACE1u;
@@ -220,7 +218,6 @@ TEST_CASE("Test StereoDepth node DSP backend matches CPU with extended disparity
     REQUIRE(dspDepth.size() == cpuDepth.size());
     REQUIRE_FALSE(dspDepth.empty());
 
-    // Compare CPU vs DSP outputs pixel-wise (non-zero depth must be produced and outputs must match).
     size_t nonZeroDepth = 0;
     size_t depthMismatches = 0;
     const size_t numPixels = dspDepth.size() / sizeof(std::uint16_t);
@@ -272,7 +269,6 @@ TEST_CASE("StereoDepth running while repeatedly setting calibration does not cra
 
         REQUIRE(leftFrame != nullptr);
 
-        // This is the line that crashes in Python
         try {
             pipeline.getDefaultDevice()->setCalibration(pipeline.getDefaultDevice()->getCalibration());
         } catch(const std::exception& e) {

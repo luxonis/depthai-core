@@ -38,11 +38,9 @@ struct Calculator {
     std::shared_ptr<dai::InputQueue> depth, detections;
     std::shared_ptr<dai::MessageQueue> locations, boxes, passthrough;
     bool configs;
-    Calculator(bool withBoxes,
-               std::optional<Config> initial = std::nullopt)
-        : configs(!initial) {  // Without an initial config, each picture needs a config message
+    Calculator(bool withBoxes, std::optional<Config> initial = std::nullopt) : configs(!initial) {
         node->setRunOnHost(true);
-        node->setLogLevel(dai::LogLevel::ERR);  // DEPTHAI_LEVEL can hide the error that a test reads
+        node->setLogLevel(dai::LogLevel::ERR);
         if(configs) node->inputConfig.setWaitForMessage(true);
         if(initial) node->initialConfig = std::make_shared<Config>(*initial);
         depth = node->inputDepth.createInputQueue();
@@ -75,15 +73,15 @@ static std::shared_ptr<dai::ImgFrame> depthFrame(const cv::Mat& pixels, const Vi
 }
 
 struct Scene {
-    View depthView, view;  // view: the picture of the detections
+    View depthView, view;
     cv::Mat depth, mask;
     Config config;
     std::shared_ptr<dai::ImgDetections> message = std::make_shared<dai::ImgDetections>();
-    std::vector<double> z;                    // For each detection
-    std::vector<std::vector<double>> pointZ;  // For each keypoint
+    std::vector<double> z;
+    std::vector<std::vector<double>> pointZ;
     int empty = 0, valid = 0;
-    float scale = 1;                     // Of the boxes. Not set: 1
-    bool useMask, withPoints, withMask;  // The settings. Not read from the config: a setter can be wrong
+    float scale = 1;
+    bool useMask, withPoints, withMask;
 };
 // Nothing when a result depends on the rounding of float32 (1e-3 px): such a scene is drawn again
 static std::optional<Scene> randomScene(Rand& r) {
@@ -91,7 +89,7 @@ static std::optional<Scene> randomScene(Rand& r) {
     s.depthView = randomView(r);
     const bool aligned = r.integer(0, 1);
     s.view = aligned ? s.depthView : randomView(r);
-    if(!aligned && s.view.t.isAlignedTo(s.depthView.t)) return std::nullopt;  // They differ by a part of a pixel, and the node reads this as equal
+    if(!aligned && s.view.t.isAlignedTo(s.depthView.t)) return std::nullopt;
     const Mat toDepth = s.depthView.m * s.view.m.inv();
     const int W = s.depthView.w, H = s.depthView.h, w = s.view.w, h = s.view.h;
 
@@ -205,7 +203,7 @@ TEST_CASE("the depth of a box and of its keypoints is the statistic of exactly t
     Rand r(1);
     int empty = 0, valid = 0;
     const auto enough = [&] { return empty > 15 && valid > 150; };
-    for(int n = 0; n < 250 || (n < 5000 && !enough()); ++n) {  // Goes on until each kind of input was there
+    for(int n = 0; n < 250 || (n < 5000 && !enough()); ++n) {
         std::optional<Scene> scene;
         while(!scene) scene = randomScene(r);
         const auto& s = *scene;
@@ -276,13 +274,12 @@ TEST_CASE("the record of a region is the statistic of exactly its valid pixels")
             if(r.integer(0, 1))
                 roi.roi =
                     dai::Rect(static_cast<float>(x0) / W, static_cast<float>(y0) / H, static_cast<float>(x1 - x0) / W, static_cast<float>(y1 - y0) / H, true);
-            roi.depthThresholds = {static_cast<uint32_t>(r.integer(0, 2) * 500),
-                                   static_cast<uint32_t>(r.integer(0, 5) ? r.integer(1500, 30000) : 1001)};  // Equal to values of the picture
+            roi.depthThresholds = {static_cast<uint32_t>(r.integer(0, 2) * 500), static_cast<uint32_t>(r.integer(0, 5) ? r.integer(1500, 30000) : 1001)};
             roi.calculationAlgorithm = Algorithm(r.integer(0, 4));
             roi.stepSize = std::array{-1, 1, 2, 3}[r.integer(0, 3)];
             over.push_back(r.integer(0, 2) == 0);
             if(over.back()) {
-                const bool right = r.integer(0, 1);  // Over the right or the bottom border
+                const bool right = r.integer(0, 1);
                 (right ? roi.roi.width : roi.roi.height) = r.real(1.01, 3) * (roi.roi.isNormalized() ? 1 : right ? W : H);
             }
             rois.push_back(roi);
@@ -312,7 +309,7 @@ TEST_CASE("the record of a region is the statistic of exactly its valid pixels")
             const auto& s = records[i];
             CAPTURE(n, i, a, step, valid.size());
             CHECK(s.depthAveragePixelCount == valid.size());
-            CHECK_THAT(s.depthAverage, WithinAbs(statistic(valid, Algorithm::AVERAGE), 1e-7 * 65535));  // float32
+            CHECK_THAT(s.depthAverage, WithinAbs(statistic(valid, Algorithm::AVERAGE), 1e-7 * 65535));
             CHECK(s.depthMin == statistic(valid, Algorithm::MIN));
             CHECK(s.depthMax == statistic(valid, Algorithm::MAX));
             CHECK(s.depthMedian == (a == Algorithm::MEDIAN ? statistic(valid, a) : 0));
@@ -324,7 +321,7 @@ TEST_CASE("the record of a region is the statistic of exactly its valid pixels")
     CHECK(outside > 10);
 }
 
-struct Flat {  // A 100 x 100 picture
+struct Flat {
     View v;
     Config config;
     Flat() {
@@ -360,7 +357,7 @@ TEST_CASE("the initial config is valid until a message comes, and the last messa
     CHECK(pixels() == 100);
     CHECK(pixels() == 100);
     calculate.node->inputConfig.send(std::make_shared<Config>(second));
-    pixels();  // The node can be in the wait for this picture already, with the old config
+    pixels();
     CHECK(pixels() == 600);
     CHECK(pixels() == 600);
 }
@@ -370,7 +367,7 @@ TEST_CASE("a depth picture with a camera model that is aligned gives the same re
     for(auto& d : cv::Mat_<uint16_t>(depth)) d = r.integer(500, 9000);
     auto d = box();
     d.setKeypoints(std::vector<dai::Keypoint>{dai::Keypoint(dai::Point2f(0.5f, 0.5f, true))});
-    const auto result = [&](float shift) {  // Of the picture, in pixels. A box and a circle with their edges on whole pixels read other pixels after each shift
+    const auto result = [&](float shift) {
         Flat scene;
         scene.config.setCalculationAlgorithm(Algorithm::AVERAGE), scene.config.setKeypointRadius(5);
         const auto frame = depthFrame(depth, scene.v);
@@ -382,7 +379,7 @@ TEST_CASE("a depth picture with a camera model that is aligned gives the same re
     CHECK(result(-0.1f) == result(0));
 }
 
-static float depthOfPoint(int x, int y) {  // Of a keypoint at (50, 50) with the radius 5. Only the pixel (x, y) has the depth 2000, all others 1000
+static float depthOfPoint(int x, int y) {
     cv::Mat depth = flat.clone();
     depth.at<uint16_t>(y, x) = 2000;
     auto d = box();
@@ -408,7 +405,7 @@ TEST_CASE("a message of a wrong type is skipped") {
     calculate.node->inputConfig.send(numbered(1));
     CHECK(calculate(config, good).first.size() == 1);
     Calculator waiting(false);
-    waiting.node->inputConfig.send(numbered(1));  // The next picture uses the initial config, which has no region
+    waiting.node->inputConfig.send(numbered(1));
     waiting.configs = false;
     CHECK(waiting(config, good).first.empty());
 }

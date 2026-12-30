@@ -39,8 +39,8 @@ namespace {
 constexpr const char* kDeviceTree = "/proc/device-tree";
 
 struct CameraNode {
-    int alias;     // n of cam_<n>
-    uint32_t csi;  // csiphy-sd-index
+    int alias;
+    uint32_t csi;
     std::filesystem::path path;
 };
 

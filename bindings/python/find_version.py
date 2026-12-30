@@ -43,6 +43,6 @@ def get_package_dev_version(commit_hash):
         return None
 
 if __name__ == '__main__':
-    commit_hash = "123abc"  # Placeholder for actual commit hash
+    commit_hash = "123abc"
     print("Package Version:", get_package_version())
     print("Development Package Version:", get_package_dev_version(commit_hash))

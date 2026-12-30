@@ -11,7 +11,6 @@ static std::vector<uint8_t> bytesOf(const Out& out) {
     v.insert(v.end(), out.getData().begin(), out.getData().end());
     return v;
 }
-// True: the parser stopped the pipeline without a message
 template <class Out, class Parser>
 static bool stops(Host<Out, Parser>& host) {
     host.pipeline.start();
@@ -62,7 +61,7 @@ static void checkFrames(Mode mode, const std::function<void(Parser&)>& setup, co
         for(auto* host : {&automatic, &named, &unclear}) setup(*host->parser);
         named.parser->setOutputLayerName(tensors[0].name);
         const auto a = automatic(nnData(tensors)), b = named(nnData(more));
-        if constexpr(std::is_same_v<Out, dai::NNData>) {  // The parser gives the complete frame
+        if constexpr(std::is_same_v<Out, dai::NNData>) {
             CHECK((bytesOf(*b) == bytesOf(*nnData(more))));
         } else {
             CHECK((bytesOf(*a) == bytesOf(*b)));
@@ -71,7 +70,7 @@ static void checkFrames(Mode mode, const std::function<void(Parser&)>& setup, co
     }
 }
 template <class Config>
-static std::shared_ptr<Config> received(const Config& config) {  // As a camera gets it from the host
+static std::shared_ptr<Config> received(const Config& config) {
     auto bytes = dai::StreamMessageParser::serializeMetadata(config);
     streamPacketDesc_t packet{};
     packet.data = bytes.data();
@@ -79,7 +78,6 @@ static std::shared_ptr<Config> received(const Config& config) {  // As a camera 
     packet.fd = -1;
     return std::dynamic_pointer_cast<Config>(dai::StreamMessageParser::parseMessage(&packet));
 }
-// The output for a config must be the output of a new parser that starts with this config.
 template <class Out, class Parser, class Config>
 static void check(Mode mode,
                   const std::function<void(Parser&)>& setup,
@@ -110,7 +108,7 @@ static void check(Mode mode,
         start(fresh);
         expected.push_back(bytesOf(*fresh(frame)));
     }
-    CHECK(std::set<std::vector<uint8_t>>(expected.begin(), expected.end()).size() == configs.size());  // Or the case proves nothing
+    CHECK(std::set<std::vector<uint8_t>>(expected.begin(), expected.end()).size() == configs.size());
 
     Host<Out, Parser> host;
     const auto send = [&](const Config& c) { host.parser->inputConfig.send(received(c)); };
@@ -126,7 +124,7 @@ static void check(Mode mode,
         };
         const size_t n = configs.size(), kinds = n + (invalid ? 1 : 0);
         size_t active = 0;
-        for(size_t i = 0; i < kinds + 6; ++i) {  // Each config and the invalid one, then a random order
+        for(size_t i = 0; i < kinds + 6; ++i) {
             const size_t next = i < kinds ? i : r.integer(0, static_cast<int>(kinds) - 1);
             const bool frameFirst = r.integer(0, 1);
             if(frameFirst) sendFrame();
@@ -134,7 +132,7 @@ static void check(Mode mode,
             if(next < n) active = next;
             CHECK((bytesOf(frameFirst ? *host.get() : *host(frame)) == expected[active]));
         }
-        for(size_t i = 0; i < n; ++i) {  // While the parser waits for the first frame, two more configs are in the queue
+        for(size_t i = 0; i < n; ++i) {
             for(size_t k = 0; k < 3; ++k) send(configs[(i + k) % n]);
             for(size_t k = 0; k < 3; ++k) sendFrame();
             for(size_t k = 0; k < 3; ++k) CHECK((bytesOf(*host.get()) == expected[(i + k) % n]));
@@ -149,7 +147,7 @@ static void check(Mode mode,
     if(invalid) send(*invalid);
     for(int i = 0; i < 3; ++i) CHECK((bytesOf(*host(frame)) == expected[0]));
     send(configs.back());
-    host(frame);  // The node could already wait for this frame with the old config
+    host(frame);
     CHECK((bytesOf(*host(frame)) == expected.back()));
 }
 template <class Config>
@@ -185,7 +183,7 @@ static void checkAll(Mode mode) {
          CONFIG(ClassificationSequence, c.concatenateClasses = true)},
         CONFIG(ClassificationSequence, c.removeDuplicates = c.concatenateClasses = true; c.ignoredIndexes = {-1}));
 
-    const auto heat = noise("t", {1, 12, 2, 2}, 0, 1);  // 12 maps with different peaks
+    const auto heat = noise("t", {1, 12, 2, 2}, 0, 1);
     check<Keypoints, node::HRNetParser, HRNetParserConfig>(
         mode,
         [](auto&) {},
@@ -351,8 +349,7 @@ TEST_CASE("a parser whose necessary setting is missing stops the pipeline before
                                                                   [](auto& p) { p.setClsNumPerLane(3); },
                                                                   [](auto& p) { p.setInputSize(64, 32); }},
                                                                  {zeros("t", {1, 7, 3, 2})});
-    checkStops<dai::beta::Clusters, node::LaneDetectionParser>(
-        [](auto& p) { p.setGridingNum(6), p.setInputSize(64, 32), p.properties.clsNumPerLane = 0; });  // No count that could find the missing anchors
+    checkStops<dai::beta::Clusters, node::LaneDetectionParser>([](auto& p) { p.setGridingNum(6), p.setInputSize(64, 32), p.properties.clsNumPerLane = 0; });
     const auto xfeat = [](auto kind) {
         using Parser = typename decltype(kind)::element_type;
         checkMissing<dai::TrackedFeatures, Parser>(

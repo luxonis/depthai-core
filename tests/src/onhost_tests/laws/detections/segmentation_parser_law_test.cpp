@@ -1,6 +1,6 @@
 #include "tensors.hpp"
 
-struct ParserRun {  // One host SegmentationParser with the settings of an archive head. Without a threshold in the head it takes one config for each tensor
+struct ParserRun {
     HostPipeline p;
     std::shared_ptr<dai::node::SegmentationParser> node = p.create<dai::node::SegmentationParser>();
     std::shared_ptr<dai::InputQueue> in;
@@ -40,10 +40,9 @@ struct Codes {  // The stored numbers of a type: score = (code * unit - zero poi
     int lowest, highest;
     double unit;
 };
-const Codes FP32{Type::FP32, -1024, 1024, 1. / 256}, FP64{Type::FP64, -1024, 1024, 1. / 256}, FP16{Type::FP16, -1024, 1024, 1. / 256};  // Exact in FP16
+const Codes FP32{Type::FP32, -1024, 1024, 1. / 256}, FP64{Type::FP64, -1024, 1024, 1. / 256}, FP16{Type::FP16, -1024, 1024, 1. / 256};
 const Codes INT{Type::INT, -1000, 100000, 1}, I8{Type::I8, -128, 127, 1}, U8{Type::U8F, 0, 255, 1}, U16{Type::U16F, 0, 65535, 1};
 
-// The answer comes first. The written class has the highest score, "nothing" (255) has all scores below the limit or the background class as the highest
 static std::shared_ptr<dai::NNData> encode(
     Rand& r, const cv::Mat& answer, const Layout& layout, const Codes& t, int classes, bool background, bool noThreshold, int limit, float scale, float zero) {
     auto nn = std::make_shared<dai::NNData>();
@@ -126,7 +125,7 @@ TEST_CASE("the initial config is valid until a message comes, and the last messa
     Rand r(1);
     ParserRun parse(false, false, 3, 0.25);
     const auto next = [&](const cv::Mat& answer, int limit) { return parse(encode(r, answer, commonLayouts[0], FP32, 3, false, false, limit, 1, 0), 0, 0); };
-    const auto check = [&](int limit, int step) {  // The scores of "nothing" are directly below the limit, thus a lower limit gives another mask
+    const auto check = [&](int limit, int step) {
         const cv::Mat answer = randomAnswer(r, 24, 16, 3, false, false);
         checkMask(*next(answer, limit), everyNth(answer, step));
     };
@@ -135,7 +134,7 @@ TEST_CASE("the initial config is valid until a message comes, and the last messa
     const auto config = std::make_shared<dai::SegmentationParserConfig>();
     config->setConfidenceThreshold(0.5f), config->setStepSize(2);
     parse.node->inputConfig.send(config);
-    next(randomAnswer(r, 24, 16, 3, false, false), 64);  // The node can be in the wait for this tensor already, with the old config
+    next(randomAnswer(r, 24, 16, 3, false, false), 64);
     check(128, 2);
     check(128, 2);
     CHECK((parse.node->initialConfig->getConfidenceThreshold() == 0.25f && parse.node->initialConfig->getStepSize() == 1));

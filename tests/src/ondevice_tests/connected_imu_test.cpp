@@ -17,7 +17,7 @@ TEST_CASE("getConnectedIMU reports a device without an IMU as an empty string") 
 }
 
 #ifdef HOLISTIC_RECORDING_PATH
-struct TempFolder {  // Its own for each run: this test can run for two devices of one host at the same time
+struct TempFolder {
     const std::filesystem::path path = std::filesystem::temp_directory_path() / ("connected_imu_test_" + std::to_string(std::random_device{}()));
     TempFolder() {
         std::filesystem::create_directories(path);

@@ -148,10 +148,10 @@ struct Rect {
         return Rect(x / srcWidth, y / srcHeight, width / srcWidth, height / srcHeight, true);
     }
 
-    float x = 0.0f;       // x coordinate of the top-left corner
-    float y = 0.0f;       // y coordinate of the top-left corner
-    float width = 0.0f;   // width of the rectangle
-    float height = 0.0f;  // height of the rectangle
+    float x = 0.0f;
+    float y = 0.0f;
+    float width = 0.0f;
+    float height = 0.0f;
     bool normalized = false;
     bool hasNormalized = false;
 };

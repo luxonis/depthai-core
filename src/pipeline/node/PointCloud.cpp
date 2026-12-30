@@ -727,7 +727,7 @@ uint32_t PointCloud::getNumThreads() const {
     return properties.computeMethod == Properties::ComputeMethod::CPU ? 1 : std::max(1u, properties.numThreads);
 }
 
-void PointCloud::useCPU() {  // Stored in properties to reach the device; applied at start by applyComputeSettings
+void PointCloud::useCPU() {
     properties.computeMethod = Properties::ComputeMethod::CPU;
 }
 
@@ -748,7 +748,7 @@ std::shared_ptr<internal::PointCloudGpuBackend> PointCloud::createGpuBackend(uin
 }
 
 void PointCloud::applyComputeSettings(Impl& impl) {
-    impl.setLogger(pimpl->logger);  // so that a failing GPU backend can report why
+    impl.setLogger(pimpl->logger);
     switch(properties.computeMethod) {
         case Properties::ComputeMethod::CPU:
             impl.useCPU();
@@ -918,7 +918,7 @@ CalibrationHandler PointCloud::getCalibrationFor(const std::string& deviceId) {
         }
     }
 #else
-    (void)deviceId;  // On device every frame comes from this device
+    (void)deviceId;
 #endif
     if(device) {
         return device->getCalibration();
@@ -1105,7 +1105,7 @@ void PointCloud::initialize(DepthStream& stream, const ImgFrame& depthFrame, con
     const auto fits = [](std::size_t size, std::size_t transformationSize, std::size_t padding) {
         return size == transformationSize || size == (transformationSize + padding - 1) / padding * padding;
     };
-    const bool sizesFit = fits(depthFrame.getWidth(), transformationWidth, 16) && fits(depthFrame.getHeight(), transformationHeight, 2);  // Decimation padding
+    const bool sizesFit = fits(depthFrame.getWidth(), transformationWidth, 16) && fits(depthFrame.getHeight(), transformationHeight, 2);
     if(!sizesFit && !frameSizeMismatchWarned) {
         pimpl->logger->warn(
             "PointCloud: the depth frame is {}x{}, but its transformation is for {}x{} -- the points can be in the wrong place. Update the transformation "

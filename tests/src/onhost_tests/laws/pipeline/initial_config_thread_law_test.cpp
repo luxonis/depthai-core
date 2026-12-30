@@ -25,7 +25,7 @@ struct Nodes {
         const auto node = std::make_shared<Probe<Node>>();
         p.add(node);
         node->setRunOnHost(true);
-        if constexpr(std::is_same_v<Node, dai::node::ImgDetectionsFilter>) node->inputs["in"].createInputQueue();  // Does not start without an input
+        if constexpr(std::is_same_v<Node, dai::node::ImgDetectionsFilter>) node->inputs["in"].createInputQueue();
         calls[Node::NAME] = node;
     }
 };

@@ -20,7 +20,7 @@ void logCallbackError(const char* what) noexcept {
         if(logger) {
             logger->error("{}: exception in the completion callback: {}", UNIT, what);
         }
-    } catch(...) {  // Nothing to do: this runs on the encoder thread
+    } catch(...) {
     }
 }
 
@@ -49,7 +49,7 @@ OfflineJpegEncoder::OfflineJpegEncoder(CompletionCallback onComplete) : completi
 
 OfflineJpegEncoder::~OfflineJpegEncoder() = default;
 
-bool OfflineJpegEncoder::initialize(int width, int height) {  // The methods return false on a vendor error; dai_device_last_error() has the reason
+bool OfflineJpegEncoder::initialize(int width, int height) {
     return dai_device_jpeg_initialize(handle.get(), width, height) == DAI_STATUS_OK;
 }
 

@@ -183,7 +183,7 @@ DEPTHAI_SERIALIZE_EXT_DECL(IMUSensorConfig, sensitivityEnabled, sensitivityRelat
 struct IMUProperties : PropertiesSerializable<Properties, IMUProperties> {
     std::vector<IMUSensorConfig> imuSensors;
     std::int32_t batchReportThreshold = 1;
-    std::int32_t maxBatchReports = 5;  // Maximum 5
+    std::int32_t maxBatchReports = 5;
     /**
      * Whether to perform firmware update or not.
      * Default value: false.

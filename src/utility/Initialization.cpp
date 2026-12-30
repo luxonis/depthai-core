@@ -11,7 +11,7 @@
 #include "utility/Logging.hpp"
 #ifndef DEPTHAI_DEVICE_MANAGER_ONLY
     #include "utility/Telemetry.hpp"
-#endif  // DEPTHAI_DEVICE_MANAGER_ONLY
+#endif
 #include "XLink/XLink.h"
 #include "spdlog/cfg/env.h"
 #include "spdlog/cfg/helpers.h"
@@ -235,7 +235,7 @@ bool initialize(const char* additionalInfo, bool installSignalHandler, void* jav
 
 #ifndef DEPTHAI_DEVICE_MANAGER_ONLY
         utility::Telemetry::getInstance().init();
-#endif  // DEPTHAI_DEVICE_MANAGER_ONLY
+#endif
 
         return true;
     }();

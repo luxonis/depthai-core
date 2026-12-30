@@ -38,7 +38,7 @@ class FsyncControllerLed {
     }
     bool setIntensity(float intensity);
 
-    std::optional<std::string> checkBrightnessCeiling(float intensity);  // Warns once until a request fits under the ceiling or is 0; std::nullopt otherwise
+    std::optional<std::string> checkBrightnessCeiling(float intensity);
 };
 
 struct CameraExposureMaster {

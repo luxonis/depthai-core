@@ -3,7 +3,7 @@ using dai::node::AutoCalibration;
 using dai::node::Camera;
 using Mode = dai::Pipeline::AutoCalibrationMode;
 
-static dai::EepromData calibrated(int sensors) {  // Cameras B, C, D in a line. Each two of them are a stereo pair
+static dai::EepromData calibrated(int sensors) {
     dai::CalibrationHandler c;
     for(int i = 0; i < sensors; ++i) {
         const auto socket = Socket(1 + i);
@@ -14,7 +14,7 @@ static dai::EepromData calibrated(int sensors) {  // Cameras B, C, D in a line. 
     return c.getEepromData();
 }
 struct Stereo : Rig {
-    std::vector<std::array<std::shared_ptr<Camera>, 2>> pairs;  // Left and right
+    std::vector<std::array<std::shared_ptr<Camera>, 2>> pairs;
     explicit Stereo(int sensors = 2, bool bothInPipeline = true) : Rig(0) {
         addPair(sensors, bothInPipeline);
     }
@@ -24,7 +24,7 @@ struct Stereo : Rig {
         for(int i = 0; i < sensors; ++i) features.push_back(FakeCamera::sensor(Socket(1 + i), dai::CameraSensorType::MONO, {{1280, 800}}));
         camera.on("getConnectedCameraFeatures", features);
         camera.setCalibration(dai::CalibrationHandler(calibrated(sensors)));
-        const auto right = p.create<Camera>(devices.back())->build(Socket::CAM_C);  // Not in the order of the pair
+        const auto right = p.create<Camera>(devices.back())->build(Socket::CAM_C);
         pairs.push_back({bothInPipeline ? p.create<Camera>(devices.back())->build(Socket::CAM_B) : nullptr, right});
     }
 };
@@ -55,7 +55,7 @@ TEST_CASE(
     if(kind == OWN) p.create<dai::node::DynamicCalibration>(stereo.devices[0]);
     if(mode) p.setAutoCalibrationMode(*mode);
     dai::WorldConstraints constraints;
-    constraints.markerDistances.resize(1);  // Without marker numbers
+    constraints.markerDistances.resize(1);
     CHECK_THROWS(p.setAutoCalibrationWorldConstraints(constraints));
     constraints.markerDistances = {{1, 2, 0.5f}};
     p.setAutoCalibrationWorldConstraints(constraints);
@@ -74,7 +74,7 @@ TEST_CASE(
             if(c.outputId == left->id || c.outputId == right->id) inputs[c.outputId] = c.inputName;
         CHECK(inputs == std::map<int64_t, std::string>{{left->id, "left"}, {right->id, "right"}});
     }
-    CHECK_THROWS(p.setAutoCalibrationMode(Mode::OFF));  // Too late
+    CHECK_THROWS(p.setAutoCalibrationMode(Mode::OFF));
     CHECK_THROWS(p.setAutoCalibrationWorldConstraints(constraints));
     CHECK_THROWS(p.clearAutoCalibrationWorldConstraints());
     CHECK_THROWS(p.enableDistortionRefinement());
@@ -129,7 +129,7 @@ TEST_CASE("a pipeline refuses the distortion refinement exactly when a camera ha
     if(data == "no calibration and no camera node") p.remove(stereo.pairs[0][0]), p.remove(stereo.pairs[0][1]);
     p.setAutoCalibrationMode(Mode::OFF);
     p.enableDistortionRefinement();
-    if(data == "no calibration") {  // The lens of each camera of the pipeline must be known
+    if(data == "no calibration") {
         CHECK_THROWS(p.start());
     } else if(data == "refinement" && conflict != "none") {
         CHECK_THROWS_WITH(p.start(), ContainsSubstring(conflict));

@@ -1,4 +1,3 @@
-// The GPU of the RVC4 undistorts camera frames in the buffers of the camera and of the output pool: no copy of an image per frame
 #include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <chrono>
@@ -43,6 +42,5 @@ TEST_CASE("Undistorted camera output on RVC4 does not copy frames to the GPU") {
     CHECK(count("destination buffer as staged") == 0);
     CHECK(count("source buffer as zero-copy") > 0);
     CHECK(count("destination buffer as zero-copy") > 0);
-    // The camera and the output pool rotate through a few buffers; each is imported once, not once per frame
     CHECK(count("buffer as zero-copy") < frames / 2);
 }

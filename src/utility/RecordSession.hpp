@@ -50,14 +50,14 @@ class Platform {
 
 struct SessionConfig {
     RecordFormat format = RecordFormat::VIDEO;
-    std::filesystem::path directory;  // The recording folder
+    std::filesystem::path directory;
     std::string stream;
-    bool legacy = false;  // setRecordVideoFile / setRecordMetadataFile: these two files, no folder
+    bool legacy = false;
     std::filesystem::path legacyVideo;
     std::filesystem::path legacyMetadata;
-    bool markers = false;  // The .dai_closed_<stream> marker while a segment is open (host recordings)
+    bool markers = false;
     bool fpsExplicit = false;
-    bool measureFps = false;  // Without an explicit fps, a VIDEO segment holds its first frames to measure the rate
+    bool measureFps = false;
     RecordConfig::CompressionLevel compression = RecordConfig::CompressionLevel::DEFAULT;
     bool waitForTrigger = false;
     std::int32_t preTriggerFrames = 60;
@@ -165,7 +165,7 @@ class Session {
     std::chrono::steady_clock::time_point segmentStart{};
     std::unique_ptr<utility::VideoRecorder> video;
     std::unique_ptr<utility::ByteRecorder> metadata;
-    bool waitingForIdr = false;  // H.264 starts on an IDR. Frames before it are not written.
+    bool waitingForIdr = false;
     std::vector<std::uint8_t> h264Sps;
     std::vector<std::uint8_t> h264Pps;
     bool measuredReady = false;

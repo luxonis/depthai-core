@@ -20,7 +20,7 @@ TEST_CASE("Rectification Sync subnode runs where the node runs", "[Rectification
 
 TEST_CASE("Rectification needs both input1 and input2 linked", "[Rectification]") {
     dai::Pipeline pipeline(false);
-    auto source = pipeline.create<dai::node::Rectification>();  // Its outputs stand for any ImgFrame outputs
+    auto source = pipeline.create<dai::node::Rectification>();
     source->setRunOnHost(true);
     auto rectification = pipeline.create<dai::node::Rectification>();
     rectification->setRunOnHost(true);
@@ -128,7 +128,6 @@ TEST_CASE("Rectification alpha fits both rotated wide camera views", "[Rectifica
         }
     }
     if(alpha == 1) {
-        // Camera's alpha convention fits both dimensions, including their independent focal scaling.
         REQUIRE(std::abs(fullBounds.x) <= 1);
         REQUIRE(std::abs(fullBounds.y) <= 1);
         REQUIRE(std::abs(fullBounds.x + fullBounds.width - 640) <= 1);
@@ -180,7 +179,7 @@ TEST_CASE("Rectification alpha of a flipped image is the flipped projection of t
     const bool mirror = GENERATE(false, true), flip = GENERATE(false, true);
     const float alpha = GENERATE(0.f, 0.5f, 1.f);
     CAPTURE(mirror, flip, alpha);
-    const auto flipped = [&](Matrix k) {  // A reversed sensor readout moves pixel x to 639 - x and pixel y to 399 - y
+    const auto flipped = [&](Matrix k) {
         if(mirror) k[0] = {-k[0][0], 0, 639 - k[0][2]};
         if(flip) k[1] = {0, -k[1][1], 399 - k[1][2]};
         return k;
@@ -192,7 +191,6 @@ TEST_CASE("Rectification alpha of a flipped image is the flipped projection of t
     checkEqual(dai::impl::undistortionAlphaCameraMatrix(flipped(left), distortion, 640, 400, alpha),
                flipped(dai::impl::undistortionAlphaCameraMatrix(left, distortion, 640, 400, alpha)));
     const auto upright = dai::impl::rectificationAlphaCameraMatrix(left, distortion, rotation, 640, 400, right, distortion, identity, 640, 400, alpha);
-    // Both outputs use the left projection, so they follow the left flips whatever the right image has.
     for(const auto& rightCamera : {right, flipped(right)}) {
         checkEqual(dai::impl::rectificationAlphaCameraMatrix(flipped(left), distortion, rotation, 640, 400, rightCamera, distortion, identity, 640, 400, alpha),
                    flipped(upright));
@@ -301,7 +299,7 @@ TEST_CASE("Rectification preserves RGB and BGR formats through bypass and remapp
         cv::Mat target = cv::Mat(3, 3, CV_32F, const_cast<float*>(targetCamera[0].data())).clone();
         target.convertTo(target, CV_32F);
         if(resize) {
-            target.row(0) *= alpha ? 31.f / 63.f : 0.5f;  // Alpha fits bounds to the output pixel-center extent
+            target.row(0) *= alpha ? 31.f / 63.f : 0.5f;
             target.row(1) *= alpha ? 23.f / 47.f : 0.5f;
         }
         const cv::Size outputSize = resize ? cv::Size(32, 24) : pixels.size();
@@ -519,7 +517,6 @@ TEST_CASE("Rectification keeps pairing by timestamp after one side loses a frame
 }
 
 TEST_CASE("Rectification sends the rectified pair as one MessageGroup on syncedOutput", "[Rectification]") {
-    // With only syncedOutput linked, or with all three outputs linked
     const auto linkSingleOutputs = GENERATE(false, true);
     dai::Pipeline pipeline(false);
     auto rectify = pipeline.create<dai::node::Rectification>();
@@ -571,7 +568,6 @@ TEST_CASE("Rectification sends the rectified pair as one MessageGroup on syncedO
         REQUIRE(cv::norm(frame->getFrame(), expected, cv::NORM_INF) == 0);
     }
     if(linkSingleOutputs) {
-        // The single outputs send the very frames that are in the group
         auto single1 = outputLeft->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
         REQUIRE_FALSE(timedOut);
         auto single2 = outputRight->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
@@ -595,7 +591,6 @@ TEST_CASE("Rectification forwards already rectified frames and resumes remapping
     auto outputRight = rectify->output2.createOutputQueue();
     auto passthroughLeft = rectify->passthrough1.createOutputQueue();
     auto passthroughRight = rectify->passthrough2.createOutputQueue();
-    // Different gradients per side, so a swapped or unremapped output cannot match the reference
     cv::Mat pixelsLeft(48, 64, CV_8UC1), pixelsRight(48, 64, CV_8UC1);
     for(int y = 0; y < 48; ++y) {
         for(int x = 0; x < 64; ++x) {
@@ -632,7 +627,6 @@ TEST_CASE("Rectification forwards already rectified frames and resumes remapping
         left->send(inputLeft);
         right->send(inputRight);
 
-        // OpenCV reference: both sides are rectified into the left camera, scaled to the output size
         cv::Mat rotationLeft, rotationRight, projectionLeft, projectionRight, disparityToDepth;
         cv::stereoRectify(cv::Mat_<double>(cameraLeft),
                           distortion,
@@ -660,7 +654,6 @@ TEST_CASE("Rectification forwards already rectified frames and resumes remapping
         const cv::Mat expectedLeft = reference(pixelsLeft, cameraLeft, rotationLeft);
         const cv::Mat expectedRight = reference(pixelsRight, cameraRight, rotationRight);
 
-        // Bypass is checked by pixel equality with the input; a changed geometry has to change the pixels
         const bool bypass = stage == 0 && !resize;
         if(bypass) {
             REQUIRE(cv::norm(expectedLeft, pixelsLeft, cv::NORM_INF) == 0);
@@ -693,7 +686,6 @@ TEST_CASE("Rectification forwards already rectified frames and resumes remapping
         const auto actualRight = receive(outputRight);
         requireImage(*actualLeft, expectedLeft, target);
         requireImage(*actualRight, expectedRight, target);
-        // Bypass forwards the input message itself, without a copy; remapping publishes a new one
         REQUIRE((actualLeft == inputLeft) == bypass);
         REQUIRE((actualRight == inputRight) == bypass);
         const auto forwardedLeft = receive(passthroughLeft);
@@ -745,7 +737,7 @@ TEST_CASE("Host Rectification falls back to AUTO for device-only backends", "[Re
         REQUIRE(output);
         REQUIRE(cv::norm(output->getCvFrame(), expected, cv::NORM_INF) == 0);
     }
-    REQUIRE(rectify->getBackend() == backend);  // the fallback keeps the requested backend
+    REQUIRE(rectify->getBackend() == backend);
     pipeline.stop();
 }
 #endif

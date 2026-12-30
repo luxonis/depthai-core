@@ -1,5 +1,4 @@
 #pragma once
-// The bootloader of an RVC2 network camera on top of the fake camera: a flash memory and the requests of depthai-bootloader-shared
 #include "depthai-bootloader-shared/Bootloader.hpp"
 #include "depthai-bootloader-shared/SBR.h"
 #include "depthai-bootloader-shared/Structure.hpp"
@@ -12,9 +11,9 @@ struct FakeBootloader {
     FakeCamera camera{X_LINK_MYRIAD_X};
     std::array<uint32_t, 3> version;
     Type type;
-    std::string error;  // Not empty: each write fails with this text
+    std::string error;
     int progressSteps = 3;
-    XLinkDeviceState_t afterBoot = X_LINK_BOOTED;  // The host starts the firmware, or a newer bootloader: X_LINK_BOOTLOADER
+    XLinkDeviceState_t afterBoot = X_LINK_BOOTED;
     Bytes flash = Bytes(10 << 20, 0xFF), booted;
     std::vector<dai::bootloader::request::UpdateFlashBootHeader> headers;
     std::vector<uint32_t> commands;
@@ -115,7 +114,7 @@ struct FakeBootloader {
             const auto r = as<request::GetBootloaderConfig>(data);
             const auto at = r.offset < 0 ? config : static_cast<size_t>(r.offset);
             uint32_t size = 0xFFFFFFFF;
-            if(at + 4 <= flash.size()) std::memcpy(&size, &flash[at], 4);  // BSON begins with its size
+            if(at + 4 <= flash.size()) std::memcpy(&size, &flash[at], 4);
             response::GetBootloaderConfig a;
             a.success = size <= 16 << 10 && at + size <= flash.size() && (r.offset < 0 || r.maxSize == 16 << 10), a.totalSize = size, a.numPackets = 1;
             strcpy(a.errorMsg, a.success ? "" : "no configuration");

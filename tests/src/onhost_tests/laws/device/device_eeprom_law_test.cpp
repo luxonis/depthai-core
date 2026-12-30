@@ -1,12 +1,12 @@
 #include "../../../helpers/fake_helpers.hpp"
 #include "depthai/device/EepromError.hpp"
 
-static Json sorted(Json data) {  // The cameras are in an unordered map
+static Json sorted(Json data) {
     if(data.is_object()) std::sort(data["cameraData"].begin(), data["cameraData"].end());
     return data;
 }
 
-struct Eeprom {  // The memory chips of the camera: one on the main board (AUTO), one on each camera module
+struct Eeprom {
     struct Area {
         Json data;
         bool operator==(const Area& o) const {
@@ -14,7 +14,7 @@ struct Eeprom {  // The memory chips of the camera: one on the main board (AUTO)
         }
     };
     std::map<Socket, Area> user, factory;
-    std::vector<Json> permissions;  // {factory, protected} of each write
+    std::vector<Json> permissions;
 
     void connect(FakeCamera& camera) {
         const auto good = Json::array({true, ""});
@@ -104,8 +104,7 @@ TEST_CASE("one permission", "[.]") {
         same(model.user[module].data, [&] { return d.readCBACalibration2(module); }, [&] { return d.readCBACalibration(module); });
         same(model.user[module].data, [&] { return d.readCBACalibration2(module); }, [&] { return d.readCBACalibrationOrDefault(module); });
         same(model.factory[module].data, [&] { return d.readFactoryCBACalibration(module); }, [&] { return d.readFactoryCBACalibrationOrDefault(module); });
-        const auto sameRaw = [&](const Json& data,  // The caller compared the data of the chip with the model
-                                 const std::function<std::vector<uint8_t>()>& read) {
+        const auto sameRaw = [&](const Json& data, const std::function<std::vector<uint8_t>()>& read) {
             if(data.is_null()) CHECK_THROWS_AS(read(), dai::EepromError);
             if(!data.is_null()) CHECK((read() == Json::to_msgpack(data)));
         };

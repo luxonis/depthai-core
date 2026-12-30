@@ -42,7 +42,7 @@ void FeatureTracker::run() {
     } else {
         logger->trace("No initial configuration is set");
     }
-    constexpr std::int32_t defaultNumMaxFeatures = 512;  // From examples/python/FeatureTracker/feature_tracker.py: 256-1024 is a reasonable range
+    constexpr std::int32_t defaultNumMaxFeatures = 512;
     if(latestConfig.cornerDetector.numMaxFeatures <= 0) latestConfig.cornerDetector.numMaxFeatures = defaultNumMaxFeatures;
 
     bool initedFpx = false;

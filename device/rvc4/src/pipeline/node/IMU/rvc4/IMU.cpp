@@ -650,7 +650,7 @@ void IMU::run() {
             auto tAbsoluteEnd = steady_clock::now();
             dai::gate::logTiming(logger, this->getName(), tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);
         } else {
-            {  // Emits a packet for each new sample of the slowest sensor, with the latest samples of the faster ones
+            {
                 std::unique_lock<std::mutex> dataLock(imuMtx);
                 cv.wait(dataLock, []() { return readerStopped || consumedGeneration != producedGeneration; });
                 consumedGeneration = producedGeneration;

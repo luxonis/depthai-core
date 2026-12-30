@@ -46,7 +46,7 @@ inline int watchdogLimit() {
     return limit;
 }
 
-inline std::string mode() {  // What the parent process asks for: LAW_MODE=
+inline std::string mode() {
     const char* m = std::getenv("LAW_MODE");
     return m ? m : "";
 }

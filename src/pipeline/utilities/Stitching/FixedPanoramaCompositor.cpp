@@ -52,7 +52,7 @@ Vec3 surfaceDirection(CameraModel model, double u, double v) {  // Inverse of th
     return {u, v, 1.0};
 }
 
-std::optional<Point2d> surfacePoint(CameraModel model, const Vec3& direction) {  // Empty behind a flat surface
+std::optional<Point2d> surfacePoint(CameraModel model, const Vec3& direction) {
     switch(model) {
         case CameraModel::Equirectangular:
             return Point2d{std::atan2(direction[0], direction[2]), PI - std::acos(direction[1] / detail::norm(direction))};
@@ -67,7 +67,7 @@ std::optional<Point2d> surfacePoint(CameraModel model, const Vec3& direction) { 
     return Point2d{direction[0] / direction[2], direction[1] / direction[2]};
 }
 
-double groundDistance(const FixedPanoramaCompositor::Ground& ground, const Vec3& origin, const Vec3& ray) {  // Infinite for a ray straight up
+double groundDistance(const FixedPanoramaCompositor::Ground& ground, const Vec3& origin, const Vec3& ray) {
     using detail::dot;
     const Vec3 alongWall = ray - dot(ray, ground.up) * ground.up;
     const Vec3 fromAxis = (origin - ground.eye) - dot(origin - ground.eye, ground.up) * ground.up;
@@ -96,7 +96,7 @@ void requireRemapSize(const imgproc::Size& source, int width, int height) {
     }
 }
 
-RectI buildGroundMaps(CameraModel model,  // scale: surface radius in pixels
+RectI buildGroundMaps(CameraModel model,
                       double scale,
                       const FixedPanoramaCompositor::Ground& ground,
                       const imgproc::CameraParams& camera,

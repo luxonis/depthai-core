@@ -434,7 +434,7 @@ std::pair<std::string, std::string> DynamicCalibration::getProductAndBoardName()
 }
 
 Platform DynamicCalibration::getPlatform() const {
-    return device ? device->getPlatform() : Platform::RVC4;  // No device handle inside the RVC4 firmware
+    return device ? device->getPlatform() : Platform::RVC4;
 }
 
 void DynamicCalibration::applyCalibration(const CalibrationHandler& handler, bool flash) {
@@ -828,13 +828,13 @@ std::shared_ptr<dcl::CameraCalibrationHandle> DclUtils::createDclCalibration(con
         dclDistortion = refined;
     } else if(distortionModel == dai::CameraModel::Perspective) {
         dcl::scalar_t distortion[DCL_PERSPECTIVE_DISTORTION_SIZE] = {0};
-        for(size_t i = 0; i < std::min<size_t>(DCL_PERSPECTIVE_DISTORTION_SIZE, distortionCoefficients.size()); ++i) {  // missing coefficients are zero
+        for(size_t i = 0; i < std::min<size_t>(DCL_PERSPECTIVE_DISTORTION_SIZE, distortionCoefficients.size()); ++i) {
             distortion[i] = static_cast<dcl::scalar_t>(distortionCoefficients[i]);
         }
         dclDistortion = dcl::PerspectiveDistortion::fromArray(distortion);
     } else if(distortionModel == dai::CameraModel::Fisheye) {
         dcl::scalar_t distortion[DCL_FISHEYE_DISTORTION_SIZE] = {0};
-        for(size_t i = 0; i < std::min<size_t>(DCL_FISHEYE_DISTORTION_SIZE, distortionCoefficients.size()); ++i) {  // missing coefficients are zero
+        for(size_t i = 0; i < std::min<size_t>(DCL_FISHEYE_DISTORTION_SIZE, distortionCoefficients.size()); ++i) {
             distortion[i] = static_cast<dcl::scalar_t>(distortionCoefficients[i]);
         }
         dclDistortion = dcl::FisheyeDistortion::fromArray(distortion);
@@ -1091,7 +1091,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::runCalibration(const dai::Cali
                 return reportCalibrationFailure(std::string("Failed to read factory calibration from EEPROM: ") + ex.what());
             }
         }
-        stereoPairs = getStereoPairs();  // Never throws: empty when no calibration; assembleDynamicCalibration() reports it
+        stereoPairs = getStereoPairs();
     }
 
     CalibrationHandler newCalibrationHandler;
@@ -1378,7 +1378,7 @@ void DynamicCalibration::onStart() {  // Device reads run in Pipeline::start(): 
     ensureInitialized();
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     if(!device) {
-        return;  // run() reports the missing device
+        return;
     }
 #endif
     {  // Perpendicular optical axis keeps the rectified frame stable
@@ -1575,7 +1575,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::evaluateCommand(const std::sha
             pimplDCL->telemetryAggregateState->totalCommands += 1;
             pimplDCL->telemetryAggregateState->calibrateCommands += 1;
         }
-        startCalibrationCommand.reset();  // stop the calibration if it is running
+        startCalibrationCommand.reset();
         return runCalibration(calibrationHandler, c.force, c.keepCameraCenters);
     } else if(std::holds_alternative<DC::Commands::CalibrationQuality>(cmd)) {
         const auto& c = std::get<DC::Commands::CalibrationQuality>(cmd);
@@ -1684,7 +1684,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::evaluateCommand(const std::sha
 }
 
 DynamicCalibration::ErrorCode DynamicCalibration::doWork(std::chrono::steady_clock::time_point& previousLoadingAndCalibrationTime) {
-    auto error = ErrorCode::OK;  // Expect everything is ok
+    auto error = ErrorCode::OK;
     std::shared_ptr<DynamicCalibrationControl> calibrationCommand = nullptr;
     {
         auto blockEvent = this->inputBlockEvent();
@@ -1693,7 +1693,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::doWork(std::chrono::steady_clo
     if(calibrationCommand) {
         error = evaluateCommand(calibrationCommand);
     }
-    if(error != ErrorCode::OK) {  // test progress so far
+    if(error != ErrorCode::OK) {
         return error;
     }
     if(!startCalibrationCommand) {
@@ -1717,7 +1717,7 @@ DynamicCalibration::ErrorCode DynamicCalibration::doWork(std::chrono::steady_clo
         previousLoadingAndCalibrationTime = std::chrono::steady_clock::now();
         return error;
     }
-    if(error != ErrorCode::OK) {  // test progress so far
+    if(error != ErrorCode::OK) {
         return error;
     }
     if(loadingAndCalibrationRequired) {

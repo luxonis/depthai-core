@@ -13,7 +13,7 @@ namespace beta {
 namespace utilities {
 namespace LaneDetectionUtils {
 
-std::vector<std::vector<Point2f>> decodeUfld(const std::vector<float>& values,  // Ultra-Fast-Lane-Detection decode; returns numLanes entries, empty lanes too
+std::vector<std::vector<Point2f>> decodeUfld(const std::vector<float>& values,
                                              const std::vector<std::size_t>& dims,
                                              const std::vector<std::int64_t>& rowAnchors,
                                              std::int64_t gridingNum,

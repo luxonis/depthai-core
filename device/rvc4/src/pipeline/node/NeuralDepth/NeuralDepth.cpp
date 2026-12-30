@@ -97,7 +97,7 @@ void NeuralDepth::run() {
                 firstPair = pairInternal.get<dai::MessageGroup>();
             }
             const auto frames = framePair(firstPair);
-            alignedFrame = frames.left;  // use left frame metadata for output frames
+            alignedFrame = frames.left;
             latestRightFrame = frames.right;
 
             initialized = true;
@@ -126,7 +126,7 @@ void NeuralDepth::run() {
             newConfigReceived = true;
         }
 
-        const auto& leftTransformation = alignedFrame->transformation;  // Transformations carry the calibration: recompute the depth scale on change
+        const auto& leftTransformation = alignedFrame->transformation;
         const auto& rightTransformation = latestRightFrame->transformation;
         if(inputConfigMessage || !leftTransformation.isEqualTransformation(leftCalibrationTransformation)
            || !rightTransformation.isEqualTransformation(rightCalibrationTransformation)) {
@@ -135,7 +135,7 @@ void NeuralDepth::run() {
             auto T = leftTransformation.getTranslationVectorTo(rightTransformation, false, dai::LengthUnit::CENTIMETER);
 
             auto baselineIdx = std::abs(T[0]) >= std::abs(T[1]) ? 0 : 1;
-            auto baseline = std::abs(T[baselineIdx]) / 100.f;  // meters
+            auto baseline = std::abs(T[baselineIdx]) / 100.f;
 
             auto focalLength = M1[baselineIdx][baselineIdx];
 
@@ -222,8 +222,7 @@ void NeuralDepth::run() {
         newConfigReceived = false;
         auto tAbsoluteEnd = std::chrono::steady_clock::now();
         dai::gate::logTiming(logger, this->getName(), tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);
-
-    }  // while running
+    }
 }
 
 }  // namespace gate

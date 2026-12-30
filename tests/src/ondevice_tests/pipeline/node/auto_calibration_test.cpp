@@ -26,10 +26,8 @@ bool hasResolution(const std::shared_ptr<dai::Device>& device, dai::CameraBoardS
 }
 
 dai::Pipeline makePipeline(const std::shared_ptr<dai::Device>& device, std::shared_ptr<dai::node::AutoCalibration>& autoCalibration) {
-    // Construct pipeline bound to the device
     dai::Pipeline p(device);
 
-    // Cameras via .build(socket)
     auto camLeft = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B, kAutoCalibrationRequiredResolution);
     auto camRight = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C, kAutoCalibrationRequiredResolution);
 
@@ -73,7 +71,6 @@ TEST_CASE("AutoCalibration: runs on the host by default, on the device only on R
 
     pipeline.start();
     bool timedOut = false;
-    // Each update reports once: the applied calibration, or the last candidate after maxIterations.
     auto result = output->get<dai::AutoCalibrationResult>(180s, timedOut);
     // Give a wrongly requested flash the time to happen before the EEPROM is compared.
     std::this_thread::sleep_for(2s);

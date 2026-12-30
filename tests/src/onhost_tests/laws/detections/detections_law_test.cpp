@@ -11,7 +11,7 @@ static dai::RotatedRect rect(double cx, double cy, double w, double h, double an
     return {dai::Point2f(cx, cy, normalized), dai::Size2f(w, h, normalized), static_cast<float>(angle)};
 }
 template <class T>
-std::vector<T> copies(const T& message) {  // The same message after each format
+std::vector<T> copies(const T& message) {
     std::vector<T> v(3, message);
     v[1] = v[2] = T();
     dai::utility::deserialize(dai::utility::serialize(message), v[1]);
@@ -68,25 +68,24 @@ TEMPLATE_TEST_CASE("a detection gives back its box and the bounds of its corners
     d.boundingBox = box;
     checkEverywhere(d, raw, box);
 
-    // Only the bounds: a bound above 1 means pixels
     const bool small = r.integer(0, 1);
-    const int corner = r.integer(0, 3);  // 0: a box in the corner of the picture, 1: only the right bound is not 0
+    const int corner = r.integer(0, 3);
     const float x0 = corner < 2 ? 0 : r.real(-0.1, 0.5) * (small ? 1 : W), y0 = corner < 2 ? 0 : r.real(-0.1, 0.5) * (small ? 1 : H),
                 x1 = r.real(0.6, 1) * (small ? 1 : W + 2),
                 y1 = corner == 1 ? 0
                      : small     ? r.real(0.6, r.integer(0, 1) ? 1 : 1.2)
                                  : r.real(0.6, 1) * (H + 2);
     const auto parallel = rect((x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0, 0, x1 <= 1 && y1 <= 1);
-    d.setOuterBoundingBox(x0, y0, x1, y1);  // Replaces the turned box
+    d.setOuterBoundingBox(x0, y0, x1, y1);
     checkEverywhere(d, {x0, y0, x1, y1}, parallel);
-    d.setOuterBoundingBox(0, -0.5f, 0, 0);  // Only the upper bound is not 0
+    d.setOuterBoundingBox(0, -0.5f, 0, 0);
     checkEverywhere(d, {0, -0.5, 0, 0}, rect(0, -0.25, 0, 0.5, 0, true));
     d = TestType();
     d.ymin = -0.5f;
     checkEverywhere(d, {0, -0.5, 0, 0}, rect(0, -0.25, 0, 0.5, 0, true));
     d.setOuterBoundingBox(0, 0, 0, 0);
     checkEverywhere(d, {0, 0, 0, 0}, rect(0, 0, 0, 0, 0, true));
-    d.xmin = -5;  // The bounds are public, and a program can write only one
+    d.xmin = -5;
     CHECK(d.getOuterBoundingBox() == std::array{-5.f, 0.f, 0.f, 0.f});
     for(float TestType::*bound : {&TestType::xmin, &TestType::ymin, &TestType::xmax, &TestType::ymax}) {
         TestType one;
@@ -163,7 +162,7 @@ static View randomView(Rand& r) {
     }
     return v;
 }
-static Mat place(View& v, Rand& r, Vec& position) {  // The pose of a camera in a rig, in mm. The cameras look in almost the same direction
+static Mat place(View& v, Rand& r, Vec& position) {
     Mat turn, tilt;
     cv::Rodrigues(Vec(0, 0, r.real(-3, 3)), turn);
     cv::Rodrigues(Vec(r.real(-0.01, 0.01), r.real(-0.01, 0.01), 0), tilt);
@@ -182,7 +181,7 @@ TEST_CASE("a moved detection is the smallest rectangle around its moved corners,
     if(r.integer(0, 1)) fromPose = place(from, r, fromPosition), toPose = place(to, r, toPosition);
     const Mat rotation = toPose.t() * fromPose;
     const Vec shift = toPose.t() * (fromPosition - toPosition);
-    const auto map = [&](double depth) {  // From pixel to pixel for a plane at this depth. Without a depth it is very far away
+    const auto map = [&](double depth) {
         Mat m = rotation * (from.m * K).inv();
         for(int i = 0; i < 3 && depth > 0; ++i) m(i, 2) += shift[i] / depth;
         return Mat(to.m * K * m);
@@ -204,7 +203,7 @@ TEST_CASE("a moved detection is the smallest rectangle around its moved corners,
     SpatialImgDetection s(*d.boundingBox, dai::Point3f(position[0] / mm, position[1] / mm, position[2] / mm), "name", 0.7f, 5);
     s.setBoundingBox(*d.boundingBox, from.w, from.h);
     std::vector<dai::SpatialKeypoint> spatialPoints;
-    std::vector<Vec> distant, atBox, own;  // The moved keypoints: without a depth, at the depth of the detection, at their own depth
+    std::vector<Vec> distant, atBox, own;
     for(const auto& p : points) {
         const double depth = std::array{0., 0., -2., 700., 2000.}[r.integer(0, 4)];
         spatialPoints.emplace_back(dai::Point2f(p.imageCoordinates.x, p.imageCoordinates.y),
@@ -221,8 +220,8 @@ TEST_CASE("a moved detection is the smallest rectangle around its moved corners,
     CHECK(dai::utility::serialize(d.getKeypoints()) == dai::utility::serialize(points));
     CHECK(dai::utility::serialize(s.getKeypoints()) == dai::utility::serialize(spatialPoints));
     const auto flatCorners = corners(map(0), cx, cy, w, h, angle), q = corners(map(z), cx, cy, w, h, angle);
-    if(angle == 0 && (!normalized || (d.xmax <= 1 && d.ymax <= 1)) && r.integer(0, 1)) d.boundingBox.reset(), s.boundingBox.reset();  // Only the bounds
-    const auto checkPosition = [&](const dai::Point3f& p, const dai::Point3f& before, double mm) {  // A few rounding steps of float32. No depth: no change
+    if(angle == 0 && (!normalized || (d.xmax <= 1 && d.ymax <= 1)) && r.integer(0, 1)) d.boundingBox.reset(), s.boundingBox.reset();
+    const auto checkPosition = [&](const dai::Point3f& p, const dai::Point3f& before, double mm) {
         const Vec old = Vec(before.x, before.y, before.z) * mm, expected = before.z > 0 ? rotation * old + shift : old;
         CHECK(cv::norm(Vec(p.x, p.y, p.z) * mm - expected) <= 1e-6 * (cv::norm(old) + cv::norm(shift)));
     };
@@ -295,7 +294,7 @@ TEMPLATE_TEST_CASE("a mask comes back pixel by pixel, by index and by class", ""
     CHECK((message.getSegmentationMaskWidth() == 0 && message.getSegmentationMaskHeight() == 0));
     CHECK((!message.getMaskData() && !message.getSegmentationMask() && !message.getCvSegmentationMask() && !message.getCvSegmentationMaskByIndex(0)
            && !message.getCvSegmentationMaskByClass(0)));
-    const int way = r.integer(0, h > 1 ? 3 : 2);  // One row of a larger cv::Mat is continuous
+    const int way = r.integer(0, h > 1 ? 3 : 2);
     if(way == 0) message.setSegmentationMask(std::vector<uint8_t>(m.datastart, m.dataend), w, h);
     if(way == 1) message.setSegmentationMask(*frameOf(m));
     if(way == 2) message.setCvSegmentationMask(m);
@@ -315,7 +314,7 @@ TEMPLATE_TEST_CASE("a mask comes back pixel by pixel, by index and by class", ""
     for(int i = 0; i < w * h; ++i) {
         const int v = m.data[i];
         byIndex.data[i] = v == index ? 0 : 255;
-        byClass.data[i] = v < std::min(n, 255) && int(message.detections[v].label) == label ? 0 : 255;  // 255 is "no detection"
+        byClass.data[i] = v < std::min(n, 255) && int(message.detections[v].label) == label ? 0 : 255;
     }
     CHECK(cv::countNonZero(*message.getCvSegmentationMaskByIndex(index) != byIndex) == 0);
     CHECK(cv::countNonZero(*message.getCvSegmentationMaskByClass(label) != byClass) == 0);
@@ -393,7 +392,7 @@ TEMPLATE_TEST_CASE("keypoints from a list or from points replace the points and 
     for(auto& p : before) p.imageCoordinates.z = 3, p.confidence = 0.5f, p.label = 4, p.labelName = "nose";
     const std::vector<dai::Point3f> points{{1, 2, 3}, {4, 5, 6}, {7, 8, 9}};
     TestType d;
-    CHECK_THROWS_AS(d.setEdges({{0, 1}}), std::runtime_error);  // Without keypoints
+    CHECK_THROWS_AS(d.setEdges({{0, 1}}), std::runtime_error);
     d.setKeypoints(before);
     CHECK(dai::utility::serialize(*d.keypoints) == dai::utility::serialize(before));
     d.setKeypoints(points);

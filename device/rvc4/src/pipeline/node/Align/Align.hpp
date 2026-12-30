@@ -98,7 +98,7 @@ class Align : public ::dai::node::Align {
     void refreshTransformations(std::shared_ptr<Buffer> inputMsg, std::shared_ptr<Buffer> alignToMsg, bool inputFromGroup);
 
     bool calibrationSet = false;
-    bool mapsBuilt = false;  // Maps were built at least once; later rebuilds are logged.
+    bool mapsBuilt = false;
 
     std::array<std::array<float, 3>, 3> depthSourceIntrinsics;
     std::array<std::array<float, 3>, 3> alignSourceIntrinsics;

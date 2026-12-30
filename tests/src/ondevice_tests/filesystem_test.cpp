@@ -3,7 +3,6 @@
 
 using namespace Catch::Matchers;
 
-// Include depthai library
 #include <cstdio>
 #if(__cplusplus >= 201703L) || (_MSVC_LANG >= 201703L)
     #include <filesystem>
@@ -62,7 +61,6 @@ TEST_CASE("std::filesystem::path with NN blobs") {
     dai::Pipeline pipeline;
     auto nn = pipeline.create<dai::node::NeuralNetwork>();
 
-    // attempt to use a non-existing blob at a utf-8 path
 #if defined(_WIN32) && defined(_MSC_VER)
     REQUIRE_THROWS_WITH(nn->setBlobPath(PATH4), ContainsSubstring("Cannot load blob") && ContainsSubstring("not convertible"));
     REQUIRE_THROWS_WITH(nn->setBlobPath(strPath), ContainsSubstring("Cannot load blob") && ContainsSubstring("not convertible"));
@@ -74,7 +72,6 @@ TEST_CASE("std::filesystem::path with NN blobs") {
     REQUIRE_THROWS_WITH(nn->setBlobPath(daiPath), ContainsSubstring("Cannot load blob") && ContainsSubstring(daiPath.string()));
 #endif
 
-    // use blob at known test path
     const std::filesystem::path blobPath(BLOB_PATH);
     const std::filesystem::path diaPath2(BLOB_PATH);
     const std::filesystem::path diaPath3(blobPath);
@@ -90,7 +87,6 @@ TEST_CASE("std::filesystem::path with NN blobs") {
     REQUIRE_NOTHROW(nn->setBlobPath(diaPath4));
     nn->getAssetManager().remove("__blob");
 
-    // use blob at known test path with std::filesystem
 #if defined(__cpp_lib_filesystem)
     std::filesystem::path stdPath(BLOB_PATH);
     REQUIRE_NOTHROW(nn->setBlobPath(stdPath));

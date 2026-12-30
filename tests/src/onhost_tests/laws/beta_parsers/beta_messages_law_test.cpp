@@ -68,7 +68,7 @@ TEST_CASE("classes and predictions are drawn as lines of text, one below the oth
     auto classes = stamped(r, Classifications{});
     auto predictions = stamped(r, Predictions{});
     classes.scores = randomFloats(r, seed % 9, 0, 1);
-    std::sort(classes.scores.rbegin(), classes.scores.rend());  // As the parsers emit them (Classifications.hpp)
+    std::sort(classes.scores.rbegin(), classes.scores.rend());
     std::vector<std::string> best, all;
     for(const float score : classes.scores) {
         classes.classes.push_back("c" + std::to_string(all.size()));
@@ -153,7 +153,7 @@ TEST_CASE("a map is drawn with the OpenCV colours of its values, 0..1 or 0..255"
     if(kind == 1) values[0] = 1;
     if(kind == 2)
         for(const float special : {NAN, INFINITY, -INFINITY, 3e9f, -3e9f, 8.4e6f, -1.5f, 0.f, 1.f}) values[r.g() % values.size()] = special;
-    const bool scaled = std::any_of(values.begin(), values.end(), [](float v) { return v < 1; });  // depthai-nodes: np.any(mask < 1)
+    const bool scaled = std::any_of(values.begin(), values.end(), [](float v) { return v < 1; });
     auto m = stamped(r, Map2D(values, w, h));
     const bool placed = r.integer(0, 1);
     if(!placed) m.transformation.reset();
