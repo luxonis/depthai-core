@@ -3,6 +3,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -37,7 +38,7 @@ float Measurements::getAvgCpuLoad(const cpuData& entry1, const cpuData& entry2) 
 }
 
 float Measurements::getProcessAvgCpuLoad(const cpuData& totalStart, const cpuData& totalEnd) {
-    const size_t currentProcessCpuTicks = readProcessCpuTicks();
+    const double currentProcessCpuTicks = readProcessCpuTicks();
     const float activeTime = static_cast<float>(getCpuActiveTime(totalEnd) - getCpuActiveTime(totalStart));
     const float idleTime = static_cast<float>(getCpuIdleTime(totalEnd) - getCpuIdleTime(totalStart));
     const float systemDelta = activeTime + idleTime;
@@ -50,42 +51,8 @@ float Measurements::getProcessAvgCpuLoad(const cpuData& totalStart, const cpuDat
     return average;
 }
 
-size_t Measurements::readProcessCpuTicks() {
-    pid_t pid = getpid();
-    std::string statPath = "/proc/" + std::to_string(pid) + "/stat";
-    std::ifstream statFile(statPath);
-
-    if(!statFile) {
-        logger->error("Failed to open {}", statPath);
-        return 0;
-    }
-
-    std::string line;
-    if(!std::getline(statFile, line)) {
-        logger->error("Failed to read from {}", statPath);
-        return 0;
-    }
-
-    size_t startComm = line.find('(');  // comm in the parentheses can contain spaces: parse after the last ')'
-    size_t endComm = line.rfind(')');
-    if(startComm == std::string::npos || endComm == std::string::npos) {
-        logger->error("Invalid format in {}", statPath);
-        return 0;
-    }
-
-    std::istringstream iss(line.substr(endComm + 2));  // Skip ") "
-    std::string state;
-    size_t field;
-    iss >> state;  // Field 3: state
-
-    for(int i = 4; i <= 13; ++i) {
-        iss >> field;
-    }
-
-    size_t utime, stime;
-    iss >> utime >> stime;
-
-    return utime + stime;
+double Measurements::readProcessCpuTicks() {
+    return static_cast<double>(std::clock()) / CLOCKS_PER_SEC * sysconf(_SC_CLK_TCK);
 }
 
 void Measurements::readStatsCpu(std::vector<cpuData>& entries, cpuData& total) {

@@ -42,8 +42,6 @@ class Align : public ::dai::node::Align {
     void run() override;
 
    private:
-    static const bool PRINT_DEBUG;
-
     struct FramePools {
         std::shared_ptr<Pool<ImgFrame>> intermediate, output;
         uint32_t intermediateFrameSize = 0;

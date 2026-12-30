@@ -16,6 +16,7 @@ function(add_default_flags target)
         # The project is C++17. A newer Clang only warns about a C++20 feature (for example a lambda that captures
         # a structured binding), but the older Apple Clang of the macOS release builds stops with an error.
         add_flag(${target} -Werror=c++20-extensions)
+        add_flag(${target} -Wno-variadic-macro-arguments-omitted)
         if(DEPTHAI_WERROR)
             target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Werror>)
             # GCC finds these two after inlining, mostly in standard library code, and the results change when
