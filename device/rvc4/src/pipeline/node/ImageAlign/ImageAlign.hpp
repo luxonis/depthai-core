@@ -29,8 +29,6 @@ class ImageAlign : public ::dai::node::ImageAlign {
     void run() override;
 
    private:
-    static const bool PRINT_DEBUG;
-
     std::pair<bool, std::string> allocatePools(
         int width, int height, int alignWidth, int alignHeight, ImgFrame::Type inputFrameType, uint32_t warp1MinSize, uint32_t warp2MinSize);
     void initialize(const std::shared_ptr<ImgFrame>& inputImg,

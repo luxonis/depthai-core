@@ -37,6 +37,6 @@ class Measurements {
    private:
     size_t getCpuIdleTime(const cpuData& e);
     size_t getCpuActiveTime(const cpuData& e);
-    size_t readProcessCpuTicks();
-    size_t prevProcessCpuTicks = 0;
+    static double readProcessCpuTicks();
+    double prevProcessCpuTicks = 0;
 };
