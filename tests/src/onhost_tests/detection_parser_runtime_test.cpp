@@ -90,18 +90,16 @@ TEST_CASE("DetectionParser updates runtime thresholds", "[detection-parser-runti
                 // Wake a parser that may have checked for config before blocking on its input.
                 input->send(data);
                 getOutput();
+            } else {
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                do {
+                    input->send(data);
+                } while(getOutput()->detections.size() != expected && std::chrono::steady_clock::now() < deadline);
             }
         }
-        const int attempts = TEST_ON_DEVICE && !syncConfig ? 3 : 1;
-        for(int attempt = 0; attempt < attempts; ++attempt) {
-            if(syncConfig) sendConfig();
-            input->send(data);
-            auto result = getOutput();
-            if(result->detections.size() == expected || attempt == attempts - 1) {
-                REQUIRE(result->detections.size() == expected);
-                break;
-            }
-        }
+        if(syncConfig) sendConfig();
+        input->send(data);
+        REQUIRE(getOutput()->detections.size() == expected);
     };
     checkCount(yolo ? 1 : 2, false);
     config->setConfidenceThreshold(0.9f);
