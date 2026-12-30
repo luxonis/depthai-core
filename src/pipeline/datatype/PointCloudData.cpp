@@ -1,6 +1,5 @@
 #include "depthai/pipeline/datatype/PointCloudData.hpp"
 
-#include <memory>
 #include <stdexcept>
 
 #include "depthai/common/Point3f.hpp"

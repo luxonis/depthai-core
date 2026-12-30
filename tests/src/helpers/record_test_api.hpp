@@ -68,7 +68,7 @@ inline std::shared_ptr<dai::RecordControl> startControl() {
     return dai::RecordControl::start();
 }
 inline std::shared_ptr<dai::RecordControl> startControl(std::int64_t maxFrames, std::int64_t maxDurationMs) {
-    return dai::RecordControl::start(static_cast<std::int32_t>(maxFrames), static_cast<std::int32_t>(maxDurationMs));
+    return dai::RecordControl::start(static_cast<std::int32_t>(maxFrames), std::chrono::milliseconds(maxDurationMs));
 }
 inline std::shared_ptr<dai::RecordControl> stopControl() {
     return dai::RecordControl::stop();

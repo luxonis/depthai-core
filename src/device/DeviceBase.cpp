@@ -4,20 +4,13 @@
 #include <spdlog/fmt/ostr.h>
 
 #include <algorithm>
-#include <array>
-#include <cctype>
 #include <chrono>
-#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
-#include <iostream>
 #include <mutex>
 #include <optional>
-#include <random>
 #include <set>
-#include <sstream>
 #include <stdexcept>
 #include <system_error>
 #include <thread>
@@ -26,8 +19,6 @@
 #include "DeviceLogger.hpp"
 #include "XLink/XLink.h"
 #include "XLink/XLinkTime.h"
-#include "depthai-bootloader-shared/Bootloader.hpp"
-#include "depthai-bootloader-shared/XLinkConstants.hpp"
 #include "depthai/build/version.hpp"
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/device/CrashDump.hpp"
@@ -36,8 +27,6 @@
 #include "depthai/log/LogLevel.hpp"
 #include "depthai/log/LogMessage.hpp"
 #include "depthai/pipeline/Assets.hpp"
-#include "depthai/pipeline/node/internal/XLinkIn.hpp"
-#include "depthai/pipeline/node/internal/XLinkOut.hpp"
 #include "depthai/utility/Serialization.hpp"
 #include "depthai/xlink/XLinkConstants.hpp"
 #include "device/CrashDumpManager.hpp"
@@ -48,11 +37,11 @@
 #include "nanorpc/packer/nlohmann_msgpack.h"
 #include "pipeline/Pipeline.hpp"
 #include "properties/GlobalProperties.hpp"
-#include "spdlog/details/os.h"
 #include "spdlog/fmt/bin_to_hex.h"
 #include "spdlog/fmt/chrono.h"
 #include "spdlog/sinks/stdout_color_sinks.h"
 #include "spdlog/spdlog.h"
+#include "utility/CallbackRegistry.hpp"
 #include "utility/EepromDataParser.hpp"
 #include "utility/Environment.hpp"
 #include "utility/HolisticRecordReplay.hpp"
@@ -392,6 +381,8 @@ class DeviceBase::Impl {
     DeviceLogger logger{"host", {Logging::getInstance().callbackSink, stdoutColorSink}};
 
     std::thread startupNotificationsThread;
+
+    utility::CallbackRegistry<LogMessage> logCallbacks;
 
     mutable std::mutex activeTelemetryPipelineIdMtx;  // A copy: device threads send telemetry and must not own the pipeline
     std::string activeTelemetryPipelineId;
@@ -1380,14 +1371,8 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
                             pimpl->reportImuFailure(*this, msg.nodeIdName, msg.payload);
                         }
 
-                        {
-                            std::unique_lock<std::mutex> l(logCallbackMapMtx);
-                            for(const auto& msg : messages) {
-                                for(const auto& kv : logCallbackMap) {
-                                    const auto& cb = kv.second;
-                                    if(cb) cb(msg);
-                                }
-                            }
+                        for(const auto& msg : messages) {
+                            pimpl->logCallbacks.forEach([&](const std::function<void(LogMessage)>& callback) { callback(msg); });
                         }
 
                     } catch(const nlohmann::json::exception& ex) {
@@ -1892,10 +1877,12 @@ std::optional<Version> DeviceBase::getBootloaderVersion() {
 
 std::string DeviceBase::getOSVersion() {
     std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
-    if(!pimpl->osVersion) {
-        pimpl->osVersion = getPlatform() == Platform::RVC4 ? pimpl->rpcCallChecked<std::string>("getOSVersion") : std::string{};
+    auto& osVersion = pimpl->osVersion;
+    if(!osVersion) {
+        auto version = getPlatform() == Platform::RVC4 ? pimpl->rpcCallChecked<std::string>("getOSVersion") : std::string{};
+        osVersion = std::move(version);
     }
-    return *pimpl->osVersion;
+    return *osVersion;
 }
 
 bool DeviceBase::isPipelineRunning() {
@@ -2087,22 +2074,11 @@ ProfilingData DeviceBase::getProfilingData() {
 }
 
 int DeviceBase::addLogCallback(const std::function<void(LogMessage)>& callback) {
-    std::unique_lock<std::mutex> l(logCallbackMapMtx);
-
-    int id = uniqueCallbackId++;
-
-    logCallbackMap[id] = callback;
-
-    return id;
+    return pimpl->logCallbacks.add(callback);
 }
 
 bool DeviceBase::removeLogCallback(int callbackId) {
-    std::unique_lock<std::mutex> l(logCallbackMapMtx);
-
-    if(logCallbackMap.count(callbackId) == 0) return false;
-
-    logCallbackMap.erase(callbackId);
-    return true;
+    return pimpl->logCallbacks.remove(callbackId);
 }
 
 void DeviceBase::registerCrashdumpCallback(std::function<void(std::shared_ptr<CrashDump>)> callback) {

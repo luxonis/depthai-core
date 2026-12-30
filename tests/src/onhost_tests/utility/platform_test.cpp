@@ -288,7 +288,7 @@ TEST_CASE("SharedMemory enforces Rule of Five and safe lifecycle", "[platform][S
 
             // Move construction transfers ownership cleanly.
             dai::SharedMemory moved(std::move(shm));
-            REQUIRE(shm.getFd() == -1);
+            REQUIRE(shm.getFd() == -1);  // NOLINT(bugprone-use-after-move): the test checks the moved-from state
             REQUIRE(shm.getData().empty());
             REQUIRE(moved.getSize() == 32);
             REQUIRE(moved.getData()[0] == 0xAB);
@@ -301,7 +301,7 @@ TEST_CASE("SharedMemory enforces Rule of Five and safe lifecycle", "[platform][S
             REQUIRE(countOpenFds() == fdsBefore + 2);
             const long sourceFd = moved.getFd();
             target = std::move(moved);
-            REQUIRE(moved.getFd() == -1);
+            REQUIRE(moved.getFd() == -1);  // NOLINT(bugprone-use-after-move): the test checks the moved-from state
             REQUIRE(moved.getData().empty());
             REQUIRE(target.getFd() == sourceFd);
             REQUIRE(target.getSize() == 32);
@@ -309,7 +309,7 @@ TEST_CASE("SharedMemory enforces Rule of Five and safe lifecycle", "[platform][S
             REQUIRE(target.getData()[31] == 0xCD);
             REQUIRE(countOpenFds() == fdsBefore + 1);
             moved = std::move(target);
-            REQUIRE(target.getFd() == -1);
+            REQUIRE(target.getFd() == -1);  // NOLINT(bugprone-use-after-move): the test checks the moved-from state
             REQUIRE(moved.getFd() == sourceFd);
             REQUIRE(countOpenFds() == fdsBefore + 1);
 

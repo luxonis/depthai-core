@@ -4,7 +4,6 @@
 #include <spdlog/spdlog.h>
 
 #include <memory>
-#include <sstream>
 
 #ifdef DEPTHAI_HAVE_BETA
     #include "depthai/beta/datatype/ClassificationSequenceParserConfig.hpp"
@@ -89,7 +88,6 @@
 #include "depthai/pipeline/datatype/TransformData.hpp"
 #include "depthai/pipeline/datatype/VppConfig.hpp"
 #include "depthai/utility/Serialization.hpp"
-#include "pipeline/datatype/ObjectTrackerConfig.hpp"
 #include "utility/SharedMemory.hpp"
 #include "utility/VectorMemory.hpp"
 #include "xlink/XLinkStream.hpp"

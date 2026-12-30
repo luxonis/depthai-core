@@ -280,8 +280,9 @@ void RFDETRParser::run() {
                                                                          detections.segmentationMask,
                                                                          detections.maskWidth,
                                                                          detections.maskHeight);
-        if(nnData->transformation.has_value()) {
-            utilities::DetectionUtils::setTransformationAndBounds(*message, *nnData->transformation);
+        const auto& transformation = nnData->transformation;
+        if(transformation.has_value()) {
+            utilities::DetectionUtils::setTransformationAndBounds(*message, *transformation);
         }
         message->setBufferMetadataFrom(nnData);
 

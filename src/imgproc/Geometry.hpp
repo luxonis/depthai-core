@@ -65,10 +65,10 @@ class Mat3 {
         return Mat3({1, 0, 0, 0, 1, 0, 0, 0, 1});
     }
     double operator()(int row, int col) const {
-        return m[static_cast<std::size_t>(row * 3 + col)];
+        return m[static_cast<std::size_t>(row) * 3 + static_cast<std::size_t>(col)];
     }
     double& operator()(int row, int col) {
-        return m[static_cast<std::size_t>(row * 3 + col)];
+        return m[static_cast<std::size_t>(row) * 3 + static_cast<std::size_t>(col)];
     }
     const std::array<double, 9>& values() const {
         return m;

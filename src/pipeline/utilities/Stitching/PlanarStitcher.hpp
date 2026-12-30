@@ -30,7 +30,6 @@ class PlanarStitcher {  // Inputs must share one origin socket; geometry is buil
     };
 
     void setConfig(const Config& config);  // Drops everything built from the previous config
-    const Config& getConfig() const;
 
     void reset();
 

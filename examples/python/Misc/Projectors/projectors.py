@@ -35,7 +35,6 @@ with dai.Pipeline(device) as pipeline:
 
         key = cv2.waitKey(1)
         if key == ord('q'):
-            pipeline.stop()
             break
         elif key == ord("w"):
             dot_intensity += DOT_STEP

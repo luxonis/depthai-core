@@ -306,7 +306,7 @@ void runTurnedSourceTest(bool runOnHost) {
         const dai::ImgTransformation plainTransformation(SIZE, SIZE, k, dai::CameraModel::Perspective, {}, sourceExtrinsics);
         auto turnedTransformation = plainTransformation;
         if(turn.flip) turnedTransformation.addFlipHorizontal();
-        if(turn.angle != 0.0f) turnedTransformation.addRotation(turn.angle, dai::Point2f(SIZE / 2, SIZE / 2, false));
+        if(turn.angle != 0.0f) turnedTransformation.addRotation(turn.angle, dai::Point2f(SIZE / 2.0f, SIZE / 2.0f, false));
 
         cv::Mat plain(SIZE, SIZE, isDepth ? CV_16UC1 : CV_8UC1);
         for(int y = 0; y < SIZE; ++y) {
@@ -446,7 +446,7 @@ void runTurnedDistortedSourceTest(bool runOnHost) {
         CAPTURE(turn.angle, turn.flip);
         auto turnedTransformation = plainTransformation;
         if(turn.flip) turnedTransformation.addFlipHorizontal();
-        if(turn.angle != 0.0f) turnedTransformation.addRotation(turn.angle, dai::Point2f(W / 2, H / 2, false));
+        if(turn.angle != 0.0f) turnedTransformation.addRotation(turn.angle, dai::Point2f(W / 2.0f, H / 2.0f, false));
         const cv::Mat toTurned = dai::matrix::matrix3x3ToCvMat(turnedTransformation.getMatrix());
 
         for(const bool isDepth : {false, true}) {

@@ -1,4 +1,3 @@
-import time
 import depthai as dai
 
 from argparse import ArgumentParser

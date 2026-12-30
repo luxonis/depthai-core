@@ -118,6 +118,35 @@ TEST_CASE("DetectionParser updates runtime thresholds", "[detection-parser-runti
     REQUIRE(parser->getIouThreshold() == Catch::Approx(0.3f));
 }
 
+TEST_CASE("DetectionParser with a set input size decodes MobileNet NNData without a transformation", "[detection-parser-runtime]") {
+    const bool yolo = GENERATE(false, true);
+    dai::Pipeline pipeline(false);
+    auto parser = pipeline.create<dai::node::DetectionParser>();
+    parser->setRunOnHost(true);
+    parser->setNNFamily(yolo ? DetectionNetworkType::YOLO : DetectionNetworkType::MOBILENET);
+    parser->setInputImageSize(16, 8);
+    parser->setNumClasses(1);
+    parser->setCoordinateSize(4);
+    parser->setSubtype("yolov6r2");
+    parser->setStrides({8});
+    parser->setConfidenceThreshold(0.25f);
+    parser->setIouThreshold(0.3f);
+    auto input = parser->input.createInputQueue();
+    auto output = parser->out.createOutputQueue();
+    pipeline.start();
+
+    auto withoutTransformation = makeDetections(yolo);
+    withoutTransformation->transformation.reset();
+    input->send(withoutTransformation);
+    if(yolo) input->send(makeDetections(yolo));
+    bool timedOut = false;
+    auto result = output->get<dai::ImgDetections>(std::chrono::seconds(5), timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(result != nullptr);
+    REQUIRE(result->detections.size() == (yolo ? 1 : 2));
+    REQUIRE(result->transformation.has_value() == yolo);
+}
+
 TEST_CASE("DetectionParserConfig serialization roundtrip", "[detection-parser-runtime]") {
     auto config = std::make_shared<dai::DetectionParserConfig>();
     config->setConfidenceThreshold(0.65f);

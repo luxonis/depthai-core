@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <csignal>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -195,7 +194,7 @@ void DetectionParser::configureYOLONetworkParser(DetectionParserOptions& parser,
         }
     }
 
-    parser.decodeSegmentation = decodeSegmentationResolver(*head.outputs);
+    parser.decodeSegmentation = head.outputs.has_value() && decodeSegmentationResolver(*head.outputs);
 
     if(metadata.nKeypoints) {
         parser.decodeKeypoints = true;
@@ -329,13 +328,17 @@ bool DetectionParser::decodeSegmentationResolver(const std::vector<std::string>&
 void DetectionParser::setNNArchiveBlob(const NNArchive& nnArchive) {
     DAI_CHECK_V(nnArchive.getModelType() == dai::model::ModelType::BLOB, "NNArchive type is not BLOB");
     setConfig(nnArchive.getVersionedConfig());
-    setBlob(nnArchive.getBlob().value());
+    const auto blob = nnArchive.getBlob();
+    DAI_CHECK(blob.has_value(), "NNArchive has no blob");
+    setBlob(*blob);
 }
 
 void DetectionParser::setNNArchiveSuperblob(const NNArchive& nnArchive, int numShaves) {
     DAI_CHECK_V(nnArchive.getModelType() == dai::model::ModelType::SUPERBLOB, "NNArchive type is not SUPERBLOB");
     setConfig(nnArchive.getVersionedConfig());
-    setBlob(nnArchive.getSuperBlob()->getBlobWithNumShaves(numShaves));
+    auto superBlob = nnArchive.getSuperBlob();
+    DAI_CHECK(superBlob.has_value(), "NNArchive has no superblob");
+    setBlob(superBlob->getBlobWithNumShaves(numShaves));
 }
 
 void DetectionParser::setNNArchiveOther(const NNArchive& nnArchive) {
@@ -523,6 +526,7 @@ void DetectionParser::run() {
     runtimeProperties.parser.confidenceThreshold = initialConfig->getConfidenceThreshold();
     runtimeProperties.parser.iouThreshold = initialConfig->getIouThreshold();
     const bool inputConfigSync = inputConfig.getWaitForMessage();
+    bool warnedNoTransformation = false;
 
     using namespace std::chrono;
     while(mainLoop()) {
@@ -548,15 +552,20 @@ void DetectionParser::run() {
         auto tAfterMessageBeginning = steady_clock::now();
         dai::NNData& inputData = *sharedInputData;
 
-        if(!imgSizesSet) {
-            const bool containsTransformation = inputData.transformation.has_value();
-            if(containsTransformation) {
-                std::tie(imgWidth, imgHeight) = inputData.transformation->getSize();
-            } else {
-                logger->warn("No image size provided for detection parser. Skipping processing and sending empty detections.");
-                continue;
+        const auto& transformation = inputData.transformation;
+        if(transformation.has_value()) {
+            if(!imgSizesSet) {
+                std::tie(imgWidth, imgHeight) = transformation->getSize();
+                imgSizesSet = true;
             }
-            imgSizesSet = true;
+        } else if(!imgSizesSet || properties.parser.nnFamily != DetectionNetworkType::MOBILENET) {
+            if(!warnedNoTransformation) {
+                logger->warn(
+                    "NNData has no transformation, so the detection parser cannot get the input image size. It skips these messages and sends no "
+                    "detections for them.");
+                warnedNoTransformation = true;
+            }
+            continue;
         }
 
         switch(properties.parser.nnFamily) {

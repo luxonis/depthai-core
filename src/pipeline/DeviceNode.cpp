@@ -2,10 +2,7 @@
 
 #include <spdlog/async_logger.h>
 
-#include <ratio>
-
 #include "depthai/pipeline/Pipeline.hpp"
-#include "spdlog/fmt/fmt.h"
 
 namespace dai {
 

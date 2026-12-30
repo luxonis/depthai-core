@@ -47,7 +47,6 @@ with dai.Pipeline() as pipeline:
     monoRightOut.link(stereo.right)
 
     colorOut = colorCamOut.createOutputQueue()
-    rightOut = monoRightOut.createOutputQueue()
     stereoOut = stereo.depth.createOutputQueue()
 
     pipeline.start()
@@ -79,4 +78,3 @@ with dai.Pipeline() as pipeline:
 
         if cv2.waitKey(1) == ord('q'):
             break
-    pipeline.stop()
