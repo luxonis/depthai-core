@@ -938,7 +938,6 @@ void segmentationDecode(const dai::NNData& nnData,
             coeffs(ch) = mask.get(ch, c.rowIndex, c.columnIndex);
         }
         // TODO (aljaz) perform operations on ROI only instead of the full resolution
-        // Eigen::MatrixXf roiMatrix = protoMatrix.block(0, y0 * protoWidth + x0, protoChannels, (y1 - y0) * (x1 - x0));
 
         maskFromCoeffs(protoMatrix, coeffs);
 

@@ -30,30 +30,6 @@ NNData::NNData(size_t size) : NNData() {
     data = mem;
 }
 
-//         // Add entry in tensors
-//         // TODO(themarpe) - refactor with proper way off specifying tensors
-//         TensorInfo info;
-//         info.dataType = dataType;
-//         info.numDimensions = 1;
-//         info.dims.push_back(kv.second.size());
-//         info.strides.push_back(sizeofTensorInfoDataType(dataType));
-//         info.name = kv.first;
-//         info.offset = static_cast<unsigned int>(offset);
-//         tensors.push_back(info);
-//     }
-
-//         // Add entry in tensors
-//         // TODO(themarpe) - refactor with proper way off specifying tensors
-//         TensorInfo info;
-//         info.dataType = dataType;
-//         info.numDimensions = 1;
-//         info.dims.push_back(kv.second.size());
-//         info.strides.push_back(sizeofTensorInfoDataType(dataType));
-//         info.name = kv.first;
-//         info.offset = static_cast<unsigned int>(offset);
-//         tensors.push_back(info);
-//     }
-
 #ifndef RVC2_FW
 uint16_t NNData::fp32_to_fp16(float value) {
     return fp16_ieee_from_fp32_value(value);

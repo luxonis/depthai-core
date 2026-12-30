@@ -1707,13 +1707,6 @@ void PipelineImpl::start() {
     std::lock_guard<std::mutex> lock(stateMtx);
     // TODO(themarpe) - add mutex and set running up ahead
 
-    // TODO(Morato) - add back in when more nodes are tested
-    // for(const auto& node : getAllNodes()) {
-    //     if (node->needsBuild()) {
-    //         throw std::runtime_error(fmt::format("Node '{}' was not built", node->getName()));
-    //     }
-    // }
-
     for(const auto& node : getAllNodes()) {
         if(auto* threaded = dynamic_cast<ThreadedNode*>(node.get())) threaded->pimpl->useProcessLogPool();  // build stages log too
     }
