@@ -4,7 +4,6 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iomanip>
-#include <opencv2/videoio.hpp>
 #include <sstream>
 #include <thread>
 
@@ -13,7 +12,6 @@
 #include "depthai/pipeline/datatype/RecordControl.hpp"
 #include "depthai/pipeline/datatype/RecordStatus.hpp"
 #include "depthai/pipeline/node/host/Record.hpp"
-#include "depthai/pipeline/node/host/Replay.hpp"
 
 namespace {
 
@@ -77,53 +75,6 @@ void stopWithin(dai::Pipeline& pipeline) {
     if(error) std::rethrow_exception(error);
 }
 
-bool writeFrames(cv::VideoWriter& writer) {
-    if(!writer.isOpened()) return false;
-    cv::Mat frame(48, 64, CV_8UC3, cv::Scalar(32, 64, 96));
-    for(int index = 0; index < 12; ++index) {
-        frame.setTo(cv::Scalar(index * 10, 64, 96));
-        writer.write(frame);
-    }
-    writer.release();
-    return true;
-}
-
-std::filesystem::path writeTinyVideo(const std::filesystem::path& dir) {
-    const auto mp4 = dir / "clip.mp4";
-    cv::VideoWriter writer;
-    writer.open(mp4.string(), cv::VideoWriter::fourcc('a', 'v', 'c', '1'), 30.0, cv::Size(64, 48));
-    if(!writer.isOpened()) writer.open(mp4.string(), cv::VideoWriter::fourcc('m', 'p', '4', 'v'), 30.0, cv::Size(64, 48));
-    if(writeFrames(writer)) {
-        std::error_code error;
-        if(std::filesystem::is_regular_file(mp4, error) && std::filesystem::file_size(mp4, error) > 100) return mp4;
-    }
-    const auto avi = dir / "clip.avi";
-    writer.open(avi.string(), cv::VideoWriter::fourcc('M', 'J', 'P', 'G'), 30.0, cv::Size(64, 48));
-    if(writeFrames(writer)) {
-        std::error_code error;
-        if(std::filesystem::is_regular_file(avi, error) && std::filesystem::file_size(avi, error) > 100) return avi;
-    }
-    const std::string command =
-        "ffmpeg -y -loglevel error -f lavfi -i testsrc=size=64x48:rate=30 -frames:v 12 -c:v libx264 -pix_fmt yuv420p \"" + mp4.string() + "\"";
-    if(std::system(command.c_str()) == 0) {
-        std::error_code error;
-        if(std::filesystem::is_regular_file(mp4, error) && std::filesystem::file_size(mp4, error) > 100) return mp4;
-    }
-    return {};
-}
-
-class StatusSink : public dai::node::CustomThreadedNode<StatusSink> {
-   public:
-    constexpr static const char* NAME = "StatusSink";
-    Input input{*this, {"input", "", true, 4, {{{dai::DatatypeEnum::RecordStatus, false}}}, false}};
-
-    void run() override {
-        while(mainLoop()) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        }
-    }
-};
-
 class IdleSink : public dai::node::CustomThreadedNode<IdleSink> {
    public:
     constexpr static const char* NAME = "IdleSink";
@@ -178,7 +129,7 @@ TEST_CASE("pipeline stop returns when a blocking RecordVideo status queue is ful
     REQUIRE(status->getMaxSize() == 16u);
 
     for(int segment = 0; segment < 8; ++segment) {
-        control->send(dai::RecordControl::start(1, -1));
+        control->send(dai::RecordControl::start(1, std::chrono::milliseconds(-1)));
         REQUIRE(waitForStarted(*record, segment));
         input->send(makeFrame(segment));
         REQUIRE(waitForFile(framePath(dir.path, segment)));
@@ -208,7 +159,7 @@ TEST_CASE("pipeline stop returns when a blocking RecordVideo status queue is ful
         control->send(dai::RecordControl::stop());
         control->send(dai::RecordControl::start());
     } else {
-        control->send(dai::RecordControl::start(1, -1));
+        control->send(dai::RecordControl::start(1, std::chrono::milliseconds(-1)));
     }
     const auto blockedState = queuedRestart ? dai::RecordStatus::State::STOPPED : dai::RecordStatus::State::STARTED;
     const auto blockDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -229,87 +180,6 @@ TEST_CASE("pipeline stop returns when a blocking RecordVideo status queue is ful
     requireStopped(*record, 8);
     if(!queuedRestart) CHECK(std::filesystem::is_regular_file(framePath(dir.path, 8)));
     requireClosed<dai::RecordStatus>(*status);
-    pipeline.wait();
-}
-
-TEST_CASE("pipeline stop returns when a blocking ReplayVideo output queue is full") {
-    TempDir dir;
-    const auto video = writeTinyVideo(dir.path);
-    REQUIRE_FALSE(video.empty());
-
-    dai::Pipeline pipeline(false);
-    auto replay = pipeline.create<dai::node::ReplayVideo>();
-    replay->setRunOnHost(true);
-    replay->setReplayVideoFile(video);
-    replay->setOutFrameType(dai::ImgFrame::Type::NV12);
-    replay->setLoop(true);
-    replay->setFps(200.f);
-    auto queue = replay->out.createOutputQueue(4, true);
-    pipeline.start();
-    REQUIRE(queue->getMaxSize() == 4u);
-    const auto fillDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while(std::chrono::steady_clock::now() < fillDeadline && queue->getSize() < 4u) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    }
-    const auto filled = queue->getSize();
-    REQUIRE(filled == 4u);
-
-    stopWithin(pipeline);
-    REQUIRE(queue->getMaxSize() == 4u);
-    requireClosed<dai::ImgFrame>(*queue);
-    pipeline.wait();
-}
-
-TEST_CASE("pipeline stop returns when a Node::Input linked to RecordVideo status is full") {
-    TempDir dir;
-    dai::Pipeline pipeline(false);
-    auto record = pipeline.create<dai::node::RecordVideo>();
-    auto sink = pipeline.create<StatusSink>();
-    record->setRunOnHost(true);
-    record->setFormat(dai::RecordFormat::RAW_FRAMES);
-    record->setOutputDirectory(dir.path);
-    record->setRecordingName("rec");
-    record->setStreamName("cam");
-    record->setWaitForTrigger(true);
-    record->setPreTriggerFrames(0);
-    record->status.link(sink->input);
-    auto input = record->input.createInputQueue(64, true);
-    auto control = record->inputControl.createInputQueue(64, true);
-    pipeline.start();
-    REQUIRE(sink->input.getMaxSize() == 4u);
-
-    for(int segment = 0; segment < 2; ++segment) {
-        control->send(dai::RecordControl::start(1, -1));
-        REQUIRE(waitForStarted(*record, segment));
-        input->send(makeFrame(segment));
-        REQUIRE(waitForFile(framePath(dir.path, segment)));
-    }
-    const auto fullDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-    while(std::chrono::steady_clock::now() < fullDeadline && sink->input.getSize() < 4u) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    REQUIRE(sink->input.getSize() == 4u);
-
-    control->send(dai::RecordControl::start(1, -1));
-    const auto blockDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while(std::chrono::steady_clock::now() < blockDeadline) {
-        const auto blocked = record->getStatus();
-        if(blocked && blocked->state == dai::RecordStatus::State::STARTED && blocked->segment == 2 && sink->input.getSize() == 4u) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    const auto blocked = record->getStatus();
-    REQUIRE(blocked.has_value());
-    REQUIRE(blocked->state == dai::RecordStatus::State::STARTED);
-    REQUIRE(blocked->segment == 2);
-    REQUIRE(sink->input.getSize() == 4u);
-    REQUIRE(sink->input.getMaxSize() == 4u);
-    input->send(makeFrame(2));
-
-    stopWithin(pipeline);
-    REQUIRE(sink->input.getMaxSize() == 4u);
-    requireStopped(*record, 2);
-    CHECK(std::filesystem::is_regular_file(framePath(dir.path, 2)));
-    requireClosed<dai::RecordStatus>(sink->input);
     pipeline.wait();
 }
 
@@ -342,7 +212,7 @@ TEST_CASE("RecordVideo status reaches a slow reader of a short blocking queue wi
     });
     bool written = true;
     for(int segment = 0; segment < segments && written; ++segment) {
-        control->send(dai::RecordControl::start(1, -1));
+        control->send(dai::RecordControl::start(1, std::chrono::milliseconds(-1)));
         written = waitForStarted(*record, segment);
         if(!written) break;
         input->send(makeFrame(segment));

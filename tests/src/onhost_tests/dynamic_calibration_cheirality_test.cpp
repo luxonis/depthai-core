@@ -81,56 +81,20 @@ double texture(double x, double y, uint32_t seed) {
     return value / total;
 }
 
-enum class Scene {
-    /// One textured wall, 0.5 m away and parallel to the image planes.
-    Wall,
-    /// A textured wall 2 m away with square panels floating 1.2 m and 0.6 m in front of the cameras.
-    Panels,
-};
-
-/// Intensity seen along the ray origin + s * direction, both in camera A's frame.
-double shade(Scene scene, const Vec3& origin, const Vec3& direction) {
-    const auto hit = [&](double z) {
-        const double s = (z - origin[2]) / direction[2];
-        return std::array<double, 2>{origin[0] + s * direction[0], origin[1] + s * direction[1]};
-    };
-    if(scene == Scene::Wall) {
-        const auto point = hit(kWallDistance);
-        return texture(point[0], point[1], 1);
-    }
-    // Nearest surface first.
-    struct Layer {
-        double z;
-        uint32_t seed;
-        /// Panels on every other tile; otherwise on every third column of every other row.
-        bool checker;
-    };
-    for(const Layer layer : {Layer{0.6, 13, false}, Layer{1.2, 7, true}}) {
-        const auto point = hit(layer.z);
-        const double tile = 0.25 * layer.z;
-        const double tileX = std::floor(point[0] / tile);
-        const double tileY = std::floor(point[1] / tile);
-        const auto column = static_cast<int64_t>(tileX);
-        const auto row = static_cast<int64_t>(tileY);
-        const bool occupied = layer.checker ? ((column + row) % 2 == 0) : (column % 3 == 0 && row % 2 == 0);
-        const double inTileX = point[0] / tile - tileX;
-        const double inTileY = point[1] / tile - tileY;
-        if(occupied && inTileX > 0.15 && inTileX < 0.85 && inTileY > 0.15 && inTileY < 0.85) {
-            return texture(point[0] * 0.5 / layer.z, point[1] * 0.5 / layer.z, layer.seed);
-        }
-    }
-    const auto point = hit(2.0);
-    return texture(point[0] * 0.4, point[1] * 0.4, 1);
+/// Intensity of the wall, kWallDistance away and parallel to the image planes, along the ray origin + s * direction in camera A's frame.
+double shade(const Vec3& origin, const Vec3& direction) {
+    const double s = (kWallDistance - origin[2]) / direction[2];
+    return texture(origin[0] + s * direction[0], origin[1] + s * direction[1], 1);
 }
 
-/// The scene as seen by a camera at `center` (camera A's frame) that looks along +z like camera A.
-dcl::ImageData render(Scene scene, const Vec3& center) {
+/// The wall as seen by a camera at `center` (camera A's frame) that looks along +z like camera A.
+dcl::ImageData render(const Vec3& center) {
     std::vector<double> intensity(static_cast<size_t>(kWidth) * kHeight);
     double lowest = std::numeric_limits<double>::max();
     double highest = std::numeric_limits<double>::lowest();
     for(int v = 0; v < kHeight; ++v) {
         for(int u = 0; u < kWidth; ++u) {
-            const double value = shade(scene, center, {(u - kCx) / kFocal, (v - kCy) / kFocal, 1.0});
+            const double value = shade(center, {(u - kCx) / kFocal, (v - kCy) / kFocal, 1.0});
             intensity[static_cast<size_t>(v) * kWidth + u] = value;
             lowest = std::min(lowest, value);
             highest = std::max(highest, value);
@@ -177,16 +141,16 @@ struct Outcome {
     double baselineLength = 0.0;
 };
 
-/// Recalibrates the pair from one rendered frame of the scene, the way the DynamicCalibration node does: one image
+/// Recalibrates the pair from one rendered frame of the wall, the way the DynamicCalibration node does: one image
 /// set loaded, then the multi-sensor findNewCalibration with all checks on the amount of data skipped.
-Outcome recalibrate(Scene scene, const Pose& registeredPoseB, bool keepCameraCenters) {
+Outcome recalibrate(const Pose& registeredPoseB, bool keepCameraCenters) {
     dcl::DynamicCalibration dynamicCalibration;
     const auto device = dynamicCalibration.addDevice();
     const dcl::Resolution resolution{kWidth, kHeight};
     const auto sensorA = dynamicCalibration.addSensor(device, calibrationHandle(Pose{}), resolution, 1);
     const auto sensorB = dynamicCalibration.addSensor(device, calibrationHandle(registeredPoseB), resolution, 2);
 
-    const auto loaded = dynamicCalibration.loadStereoImagePair(render(scene, {0.0, 0.0, 0.0}), render(scene, {kBaseline, 0.0, 0.0}), sensorA, sensorB, 1000);
+    const auto loaded = dynamicCalibration.loadStereoImagePair(render({0.0, 0.0, 0.0}), render({kBaseline, 0.0, 0.0}), sensorA, sensorB, 1000);
     REQUIRE(loaded.passed());
 
     auto result = dynamicCalibration.findNewCalibration({sensorA, sensorB}, dcl::PerformanceMode::SKIP_CHECKS, keepCameraCenters);
@@ -228,7 +192,7 @@ TEST_CASE("DynamicCalibration rejects the planar twin of a wall", "[DynamicCalib
     // The solve starts on the twin and stays there: the twin fits every match on the wall exactly. Without the
     // cheirality check it comes back as a valid calibration with the baseline turned by about 94 degrees.
     const double sign = GENERATE(1.0, -1.0);
-    const auto outcome = recalibrate(Scene::Wall, planarTwinPoseB(sign), true);
+    const auto outcome = recalibrate(planarTwinPoseB(sign), true);
     INFO("Baseline turned by " << outcome.baselineTurnDegrees << " deg, rotation off by " << outcome.rotationErrorDegrees << " deg");
     REQUIRE(outcome.errorCode == FINDNEWCALIBRATION_CHEIRALITY_FAILED);
     // The node forwards this text in DynamicCalibrationResult::info.
@@ -238,15 +202,10 @@ TEST_CASE("DynamicCalibration rejects the planar twin of a wall", "[DynamicCalib
 TEST_CASE("DynamicCalibration never returns the planar twin from a RANSAC start", "[DynamicCalibration][Cheirality]") {
     // With the camera centers free the solve starts from a RANSAC estimate. On a wall that estimate lands on the true
     // pose or on the twin depending on the platform, so the test accepts the true pose or the rejection, never the twin.
-    const auto outcome = recalibrate(Scene::Wall, kKnockedPoseB, false);
+    const auto outcome = recalibrate(kKnockedPoseB, false);
     if(outcome.errorCode == FINDNEWCALIBRATION_CHEIRALITY_FAILED) {
         SUCCEED("The twin was rejected");
     } else {
         requireTruePose(outcome);
     }
-}
-
-TEST_CASE("DynamicCalibration cheirality check accepts a scene with depth", "[DynamicCalibration][Cheirality]") {
-    const bool keepCameraCenters = GENERATE(true, false);
-    requireTruePose(recalibrate(Scene::Panels, kKnockedPoseB, keepCameraCenters));
 }

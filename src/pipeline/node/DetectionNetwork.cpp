@@ -1,10 +1,7 @@
 #include "depthai/pipeline/node/DetectionNetwork.hpp"
 
 #include <nlohmann/json.hpp>
-#include <openvino/BlobReader.hpp>
 
-#include "archive.h"
-#include "archive_entry.h"
 #include "common/ModelType.hpp"
 #include "depthai/capabilities/ImgFrameCapability.hpp"
 #include "depthai/depthai.hpp"
@@ -13,7 +10,6 @@
 #include "nn_archive/NNArchiveVersionedConfig.hpp"
 #include "pipeline/DeviceNodeGroup.hpp"
 #include "pipeline/node/NeuralNetwork.hpp"
-#include "utility/ArchiveUtil.hpp"
 #include "utility/ErrorMacros.hpp"
 #include "utility/PimplImpl.hpp"
 

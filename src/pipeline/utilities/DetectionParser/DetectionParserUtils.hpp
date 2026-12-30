@@ -43,10 +43,6 @@ void decodeEndToEnd(const dai::NNData& nnData,
                     DetectionParserProperties& properties,
                     std::shared_ptr<spdlog::async_logger>& logger);
 
-std::vector<std::string> getSortedLayerNames(const dai::NNData& nnData, const std::vector<std::string>& outputNames);
-
-std::vector<std::string> searchForDefaultLayers(const dai::NNData& nnData, const std::string& searchTerm);
-
 std::vector<std::string> resolveLayerNames(const dai::NNData& nnData, const std::vector<std::string>& outputNamesToUse, const std::string& fallbackSearchTerm);
 
 float YoloIntersectionOverUnion(const DetectionCandidate& box1, const DetectionCandidate& box2);

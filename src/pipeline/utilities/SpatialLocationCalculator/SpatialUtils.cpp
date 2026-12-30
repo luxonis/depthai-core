@@ -327,9 +327,10 @@ void populateDepthStats(DepthStats& depthStats,
             }
         }
     }
-    if(values.empty()) return;
+    const auto& remap = segmentation.remap;
+    if(values.empty() || !remap) return;
     std::vector<float> mapped(points.size());
-    segmentation.remap->map(points.data(), mapped.data(), values.size(), false);
+    remap->map(points.data(), mapped.data(), values.size(), false);
     for(std::size_t i = 0; i < values.size(); ++i) {
         if(segmentation.keeps(mapped[2 * i], mapped[2 * i + 1])) depthStats.addPixel(values[i]);
     }

@@ -25,8 +25,6 @@
 namespace dai {
 namespace node {
 
-static constexpr const bool PRINT_DEBUG = false;
-
 ImageAlignProperties& ImageAlign::getProperties() {
     properties.initialConfig = *initialConfig;
     return properties;
@@ -394,11 +392,6 @@ void ImageAlign::run() {
 
         previousShiftFactor = constantShiftFactor;
 
-        decltype(steady_clock::now()) t1, t2;
-        if(PRINT_DEBUG) {
-            t1 = steady_clock::now();
-        }
-
         imgproc::Image unalignedInput;
         const auto inputFrame = imgproc::alignedPlaneView(*inputImg, 0, unalignedInput);
         const bool yuv = inputFrameBpp == 1.5f;
@@ -425,16 +418,6 @@ void ImageAlign::run() {
             detail::remapFrame(*inputImg, depthImgRectifiedFrame, frameMap1);
         }
 
-        if(PRINT_DEBUG) {
-            t2 = steady_clock::now();
-            auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
-            logger->warn("Align step1 took '{}' ms.", elapsed);
-        }
-
-        if(PRINT_DEBUG) {
-            t1 = steady_clock::now();
-        }
-
         if(fusedDepth) {
             auto startProcessing = high_resolution_clock::now();
             if(shiftedOutput.width() != rectifiedSize.width || shiftedOutput.height() != rectifiedSize.height) {
@@ -454,24 +437,8 @@ void ImageAlign::run() {
             logger->debug("ImageAlign depth shift took {} ms.", durationProcessing.count() / 1000.0f);
         }
 
-        if(PRINT_DEBUG) {
-            t2 = steady_clock::now();
-            auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
-            logger->warn("Align step2 took '{}' ms.", elapsed);
-        }
-
-        if(PRINT_DEBUG) {
-            t1 = steady_clock::now();
-        }
-
         auto alignedImg = std::make_shared<ImgFrame>();
         alignedImg->data = std::make_shared<imgproc::UninitMemory>(static_cast<size_t>(alignWidth * alignHeight * inputFrameBpp));
-        if(PRINT_DEBUG) {
-            t2 = steady_clock::now();
-            auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
-            logger->warn("Align output pool took '{}' ms.", elapsed);
-            t1 = steady_clock::now();
-        }
 
         alignedImg->cam = inputImg->cam;
         alignedImg->category = inputImg->category;
@@ -498,11 +465,6 @@ void ImageAlign::run() {
                 shiftedOutput.view(), alignedImgFrame, offsetsOf(alignedOffsets), alignedDepthScales.data(), alignedDepthOffset, DepthLoopParallelFor{});
         } else {
             detail::remapFrame(depthImgRectifiedFrame, *alignedImg, frameMap2);
-        }
-        if(PRINT_DEBUG) {
-            t2 = steady_clock::now();
-            auto elapsed = duration_cast<microseconds>(t2 - t1).count() / 1000.f;
-            logger->warn("Align step3 took '{}' ms.", elapsed);
         }
 
         if(inputIsDepth && !fusedDepth) {

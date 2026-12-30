@@ -33,15 +33,6 @@ struct DclUtils {
                                                                                     const CameraModel distortionModelOverride,
                                                                                     bool distortionRefinement);
 
-    static void setHousingToDai(CalibrationHandler& calibHandler, const std::vector<std::vector<float>>& transformHousingToHousingOrigin);
-
-    static void convertDclCalibrationToDai(CalibrationHandler& calibHandler,
-                                           const std::shared_ptr<const dcl::CameraCalibrationHandle>& dclCalibrationA,
-                                           const std::shared_ptr<const dcl::CameraCalibrationHandle>& dclCalibrationB,
-                                           const std::variant<CameraBoardSocket, HousingCoordinateSystem> boardSocketBase,
-                                           const CameraBoardSocket socketSrc,
-                                           const CameraBoardSocket socketDest);
-
     static std::shared_ptr<dcl::CameraCalibrationHandle> createDclCalibration(const std::array<std::array<float, 3>, 3>& cameraMatrix,
                                                                               const std::vector<float>& distortionCoefficients,
                                                                               const std::vector<std::vector<float>>& rotationMatrix,

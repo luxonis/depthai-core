@@ -87,13 +87,6 @@ class Tracklets : public Buffer, public TransformableCRTP<Tracklets> {
 
    public:
     friend class TransformableCRTP<Tracklets>;
-    using Buffer::sequenceNum;
-    using Buffer::ts;
-    using Buffer::tsDevice;
-    using Buffer::tsSystem;
-    using Transformable::getTransformation;
-    using Transformable::setTransformation;
-    using Transformable::transformation;
 
     /**
      * Measurement unit used by all tracklets' `spatialCoordinates` in this list.

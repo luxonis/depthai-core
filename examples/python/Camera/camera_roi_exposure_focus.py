@@ -7,7 +7,6 @@ import depthai as dai
 with dai.Pipeline() as pipeline:
     # Define source and output
     cam = pipeline.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
-    cam_input_q = cam.inputControl.createInputQueue()
     stream_q = cam.requestOutput((1920, 1080)).createOutputQueue()
 
     cam_q_in = cam.inputControl.createInputQueue()

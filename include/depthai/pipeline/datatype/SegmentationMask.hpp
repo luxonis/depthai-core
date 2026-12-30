@@ -42,15 +42,6 @@ class SegmentationMask : public Buffer, public ProtoSerializable, public Transfo
     std::vector<std::string> labels;
 
    public:
-    using Buffer::getSequenceNum;
-    using Buffer::getTimestamp;
-    using Buffer::getTimestampDevice;
-    using Buffer::sequenceNum;
-    using Buffer::ts;
-    using Buffer::tsDevice;
-    using Buffer::tsSystem;
-    using Transformable::transformation;
-
     friend class TransformableCRTP<SegmentationMask>;
 
     SegmentationMask();

@@ -106,6 +106,7 @@ git --no-pager diff          # any diff here is a CI failure
 cmake -S . -B build -DDEPTHAI_CLANG_TIDY=ON -DCLANG_TIDY_BIN=/usr/bin/clang-tidy-18
 
 bash ci/check_datatype_enum_consistency.sh
+python ci/check_design.py      # changed lines: time as a number, catch(...), callback under a lock
 bash ci/check_protobuf_consistency.sh
 
 pip install -r ci/requirements-binding-check.txt   # once, for tree-sitter

@@ -73,7 +73,7 @@ class VideoEncoder : public node::VideoEncoder {
     void stop() override;
     void requestKeyframe();
 
-    void notifyJpegData(JpegJob* job, uint32_t encodedSize);
+    void notifyJpegData(JpegJob* job, uint32_t encodedSize) noexcept;
     void sendBuffer(const ImgFrame& frameMeta,
                     const uint8_t* buffer,
                     std::size_t bufferSize,

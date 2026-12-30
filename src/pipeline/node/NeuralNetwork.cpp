@@ -19,7 +19,6 @@
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/host/Replay.hpp"
 #include "nn_archive/NNArchive.hpp"
-#include "openvino/BlobReader.hpp"
 #include "openvino/OpenVINO.hpp"
 #include "utility/ErrorMacros.hpp"
 
@@ -63,6 +62,7 @@ std::shared_ptr<NeuralNetwork> NeuralNetwork::build(const std::shared_ptr<Camera
                                                     std::optional<float> fps,
                                                     std::optional<dai::ImgResizeMode> resizeMode) {
     decodeModel(model);
+    DAI_CHECK(nnArchive.has_value(), "NeuralNetwork: the model did not set an NNArchive.");
     ImgFrameCapability cap = getFrameCapability(*nnArchive);
     if(fps.has_value()) cap.fps.value = *fps;
     if(resizeMode.has_value()) {
@@ -78,6 +78,7 @@ std::shared_ptr<NeuralNetwork> NeuralNetwork::build(const std::shared_ptr<Camera
 
 std::shared_ptr<NeuralNetwork> NeuralNetwork::build(const std::shared_ptr<Camera>& input, const Model& model, const ImgFrameCapability& capability) {
     decodeModel(model);
+    DAI_CHECK(nnArchive.has_value(), "NeuralNetwork: the model did not set an NNArchive.");
     ImgFrameCapability cap = getFrameCapability(*nnArchive, capability);
     auto* camInput = input->requestOutput(cap, false);
     DAI_CHECK_V(camInput != nullptr, "Camera does not have output with requested capabilities");
@@ -88,11 +89,13 @@ std::shared_ptr<NeuralNetwork> NeuralNetwork::build(const std::shared_ptr<Camera
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
 std::shared_ptr<NeuralNetwork> NeuralNetwork::build(const std::shared_ptr<ReplayVideo>& input, const Model& model, std::optional<float> fps) {
     decodeModel(model);
+    DAI_CHECK(nnArchive.has_value(), "NeuralNetwork: the model did not set an NNArchive.");
 
     ImgFrameCapability cap;
     if(fps.has_value()) cap.fps.value = *fps;
     cap = getFrameCapability(*nnArchive, cap);
-    const auto outType = cap.type.value();
+    DAI_CHECK(cap.type.has_value() && cap.size.value.has_value(), "NeuralNetwork: the model input has no frame type or size.");
+    const auto outType = *cap.type;
     if(!ReplayVideo::isSupportedOutFrameType(outType)) {
         throw std::runtime_error(std::string("ReplayVideo output type is not supported: ") + std::string(magic_enum::enum_name(outType)));
     }
@@ -100,7 +103,7 @@ std::shared_ptr<NeuralNetwork> NeuralNetwork::build(const std::shared_ptr<Replay
     if(fps.has_value()) {
         input->setFps(*fps);
     }
-    input->setSize(std::get<std::pair<unsigned int, unsigned int>>(cap.size.value.value()));
+    input->setSize(std::get<std::pair<unsigned int, unsigned int>>(*cap.size.value));
     input->out.link(this->input);
     return std::static_pointer_cast<NeuralNetwork>(shared_from_this());
 }
@@ -239,19 +242,23 @@ void NeuralNetwork::setFromModelZoo(NNModelDescription description, bool useCach
 
 void NeuralNetwork::setNNArchiveBlob(const NNArchive& nnArchive) {
     DAI_CHECK_V(nnArchive.getModelType() == model::ModelType::BLOB, "NNArchive type is not BLOB");
-    OpenVINO::Blob blob = *nnArchive.getBlob();
-    setBlob(blob);
+    const auto blob = nnArchive.getBlob();
+    DAI_CHECK_V(blob.has_value(), "NNArchive has no blob");
+    setBlob(*blob);
 }
 
 void NeuralNetwork::setNNArchiveSuperblob(const NNArchive& nnArchive, int numShaves) {
     DAI_CHECK_V(nnArchive.getModelType() == model::ModelType::SUPERBLOB, "NNArchive type is not SUPERBLOB");
-    OpenVINO::Blob blob = nnArchive.getSuperBlob()->getBlobWithNumShaves(numShaves);
+    auto superBlob = nnArchive.getSuperBlob();
+    DAI_CHECK_V(superBlob.has_value(), "NNArchive has no superblob");
+    OpenVINO::Blob blob = superBlob->getBlobWithNumShaves(numShaves);
     setBlob(blob);
 }
 
 void NeuralNetwork::setNNArchiveOther(const NNArchive& nnArchive) {
     DAI_CHECK_V(nnArchive.getModelType() == model::ModelType::DLC || nnArchive.getModelType() == model::ModelType::OTHER, "NNArchive type is not DLC or OTHER");
-    DAI_CHECK_V(nnArchive.getOtherModelFormat().has_value(), "Expected model format for DLC/OTHER type");
+    auto otherModelFormat = nnArchive.getOtherModelFormat();
+    DAI_CHECK_V(otherModelFormat.has_value(), "Expected model format for DLC/OTHER type");
     const auto& dependencies = nnArchive.getConfig<nn_archive::v1::Config>().model.runtimeDependencies;
     DAI_CHECK(!dependencies || !device || device->getPlatform() == Platform::RVC4, "NNArchive runtime dependencies require RVC4");
 
@@ -284,7 +291,7 @@ void NeuralNetwork::setNNArchiveOther(const NNArchive& nnArchive) {
         }
     }
 
-    setOtherModelFormat(std::move(nnArchive.getOtherModelFormat().value()));
+    setOtherModelFormat(std::move(*otherModelFormat));
     for(const auto& path : paths) {
         const auto asset = assetManager.set(UDO_ASSET_PREFIX + path, libraries.at(path));
         properties.udoLibraryUris.emplace(path, asset->getRelativeUri());

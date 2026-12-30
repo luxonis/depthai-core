@@ -26,16 +26,18 @@
 #include "depthai/pipeline/node/Sync.hpp"
 #include "depthai/xlink/XLinkConnection.hpp"
 
+// NOLINTBEGIN(bugprone-macro-parentheses): msg is a chain of << operands, not one expression
 #define REQUIRE_MSG(x, msg)                                         \
     if(!(x)) {                                                      \
         std::cout << "\x1B[1;31m" << msg << "\x1B[0m" << std::endl; \
         REQUIRE((x));                                               \
     }
+// NOLINTEND(bugprone-macro-parentheses)
 
 namespace {
 
     double calculate_mean(std::vector<std::uint64_t> values) {
-        std::uint64_t sum = std::accumulate(values.begin(), values.end(), 0);
+        std::uint64_t sum = std::accumulate(values.begin(), values.end(), std::uint64_t{0});
         return double(sum) / double(values.size());
     }
 

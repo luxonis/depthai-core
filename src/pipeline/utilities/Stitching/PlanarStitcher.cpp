@@ -116,10 +116,6 @@ void PlanarStitcher::setConfig(const Config& config) {
     reset();
 }
 
-const PlanarStitcher::Config& PlanarStitcher::getConfig() const {
-    return config;
-}
-
 void PlanarStitcher::reset() {
     prepared = false;
     compositingPrepared = false;

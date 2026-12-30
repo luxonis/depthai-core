@@ -36,7 +36,8 @@ int main() {
             throw std::runtime_error("Archive is not a superblob type");
         }
 
-        if(!archive.getSuperBlob()) {
+        auto superBlob = archive.getSuperBlob();
+        if(!superBlob) {
             throw std::runtime_error("SuperBlob should not be null for superblob type");
         }
 
@@ -48,8 +49,8 @@ int main() {
         auto config = archive.getConfig<dai::nn_archive::v1::Config>();
         std::cout << "----------" << std::endl;
         std::cout << "Config fields:" << std::endl;
-        std::cout << "\tConfig version: " << config.configVersion.value() << std::endl;
-        std::cout << "\tModel heads: " << config.model.heads.value().size() << std::endl;
+        std::cout << "\tConfig version: " << config.configVersion.value_or("unknown") << std::endl;
+        std::cout << "\tModel heads: " << (config.model.heads ? config.model.heads->size() : 0) << std::endl;
         std::cout << "\tModel inputs: " << config.model.inputs.size() << std::endl;
         std::cout << "\tModel outputs: " << config.model.outputs.size() << std::endl;
         std::cout << "----------" << std::endl;
@@ -63,7 +64,7 @@ int main() {
 
         // Neural network node
         auto neuralNetwork = pipeline.create<dai::node::NeuralNetwork>();
-        neuralNetwork->setBlob(archive.getSuperBlob()->getBlobWithNumShaves(6));
+        neuralNetwork->setBlob(superBlob->getBlobWithNumShaves(6));
         neuralNetwork->setNumInferenceThreads(2);
 
         // Linking

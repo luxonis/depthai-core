@@ -90,7 +90,7 @@ TEST_CASE("ImageManip operations make no copy of the node properties", "[onhost]
     using namespace dai::impl;
     const dai::ImageManipProperties properties;
     const auto owners = properties.initialConfig.data.use_count();
-    const ImageManipOperations<_ImageManipMemory, ColorChangeH, WarpPropertiesProbe> manip(properties);
+    const ImageManipOperations<ImageManipMemory, ColorChangeH, WarpPropertiesProbe> manip(properties);
     CHECK(WarpPropertiesProbe::received == &properties);
     CHECK(properties.initialConfig.data.use_count() == owners);
 }

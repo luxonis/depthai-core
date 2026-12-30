@@ -18,9 +18,9 @@
 #endif
 
 #if defined(WIN32) || defined(_WIN32)
-    #define _RESTRICT
+    #define DEPTHAI_RESTRICT
 #else
-    #define _RESTRICT __restrict__
+    #define DEPTHAI_RESTRICT __restrict__
 #endif
 
 constexpr size_t MAX_AUTO_WIDTH = 4000;
@@ -36,10 +36,6 @@ overloaded(Ts...) -> overloaded<Ts...>;
 
 inline bool floatEq(float a, float b) {
     return fabsf(a - b) <= 1e-6f;
-}
-inline bool isSingleChannel(const dai::ImgFrame::Type type) {
-    return type == dai::ImgFrame::Type::GRAY8 || type == dai::ImgFrame::Type::RAW8 || type == dai::ImgFrame::Type::RAW16 || type == dai::ImgFrame::Type::GRAYF16
-           || type == dai::ImgFrame::Type::RAW32;
 }
 
 #ifndef RVC2_FW
@@ -133,8 +129,8 @@ void dai::impl::WarpH::transform(const std::vector<std::shared_ptr<OffsetMemory>
     assert(ssF == (int)(srcSpecs.height / srcHeight) && (ssF == 1 || ssF == 2));  // Sanity check
     const ip::RectI roi{static_cast<int>(std::min(sourceMinX / ssF, srcWidth - 1)),
                         static_cast<int>(std::min(sourceMinY / ssF, srcHeight - 1)),
-                        static_cast<int>(std::max<size_t>((sourceMaxX - sourceMinX) / ssF, 1)),
-                        static_cast<int>(std::max<size_t>((sourceMaxY - sourceMinY) / ssF, 1))};
+                        static_cast<int>(std::max<size_t>(std::min((sourceMaxX + ssF - 1) / ssF, srcWidth) - sourceMinX / ssF, 1)),
+                        static_cast<int>(std::max<size_t>(std::min((sourceMaxY + ssF - 1) / ssF, srcHeight) - sourceMinY / ssF, 1))};
     std::array<ip::GatherPlane, 3> planes;
     std::array<ip::Image, 3> srcCopies;
     std::vector<ip::AlignedTarget> targets;
@@ -148,13 +144,16 @@ void dai::impl::WarpH::transform(const std::vector<std::shared_ptr<OffsetMemory>
     const auto commit = [&]() {
         for(const auto& target : targets) target.commit();
     };
+    const auto m = atPixelCenters({{{matrix[0][0], matrix[0][1], matrix[0][2] / ssF},
+                                    {matrix[1][0], matrix[1][1], matrix[1][2] / ssF},
+                                    {matrix[2][0] * ssF, matrix[2][1] * ssF, matrix[2][2]}}});
     std::array<float, 9> applied{};
     bool perspective = false;
     if(floatEq(matrix[2][0], 0) && floatEq(matrix[2][1], 0) && floatEq(matrix[2][2], 1)) {
-        float affine[6] = {matrix[0][0], matrix[0][1], matrix[0][2] / ssF, matrix[1][0], matrix[1][1], matrix[1][2] / ssF};
+        float affine[6] = {m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2]};
         if(sourceMinX != 0 || sourceMinY != 0) {
-            affine[2] = affine[0] * ((float)sourceMinX / ssF) + affine[1] * ((float)sourceMinY / ssF) + affine[2];
-            affine[5] = affine[3] * ((float)sourceMinX / ssF) + affine[4] * ((float)sourceMinY / ssF) + affine[5];
+            affine[2] = affine[0] * static_cast<float>(roi.x) + affine[1] * static_cast<float>(roi.y) + affine[2];
+            affine[5] = affine[3] * static_cast<float>(roi.x) + affine[4] * static_cast<float>(roi.y) + affine[5];
         }
         if(floatEq(affine[0], 1.f) && floatEq(affine[1], 0.f) && floatEq(affine[2], 0.f) && floatEq(affine[3], 0.f) && floatEq(affine[4], 1.f)
            && floatEq(affine[5], 0.f) && roi.width == static_cast<int>(dstWidth) && roi.height == static_cast<int>(dstHeight)) {
@@ -172,11 +171,11 @@ void dai::impl::WarpH::transform(const std::vector<std::shared_ptr<OffsetMemory>
         applied = {affine[0], affine[1], affine[2], affine[3], affine[4], affine[5], 0.f, 0.f, 1.f};
     } else {
         perspective = true;
-        applied = {matrix[0][0], matrix[0][1], matrix[0][2] / ssF, matrix[1][0], matrix[1][1], matrix[1][2] / ssF, matrix[2][0], matrix[2][1], matrix[2][2]};
+        applied = {m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2]};
         if(sourceMinX != 0 || sourceMinY != 0) {
-            applied[2] = applied[0] * ((float)sourceMinX / ssF) + applied[1] * ((float)sourceMinY / ssF) + applied[2];
-            applied[5] = applied[3] * ((float)sourceMinX / ssF) + applied[4] * ((float)sourceMinY / ssF) + applied[5];
-            applied[8] = applied[6] * ((float)sourceMinX / ssF) + applied[7] * ((float)sourceMinY / ssF) + applied[8];
+            applied[2] = applied[0] * static_cast<float>(roi.x) + applied[1] * static_cast<float>(roi.y) + applied[2];
+            applied[5] = applied[3] * static_cast<float>(roi.x) + applied[4] * static_cast<float>(roi.y) + applied[5];
+            applied[8] = applied[6] * static_cast<float>(roi.x) + applied[7] * static_cast<float>(roi.y) + applied[8];
         }
     }
     if(!mapCache) mapCache = std::make_shared<MapCache>();
@@ -640,10 +639,11 @@ void dai::impl::getOutputSizeFromCorners(const std::array<std::array<float, 2>, 
     auto [srcInnerMinx, srcInnerMaxx, srcInnerMiny, srcInnerMaxy] = dai::impl::getOuterRect(std::vector(srcInnerCorners.begin(), srcInnerCorners.end()));
     auto [srcOuterMinx, srcOuterMaxx, srcOuterMiny, srcOuterMaxy] = dai::impl::getOuterRect(std::vector(srcOuterCorners.begin(), srcOuterCorners.end()));
 
-    float rminx = srcOuterMinx < 0 && srcInnerMinx >= 0 ? innerMinx : outerMinx;
-    float rmaxx = srcOuterMaxx >= srcWidth && srcInnerMaxx < srcWidth ? innerMaxx : outerMaxx;
-    float rminy = srcOuterMiny < 0 && srcInnerMiny >= 0 ? innerMiny : outerMiny;
-    float rmaxy = srcOuterMaxy >= srcHeight && srcInnerMaxy < srcHeight ? innerMaxy : outerMaxy;
+    constexpr float cornerTolerance = 1e-3f;
+    float rminx = srcOuterMinx < -cornerTolerance && srcInnerMinx >= 0 ? innerMinx : outerMinx;
+    float rmaxx = srcOuterMaxx > srcWidth + cornerTolerance && srcInnerMaxx < srcWidth ? innerMaxx : outerMaxx;
+    float rminy = srcOuterMiny < -cornerTolerance && srcInnerMiny >= 0 ? innerMiny : outerMiny;
+    float rmaxy = srcOuterMaxy > srcHeight + cornerTolerance && srcInnerMaxy < srcHeight ? innerMaxy : outerMaxy;
 
     if(outputWidth > 0 && outputHeight > 0) return;
 
@@ -651,8 +651,15 @@ void dai::impl::getOutputSizeFromCorners(const std::array<std::array<float, 2>, 
         if(outputWidth == 0) outputWidth = std::min((size_t)rmaxx, MAX_AUTO_WIDTH);
         if(outputHeight == 0) outputHeight = std::min((size_t)rmaxy, MAX_AUTO_HEIGHT);
     } else {
-        if(outputWidth == 0) outputWidth = std::min((size_t)std::max(rmaxx - rminx, 0.f), MAX_AUTO_WIDTH);
-        if(outputHeight == 0) outputHeight = std::min((size_t)std::max(rmaxy - rminy, 0.f), MAX_AUTO_HEIGHT);
+        const auto& t = transformInv;
+        const float straight = fabsf(t[0][0]) + fabsf(t[1][1]);
+        const float turned = fabsf(t[0][1]) + fabsf(t[1][0]);
+        const bool rightAngle = std::min(straight, turned) <= 1e-5f * std::max(straight, turned) && floatEq(t[2][0], 0) && floatEq(t[2][1], 0);
+        const auto extent = [&](float dstMin, float dstMax, float rounded) {
+            return rightAngle && fabsf(dstMax - dstMin - roundf(dstMax - dstMin)) <= cornerTolerance ? roundf(dstMax - dstMin) : rounded;
+        };
+        if(outputWidth == 0) outputWidth = std::min(static_cast<size_t>(std::max(extent(dstMinx, dstMaxx, rmaxx - rminx), 0.f)), MAX_AUTO_WIDTH);
+        if(outputHeight == 0) outputHeight = std::min(static_cast<size_t>(std::max(extent(dstMiny, dstMaxy, rmaxy - rminy), 0.f)), MAX_AUTO_HEIGHT);
     }
 }
 
@@ -2529,7 +2536,7 @@ void ColorChangeH::build(const FrameSpecs srcFrameSpecs, const FrameSpecs dstFra
     dstSpecs = dstFrameSpecs;
     #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
     size_t newAuxFrameSize = ALIGN_UP(srcSpecs.height, DEPTHAI_HEIGHT_ALIGNMENT) * ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
-    if(!ccAuxFrame || ccAuxFrame->getOffsetSize() < newAuxFrameSize) ccAuxFrame = std::make_shared<_ImageManipMemory>(newAuxFrameSize);
+    if(!ccAuxFrame || ccAuxFrame->getOffsetSize() < newAuxFrameSize) ccAuxFrame = std::make_shared<ImageManipMemory>(newAuxFrameSize);
     #endif
 }
 
@@ -2731,7 +2738,7 @@ void WarpH::buildUndistort(bool enable,
         if(this->enableUndistort && !this->undistortOneShot) {
             auto frameSize = getAlignedOutputFrameSize(type, srcWidth, srcHeight);
             if(!auxFrame || auxFrame->getOffsetSize() < frameSize) {
-                auxFrame = std::make_shared<_ImageManipMemory>(frameSize);
+                auxFrame = std::make_shared<ImageManipMemory>(frameSize);
             }
         }
     } else {
