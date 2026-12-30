@@ -386,6 +386,38 @@ TEST_CASE("ImageManip rotates by right angles and flips as exact copies on RVC4"
     }
 }
 
+TEST_CASE("ImageManip four point transform keeps the color of NV12 with its brightness on RVC4", "[imagemanip][rvc4]") {
+    const auto deviceInfo = availableDevice();
+    if(deviceInfo.platform != X_LINK_RVC4) SKIP("RVC4 warp positions");
+    dai::Pipeline pipeline(std::make_shared<dai::Device>(deviceInfo));
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setBackend(GENERATE(dai::ImageManipProperties::Backend::CPU, dai::ImageManipProperties::Backend::GPU));
+    manip->initialConfig->addTransformFourPoints({dai::Point2f(20, 10), dai::Point2f(80, 24), dai::Point2f(70, 84), dai::Point2f(12, 60)},
+                                                 {dai::Point2f(0, 0), dai::Point2f(64, 0), dai::Point2f(64, 64), dai::Point2f(0, 64)});
+    manip->initialConfig->setOutputSize(64, 64);
+    auto inputQueue = manip->inputImage.createInputQueue();
+    auto outputQueue = manip->out.createOutputQueue();
+    pipeline.start();
+
+    std::vector<uint8_t> data;
+    for(int y = 0; y < 144; ++y) {
+        for(int x = 0; x < 96; ++x) data.push_back(static_cast<uint8_t>(y < 96 ? x + y + 20 : 2 * (x / 2 + y - 96) + 21));
+    }
+    auto input = std::make_shared<dai::ImgFrame>();
+    input->setType(dai::ImgFrame::Type::NV12).setSize(96, 96).setData(data);
+    inputQueue->send(input);
+    const auto output = nextFrame(*outputQueue);
+    const auto planes = fractionalCropPlanes(*output);
+    cv::Mat brightness;
+    cv::Mat color;
+    planes[0].convertTo(brightness, CV_32F);
+    cv::resize(brightness, brightness, planes[1].size(), 0, 0, cv::INTER_AREA);
+    cv::extractChannel(planes[1], color, 0);
+    color.convertTo(color, CV_32F);
+    const cv::Rect inside(1, 1, 30, 30);
+    CHECK(cv::norm(brightness(inside), color(inside), cv::NORM_INF) < 1.5);
+}
+
 TEST_CASE("ImageManip rotated crops retain boundary pixels", "[imagemanip][crop-boundary][rvc4]") {
     const auto deviceInfo = availableDevice();
     if(deviceInfo.platform != X_LINK_RVC4) SKIP("RVC4 warp source-boundary regression");

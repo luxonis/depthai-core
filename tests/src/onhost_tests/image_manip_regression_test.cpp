@@ -324,3 +324,32 @@ TEST_CASE("ImageManip on the host samples a resized picture at the centers of it
     }
     CHECK(far == 0);
 }
+
+TEST_CASE("The color of an NV12 picture stays with its brightness in an odd crop and a four-point warp", "[ImageManip]") {
+    constexpr uint32_t size = 96;
+    constexpr uint32_t outSize = 64;
+    Image input{ImgFrame::Type::NV12, FrameSpecs{size, size, 0, size * size, 0, size, size, 0}, std::make_shared<_ImageManipMemory>(size * size * 3 / 2)};
+    for(uint32_t y = 0; y < size * 3 / 2; ++y) {
+        for(uint32_t x = 0; x < size; ++x) input.bytes()[y * size + x] = static_cast<uint8_t>(y < size ? x + y + 20 : 2 * (x / 2 + y - size) + 21);
+    }
+    ImageManipConfig config;
+    if(GENERATE(true, false))
+        config.addCrop(3, 3, outSize, outSize);
+    else
+        config.addTransformFourPoints({dai::Point2f(20, 10), dai::Point2f(80, 24), dai::Point2f(70, 84), dai::Point2f(12, 60)},
+                                      {dai::Point2f(0, 0), dai::Point2f(outSize, 0), dai::Point2f(outSize, outSize), dai::Point2f(0, outSize)});
+    config.setOutputSize(outSize, outSize);
+    Manip manip({});
+    const auto output = run(manip, config, input);
+    REQUIRE(output);
+    REQUIRE(output->specs.width == outSize);
+    float worst = 0;
+    for(uint32_t y = 1; y < outSize / 2 - 1; ++y) {
+        for(uint32_t x = 1; x < outSize / 2 - 1; ++x) {
+            const float brightness =
+                (output->at(2 * x, 2 * y) + output->at(2 * x + 1, 2 * y) + output->at(2 * x, 2 * y + 1) + output->at(2 * x + 1, 2 * y + 1)) / 4.f;
+            worst = std::max(worst, std::abs(output->bytes()[output->specs.p2Offset + y * output->specs.p2Stride + 2 * x] - brightness));
+        }
+    }
+    CHECK(worst < 1.5f);
+}
