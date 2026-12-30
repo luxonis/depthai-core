@@ -96,8 +96,7 @@ AffineTables::AffineTables(const Affine& m, Size dst)
     copy = Buffer::copyOf(tab.data(), tab.size() * sizeof(std::int32_t));
 }
 
-ResizeTables::ResizeTables(const ResizePlan& source)
-    : plan(source), copy(plan.size() > 12 ? Buffer::copyOf(plan.data(), plan.size() * sizeof(std::uint32_t)) : Buffer()) {}
+ResizeTables::ResizeTables(const ResizePlan& source) : plan(source), copy(Buffer::copyOf(plan.data(), plan.size() * sizeof(std::uint32_t))) {}
 
 DepthTable::DepthTable(const std::uint16_t* values)
     : table(values, values + depthTableSize), copy(Buffer::copyOf(table.data(), table.size() * sizeof(std::uint16_t))) {}
