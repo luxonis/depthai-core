@@ -380,7 +380,7 @@ class WarpQ : public Warp {
         fastCvEnabled = props.performanceMode != ImageManipProperties::PerformanceMode::PERFORMANCE;
         if(fastCvEnabled && !fastCvInitialized) {
             fastCvInitialized = true;
-            fcvOperationMode operMode = FASTCV_OP_PERFORMANCE;  // FASTCV_OP_CPU_OFFLOAD;
+            fcvOperationMode operMode = FASTCV_OP_PERFORMANCE;
             switch(props.performanceMode) {
                 case ImageManipProperties::PerformanceMode::BALANCED:
                     operMode = FASTCV_OP_PERFORMANCE;

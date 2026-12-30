@@ -51,9 +51,4 @@ void XLinkRpc::start() {
             }
         }
     });
-    // TODO(themarpe) - uncomment and test these
-    // sched_param priority_param;
-    // priority_param.sched_priority = 254;
-    // pthread_setschedparam(executorThread.native_handle(), SCHED_RR,
-    // &priority_param);
 }

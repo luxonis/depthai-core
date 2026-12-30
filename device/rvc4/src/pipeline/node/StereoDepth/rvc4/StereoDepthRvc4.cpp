@@ -1686,7 +1686,6 @@ void StereoDepth::run() {
 
     enableRectification = properties.enableRectification;
     // TODO(jakgra) check why the accelerator unwarp triggers ASAN
-    // enableRectification = false;
 
     lazyLoad = true;
 

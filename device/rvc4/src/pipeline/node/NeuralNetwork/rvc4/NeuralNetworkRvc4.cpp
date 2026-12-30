@@ -72,15 +72,6 @@ std::vector<uint8_t> xor_file_with_seed(const std::string& input_path) {
         data[i] ^= seed[i % SEED_LEN];
     }
 
-    if(0) {
-        std::string tmpPath = "/tmp/model.dlc";
-        std::ofstream debug_out(tmpPath, std::ios::binary);
-        if(debug_out) {
-            debug_out.write(reinterpret_cast<const char*>(data.data()), data.size());
-            std::cout << "[DEBUG] Wrote " << data.size() << " bytes to " << tmpPath << "\n";
-        }
-    }
-
     return data;
 }
 

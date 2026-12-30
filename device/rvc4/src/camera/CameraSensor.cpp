@@ -512,8 +512,6 @@ void CameraSensor::build(dai::CameraSensorType type) {
         fsyncId = 2;  // FSYNC PIN index 2 == PA1
     } else if(1 == (int)cameraId || 2 == (int)cameraId) {
         fsyncId = 4;  // FSYNC PIN index 4 == PA8
-    } else {
-        // DAI_CHECK_IN(false); // TODO(Morato) fix this once the inforomation is available from the OS
     }
     auto ret = dai::DeviceTreeDiscovery::getInstance().getFsyncPin((uint32_t)cameraId);
     if(ret.has_value()) {
