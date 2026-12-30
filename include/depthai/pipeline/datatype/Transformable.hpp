@@ -59,6 +59,14 @@ class TransformableBuffer : public Buffer, public Transformable {
     void transformToInternal(const ImgTransformation& target) override;
 
    public:
+    using Buffer::sequenceNum;
+    using Buffer::ts;
+    using Buffer::tsDevice;
+    using Buffer::tsSystem;
+    using Transformable::getTransformation;
+    using Transformable::setTransformation;
+    using Transformable::transformation;
+
     DatatypeEnum getDatatype() const override {
         return DatatypeEnum::Transformable;
     }
