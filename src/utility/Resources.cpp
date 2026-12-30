@@ -43,12 +43,12 @@ TarXzAccessor::TarXzAccessor(const std::vector<std::uint8_t>& tarGzFile) {
     struct archive* archive = archive_read_new();
     assert(archive != nullptr);
 
-    auto err = archive_read_support_format_tar(archive);  // Support for tar format
+    auto err = archive_read_support_format_tar(archive);
     if(err != ARCHIVE_OK) {
         throw std::runtime_error(fmt::format("Could not open tar format: {}", archive_error_string(archive)));
     }
 
-    err = archive_read_support_filter_xz(archive);  // Support for xz compression
+    err = archive_read_support_filter_xz(archive);
     if(err != ARCHIVE_OK) {
         throw std::runtime_error(fmt::format("Could not open xz filter: {}", archive_error_string(archive)));
     }
@@ -76,9 +76,9 @@ TarXzAccessor::TarXzAccessor(const std::vector<std::uint8_t>& tarGzFile) {
 std::optional<std::vector<std::uint8_t>> TarXzAccessor::getFile(const std::string& path) const {
     auto it = resourceMap.find(path);
     if(it != resourceMap.end()) {
-        return it->second;  // Return the file data
+        return it->second;
     }
-    return std::nullopt;  // Return empty optional if file not found
+    return std::nullopt;
 }
 
 TarXzAccessor Resources::getEmbeddedVisualizer() const {
@@ -371,7 +371,7 @@ std::vector<std::uint8_t> Resources::getDeviceFwp(const std::string& fwPath, con
 }
 
 Resources& Resources::getInstance() {
-    static Resources instance;  // Guaranteed to be destroyed, instantiated on first use.
+    static Resources instance;
     return instance;
 }
 

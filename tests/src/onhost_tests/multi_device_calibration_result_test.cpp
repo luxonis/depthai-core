@@ -1,5 +1,7 @@
 #include <catch2/catch_all.hpp>
+#include <chrono>
 #include <depthai/depthai.hpp>
+#include <depthai/pipeline/datatype/StreamMessageParser.hpp>
 #include <depthai/utility/Serialization.hpp>
 
 #include "beta/node/MultiDeviceCalibrationUtils.hpp"
@@ -29,14 +31,47 @@ TEST_CASE("Multi-device calibration control exposes only lifecycle commands") {
     REQUIRE(std::holds_alternative<MultiDeviceCalibrationControl::Commands::Reset>(reset->command));
 }
 
-#if defined(DEPTHAI_HAVE_BETA) && defined(DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT)
-TEST_CASE("Multi-device calibration addCamera(output) rejects outputs that are not from a Camera") {
-    Pipeline pipeline(false);
-    auto calibration = pipeline.create<dai::beta::node::MultiDeviceCalibration>();
-    auto sync = pipeline.create<dai::node::Sync>();
-    REQUIRE_THROWS_WITH(calibration->addCamera(sync->out), Catch::Matchers::ContainsSubstring("Camera node"));
+TEST_CASE("Multi-device calibration control round-trips command payload and buffer metadata") {
+    const auto now = std::chrono::steady_clock::now();
+    const auto sysNow = std::chrono::system_clock::now();
+
+    const std::vector<MultiDeviceCalibrationControl::Command> commands = {
+        std::monostate{},
+        MultiDeviceCalibrationControl::Commands::Start{},
+        MultiDeviceCalibrationControl::Commands::Stop{},
+        MultiDeviceCalibrationControl::Commands::Reset{},
+    };
+
+    for(const auto& cmd : commands) {
+        MultiDeviceCalibrationControl source(cmd);
+        source.setSequenceNum(77);
+        source.setTimestamp(now);
+        source.setTimestampDevice(now + std::chrono::milliseconds(3));
+        source.setTimestampSystem(sysNow);
+
+        for(const auto serializationType : {SerializationType::LIBNOP, SerializationType::JSON}) {
+            const auto serialized = utility::serialize(source, serializationType);
+            MultiDeviceCalibrationControl roundTrip;
+            REQUIRE(utility::deserialize(serialized, roundTrip, serializationType));
+            REQUIRE(roundTrip.command.index() == source.command.index());
+            REQUIRE(roundTrip.getSequenceNum() == 77);
+            REQUIRE(roundTrip.getTimestamp() == source.getTimestamp());
+            REQUIRE(roundTrip.getTimestampDevice() == source.getTimestampDevice());
+            REQUIRE(roundTrip.getTimestampSystem() == source.getTimestampSystem());
+        }
+
+        const auto wire = StreamMessageParser::serializeMetadata(source);
+        auto parsed = std::dynamic_pointer_cast<MultiDeviceCalibrationControl>(StreamMessageParser::parseMessage(wire));
+        REQUIRE(parsed != nullptr);
+        REQUIRE(parsed->command.index() == source.command.index());
+        REQUIRE(parsed->getSequenceNum() == 77);
+        REQUIRE(parsed->getTimestamp() == source.getTimestamp());
+        REQUIRE(parsed->getTimestampDevice() == source.getTimestampDevice());
+        REQUIRE(parsed->getTimestampSystem() == source.getTimestampSystem());
+    }
 }
 
+#if defined(DEPTHAI_HAVE_BETA) && defined(DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT)
 TEST_CASE("Multi-device calibration initial guesses accept any socket pair and are validated on set") {
     Pipeline pipeline(false);
     auto calibration = pipeline.create<dai::beta::node::MultiDeviceCalibration>();
@@ -47,7 +82,6 @@ TEST_CASE("Multi-device calibration initial guesses accept any socket pair and a
     guess.extrinsics = makeExtrinsics("device-b", CameraBoardSocket::CAM_C, Point3f(0.5f, 0.0f, 0.0f));
     REQUIRE_NOTHROW(calibration->setInitialGuess(guess));
 
-    // A previous result (or a handler built from it) seeds the next run
     REQUIRE_NOTHROW(calibration->setInitialGuesses(std::vector<MultiDeviceExtrinsics>{guess}));
     REQUIRE_NOTHROW(calibration->setInitialGuesses(MultiDeviceCalibrationHandler({guess})));
 
@@ -62,6 +96,35 @@ TEST_CASE("Multi-device calibration initial guesses accept any socket pair and a
     auto autoSocket = guess;
     autoSocket.fromSocket = CameraBoardSocket::AUTO;
     REQUIRE_THROWS_WITH(calibration->setInitialGuess(autoSocket), Catch::Matchers::ContainsSubstring("concrete"));
+
+    auto sync = pipeline.create<dai::node::Sync>();
+    REQUIRE_THROWS_WITH(calibration->addCamera(sync->out), Catch::Matchers::ContainsSubstring("Camera node"));
+
+    REQUIRE(calibration->getSampleCount() == 10);
+    REQUIRE_THROWS_AS(calibration->setSampleCount(0), std::runtime_error);
+    REQUIRE_NOTHROW(calibration->setSampleCount(3));
+    REQUIRE(calibration->getSampleCount() == 3);
+
+    REQUIRE_THROWS_AS(calibration->setKnownDistance("device-a", CameraBoardSocket::CAM_A, "device-b", CameraBoardSocket::CAM_B, 0.0f), std::runtime_error);
+    REQUIRE_THROWS_AS(calibration->setKnownDistance("device-a", CameraBoardSocket::CAM_A, "device-a", CameraBoardSocket::CAM_B, 1.0f), std::runtime_error);
+
+    MultiDeviceExtrinsics missingDestination;
+    missingDestination.fromDeviceId = "device-a";
+    missingDestination.fromSocket = CameraBoardSocket::CAM_A;
+    missingDestination.extrinsics = Extrinsics({{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}, {0.0f, 0.0f, 0.0f}, CameraBoardSocket::CAM_C);
+    REQUIRE_THROWS_AS(calibration->setInitialGuess(missingDestination), std::runtime_error);
+
+    MultiDeviceExtrinsics forwardGuess;
+    forwardGuess.fromDeviceId = "device-a";
+    forwardGuess.fromSocket = CameraBoardSocket::CAM_A;
+    forwardGuess.extrinsics = makeExtrinsics("device-b", CameraBoardSocket::CAM_B, Point3f(0.25f, 0.0f, 0.0f));
+    REQUIRE_NOTHROW(calibration->setInitialGuess(forwardGuess));
+
+    MultiDeviceExtrinsics reverseGuess;
+    reverseGuess.fromDeviceId = "device-b";
+    reverseGuess.fromSocket = CameraBoardSocket::CAM_B;
+    reverseGuess.extrinsics = makeExtrinsics("device-a", CameraBoardSocket::CAM_A, Point3f(-0.25f, 0.0f, 0.0f));
+    REQUIRE_NOTHROW(calibration->setInitialGuess(reverseGuess));
 }
 #endif
 
@@ -142,37 +205,3 @@ TEST_CASE("Pairwise initial guesses retain rotated and disconnected components")
     REQUIRE(resolved->rotationMatrix[0][1] == Catch::Approx(1.0f));
     REQUIRE(resolved->rotationMatrix[1][0] == Catch::Approx(-1.0f));
 }
-
-#if defined(DEPTHAI_HAVE_BETA) && defined(DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT)
-TEST_CASE("Multi-device calibration node defaults and validates idle configuration") {
-    Pipeline pipeline(false);
-    auto node = pipeline.create<beta::node::MultiDeviceCalibration>();
-
-    REQUIRE(node->getSampleCount() == 10);
-    REQUIRE_THROWS_AS(node->setSampleCount(0), std::runtime_error);
-    REQUIRE_NOTHROW(node->setSampleCount(3));
-    REQUIRE(node->getSampleCount() == 3);
-
-    REQUIRE_THROWS_AS(node->setKnownDistance("device-a", CameraBoardSocket::CAM_A, "device-b", CameraBoardSocket::CAM_B, 0.0f), std::runtime_error);
-    REQUIRE_THROWS_AS(node->setKnownDistance("device-a", CameraBoardSocket::CAM_A, "device-a", CameraBoardSocket::CAM_B, 1.0f), std::runtime_error);
-
-    MultiDeviceExtrinsics missingDestination;
-    missingDestination.fromDeviceId = "device-a";
-    missingDestination.fromSocket = CameraBoardSocket::CAM_A;
-    missingDestination.extrinsics = Extrinsics({{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}, {0.0f, 0.0f, 0.0f}, CameraBoardSocket::CAM_C);
-    REQUIRE_THROWS_AS(node->setInitialGuess(missingDestination), std::runtime_error);
-
-    MultiDeviceExtrinsics forwardGuess;
-    forwardGuess.fromDeviceId = "device-a";
-    forwardGuess.fromSocket = CameraBoardSocket::CAM_A;
-    forwardGuess.extrinsics = makeExtrinsics("device-b", CameraBoardSocket::CAM_B, Point3f(0.25f, 0.0f, 0.0f));
-    REQUIRE_NOTHROW(node->setInitialGuess(forwardGuess));
-
-    // A guess for the same device pair in the opposite direction replaces the previous one
-    MultiDeviceExtrinsics reverseGuess;
-    reverseGuess.fromDeviceId = "device-b";
-    reverseGuess.fromSocket = CameraBoardSocket::CAM_B;
-    reverseGuess.extrinsics = makeExtrinsics("device-a", CameraBoardSocket::CAM_A, Point3f(-0.25f, 0.0f, 0.0f));
-    REQUIRE_NOTHROW(node->setInitialGuess(reverseGuess));
-}
-#endif

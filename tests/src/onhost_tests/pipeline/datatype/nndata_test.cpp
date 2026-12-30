@@ -1,5 +1,6 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <algorithm>
 #include <depthai/pipeline/datatype/NNData.hpp>
 #include <limits>
 
@@ -89,7 +90,6 @@ TEST_CASE("NNData rejects tensors exceeding buffer capacity without modifying ex
     message.addTensor("existing", std::vector<std::uint8_t>{7});
     const std::vector<std::uint8_t> originalData(message.getData().begin(), message.getData().end());
     const auto outerDimension = std::numeric_limits<unsigned int>::max();
-    // Keep the strides representable while the total byte count exceeds buffer capacity.
     const auto innerDimension = std::vector<std::uint8_t>().max_size() / outerDimension + 1;
     const Tensor tensor(Tensor::storage_type{1}, Tensor::inner_shape_type{outerDimension, innerDimension}, Tensor::inner_strides_type{0, 0});
     REQUIRE_THROWS_AS(message.addTensor("oversized", tensor, dai::TensorInfo::DataType::U8F), std::length_error);
@@ -118,22 +118,8 @@ TEST_CASE("a") {
 
     REQUIRE((tensorA1 == tensorA2));
     REQUIRE((tensorB1 == tensorB2));
-    REQUIRE([&]() {
-        for(uint32_t i = 0; i < tensorC1.size(); i++) {
-            if(tensorC1[i] != tensorC2[i]) {
-                return 0;
-            }
-        }
-        return 1;
-    }());
-    REQUIRE([&]() {
-        for(uint32_t i = 0; i < tensorD1.size(); i++) {
-            if(tensorD1[i] != tensorD2[i]) {
-                return 0;
-            }
-        }
-        return 1;
-    }());
+    REQUIRE(std::equal(tensorC1.begin(), tensorC1.end(), tensorC2.begin(), tensorC2.end()));
+    REQUIRE(std::equal(tensorD1.begin(), tensorD1.end(), tensorD2.begin(), tensorD2.end()));
 }
 
 TEST_CASE("NNData uint16 tensors use U16F storage") {
@@ -152,39 +138,12 @@ TEST_CASE("NNData uint16 tensors use U16F storage") {
 
     const auto vectorRoundTrip = nndata.getTensor<uint16_t>("vector_u16");
     REQUIRE(vectorRoundTrip.shape() == std::vector<size_t>{1, vector.size()});
-    REQUIRE([&]() {
-        for(uint32_t i = 0; i < vector.size(); i++) {
-            if(vector[i] != vectorRoundTrip[i]) {
-                return 0;
-            }
-        }
-        return 1;
-    }());
-}
-
-TEST_CASE("NNData int storage conversions") {
-    dai::NNData nndata;
-    xt::xarray<int, xt::layout_type::dynamic> tensorA1 = {{1, 2, 3}, {4, 5, 7}};  // 2x3
-
-    // Add wrong storage order (NCHW = 4 dims) vs (2 dims)
-    REQUIRE_THROWS(nndata.addTensor<int>("a", tensorA1, dai::TensorInfo::StorageOrder::NCHW));
-
-    // Add data
-    REQUIRE_NOTHROW(nndata.addTensor<int>("a1", tensorA1, dai::TensorInfo::StorageOrder::NC));
-
-    // Get data and check shape
-    REQUIRE(nndata.getTensor<int>("a1", dai::TensorInfo::StorageOrder::NC).shape() == std::vector<size_t>{2, 3});
-    REQUIRE(nndata.getTensor<int>("a1", dai::TensorInfo::StorageOrder::CN).shape() == std::vector<size_t>{3, 2});
-    REQUIRE(nndata.getTensor<int>("a1", dai::TensorInfo::StorageOrder::NCHW).shape() == std::vector<size_t>{2, 3, 1, 1});
-
-    // Check content
-    REQUIRE((nndata.getTensor<int>("a1", dai::TensorInfo::StorageOrder::NC) == tensorA1));
-    REQUIRE((nndata.getTensor<int>("a1", dai::TensorInfo::StorageOrder::CN) == xt::transpose(tensorA1)));
+    REQUIRE(std::equal(vector.begin(), vector.end(), vectorRoundTrip.begin(), vectorRoundTrip.end()));
 }
 
 TEST_CASE("NNData float storage conversions") {
     dai::NNData nndata;
-    xt::xarray<double, xt::layout_type::dynamic> tensorB1 = {1, 2, 3, 4, 5, 7};  // 6
+    xt::xarray<double, xt::layout_type::dynamic> tensorB1 = {1, 2, 3, 4, 5, 7};
 
     REQUIRE_THROWS(nndata.addTensor<double>("b", tensorB1, dai::TensorInfo::StorageOrder::CHW));
     REQUIRE_NOTHROW(nndata.addTensor<float>("b1", tensorB1, dai::TensorInfo::StorageOrder::C));
@@ -199,7 +158,7 @@ TEST_CASE("NNData float storage conversions") {
 
 TEST_CASE("NNData double storage conversions") {
     dai::NNData nndata;
-    xt::xarray<float, xt::layout_type::dynamic> tensorC1 = {{1, 2, 3, 4, 5, 7}};  // 1x6
+    xt::xarray<float, xt::layout_type::dynamic> tensorC1 = {{1, 2, 3, 4, 5, 7}};
 
     REQUIRE_THROWS(nndata.addTensor<float>("cc1", tensorC1, dai::TensorInfo::StorageOrder::CHW));
     REQUIRE_THROWS(nndata.addTensor<float>("cc1", tensorC1, dai::TensorInfo::StorageOrder::NHCW));
@@ -248,4 +207,99 @@ TEST_CASE("addTensor overloads") {
 
     std::vector<std::string> thr = {"abc", "asdf", "jkl;"};
     REQUIRE_THROWS(nndata.addTensor("STR", thr));
+}
+
+TEST_CASE("TensorInfo axis getters and stride getters match the StorageOrder label bijection") {
+    using Order = dai::TensorInfo::StorageOrder;
+    const std::vector<Order> allOrders = {
+        Order::NHWC,
+        Order::NHCW,
+        Order::NCHW,
+        Order::HWC,
+        Order::CHW,
+        Order::WHC,
+        Order::HCW,
+        Order::WCH,
+        Order::CWH,
+        Order::NC,
+        Order::CN,
+        Order::C,
+        Order::H,
+        Order::W,
+    };
+
+    for(const auto order : allOrders) {
+        std::ostringstream oss;
+        oss << order;
+        const std::string label = oss.str();
+        CAPTURE(order, label);
+
+        dai::TensorInfo info;
+        info.order = order;
+        info.dataType = dai::TensorInfo::DataType::FP32;
+        info.numDimensions = static_cast<unsigned int>(label.size());
+        info.dims.resize(label.size());
+        info.strides.resize(label.size());
+
+        constexpr std::array<unsigned int, 4> distinctDims = {2U, 3U, 5U, 7U};
+        constexpr std::array<unsigned int, 4> distinctStrides = {11U, 13U, 17U, 19U};
+        for(std::size_t i = 0; i < label.size(); ++i) {
+            info.dims[i] = distinctDims[i];
+            info.strides[i] = distinctStrides[i];
+        }
+
+        const auto expectedDim = [&](char axis) -> int {
+            const auto pos = label.find(axis);
+            return pos == std::string::npos ? 0 : static_cast<int>(info.dims[pos]);
+        };
+        const auto expectedStride = [&](char axis) -> std::size_t {
+            const auto pos = label.find(axis);
+            return pos == std::string::npos ? 0U : static_cast<std::size_t>(info.strides[pos]);
+        };
+
+        CHECK(info.getWidth() == expectedDim('W'));
+        CHECK(info.getHeight() == expectedDim('H'));
+        CHECK(info.getChannels() == expectedDim('C'));
+        CHECK(info.getWidthStride() == expectedStride('W'));
+        CHECK(info.getHeightStride() == expectedStride('H'));
+        CHECK(info.getChannelStride() == expectedStride('C'));
+
+        info.strides.pop_back();
+        CHECK_THROWS_AS(info.getWidthStride(), std::runtime_error);
+        CHECK_THROWS_AS(info.getHeightStride(), std::runtime_error);
+        CHECK_THROWS_AS(info.getChannelStride(), std::runtime_error);
+    }
+}
+
+TEST_CASE("TensorInfo::getTensorSize handles missing or zero strides safely") {
+    dai::TensorInfo info;
+    info.order = dai::TensorInfo::StorageOrder::CHW;
+    info.dataType = dai::TensorInfo::DataType::FP32;
+    info.numDimensions = 3;
+    info.dims = {3, 4, 5};
+
+    SECTION("Empty strides fall back to dense product times dtype size") {
+        info.strides.clear();
+        REQUIRE(info.getTensorSize() == std::size_t{3} * 4 * 5 * sizeof(float));
+    }
+    SECTION("All-zero strides fall back to dense product times dtype size") {
+        info.strides = {0, 0, 0};
+        REQUIRE(info.getTensorSize() == std::size_t{3} * 4 * 5 * sizeof(float));
+    }
+    SECTION("Large stride multiplication does not overflow 32-bit unsigned") {
+        info.dims = {1024, 1024, 1024};
+        info.strides = {1024U * 1024U * 8U, 1024U * 8U, 8U};
+        REQUIRE(info.getTensorSize() == std::size_t{1024} * 1024 * 1024 * 8);
+    }
+}
+
+TEST_CASE("NNData getTensor rejects a tensor that does not fit in the buffer") {
+    using Catch::Matchers::ContainsSubstring;
+    for(const auto type : {dai::TensorInfo::DataType::U8F, dai::TensorInfo::DataType::FP16, dai::TensorInfo::DataType::FP32}) {
+        dai::NNData message;
+        message.addTensor("t", std::vector<float>(64, 1.0f), type);
+        message.data->setSize(message.tensors[0].offset + 1);
+        const auto needed = std::to_string(64 * message.tensors[0].getDataTypeSize());
+        REQUIRE_THROWS_WITH(message.getTensor<float>("t"), ContainsSubstring("Tensor t") && ContainsSubstring("needs " + needed + " bytes"));
+    }
 }

@@ -39,7 +39,6 @@ class FPSCounter:
 with dai.Pipeline() as pipeline:
     device = pipeline.getDefaultDevice()
 
-    thermalWidth, thermalHeight = -1, -1
     thermalFound = False
     thermalSocket = None
     for features in device.getConnectedCameraFeatures():

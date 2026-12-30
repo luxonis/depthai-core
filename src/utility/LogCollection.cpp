@@ -97,7 +97,7 @@ std::string calculateSHA1(const std::string& input) {
 
 #ifdef DEPTHAI_ENABLE_CURL
 bool sendLogsToServer(const std::optional<FileWithSHA1>& pipelineData, const std::optional<FileWithSHA1>& crashDumpData, const dai::DeviceInfo& deviceInfo) {
-    (void)deviceInfo;  // Unused for now
+    (void)deviceInfo;
     if(!pipelineData && !crashDumpData) {
         logger::error("Incorrect usage of sendLogsToServer, at least one of the files must be present");
         return false;

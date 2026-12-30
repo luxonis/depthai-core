@@ -46,7 +46,6 @@ TEST_CASE("NNArchive heads serialize through a public header") {
         REQUIRE(nlohmann::json(restored.head) == source);
     }
 
-    // Parsed fields override their original values retained in extraParams.
     restored.head.metadata.nClasses = 3;
     REQUIRE(nlohmann::json(restored.head).at("metadata").at("n_classes") == 3);
     REQUIRE(nlohmann::json(restored.head).at("metadata").at("custom_options") == source.at("metadata").at("custom_options"));
@@ -98,7 +97,6 @@ TEST_CASE("NNArchive metadata preserves arbitrary JSON through libnop") {
 
 TEST_CASE("NNArchive libnop serialization rejects truncated data") {
     ParserOptions options{};
-    // Truncate string payload data rather than the length byte of an empty string.
     options.head.parser = "custom";
     auto bytes = dai::utility::serialize(options);
     bytes.pop_back();

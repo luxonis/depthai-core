@@ -180,10 +180,10 @@ def parseTestSummary():
             failure = testcase.find("failure")
             if failure is not None:
                 broken = False
-                if (prevFailureList.count(testname) == 0): #not present means it just broke
+                if (prevFailureList.count(testname) == 0):
                     broken = True
                     brokenCt += 1
-                else: prevFailureList.remove(testname) #means it's been broken
+                else: prevFailureList.remove(testname)
                 logs = ''
                 for t in failure.itertext():
                     s = t.strip()

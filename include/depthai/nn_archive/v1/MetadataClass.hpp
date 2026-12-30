@@ -24,17 +24,6 @@ namespace v1 {
  * @type path: str
  * @ivar path: Relative path to the model executable.
  */
-
-/**
- * Metadata object defining the model metadata.
- *
- * Represents metadata of a model.
- *
- * @type name: str
- * @ivar name: Name of the model.
- * @type path: str
- * @ivar path: Relative path to the model executable.
- */
 struct MetadataClass {
     /**
      * Name of the model.

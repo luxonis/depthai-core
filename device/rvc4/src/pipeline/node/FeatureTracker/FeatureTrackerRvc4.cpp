@@ -1,10 +1,5 @@
-#include <bitset>
 #include <chrono>
-#include <cmath>
 #include <map>
-#include <thread>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 
 #include "FeatureTracker.hpp"
@@ -47,12 +42,13 @@ void FeatureTracker::run() {
     } else {
         logger->trace("No initial configuration is set");
     }
-    constexpr std::int32_t defaultNumMaxFeatures = 512;  // From examples/python/FeatureTracker/feature_tracker.py: 256-1024 is a reasonable range
+    constexpr std::int32_t defaultNumMaxFeatures = 512;
     if(latestConfig.cornerDetector.numMaxFeatures <= 0) latestConfig.cornerDetector.numMaxFeatures = defaultNumMaxFeatures;
 
     bool initedFpx = false;
     bool initedOf = false;
     bool initedDcm = false;
+    bool previousFrameCornersDetected = false;
 
     bool runAsync = false;
 
@@ -83,12 +79,13 @@ void FeatureTracker::run() {
         }
 
         if(inImagePreviousFrame && (width != inImagePreviousFrame->getWidth() || height != inImagePreviousFrame->getHeight())) {
-            logger->error("Input image dimensions changed from {}x{} to {}x{} for FeatureTracker on RVC4. "
-                          "Input dimensions must remain constant. Stopping the node.",
-                          inImagePreviousFrame->getWidth(),
-                          inImagePreviousFrame->getHeight(),
-                          width,
-                          height);
+            logger->error(
+                "Input image dimensions changed from {}x{} to {}x{} for FeatureTracker on RVC4. "
+                "Input dimensions must remain constant. Stopping the node.",
+                inImagePreviousFrame->getWidth(),
+                inImagePreviousFrame->getHeight(),
+                width,
+                height);
             stop();
             break;
         }
@@ -126,52 +123,58 @@ void FeatureTracker::run() {
         auto tGotInput = tAbsoluteBeginning;
 
         if(latestConfig.motionEstimator.enable == true) {
-            std::map<TrackedPoint, uint32_t> motionTrackedFeaturesInCurrentFrame;
+            const bool shouldDetect = ((frameCounter - 1) % detectInterval == 0) || addMoreFeatures;
+            const size_t maxFeatures = static_cast<size_t>(latestConfig.cornerDetector.numMaxFeatures);
 
-            if(frameCounter == 1) {
-                cornerDetector.Run(inImageCurrentFrame);
+            if(inImagePreviousFrame == nullptr) {
+                if(shouldDetect) {
+                    cornerDetector.Run(inImageCurrentFrame);
+                    addMoreFeaturesToPreviousFrame(motionTrackedFeaturesInPreviousFrame,
+                                                   cornerDetector,
+                                                   minumumHarrisScore,
+                                                   featureId,
+                                                   logger,
+                                                   latestConfig.cornerDetector.numMaxFeatures,
+                                                   latestConfig.featureMaintainer.minimumDistanceBetweenFeatures);
+                    previousFrameCornersDetected = true;
+                }
+                extractFeatures(motionTrackedFeaturesInPreviousFrame, outFeatures, maxFeatures);
+                addMoreFeatures = outFeatures->trackedFeatures.size() <= minimumNumberOfFeatures;
             } else {
-                cornerDetector.Run(inImagePreviousFrame);
-
                 opticalFlow.Run(inImagePreviousFrame, inImageCurrentFrame);
+
+                if(shouldDetect && !previousFrameCornersDetected) {
+                    cornerDetector.Run(inImagePreviousFrame);
+                    addMoreFeaturesToPreviousFrame(motionTrackedFeaturesInPreviousFrame,
+                                                   cornerDetector,
+                                                   minumumHarrisScore,
+                                                   featureId,
+                                                   logger,
+                                                   latestConfig.cornerDetector.numMaxFeatures,
+                                                   latestConfig.featureMaintainer.minimumDistanceBetweenFeatures);
+                }
+
+                std::map<TrackedPoint, uint32_t> motionTrackedFeaturesInCurrentFrame =
+                    reidentifyUsingDenseOpticalFlow(motionTrackedFeaturesInPreviousFrame,
+                                                    opticalFlow,
+                                                    inImageCurrentFrame->getWidth(),
+                                                    inImageCurrentFrame->getHeight(),
+                                                    logger,
+                                                    latestConfig.cornerDetector.numMaxFeatures,
+                                                    100);
+
+                extractFeatures(motionTrackedFeaturesInCurrentFrame, outFeatures, maxFeatures);
+                addMoreFeatures = outFeatures->trackedFeatures.size() <= minimumNumberOfFeatures;
+                motionTrackedFeaturesInPreviousFrame = std::move(motionTrackedFeaturesInCurrentFrame);
+                previousFrameCornersDetected = false;
             }
-
-            if(frameCounter % detectInterval == 1 or addMoreFeatures) {
-                addMoreFeaturesToPreviousFrame(motionTrackedFeaturesInPreviousFrame,
-                                               cornerDetector,
-                                               minumumHarrisScore,
-                                               featureId,
-                                               logger,
-                                               latestConfig.cornerDetector.numMaxFeatures,
-                                               latestConfig.featureMaintainer.minimumDistanceBetweenFeatures);
-            }
-
-            cornerDetector.Run(inImageCurrentFrame);
-
-            motionTrackedFeaturesInCurrentFrame = reidentifyUsingDenseOpticalFlow(motionTrackedFeaturesInPreviousFrame,
-                                                                                  opticalFlow,
-                                                                                  cornerDetector,
-                                                                                  inImageCurrentFrame->getWidth(),
-                                                                                  inImageCurrentFrame->getHeight(),
-                                                                                  logger,
-                                                                                  latestConfig.cornerDetector.numMaxFeatures,
-                                                                                  100);
-
-            extractFeatures(motionTrackedFeaturesInCurrentFrame, outFeatures);
-
-            if(outFeatures->trackedFeatures.size() <= minimumNumberOfFeatures) {
-                addMoreFeatures = true;
-            } else {
-                addMoreFeatures = false;
-            }
-
-            motionTrackedFeaturesInPreviousFrame = std::move(motionTrackedFeaturesInCurrentFrame);
         } else {
+            previousFrameCornersDetected = false;
             cornerDetector.Run(inImageCurrentFrame);
 
             detectFeaturesInCurrentFrame(cornerDetector, minumumHarrisScore, featureId, logger, latestConfig.cornerDetector.numMaxFeatures, outFeatures);
 
-            if(true && outFeatures->trackedFeatures.size() > 0) {  // TODO(Morato) - expose
+            if(!outFeatures->trackedFeatures.empty()) {  // TODO(Morato) - expose
                 calculateOrbDescriptors(inImageCurrentFrame, descriptorCalculator, outFeatures);
             }
         }
@@ -199,15 +202,19 @@ void FeatureTracker::run() {
             if(alreadyMotionEnabled && latestConfig.motionEstimator.enable == false) {
                 motionTrackedFeaturesInPreviousFrame.clear();
             }
+            previousFrameCornersDetected = false;
 
             printConfig(latestConfig, logger);
 
             if(latestConfig.cornerDetector.thresholds.initialValue) cornerDetector.setThreshold(latestConfig.cornerDetector.thresholds.initialValue);
             cornerDetector.setRobustness(90);  // TODO(Morato) expose
 
-            cornerDetector.Config();
-
-            descriptorCalculator.Config();
+            if(initedFpx) {
+                cornerDetector.Config();
+            }
+            if(initedDcm) {
+                descriptorCalculator.Config();
+            }
         }
 
         logger->trace("Number of features is: {}", outFeatures->trackedFeatures.size());
@@ -228,10 +235,13 @@ void FeatureTracker::run() {
         frameCounter++;
     }
 
-    cornerDetector.Close();
-    if(latestConfig.motionEstimator.enable == true) {
+    if(initedFpx) {
+        cornerDetector.Close();
+    }
+    if(initedOf) {
         opticalFlow.Close();
-    } else {
+    }
+    if(initedDcm) {
         descriptorCalculator.Close();
     }
 }

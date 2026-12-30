@@ -38,23 +38,17 @@ class IMU : public dai::node::IMU {
     void run() override;
 
    private:
-    int Init();
     static bool daiToSensorConfig(const dai::IMUSensorConfig& src, ImuSensorConfig& dst);
 
     static std::unordered_set<int> reportIdsRequested;
     static spdlog::logger* pLogger;
 
-    static float imuFwUpdateProgress;
-    static bool imuFwUpdatePending;
     static std::string firmwareVersion;
     static std::string latestAvailableFirmwareVersion;
     static bool probed;
     static std::mutex imuMtx;
     static std::string detectedImu;
     static std::atomic<bool> instanceCount;
-
-    bool imuInitialized = false;
-    bool doImuFirmwareUpdate = false;
 
     std::vector<ImuSensorConfig> initialReports;
 

@@ -8,10 +8,8 @@
 TEST_CASE("NNArchive loads a BLOB properly") {
     dai::NNArchive nnArchive(BLOB_ARCHIVE_PATH);
 
-    // Loaded archive is BLOB
     REQUIRE(nnArchive.getModelType() == dai::model::ModelType::BLOB);
 
-    // Returns blob
     REQUIRE(nnArchive.getBlob().has_value());
     REQUIRE(!nnArchive.getSuperBlob().has_value());
     REQUIRE(!nnArchive.getOtherModelFormat().has_value());
@@ -20,10 +18,8 @@ TEST_CASE("NNArchive loads a BLOB properly") {
 TEST_CASE("NNArchive loads a SUPERBLOB properly") {
     dai::NNArchive nnArchive(SUPERBLOB_ARCHIVE_PATH);
 
-    // Loaded archive is SUPERBLOB
     REQUIRE(nnArchive.getModelType() == dai::model::ModelType::SUPERBLOB);
 
-    // Returns superblob
     REQUIRE(nnArchive.getSuperBlob().has_value());
     REQUIRE(!nnArchive.getBlob().has_value());
     REQUIRE(!nnArchive.getOtherModelFormat().has_value());
@@ -35,10 +31,8 @@ TEST_CASE("NNArchive loads a SUPERBLOB properly") {
 TEST_CASE("NNArchive loads other formats properly") {
     dai::NNArchive nnArchive(ONNX_ARCHIVE_PATH);
 
-    // Loaded archive is ONNX
     REQUIRE(nnArchive.getModelType() == dai::model::ModelType::OTHER);
 
-    // Returns model
     REQUIRE(nnArchive.getOtherModelFormat().has_value());
     REQUIRE(!nnArchive.getBlob().has_value());
     REQUIRE(!nnArchive.getSuperBlob().has_value());

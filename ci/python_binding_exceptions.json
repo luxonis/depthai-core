@@ -383,5 +383,9 @@
   "dai::toString(ArucoDictionary)": "Python has the ArucoDictionary enum itself (str(enum)); C++/JSON-only helper.",
   "dai::toString(MarkerType)": "Python has the MarkerType enum itself (str(enum)); C++/JSON-only helper.",
   "dai::device::XLINK_CHANNEL_ASSET_STORAGE": "Internal stream names of the device connection, used by the library only.",
-  "dai::device::XLINK_CHANNELS_INTERNAL": "Internal stream names of the device connection, used by the library only."
+  "dai::device::XLINK_CHANNELS_INTERNAL": "Internal stream names of the device connection, used by the library only.",
+  "dai::utility::EventsManager::EventsManager(constchar*,bool)": "Only for C++ text literals; a Python str uses the std::string constructor.",
+  "dai::SharedMemory::SharedMemory(SharedMemory&&)": "C++ RAII move constructor for internal SharedMemory backing; SharedMemory is not exposed to Python.",
+  "dai::RecordControl::start(std::int32_t,std::chrono::milliseconds)": "Python keeps the int milliseconds form (maxDurationMs). pybind11 converts a Python float to a std::chrono duration in seconds, so a chrono binding would make maxDurationMs=0.5 mean seconds while an int means milliseconds.",
+  "dai::RecordControl::start(std::int32_t,std::chrono::milliseconds,std::int32_t)": "Python keeps the int milliseconds form (maxDurationMs). pybind11 converts a Python float to a std::chrono duration in seconds, so a chrono binding would make maxDurationMs=0.5 mean seconds while an int means milliseconds."
 }

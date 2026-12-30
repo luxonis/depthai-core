@@ -29,14 +29,14 @@ struct H264Parser : H26xParser<H264Parser> {
 };
 
 struct H265Parser : H26xParser<H265Parser> {
-    unsigned int nalUnitType = 0;                        // In NAL header
-    unsigned int dependentSliceSegmentsEnabledFlag = 0;  // In picture parameter set
-    unsigned int numExtraSliceHeaderBits = 0;            // In picture parameter set
-    unsigned int picWidthInLumaSamples = 0;              // In sequence parameter set
-    unsigned int picHeightInLumaSamples = 0;             // In sequence parameter set
-    unsigned int chromaFormatIdc = 0;                    // In sequence parameter set
-    unsigned int log2DiffMaxMinLumaCodingBlockSize = 0;  // In sequence parameter set
-    unsigned int log2MinLumaCodingBlockSizeMinus3 = 0;   // In sequence parameter set
+    unsigned int nalUnitType = 0;
+    unsigned int dependentSliceSegmentsEnabledFlag = 0;
+    unsigned int numExtraSliceHeaderBits = 0;
+    unsigned int picWidthInLumaSamples = 0;
+    unsigned int picHeightInLumaSamples = 0;
+    unsigned int chromaFormatIdc = 0;
+    unsigned int log2DiffMaxMinLumaCodingBlockSize = 0;
+    unsigned int log2MinLumaCodingBlockSizeMinus3 = 0;
 
     void parseNal(buf bs, unsigned int start, std::vector<SliceType>& out);
 };
@@ -206,12 +206,12 @@ void H265Parser::parseNal(buf bs, uint start, std::vector<SliceType>& out) {
     if(nalUnitType == 33) {  // 33 = sequence parameter set (SPS)
         uint spsMaxSubLayersMinus1 = (byteAt(bs, pos) & 14) >> 1;
         ++pos;
-        const auto bpos1 = std::get<1>(readGE(bs, pos * 8));  // We don't need this value
+        const auto bpos1 = std::get<1>(readGE(bs, pos * 8));
         uint chr;
         ulong bpos2;
         std::tie(chr, bpos2) = readGE(bs, bpos1);
         chromaFormatIdc = chr;
-        if(chromaFormatIdc) ++bpos2;  // We don't need this value
+        if(chromaFormatIdc) ++bpos2;
         uint pw;
         ulong bpos3;
         std::tie(pw, bpos3) = readGE(bs, bpos2);
@@ -246,8 +246,8 @@ void H265Parser::parseNal(buf bs, uint start, std::vector<SliceType>& out) {
         std::tie(ldm, bpos14) = readGE(bs, bpos13);
         log2MinLumaCodingBlockSizeMinus3 = lm;
         log2DiffMaxMinLumaCodingBlockSize = ldm;
-        pos = (uint)(bpos14 / 8) + (bpos14 % 8 > 0);  // Update byte position with newest bit position
-    } else if(nalUnitType == 34) {                    // 34 = picture parameter set (PPS)
+        pos = (uint)(bpos14 / 8) + (bpos14 % 8 > 0);
+    } else if(nalUnitType == 34) {  // 34 = picture parameter set (PPS)
         auto bpos1 = std::get<1>(readGE(bs, pos * 8));
         auto bpos2 = std::get<1>(readGE(bs, bpos1));
         dependentSliceSegmentsEnabledFlag = readUint(bs, bpos2, bpos2 + 1);

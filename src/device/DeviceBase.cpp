@@ -4,20 +4,13 @@
 #include <spdlog/fmt/ostr.h>
 
 #include <algorithm>
-#include <array>
-#include <cctype>
 #include <chrono>
-#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
-#include <iostream>
 #include <mutex>
 #include <optional>
-#include <random>
 #include <set>
-#include <sstream>
 #include <stdexcept>
 #include <system_error>
 #include <thread>
@@ -26,8 +19,6 @@
 #include "DeviceLogger.hpp"
 #include "XLink/XLink.h"
 #include "XLink/XLinkTime.h"
-#include "depthai-bootloader-shared/Bootloader.hpp"
-#include "depthai-bootloader-shared/XLinkConstants.hpp"
 #include "depthai/build/version.hpp"
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/device/CrashDump.hpp"
@@ -36,8 +27,6 @@
 #include "depthai/log/LogLevel.hpp"
 #include "depthai/log/LogMessage.hpp"
 #include "depthai/pipeline/Assets.hpp"
-#include "depthai/pipeline/node/internal/XLinkIn.hpp"
-#include "depthai/pipeline/node/internal/XLinkOut.hpp"
 #include "depthai/utility/Serialization.hpp"
 #include "depthai/xlink/XLinkConstants.hpp"
 #include "device/CrashDumpManager.hpp"
@@ -48,11 +37,11 @@
 #include "nanorpc/packer/nlohmann_msgpack.h"
 #include "pipeline/Pipeline.hpp"
 #include "properties/GlobalProperties.hpp"
-#include "spdlog/details/os.h"
 #include "spdlog/fmt/bin_to_hex.h"
 #include "spdlog/fmt/chrono.h"
 #include "spdlog/sinks/stdout_color_sinks.h"
 #include "spdlog/spdlog.h"
+#include "utility/CallbackRegistry.hpp"
 #include "utility/EepromDataParser.hpp"
 #include "utility/Environment.hpp"
 #include "utility/HolisticRecordReplay.hpp"
@@ -63,6 +52,7 @@
 #include "utility/PimplImpl.hpp"
 #include "utility/Platform.hpp"
 #include "utility/RecordingStoreInternal.hpp"
+#include "utility/ReplayArchive.hpp"
 #include "utility/Resources.hpp"
 #include "utility/StartupNotifications.hpp"
 #include "utility/Telemetry.hpp"
@@ -241,7 +231,7 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
     do {
         int timeoutMs = XLINK_DEVICE_DEFAULT_SEARCH_TIMEOUT_MS;
         if(first) {
-            timeoutMs = DEVICE_SEARCH_FIRST_TIMEOUT_MS;  // for the first iteraton, have a shorter timeout
+            timeoutMs = DEVICE_SEARCH_FIRST_TIMEOUT_MS;
             first = false;
         }
         auto devices = XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, false, timeoutMs);
@@ -271,7 +261,7 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
             std::this_thread::sleep_for(timeout);
             break;
         } else {
-            std::this_thread::sleep_for(POOL_SLEEP_TIME);  // default pool rate
+            std::this_thread::sleep_for(POOL_SLEEP_TIME);
         }
     } while(steady_clock::now() - searchStartTime < timeout);
 
@@ -392,6 +382,8 @@ class DeviceBase::Impl {
 
     std::thread startupNotificationsThread;
 
+    utility::CallbackRegistry<LogMessage> logCallbacks;
+
     mutable std::mutex activeTelemetryPipelineIdMtx;  // A copy: device threads send telemetry and must not own the pipeline
     std::string activeTelemetryPipelineId;
     nlohmann::json activeTelemetryImuNode = nlohmann::json::object();
@@ -420,7 +412,7 @@ class DeviceBase::Impl {
     }
 
     std::mutex deviceIdMtx;
-    std::string deviceId;  // Cached: the ID cannot change while connected
+    std::string deviceId;
 
     mutable std::mutex osVersionMtx;
     std::optional<std::string> osVersion;
@@ -446,7 +438,7 @@ class DeviceBase::Impl {
     LogLevel getLogLevel();
     void setPattern(const std::string& pattern);
 
-    template <typename... Args>  // timeout 0 = wait forever
+    template <typename... Args>
     auto rpcCall(std::chrono::milliseconds timeout, std::string name, Args&&... args) -> decltype(rpcClient->call(std::string(name),
                                                                                                                   std::forward<Args>(args)...)) {
         ScopedRpcTimeout guard(timeout);
@@ -1013,7 +1005,7 @@ bool DeviceBase::isClosed() const {  // The result can be stale as soon as it re
 }
 
 bool DeviceBase::hasCrashed() const {
-    return crashed;  // buffered value
+    return crashed;
 }
 
 DeviceBase::~DeviceBase() {
@@ -1067,7 +1059,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
         auto startSearchTime = std::chrono::steady_clock::now();
         auto deadline = startSearchTime + timeout;
         constexpr auto SEARCH_INTERVAL = std::chrono::milliseconds(100);
-        const bool waitForHeldDevice = deviceInfo.state == X_LINK_ANY_STATE && timeout > std::chrono::milliseconds(0);  // 0: connect at once
+        const bool waitForHeldDevice = deviceInfo.state == X_LINK_ANY_STATE && timeout > std::chrono::milliseconds(0);
         const auto bootupTimeout = xlink::getBootupTimeout();
 
         deviceDesc_t foundDesc = {};
@@ -1095,7 +1087,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
             if(remaining <= std::chrono::steady_clock::duration::zero()) break;
             std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(SEARCH_INTERVAL, remaining));
         } while(std::chrono::steady_clock::now() < deadline);
-        if(reconnect && isClosing) throw std::runtime_error("Device closed during the reconnection");  // Set during the last search or sleep
+        if(reconnect && isClosing) throw std::runtime_error("Device closed during the reconnection");
 
         if(ret == X_LINK_SUCCESS) {
             if(sawHeldDevice && isHeldByAHost(foundDesc)) {
@@ -1280,7 +1272,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
                 return rpcStream->read(std::chrono::milliseconds(timeout));
             }
             logger::trace("Endless wait for RPC client.");
-            return rpcStream->read();  // endless wait
+            return rpcStream->read();
         } catch(const std::exception& e) {
             pimpl->logger.debug("RPC error: {}", e.what());
             if(writeTimedOut) {  // A write timeout does not mean that the link dropped
@@ -1336,7 +1328,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
             }
 
             setSystemInformationLoggingRate(DEFAULT_SYSTEM_INFORMATION_LOGGING_RATE_HZ);
-            hasMockedFeatures = false;  // Handle reconnection case
+            hasMockedFeatures = false;
             mockCameraFeatures(utility::getEnvAs<std::string>("DEPTHAI_REPLAY", ""));
         } catch(const std::exception&) {
             if(!reconnect) close();  // On reconnect the monitor thread rolls back; close() would join it from itself
@@ -1379,14 +1371,8 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
                             pimpl->reportImuFailure(*this, msg.nodeIdName, msg.payload);
                         }
 
-                        {
-                            std::unique_lock<std::mutex> l(logCallbackMapMtx);
-                            for(const auto& msg : messages) {
-                                for(const auto& kv : logCallbackMap) {
-                                    const auto& cb = kv.second;
-                                    if(cb) cb(msg);
-                                }
-                            }
+                        for(const auto& msg : messages) {
+                            pimpl->logCallbacks.forEach([&](const std::function<void(LogMessage)>& callback) { callback(msg); });
                         }
 
                     } catch(const nlohmann::json::exception& ex) {
@@ -1458,7 +1444,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
             }
             {
                 std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
-                pimpl->osVersion.reset();  // Reconnect: drop the previous connection's value
+                pimpl->osVersion.reset();
             }
             try {
                 getOSVersion();
@@ -1586,7 +1572,7 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
                 do {
                     if(isClosing) return false;  // close() joins this thread
                     if(lostDeviceId.empty()) {
-                        if(std::get<0>(getAnyAvailableDevice(std::chrono::milliseconds(500)))) return true;  // Short slices, so close() is honoured promptly
+                        if(std::get<0>(getAnyAvailableDevice(std::chrono::milliseconds(500)))) return true;
                     } else {
                         if(std::get<0>(XLinkConnection::getDeviceById(lostDeviceId, X_LINK_ANY_STATE, false))) return true;
                         std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -1621,7 +1607,7 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
                 profilingRunning = true;
             };
             for(attempts = 0; attempts < maxReconnectionAttempts; attempts++) {
-                if(isClosing) break;  // close() joins this thread: no further attempts, no RECONNECTING notifications
+                if(isClosing) break;
                 if(reconnectionCallback) reconnectionCallback(ReconnectionStatus::RECONNECTING);
                 notifyPipelineDeviceState(DeviceState::RECONNECTING);
                 restoreDeviceInfo();
@@ -1749,7 +1735,7 @@ std::vector<StereoPair> DeviceBase::getStereoPairs() {
         [this]() { return getCalibration(); }, [this]() { return readFactoryCalibration(); }, [this]() { return getConnectedCameraFeatures(); }, &outcome);
     if(outcome == detail::StereoPairSearch::NO_CALIBRATION) {
         pimpl->logger.info("No calibration found.");
-    } else if(outcome == detail::StereoPairSearch::FAILED) {  // no intrinsics / extrinsics stored
+    } else if(outcome == detail::StereoPairSearch::FAILED) {
         pimpl->logger.warn("No stereo pairs found: check calibration.");
     }
     return stereoPairs;
@@ -1891,10 +1877,12 @@ std::optional<Version> DeviceBase::getBootloaderVersion() {
 
 std::string DeviceBase::getOSVersion() {
     std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
-    if(!pimpl->osVersion) {
-        pimpl->osVersion = getPlatform() == Platform::RVC4 ? pimpl->rpcCallChecked<std::string>("getOSVersion") : std::string{};
+    auto& osVersion = pimpl->osVersion;
+    if(!osVersion) {
+        auto version = getPlatform() == Platform::RVC4 ? pimpl->rpcCallChecked<std::string>("getOSVersion") : std::string{};
+        osVersion = std::move(version);
     }
-    return *pimpl->osVersion;
+    return *osVersion;
 }
 
 bool DeviceBase::isPipelineRunning() {
@@ -2086,22 +2074,11 @@ ProfilingData DeviceBase::getProfilingData() {
 }
 
 int DeviceBase::addLogCallback(const std::function<void(LogMessage)>& callback) {
-    std::unique_lock<std::mutex> l(logCallbackMapMtx);
-
-    int id = uniqueCallbackId++;
-
-    logCallbackMap[id] = callback;
-
-    return id;
+    return pimpl->logCallbacks.add(callback);
 }
 
 bool DeviceBase::removeLogCallback(int callbackId) {
-    std::unique_lock<std::mutex> l(logCallbackMapMtx);
-
-    if(logCallbackMap.count(callbackId) == 0) return false;
-
-    logCallbackMap.erase(callbackId);
-    return true;
+    return pimpl->logCallbacks.remove(callbackId);
 }
 
 void DeviceBase::registerCrashdumpCallback(std::function<void(std::shared_ptr<CrashDump>)> callback) {
@@ -2185,14 +2162,14 @@ namespace {
 void requireNoDistortionRefinements(const EepromData& eepromData) {
     if(!eepromData.distortionRefinements.empty()) {
         throw EepromError(
-            "This device cannot store distortion refinements. Remove them with CalibrationHandler::clearDistortionRefinement before flashing, and pass "
-            "them to the pipeline with Pipeline::setCalibrationData");
+            "Only an RVC4 device can store distortion refinements, not RVC2 or a camera module. Remove them with "
+            "CalibrationHandler::clearDistortionRefinement before flashing, and pass them to the pipeline with Pipeline::setCalibrationData");
     }
 }
 }  // namespace
 
 void DeviceBase::flashCalibration(const CalibrationHandler& calibrationDataHandler) {
-    requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
+    if(getPlatform() != Platform::RVC4) requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
     bool factoryPermissions = false;
     bool protectedPermissions = false;
     getFlashingPermissions(factoryPermissions, protectedPermissions);
@@ -2327,7 +2304,7 @@ CBACalibrationHandler DeviceBase::readCBACalibrationOrDefault(CameraBoardSocket 
 }
 
 void DeviceBase::flashFactoryCalibration(const CalibrationHandler& calibrationDataHandler) {
-    requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
+    if(getPlatform() != Platform::RVC4) requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
     bool factoryPermissions = false;
     bool protectedPermissions = false;
     getFlashingPermissions(factoryPermissions, protectedPermissions);
@@ -2670,7 +2647,7 @@ bool DeviceBase::startPipelineImpl(const Pipeline& pipeline) {
         if(writeError) std::rethrow_exception(writeError);
     }
 
-    this->pipelineSchema = schema;  // Save the schema so it can be saved alongside the crashdump
+    this->pipelineSchema = schema;
 
     bool success = false;
     std::string errorMsg;
@@ -2751,15 +2728,6 @@ void writeUploadStream(XLinkStream& stream, const std::vector<std::uint8_t>& byt
     }
 }
 
-bool rejectedStorePath(const std::string& relative) {
-    const std::filesystem::path path(relative);
-    if(path.is_absolute()) return true;
-    for(const auto& part : path) {
-        if(part == "..") return true;
-    }
-    return false;
-}
-
 }  // namespace
 
 std::vector<RecordingInfo> DeviceBase::listRecordings() {
@@ -2828,7 +2796,7 @@ void DeviceBase::downloadRecording(const std::string& name, const std::filesyste
         for(const auto& file : files) {
             const auto& relative = std::get<0>(file);
             const auto size = std::get<1>(file);
-            if(rejectedStorePath(relative)) {
+            if(replay::escapesArchive(relative)) {
                 throw std::runtime_error("Record download rejected path: " + relative);
             }
             const auto outputPath = destination / relative;

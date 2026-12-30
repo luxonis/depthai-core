@@ -54,7 +54,7 @@ void bind_dynamic_calibration_results(pybind11::module& m, void* pCallstack);
 void bind_dynamic_calibration_control(pybind11::module& m, void* pCallstack);
 void bind_auto_calibration_config(pybind11::module& m, void* pCallstack);
 void bind_auto_calibration_result(pybind11::module& m, void* pCallstack);
-#endif  // DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
+#endif
 void bind_vppconfig(pybind11::module& m, void* pCallstack);
 void bind_gate_control(pybind11::module& m, void* pCallstack);
 void bind_record_control(pybind11::module& m, void* pCallstack);
@@ -81,7 +81,7 @@ void bind_beta_map2d(pybind11::module& m, void* pCallstack);
 void bind_beta_predictions(pybind11::module& m, void* pCallstack);
 void bind_beta_multidevicecalibrationcontrol(pybind11::module& m, void* pCallstack);
 void bind_beta_multidevicecalibrationresult(pybind11::module& m, void* pCallstack);
-#endif  // DEPTHAI_HAVE_BETA
+#endif
 
 void DatatypeBindings::addToCallstack(std::deque<StackFunction>& callstack) {
     callstack.push_front(DatatypeBindings::bind);
@@ -141,7 +141,7 @@ void DatatypeBindings::addToCallstack(std::deque<StackFunction>& callstack) {
     callstack.push_front(bind_dynamic_calibration_control);
     callstack.push_front(bind_auto_calibration_config);
     callstack.push_front(bind_auto_calibration_result);
-#endif  // DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
+#endif
 #ifdef DEPTHAI_HAVE_BETA
     callstack.push_front(bind_beta_classifications);
     callstack.push_front(bind_beta_clusters);
@@ -164,7 +164,7 @@ void DatatypeBindings::addToCallstack(std::deque<StackFunction>& callstack) {
     callstack.push_front(bind_beta_xfeatmonoparserconfig);
     callstack.push_front(bind_beta_xfeatstereoparserconfig);
     callstack.push_front(bind_beta_yunetparserconfig);
-#endif  // DEPTHAI_HAVE_BETA
+#endif
 }
 
 void DatatypeBindings::bind(pybind11::module& m, void* pCallstack) {
@@ -261,6 +261,6 @@ void DatatypeBindings::bind(pybind11::module& m, void* pCallstack) {
     datatypeEnum.value("XFeatStereoParserConfig", DatatypeEnum::XFeatStereoParserConfig);
     datatypeEnum.value("MultiDeviceCalibrationControl", DatatypeEnum::MultiDeviceCalibrationControl);
     datatypeEnum.value("MultiDeviceCalibrationResult", DatatypeEnum::MultiDeviceCalibrationResult);
-#endif  // DEPTHAI_HAVE_BETA
+#endif
     datatypeEnum.value("CoverageData", DatatypeEnum::CoverageData);
 }

@@ -6,8 +6,6 @@
 
 namespace {
 
-// Input and reference geometry, the output pixel that falls between source
-// pixels, and its expected value per interpolation.
 struct Geometry {
     dai::ImgTransformation input;
     dai::ImgTransformation reference;
@@ -54,7 +52,6 @@ void checkInterpolatedPixels(dai::Pipeline& pipeline, bool runOnHost) {
         for(auto interpolation : {dai::Interpolation::AUTO, dai::Interpolation::NEAREST_NEIGHBOR, dai::Interpolation::BILINEAR, dai::Interpolation::BICUBIC}) {
             auto align = pipeline.create<dai::node::Align>();
             align->setRunOnHost(runOnHost);
-            // Isolate image sampling from the independent per-pixel depth reprojection.
             align->initialConfig->staticDepthPlane = 1000;
             align->setInterpolation(interpolation);
             queues.push_back(

@@ -49,7 +49,6 @@ TEST_CASE("Region from a frame maps to its source frame", "[CameraControl][Regio
         REQUIRE(asTuple(control.aeRegion) == std::make_tuple(4000, 3000, 1920, 1080));
     }
     SECTION("normalized, between output pixels") {
-        // An 8000x6000 source scaled to 640x480: a normalized box maps as the same box in fractional pixels does.
         dai::ImgTransformation transformation(8000, 6000);
         transformation.addScale(0.08f, 0.08f);
         control.setAutoFocusRegion(dai::Rect(0.1005f, 0.1005f, 0.1f, 0.1f, true), transformation);
@@ -65,7 +64,6 @@ TEST_CASE("Region from a frame maps to its source frame", "[CameraControl][Regio
         REQUIRE(asTuple(control.aeRegion) == std::make_tuple(4000, 3000, 4, 600));
     }
     SECTION("through a further resize") {
-        // A 640x360 NN input made from the cropped 1920x1080 output.
         auto transformation = cropped();
         transformation.addScale(1.0f / 3, 1.0f / 3);
         control.setAutoFocusRegion(dai::Rect(320, 180, 64, 36, false), transformation);
@@ -73,7 +71,7 @@ TEST_CASE("Region from a frame maps to its source frame", "[CameraControl][Regio
     }
     SECTION("fractional edges widen to whole source pixels") {
         dai::ImgTransformation transformation(8000, 6000);
-        transformation.addScale(0.3f, 0.3f);  // 2400x1800
+        transformation.addScale(0.3f, 0.3f);
         control.setAutoFocusRegion(dai::Rect(1, 1, 1, 1, false), transformation);
         REQUIRE(asTuple(control.afRegion) == std::make_tuple(3, 3, 4, 4));
     }

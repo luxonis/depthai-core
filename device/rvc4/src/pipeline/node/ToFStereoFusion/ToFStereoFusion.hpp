@@ -5,9 +5,11 @@
 #include <depthai/beta/node/ToFStereoFusion.hpp>
 #include <depthai/pipeline/datatype/MessageGroup.hpp>
 #include <memory>
-#include <opencv2/core.hpp>
 #include <vector>
 
+#include "imgproc/Geometry.hpp"
+#include "imgproc/Image.hpp"
+#include "imgproc/Remap.hpp"
 #include "pipeline/Pool.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 
@@ -42,11 +44,12 @@ class ToFStereoFusion : public dai::beta::node::ToFStereoFusion {
     std::shared_ptr<NNData> nnData;
     std::shared_ptr<Pool<ImgFrame>> depthFrames;
     std::shared_ptr<Pool<ImgFrame>> confidenceFrames;
-    cv::Mat neuralRectificationMapX, neuralRectificationMapY, tofRectificationMapX, tofRectificationMapY;
+    imgproc::GatherMap neuralRectificationMap, tofRectificationMap;
+    imgproc::Image rectifiedDepth, rectifiedConfidence, shiftedDepth, shiftedConfidence;
     std::array<std::array<float, 3>, 3> neuralToTofRotation{};
     std::array<float, 3> neuralToTofTranslation{};
-    cv::Size previousTofSize, previousNeuralSize;
-    cv::Rect overlapCrop;
+    imgproc::Size previousTofSize, previousNeuralSize;
+    imgproc::RectI overlapCrop;
     ImgTransformation croppedTransformation;
     bool alignmentInitialized = false;
     ImgTransformation previousTofTransformation;

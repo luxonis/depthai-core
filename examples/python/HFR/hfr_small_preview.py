@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 import depthai as dai
 import sys
-import time
 import cv2
 
 SIZE = (1280, 720)

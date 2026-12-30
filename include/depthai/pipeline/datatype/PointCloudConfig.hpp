@@ -35,7 +35,27 @@ class PointCloudConfig : public Buffer {
     bool useSpecTranslation = false;
     std::string targetDeviceId;  // Empty = the device of the depth frame's reference camera
 
+    float minDistance = 0;
+    float maxDistance = 0;
+    float voxelSize = 0;
+
    public:
+    /** Inclusive minimum camera Z before transformation. In the configured length unit, zero disables this setting. */
+    PointCloudConfig& setMinDistance(float value);
+    /** Return the configured minDistance in the output length unit. */
+    float getMinDistance() const;
+
+    /** Inclusive maximum camera Z before transformation. In the configured length unit, zero disables this setting. */
+    PointCloudConfig& setMaxDistance(float value);
+    /** Return the configured maxDistance in the output length unit. */
+    float getMaxDistance() const;
+
+    /** Voxel edge in the output frame. Unorganized clouds emit one centroid with mean RGB per occupied cell across all streams. Ignored for organized clouds.
+     * In the configured length unit, zero disables this setting. */
+    PointCloudConfig& setVoxelSize(float value);
+    /** Return the configured voxelSize in the output length unit. */
+    float getVoxelSize() const;
+
     PointCloudConfig() = default;
     virtual ~PointCloudConfig();
 
@@ -169,7 +189,10 @@ class PointCloudConfig : public Buffer {
                            targetCameraSocket,
                            targetHousingCS,
                            useSpecTranslation,
-                           targetDeviceId);
+                           targetDeviceId,
+                           minDistance,
+                           maxDistance,
+                           voxelSize);
 };
 
 }  // namespace dai

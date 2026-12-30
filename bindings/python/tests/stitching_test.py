@@ -26,12 +26,17 @@ def test_stitching_beta_names_are_deprecated_aliases():
         assert dai.beta.node.Stitching is dai.node.Stitching
     with pytest.warns(FutureWarning, match=r"use depthai\.StitchingProperties"):
         assert dai.beta.StitchingProperties is dai.StitchingProperties
+    with pytest.warns(FutureWarning, match=r"use depthai\.node\.ImgDetectionsFilter"):
+        assert dai.beta.node.ImgDetectionsFilter is dai.node.ImgDetectionsFilter
+    with pytest.warns(FutureWarning, match=r"use depthai\.ImgDetectionsFilterConfig"):
+        assert dai.beta.ImgDetectionsFilterConfig is dai.ImgDetectionsFilterConfig
+    with pytest.warns(FutureWarning, match=r"use depthai\.ImgDetectionsFilterProperties"):
+        assert dai.beta.ImgDetectionsFilterProperties is dai.ImgDetectionsFilterProperties
 
     with dai.Pipeline(createImplicitDevice=False) as pipeline:
         with pytest.warns(FutureWarning):
             stitching = pipeline.create(dai.beta.node.Stitching).build(2)
         assert isinstance(stitching, dai.node.Stitching)
 
-    # Names that never existed still raise AttributeError
     assert not hasattr(dai.beta.node, "NoSuchNode")
     assert not hasattr(dai.beta, "NoSuchProperties")

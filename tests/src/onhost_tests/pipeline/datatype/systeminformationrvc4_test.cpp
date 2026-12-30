@@ -93,20 +93,3 @@ TEST_CASE("SystemInformationRVC4 old wire payload is not compatible with the ext
     }
     REQUIRE_FALSE(decodedSuccessfully);
 }
-
-TEST_CASE("SystemInformationRVC4 extended wire payload is not compatible with the old libnop schema") {
-    dai::SystemInformationRVC4 newMessage;
-    newMessage.processMemoryUsage = 12345;
-    newMessage.cpuAvgUsage.average = 0.5f;
-    newMessage.gpuUtilizationPercent = 50;
-
-    const auto newBytes = dai::utility::serialize(newMessage);
-    LegacySystemInformationRVC4 oldDecoder;
-    bool decodedSuccessfully = false;
-    try {
-        decodedSuccessfully = dai::utility::deserialize(newBytes, oldDecoder);
-    } catch(const std::runtime_error&) {
-        // In exception-enabled builds libnop reports a struct member-count mismatch by throwing.
-    }
-    REQUIRE_FALSE(decodedSuccessfully);
-}

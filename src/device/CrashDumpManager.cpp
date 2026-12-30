@@ -4,7 +4,6 @@
 
 #include "depthai/build/version.hpp"
 #include "depthai/device/DeviceGate.hpp"
-#include "utility/Environment.hpp"
 #include "utility/Logging.hpp"
 #include "utility/Platform.hpp"
 
@@ -15,9 +14,9 @@ static std::string getCurrentTimestamp() {
     std::time_t inTime = std::chrono::system_clock::to_time_t(now);
     std::tm localTime{};
 #ifdef _WIN32
-    localtime_s(&localTime, &inTime);  // thread-safe, Windows compliant
+    localtime_s(&localTime, &inTime);
 #else
-    localtime_r(&inTime, &localTime);  // thread-safe, POSIX compliant
+    localtime_r(&inTime, &localTime);
 #endif
     std::stringstream ss;
     ss << std::put_time(&localTime, "%Y-%m-%d %H:%M:%S");

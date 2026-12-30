@@ -3,7 +3,6 @@
 #include <fmt/std.h>
 
 #include <algorithm>
-#include <array>
 #include <fstream>
 #include <limits>
 
@@ -120,14 +119,14 @@ std::string AssetManager::getRelativeKey(const std::string& key) const {
         return relativeKey;
     }
 
-    if(key[0] == '/') {                // Absolute path
-        if(key.find(rootPath) == 0) {  // Root path of the node is contained in the key
+    if(key[0] == '/') {
+        if(key.find(rootPath) == 0) {
             int rootPathLen = rootPath.size();
             relativeKey = key.substr(rootPathLen);
         } else {
             return "";
         }
-    } else {  // Relative path
+    } else {
         relativeKey = key;
     }
 

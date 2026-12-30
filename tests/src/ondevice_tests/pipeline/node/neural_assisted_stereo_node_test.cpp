@@ -9,7 +9,6 @@
 #include "depthai/pipeline/node/NeuralAssistedStereo.hpp"
 
 TEST_CASE("[NeuralAssistedStereo] Check that I am getting output from the subnodes") {
-    // Create pipeline
     dai::Pipeline p;
     auto device = p.getDefaultDevice();
     if(!device->isNeuralDepthSupported()) {
@@ -36,7 +35,6 @@ TEST_CASE("[NeuralAssistedStereo] Check that I am getting output from the subnod
     auto outputRectifiedLeftQueue = nn->rectifiedLeft.createOutputQueue();
     auto outputRectifiedRightQueue = nn->rectifiedRight.createOutputQueue();
 
-    // Start pipeline
     p.start();
     auto leftGot = cameraLeftQueue->get<dai::ImgFrame>();
     auto rightGot = cameraRightQueue->get<dai::ImgFrame>();
@@ -69,7 +67,6 @@ TEST_CASE("[NeuralAssistedStereo] Check that I am getting output from the subnod
 }
 
 TEST_CASE("[NeuralAssistedStereo] Case without rectification") {
-    // Create pipeline
     dai::Pipeline p;
     auto device = p.getDefaultDevice();
     if(!device->isNeuralDepthSupported()) {
@@ -87,7 +84,6 @@ TEST_CASE("[NeuralAssistedStereo] Case without rectification") {
     auto outputRectifiedLeftQueue = nn->rectifiedLeft.createOutputQueue();
     auto outputRectifiedRightQueue = nn->rectifiedRight.createOutputQueue();
 
-    // Start pipeline
     p.start();
 
     bool timedOut = false;

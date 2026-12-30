@@ -9,7 +9,6 @@
 #include <optional>
 #include <regex>
 #include <cstdint>
-#include <regex>
 
 #include "ErrorMacros.hpp"
 

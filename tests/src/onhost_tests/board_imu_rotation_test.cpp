@@ -38,7 +38,6 @@ TEST_CASE("Every board IMU rotation can be stored in device calibration", "[imu]
             dai::CalibrationHandler calibration;
             REQUIRE_NOTHROW(calibration.setImuExtrinsics(dai::CameraBoardSocket::CAM_A, rotation, {0, 0, 0}, {0, 0, 0}));
 
-            // EEPROM serialization is the representation sent to the device.
             const nlohmann::json uploaded = calibration.getEepromData();
             const auto restored = dai::CalibrationHandler::fromJson(uploaded);
             const auto restoredData = restored.getEepromData();

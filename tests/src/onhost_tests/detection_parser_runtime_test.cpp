@@ -62,7 +62,6 @@ TEST_CASE("DetectionParser updates runtime thresholds", "[detection-parser-runti
         if(TEST_ON_DEVICE) {
             configInput->send(snapshot);
         } else {
-            // Deliver before the next frame without an InputQueue forwarding thread.
             parser->inputConfig.send(snapshot);
         }
     };
@@ -74,7 +73,6 @@ TEST_CASE("DetectionParser updates runtime thresholds", "[detection-parser-runti
         return result;
     };
 
-    // In synchronous mode, a tensor alone must not produce a result.
     if(syncConfig) {
         input->send(data);
         bool timedOut = false;
@@ -94,7 +92,6 @@ TEST_CASE("DetectionParser updates runtime thresholds", "[detection-parser-runti
                 getOutput();
             }
         }
-        // Only device transport still needs retries for asynchronous config delivery.
         const int attempts = TEST_ON_DEVICE && !syncConfig ? 3 : 1;
         for(int attempt = 0; attempt < attempts; ++attempt) {
             if(syncConfig) sendConfig();
@@ -109,13 +106,41 @@ TEST_CASE("DetectionParser updates runtime thresholds", "[detection-parser-runti
     checkCount(yolo ? 1 : 2, false);
     config->setConfidenceThreshold(0.9f);
     checkCount(0, true);
-    checkCount(0, false);  // Updated thresholds persist without another config.
+    checkCount(0, false);
     config->setConfidenceThreshold(0.25f);
     config->setIouThreshold(0.8f);
     checkCount(2, true);
-    // Runtime messages do not overwrite startup configuration.
     REQUIRE(parser->getConfidenceThreshold() == Catch::Approx(0.25f));
     REQUIRE(parser->getIouThreshold() == Catch::Approx(0.3f));
+}
+
+TEST_CASE("DetectionParser with a set input size decodes MobileNet NNData without a transformation", "[detection-parser-runtime]") {
+    const bool yolo = GENERATE(false, true);
+    dai::Pipeline pipeline(false);
+    auto parser = pipeline.create<dai::node::DetectionParser>();
+    parser->setRunOnHost(true);
+    parser->setNNFamily(yolo ? DetectionNetworkType::YOLO : DetectionNetworkType::MOBILENET);
+    parser->setInputImageSize(16, 8);
+    parser->setNumClasses(1);
+    parser->setCoordinateSize(4);
+    parser->setSubtype("yolov6r2");
+    parser->setStrides({8});
+    parser->setConfidenceThreshold(0.25f);
+    parser->setIouThreshold(0.3f);
+    auto input = parser->input.createInputQueue();
+    auto output = parser->out.createOutputQueue();
+    pipeline.start();
+
+    auto withoutTransformation = makeDetections(yolo);
+    withoutTransformation->transformation.reset();
+    input->send(withoutTransformation);
+    if(yolo) input->send(makeDetections(yolo));
+    bool timedOut = false;
+    auto result = output->get<dai::ImgDetections>(std::chrono::seconds(5), timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(result != nullptr);
+    REQUIRE(result->detections.size() == (yolo ? 1 : 2));
+    REQUIRE(result->transformation.has_value() == yolo);
 }
 
 TEST_CASE("DetectionParserConfig serialization roundtrip", "[detection-parser-runtime]") {
@@ -140,6 +165,7 @@ TEST_CASE("DetectionParserConfig serialization roundtrip", "[detection-parser-ru
         streamPacketDesc_t packet{};
         packet.data = serialized.data();
         packet.length = serialized.size();
+        packet.fd = -1;
         result = std::dynamic_pointer_cast<dai::DetectionParserConfig>(dai::StreamMessageParser::parseMessage(&packet));
     }
     REQUIRE(result != nullptr);

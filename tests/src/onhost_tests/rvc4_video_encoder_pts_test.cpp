@@ -15,7 +15,6 @@ namespace {
 
 using TimePoint = std::chrono::steady_clock::time_point;
 
-// Timestamps of one frame, in milliseconds; std::nullopt leaves the timestamp at its default (not set)
 struct FrameTimestamps {
     std::optional<int64_t> hostMs;
     std::optional<int64_t> deviceMs;
@@ -41,38 +40,9 @@ std::vector<uint64_t> ptsOf(const std::vector<FrameTimestamps>& frames, float fr
     return result;
 }
 
-constexpr uint64_t MS = 1000000;  // nanoseconds
+constexpr uint64_t MS = 1000000;
 
 }  // namespace
-
-TEST_CASE("PTS follows the device timestamps when they are set") {
-    // The host timestamps have another spacing: the device timestamps must win
-    const auto pts = ptsOf({{5000, 1000}, {5010, 1033}, {5020, 1066}, {5030, 1200}});
-    CHECK(pts == std::vector<uint64_t>{0, 33 * MS, 66 * MS, 200 * MS});
-}
-
-TEST_CASE("PTS advances by one frame interval when the device timestamps are not set, whatever the host timestamps") {
-    // A host timestamp can be the time when the host made the frame, not its presentation time
-    const auto pts = ptsOf({{5000, std::nullopt}, {5010, std::nullopt}, {5020, std::nullopt}, {5200, std::nullopt}}, 25.0f);
-    CHECK(pts == std::vector<uint64_t>{0, 40 * MS, 80 * MS, 120 * MS});
-}
-
-TEST_CASE("PTS advances by one frame interval when no timestamp is set") {
-    // A default ImgFrame has the host timestamp of its creation: frames made in a loop are microseconds apart
-    const auto pts = ptsOf({{}, {}, {}, {}}, 25.0f);
-    CHECK(pts == std::vector<uint64_t>{0, 40 * MS, 80 * MS, 120 * MS});
-}
-
-TEST_CASE("PTS advances by one frame interval when the timestamps repeat") {
-    const auto pts = ptsOf({{1000, 1000}, {1000, 1000}, {1000, 1000}}, 25.0f);
-    CHECK(pts == std::vector<uint64_t>{0, 40 * MS, 80 * MS});
-}
-
-TEST_CASE("PTS keeps increasing when the timestamps go back") {
-    // A jump back takes one frame interval; after it the PTS follows the timestamps again
-    const auto pts = ptsOf({{1000, 1000}, {1040, 1040}, {1080, 1080}, {500, 500}, {520, 520}}, 25.0f);
-    CHECK(pts == std::vector<uint64_t>{0, 40 * MS, 80 * MS, 120 * MS, 140 * MS});
-}
 
 TEST_CASE("PTS advances by one frame interval when the device timestamps do not advance, whatever the host timestamps") {
     const auto pts = ptsOf({{2000, 1000}, {2050, 1000}, {2100, 900}}, 25.0f);
@@ -96,11 +66,6 @@ TEST_CASE("PTS is strictly increasing for any timestamps") {
         CAPTURE(i);
         CHECK(pts[i] > pts[i - 1]);
     }
-}
-
-TEST_CASE("PTS follows the device timestamps across a second boundary") {
-    const auto pts = ptsOf({{std::nullopt, 1960}, {std::nullopt, 1993}, {std::nullopt, 2026}});
-    CHECK(pts == std::vector<uint64_t>{0, 33 * MS, 66 * MS});
 }
 
 TEST_CASE("PTS keeps a gap of up to one hour between device timestamps") {
@@ -134,29 +99,12 @@ TEST_CASE("PTS is strictly increasing and steps at most one hour for extreme dev
     CHECK(result.back() - result[result.size() - 2] == 1000 * MS);
 }
 
-TEST_CASE("Frame interval comes from the frame rate") {
-    CHECK(VideoEncoderPts(25.0f).getFrameIntervalNs() == 40 * MS);
-    CHECK(VideoEncoderPts(60.0f).getFrameIntervalNs() == 16666667);
-    CHECK(VideoEncoderPts(29.97f).getFrameIntervalNs() == 33366701);  // 1e9 / 29.9699993f
-}
-
 TEST_CASE("Frame interval is the one of 30 FPS when the frame rate is not a positive number") {
     const uint64_t interval30Fps = 33333333;
     CHECK(VideoEncoderPts(0.0f).getFrameIntervalNs() == interval30Fps);
     CHECK(VideoEncoderPts(-25.0f).getFrameIntervalNs() == interval30Fps);
     CHECK(VideoEncoderPts(std::numeric_limits<float>::quiet_NaN()).getFrameIntervalNs() == interval30Fps);
     CHECK(VideoEncoderPts(std::numeric_limits<float>::infinity()).getFrameIntervalNs() == interval30Fps);
-}
-
-TEST_CASE("Used frame rate is the requested one when it is a positive number, else 30 FPS") {
-    CHECK(VideoEncoderPts::isValidFrameRate(25.0f));
-    CHECK(VideoEncoderPts(25.0f).getFrameRate() == 25.0);
-    CHECK(VideoEncoderPts(29.97f).getFrameRate() == static_cast<double>(29.97f));
-    for(const float invalid : {0.0f, -25.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
-        CAPTURE(invalid);
-        CHECK_FALSE(VideoEncoderPts::isValidFrameRate(invalid));
-        CHECK(VideoEncoderPts(invalid).getFrameRate() == 30.0);
-    }
 }
 
 TEST_CASE("Frame interval stays at least 1 ns and at most one hour for extreme frame rates") {

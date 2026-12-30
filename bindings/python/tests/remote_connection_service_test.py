@@ -9,7 +9,6 @@ import numpy as np
 
 uri = "ws://localhost:8765"
 async def call_service(ws, service_id):
-    # Call a service and return the response payload
     msg = bytearray([0x02])  # opcode
     msg.extend(struct.pack('<I', service_id))
     msg.extend(struct.pack('<I', 1))  # call_id
@@ -27,7 +26,6 @@ async def call_service(ws, service_id):
 
 
 async def call_binary_service(ws, service_id):
-    # Call a service and return the response payload
     msg = bytearray([0x02])  # opcode
     msg.extend(struct.pack('<I', service_id))
     msg.extend(struct.pack('<I', 1))  # call_id
@@ -55,8 +53,7 @@ async def get_available_services():
                 services = msg.get("services", [])
                 print(f"Available services: {[s['name'] for s in services]}")
                 break
-        
-        # Test each service
+
         results = {}
         for service in services:
             try:
@@ -74,7 +71,6 @@ def custom_service(input):
     return {"result": "custom_service_result"}
 
 def custom_binary_service(input_data):
-    # Input data is in bytes
     return input_data[::-1]
 
 

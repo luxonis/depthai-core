@@ -67,7 +67,6 @@ with dai.Pipeline(device) as pipeline:
 
         key = cv2.waitKey(1) & 0xFF
         if key == ord('q'):
-            pipeline.stop()
             break
 
         if inRgb is not None:

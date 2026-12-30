@@ -5,7 +5,6 @@
 #   release  -> luxonis-rvc4-release-local
 # See cmake/DepthaiModelsKbDownloader.cmake.
 
-# Maturity level "snapshot" / "release"
 set(DEPTHAI_MODELS_KB_MATURITY "snapshot")
 
 # Path under the repository, without a leading slash.

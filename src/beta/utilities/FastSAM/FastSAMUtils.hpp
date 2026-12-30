@@ -20,12 +20,12 @@ using DetectionRow = std::array<double, 10>;  // [x1, y1, x2, y2, conf, cls, hea
 struct PromptConfig {
     std::string prompt = "everything";
     std::optional<std::pair<std::int32_t, std::int32_t>> points;
-    std::optional<std::int32_t> pointLabel;           // 1 adds the masks containing the point, 0 subtracts them
-    std::optional<std::array<std::int32_t, 4>> bbox;  // (x1, y1, x2, y2) in model-input pixels
+    std::optional<std::int32_t> pointLabel;
+    std::optional<std::array<std::int32_t, 4>> bbox;
 };
 
 struct FastsamResult {
-    std::vector<std::uint8_t> mergedMask;  // Pixel = instance index, 255 = background
+    std::vector<std::uint8_t> mergedMask;
     std::size_t width = 0;
     std::size_t height = 0;
     std::size_t maskCount = 0;
@@ -42,7 +42,7 @@ std::vector<std::size_t> bboxIou(  // Source (rewritten to numpy): https://githu
     std::int64_t imgWidth,
     double iouThres = 0.9);
 
-std::vector<DetectionRow> decodeFastsamOutput(const std::vector<ClassificationUtils::ShapedTensorData>& yoloOutputs,  // yoloOutputs: NCHW, sorted by layer name
+std::vector<DetectionRow> decodeFastsamOutput(const std::vector<ClassificationUtils::ShapedTensorData>& yoloOutputs,
                                               std::int64_t imgHeight,
                                               std::int64_t imgWidth,
                                               float confThres,

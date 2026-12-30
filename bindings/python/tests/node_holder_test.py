@@ -27,7 +27,7 @@ def test_super_constructor_keeps_last_python_reference():
     node = pipeline.create(Node)
     ref = weakref.ref(node)
     owner = Owner(node)
-    second = NodeOwner(node)  # Exercise repeated independent shared_ptr casts.
+    second = NodeOwner(node)
     del node, pipeline
     gc.collect()
     assert ref() is not None, "C++ shared_ptr lost the Python object"
@@ -52,8 +52,6 @@ def test_python_host_node_can_be_removed_via_base_node_shared_ptr():
 
     pipeline = dai.Pipeline(False)
     node = pipeline.create(Node)
-    # remove takes shared_ptr<dai::Node>, rather than ThreadedHostNode.
-    # This must work as well as the more derived constructor argument above.
     pipeline.remove(node)
     assert node not in pipeline.getAllNodes()
 

@@ -3,7 +3,7 @@
 #include "depthai/device/Device.hpp"
 #include "pybind11_common.hpp"
 
-template <typename DEVICE, class... Args>  // Device search like the Device constructor, but polls for Python interrupts and releases the GIL
+template <typename DEVICE, class... Args>
 static dai::DeviceInfo deviceSearchHelper(Args&&... args) {
     bool found;
     dai::DeviceInfo deviceInfo;

@@ -16,7 +16,6 @@
 #include "depthai/xlink/XLinkConnection.hpp"
 
 TEST_CASE("Camera sensor configs configurations") {
-    // Test that cameras can stream at all advertised configs
     using std::chrono::steady_clock;
     constexpr auto RESET_REMOTE_TIMEOUT_MS = std::chrono::milliseconds(2000);
     // Minimum FPS is incorrectly advertised, so this test sets the minimum to 8 FPS.
@@ -53,7 +52,7 @@ TEST_CASE("Camera sensor configs configurations") {
                         }
                     }
                     if(!found) {
-                        break;  // Device disappeared and went into reset
+                        break;
                     }
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 }
@@ -64,10 +63,9 @@ TEST_CASE("Camera sensor configs configurations") {
                 camera->requestOutput(std::pair(config.width, config.height))->link(benchmarkIn->input);
                 auto benchmarkQueue = benchmarkIn->report.createOutputQueue();
                 pipeline.start();
-                benchmarkQueue->get<dai::BenchmarkReport>();  // Warmup
+                benchmarkQueue->get<dai::BenchmarkReport>();
                 for(int i = 0; i < 3; i++) {
                     auto benchmarkReport = benchmarkQueue->get<dai::BenchmarkReport>();
-                    // Allow +-10% difference
                     if(!pipeline.isHolisticReplayEnabled()) REQUIRE(benchmarkReport->fps == Catch::Approx(fpsVariant).margin(fpsVariant * 0.15f));
                 }
             }
@@ -112,7 +110,7 @@ TEST_CASE("Camera pool sizes") {
         constexpr unsigned int messageQueueSize = 1000;
         for(const auto& [socket, resolutions] : streams) {
             auto camera = pipeline.create<dai::node::Camera>()->build(socket);
-            camera->properties.maxSizePoolOutputs = 1 * 1024 * 1024 * 1024;  // 1G size limit to only test num frames limitation
+            camera->properties.maxSizePoolOutputs = 1 * 1024 * 1024 * 1024;
             if(overrideQueueSize != -1) {
                 camera->properties.numFramesPoolOutputs = overrideQueueSize;
             }
@@ -161,7 +159,6 @@ TEST_CASE("Camera pool sizes") {
         script->setScript(scriptContent);
         pipeline.start();
         auto startTime = std::chrono::steady_clock::now();
-        // Keep frames in script node and check Camera node stops sending frames after buffer limit is hit
         while(std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime).count() < timeToBlock - 5) {
             for(int idx = 0; idx < outQueues.size(); ++idx) {
                 auto frame = outQueues[idx]->tryGet();
@@ -174,7 +171,6 @@ TEST_CASE("Camera pool sizes") {
         for(const auto& count : outQueuesCounter) {
             REQUIRE(count == queueSize);
         }
-        // Check stream still works after script node unblocks the Camera node
         while(std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime).count() < timeToBlock + 30) {
             for(int idx = 0; idx < outQueues.size(); ++idx) {
                 auto frame = outQueues[idx]->tryGet();

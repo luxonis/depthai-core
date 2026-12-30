@@ -32,7 +32,7 @@ TEST_CASE("AutoCalibration: an undrained blocking queue on one camera does not s
     auto camLeft = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B, kAutoCalibrationRequiredResolution, fps);
     auto camRight = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C, kAutoCalibrationRequiredResolution, fps);
     pipeline.create<dai::node::AutoCalibration>()->build(camLeft, camRight);
-    auto blockedQueue = camLeft->requestOutput({640, 400})->createOutputQueue(4, true);  // Never drained
+    auto blockedQueue = camLeft->requestOutput({640, 400})->createOutputQueue(4, true);
     auto rightQueue = camRight->requestOutput({640, 400})->createOutputQueue(4, false);
 
     pipeline.start();
@@ -45,11 +45,11 @@ TEST_CASE("AutoCalibration: an undrained blocking queue on one camera does not s
         }
         return frames;
     };
-    countRightFrames(3s);  // Long enough for the blocked queue to fill
+    countRightFrames(3s);
     constexpr auto window = 2s;
     const int framesAfterStall = countRightFrames(window);
     pipeline.stop();
     pipeline.wait();
 
-    REQUIRE(framesAfterStall >= int(fps * window.count() / 2));  // at least half the frame rate; 0 while stalled
+    REQUIRE(framesAfterStall >= int(fps * window.count() / 2));
 }

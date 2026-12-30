@@ -21,7 +21,7 @@ uint32_t toDeviceSearchDir(dai::gate::StereoSearchDir dir) {
         case dai::gate::StereoSearchDir::R2L:
             return DAI_STEREO_SEARCH_R2L;
     }
-    return static_cast<uint32_t>(dir);  // Unknown value: the vendor module rejects it
+    return static_cast<uint32_t>(dir);
 }
 
 }  // namespace
@@ -80,10 +80,6 @@ int StereoDepthDispatcher::Wait() {
     const dai_status status = dai_device_stereo_wait(handle.get());
     running = RunBuffers{};
     return -dai::device::returnDriverStatus(status, UNIT, "dai_device_stereo_wait");  // Returns the negated accelerator driver status (0 = done)
-}
-
-uint32_t StereoDepthDispatcher::Open() {
-    return dai::device::returnDriverStatus(dai_device_stereo_open(handle.get()), UNIT, "dai_device_stereo_open");
 }
 
 uint32_t StereoDepthDispatcher::Init(StereoInit& init) {
@@ -148,8 +144,4 @@ uint32_t StereoDepthDispatcher::getMinDisparityImgSize() const {
 
 uint32_t StereoDepthDispatcher::getMinConfImgSize() const {
     return dai_device_stereo_min_confidence_bytes(handle.get());
-}
-
-uint32_t StereoDepthDispatcher::getMinSlicImgSize() const {
-    return dai_device_stereo_min_slic_bytes(handle.get());
 }

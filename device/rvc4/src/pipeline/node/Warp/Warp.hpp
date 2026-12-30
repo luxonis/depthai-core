@@ -11,7 +11,6 @@ class Warp : public ::dai::node::Warp {
     std::shared_ptr<spdlog::async_logger>& logger = ThreadedNode::pimpl->logger;
 
     std::unique_ptr<WarpDispatcher> warpDispatcher;
-    dai::WarpProperties warpConfig;
 
    public:
     constexpr static const char* NAME = node::Warp::NAME;

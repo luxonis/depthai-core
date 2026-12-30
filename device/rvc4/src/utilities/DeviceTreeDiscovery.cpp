@@ -3,16 +3,12 @@
 #include <luxonis_sidechannel_data.h>
 
 #include <algorithm>
-#include <cassert>
-#include <chrono>
 #include <filesystem>
 #include <fstream>
-#include <iostream>
 #include <map>
 #include <mutex>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <vector>
 
 #include "FsyncController.hpp"
@@ -43,8 +39,8 @@ namespace {
 constexpr const char* kDeviceTree = "/proc/device-tree";
 
 struct CameraNode {
-    int alias;     // n of cam_<n>
-    uint32_t csi;  // csiphy-sd-index
+    int alias;
+    uint32_t csi;
     std::filesystem::path path;
 };
 
@@ -83,10 +79,10 @@ void DeviceTreeDiscovery::EnumerateCams()
             continue;
         }
 
-        auto cb = LuxonisSidechannel::getInstance().ops.camera_socket_for_csi_get;
+        auto socketForCsi = LuxonisSidechannel::getInstance().ops.camera_socket_for_csi_get;
         lux_sc_camera_socket_for_csi_get_ret_t result;
-        if(cb) {
-            result = (lux_sc_camera_socket_for_csi_get_ret_t)cb(cam.csi);
+        if(socketForCsi) {
+            result = (lux_sc_camera_socket_for_csi_get_ret_t)socketForCsi(cam.csi);
         } else {
             DAI_INFO("DeviceTreeDiscovery: No camera_socket_for_csi_get callback found");
             continue;
@@ -137,7 +133,7 @@ void DeviceTreeDiscovery::EnumerateSTMFSync()
     try {
         std::ifstream(extFsyncOutProperty, std::ios::binary).read(reinterpret_cast<char*>(&extFsyncOut), sizeof(extFsyncOut));
         extFsyncOut = __bswap_32(extFsyncOut);
-    } catch(...) {
+    } catch(const std::exception&) {
         DAI_ERROR("Error reading external-output-pin property!")
         return;
     }

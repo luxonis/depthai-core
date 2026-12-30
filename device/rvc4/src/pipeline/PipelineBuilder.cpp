@@ -197,7 +197,7 @@ inline std::shared_ptr<ThreadedNode> nodeHelper(Pipeline& pipeline, const dai::N
             if(group.empty() && name.empty()) {
                 throw std::runtime_error(fmt::format("Empty group and name for node: '{}'", N::NAME));
             }
-            if(group.empty()) {  // First create normal inputs and outputs (not part of a group)
+            if(group.empty()) {
                 if(ioInfo.type == NodeIoInfo::Type::MReceiver || ioInfo.type == NodeIoInfo::Type::SReceiver) {
                     Node::Input* inputRef = node->getInputRef(name);
                     if(inputRef != nullptr) {
@@ -210,7 +210,7 @@ inline std::shared_ptr<ThreadedNode> nodeHelper(Pipeline& pipeline, const dai::N
                 } else {
                     Node::Output* outputRef = node->getOutputRef(name);
                     if(outputRef != nullptr) {
-                        ;  // Nothing to do with the outputs
+                        ;
                     } else {
                         throw std::runtime_error(fmt::format("No output with name: '{}', group: '{}' found on node '{}'.", name, group, nodeInfo.name));
                     }
@@ -219,11 +219,11 @@ inline std::shared_ptr<ThreadedNode> nodeHelper(Pipeline& pipeline, const dai::N
                 if(ioInfo.type == NodeIoInfo::Type::SSender || ioInfo.type == NodeIoInfo::Type::MSender) {
                     Node::OutputMap* outGroup = node->getOutputMapRef(group);
                     if(outGroup != nullptr) {
-                        outGroup->operator[](name);  // Only create the output node
+                        outGroup->operator[](name);
                     } else {
                         throw std::runtime_error(fmt::format("No output group with name: '{}' found on node '{}'.", group, nodeInfo.name));
                     }
-                } else {  // Input
+                } else {
                     Node::InputMap* inGroup = node->getInputMapRef(group);
                     if(inGroup != nullptr) {
                         inGroup->operator[](name).setBlocking(ioInfo.blocking);
@@ -345,16 +345,12 @@ void PipelineBuilder::build(const PipelineSchema& schema, Pipeline& pipeline) {
 
         auto output = outNode->getOutputRef(conn.node1OutputGroup, conn.node1Output);
         if(output == nullptr) {
-            // TODO(themarpe) - error message
-            // fmt::format("Node '{}' didn't initialize input '{}'"}};
             throw std::runtime_error(
                 fmt::format("No output with name: '{}', group: '{}' found on node '{}'.", conn.node1Output, conn.node1OutputGroup, outNode->getName()));
         }
 
         auto input = inNode->getInputRef(conn.node2InputGroup, conn.node2Input);
         if(input == nullptr) {
-            // TODO(themarpe) - error message
-            // fmt::format("Node '{}' didn't initialize input '{}'"}};
             throw std::runtime_error(
                 fmt::format("No input with name: '{}', group: '{}' found on node '{}'.", conn.node2Input, conn.node2InputGroup, inNode->getName()));
         }
@@ -364,9 +360,6 @@ void PipelineBuilder::build(const PipelineSchema& schema, Pipeline& pipeline) {
 }
 
 void PipelineBuilder::start(Pipeline& pipeline) {
-    dai::CameraBoardSocket lastColorCamSocket = dai::CameraBoardSocket::CAM_A;
-    int lastColorCamId = 0;
-
     validateFsync1();
     pipeline.buildDevice();
     validateFsync2();
@@ -416,16 +409,6 @@ void PipelineBuilder::setNodeLogLevelCallback(int64_t nodeId, dai::LogLevel leve
     if(nodeLoggers.count(nodeId) > 0 && nodeLoggers[nodeId] != nullptr) {
         nodeLoggers[nodeId]->set_level(nodeIdToLogLevel[nodeId]);
     }
-}
-
-void PipelineBuilder::setLogLevel(dai::LogLevel level) {
-    currentLogLevel = daiLogLevelToSpdlogLevel(level);
-    assert(stdoutSink && "Sink has to exist, before setting its level.");
-    stdoutSink->set_level(currentLogLevel);
-}
-
-dai::LogLevel PipelineBuilder::getLogLevel() {
-    return spdlogLevelToDaiLogLevel(currentLogLevel);
 }
 
 dai::LogLevel PipelineBuilder::getLogLevelCallback() {

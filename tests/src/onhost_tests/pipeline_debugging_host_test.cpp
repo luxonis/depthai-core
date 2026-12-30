@@ -10,12 +10,6 @@
 
 using namespace dai;
 
-/**
- * 1. invalid pipeline (no state yet)
- * 2. pipeline with predictable timings
- * 3. stuck pipeline (check state, full queue)
- */
-
 class GeneratorNode : public node::CustomThreadedNode<GeneratorNode> {
     bool doStep = true;
     int runTo = 0;
@@ -46,11 +40,9 @@ class GeneratorNode : public node::CustomThreadedNode<GeneratorNode> {
    private:
     void step(int seq = 0) {
         if(doStep && (runTo == seq || runTo == 0) || ping.has()) {
-            // wait for ping
             auto pingMsg = ping.get<dai::Buffer>();
             doStep = pingMsg->sequenceNum >= 0;
             runTo = pingMsg->sequenceNum;
-            // send ack
             auto ackMsg = std::make_shared<dai::Buffer>();
             ackMsg->sequenceNum = seq;
             ack.send(ackMsg);
@@ -87,11 +79,9 @@ class ConsumerNode : public node::CustomThreadedNode<ConsumerNode> {
    private:
     void step(int seq = 0) {
         if(doStep && (runTo == seq || runTo == 0) || ping.has()) {
-            // wait for ping
             auto pingMsg = ping.get<dai::Buffer>();
             doStep = pingMsg->sequenceNum >= 0;
             runTo = pingMsg->sequenceNum;
-            // send ack
             auto ackMsg = std::make_shared<dai::Buffer>();
             ackMsg->sequenceNum = seq;
             ack.send(ackMsg);
@@ -135,11 +125,9 @@ class MapNode : public node::CustomThreadedNode<MapNode> {
    private:
     void step(int seq = 0) {
         if(doStep && (runTo == seq || runTo == 0) || ping.has()) {
-            // wait for ping
             auto pingMsg = ping.get<dai::Buffer>();
             doStep = pingMsg->sequenceNum >= 0;
             runTo = pingMsg->sequenceNum;
-            // send ack
             auto ackMsg = std::make_shared<dai::Buffer>();
             ackMsg->sequenceNum = seq;
             ack.send(ackMsg);
@@ -179,11 +167,9 @@ class BridgeNode : public node::CustomThreadedNode<BridgeNode> {
    private:
     void step(int seq = 0) {
         if(doStep && (runTo == seq || runTo == 0) || ping.has()) {
-            // wait for ping
             auto pingMsg = ping.get<dai::Buffer>();
             doStep = pingMsg->sequenceNum >= 0;
             runTo = pingMsg->sequenceNum;
-            // send ack
             auto ackMsg = std::make_shared<dai::Buffer>();
             ackMsg->sequenceNum = seq;
             ack.send(ackMsg);
@@ -324,13 +310,11 @@ TEST_CASE("Node states test") {
     PipelineHandler ph;
     ph.start();
 
-    // State of non-ping/ack ios should be invalid after first ping, node states should exist
     for(const auto& nodeName : ph.getNodeNames()) {
         auto ackSeq = ph.ping(nodeName, 0);
         REQUIRE(ackSeq == 0);
     }
     {
-        // Nodes should now be stopped before inputs get
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         auto state = ph.pipeline.getPipelineState().nodes().detailed();
         for(const auto& nodeName : ph.getNodeNames()) {
@@ -356,7 +340,6 @@ TEST_CASE("Node states test") {
     }
 
     {
-        // Send bridge1 to input get
         auto ackSeq = ph.ping("bridge1", 0);
         REQUIRE(ackSeq == 1);
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -366,14 +349,12 @@ TEST_CASE("Node states test") {
         REQUIRE(nodeState.inputStates["input"].state == dai::NodeState::InputQueueState::State::WAITING);
     }
     {
-        // Send gen2 to output send
         auto ackSeq = ph.ping("gen2", 0);
         REQUIRE(ackSeq == 1);
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         auto nodeState = ph.pipeline.getPipelineState().nodes(ph.getNodeId("bridge2")).detailed();
         REQUIRE(nodeState.inputStates["input"].numQueued == 1);
 
-        // Fill bridge2 input queue (currently 1/4)
         for(int i = 0; i < 3; ++i) {
             ackSeq = ph.ping("gen2", 0);
         }
@@ -381,7 +362,6 @@ TEST_CASE("Node states test") {
         nodeState = ph.pipeline.getPipelineState().nodes(ph.getNodeId("bridge2")).detailed();
         REQUIRE(nodeState.inputStates["input"].numQueued == 4);
 
-        // Try to send another
         ackSeq = ph.ping("gen2", 0);
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         nodeState = ph.pipeline.getPipelineState().nodes(ph.getNodeId("bridge2")).detailed();
@@ -393,7 +373,6 @@ TEST_CASE("Node states test") {
         REQUIRE(nodeState.state == dai::NodeState::State::SENDING_OUTPUTS);
         REQUIRE(nodeState.outputStates["output"].state == dai::NodeState::OutputQueueState::State::SENDING);
 
-        // Read 1 from bridge2 (unblock)
         ph.ping("bridge2", 0);
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         nodeState = ph.pipeline.getPipelineState().nodes(ph.getNodeId("bridge2")).detailed();
@@ -404,7 +383,6 @@ TEST_CASE("Node states test") {
         REQUIRE(nodeState.outputStates["output"].state == dai::NodeState::OutputQueueState::State::IDLE);
     }
 
-    // Let nodes run
     for(const auto& nodeName : ph.getNodeNames()) {
         ph.pingNoAck(nodeName, -1);
     }
@@ -424,7 +402,6 @@ TEST_CASE("Node timings test") {
     PipelineHandler ph;
     ph.start();
 
-    // Let nodes run
     for(const auto& nodeName : ph.getNodeNames()) {
         ph.ping(nodeName, -1);
     }
@@ -479,7 +456,6 @@ TEST_CASE("FPS should go towards zero when pipeline is stopped") {
     PipelineHandler ph;
     ph.start();
 
-    // Let nodes run for a while
     auto start = std::chrono::steady_clock::now();
     while(std::chrono::steady_clock::now() - start < std::chrono::seconds(3)) {
         for(const auto& nodeName : ph.getNodeNames()) {
@@ -531,9 +507,9 @@ TEST_CASE("Input duration test") {
     ph.ping("cons", 0);
 
     for(int i = 0; i < 10; ++i) {
-        ph.ping("cons", 0);  // input get
+        ph.ping("cons", 0);
         std::this_thread::sleep_for(std::chrono::milliseconds(900));
-        ph.ping("gen", 0);  // output send
+        ph.ping("gen", 0);
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 
@@ -577,7 +553,6 @@ TEST_CASE("State callback test") {
     PipelineHandler ph;
     ph.start();
 
-    // Let nodes run
     for(const auto& nodeName : ph.getNodeNames()) {
         ph.ping(nodeName, -1);
     }

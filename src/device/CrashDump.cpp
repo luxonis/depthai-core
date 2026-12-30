@@ -241,7 +241,7 @@ void CrashDumpRVC2::fromTar(const fs::path& tarPath) {
         std::string extraContent;
         readFromFile(extraPath, extraContent);
         extra = nlohmann::json::parse(extraContent);
-        if(extra.is_null()) {  // json was null
+        if(extra.is_null()) {
             extra = nlohmann::json::object();
         }
     } else {
@@ -309,7 +309,7 @@ void CrashDumpRVC4::fromTar(const fs::path& tarPath) {
         std::string extraContent;
         readFromFile(extraPath, extraContent);
         extra = nlohmann::json::parse(extraContent);
-        if(extra.is_null()) {  // json was null
+        if(extra.is_null()) {
             extra = nlohmann::json::object();
         }
     } else {
