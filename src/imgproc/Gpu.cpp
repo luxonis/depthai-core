@@ -158,42 +158,10 @@ bool planes(const PlaneJob* jobs, std::size_t count) {
             remapLinear(j.src, j.dst, warpAffineMap(j.dst.size(), j.warp->affine()).view(), Border::Constant, j.value);
         } else if(j.resize != nullptr) {
             const auto& plan = j.resize->resizePlan();
-            const auto cw = plan.dstSize().width;
-            const auto ch = plan.dstSize().height;
-            const bool hasBorder = j.dstOffsetX != 0 || j.dstOffsetY != 0 || cw != j.dst.width() || ch != j.dst.height();
-            if(hasBorder) {
-                const auto roi = j.dst.roi({j.dstOffsetX, j.dstOffsetY, cw, ch});
-                const int w = j.dst.width();
-                const int h = j.dst.height();
-                const int cn = j.dst.channels();
-                const auto fillSpan = [&](int y, int x0, int x1) {
-                    if(x1 <= x0) return;
-                    if(j.dst.elem() == Elem::U16) {
-                        const auto v = static_cast<std::uint16_t>(std::clamp(j.value[0], 0.0, 65535.0));
-                        std::fill(j.dst.row<std::uint16_t>(y) + x0, j.dst.row<std::uint16_t>(y) + x1, v);
-                    } else {
-                        std::array<std::uint8_t, 4> px{};
-                        const int maxCn = std::min(cn, 4);
-                        for(int c = 0; c < maxCn; ++c) {
-                            const auto idx = static_cast<std::size_t>(c);
-                            px[idx] = static_cast<std::uint8_t>(std::clamp(j.value[idx], 0.0, 255.0));
-                        }
-                        auto* row = j.dst.row<std::uint8_t>(y);
-                        for(int x = x0; x < x1; ++x) {
-                            for(int c = 0; c < maxCn; ++c) row[x * cn + c] = px[static_cast<std::size_t>(c)];
-                        }
-                    }
-                };
-                for(int y = 0; y < j.dstOffsetY; ++y) fillSpan(y, 0, w);
-                for(int y = j.dstOffsetY; y < j.dstOffsetY + ch; ++y) {
-                    fillSpan(y, 0, j.dstOffsetX);
-                    fillSpan(y, j.dstOffsetX + cw, w);
-                }
-                for(int y = j.dstOffsetY + ch; y < h; ++y) fillSpan(y, 0, w);
-                resize(plan, j.src, roi);
-            } else {
-                resize(plan, j.src, j.dst);
+            if(j.dstOffsetX != 0 || j.dstOffsetY != 0 || plan.dstSize().width != j.dst.width() || plan.dstSize().height != j.dst.height()) {
+                setTo(j.dst, j.value);
             }
+            resize(plan, j.src, j.dst.roi({j.dstOffsetX, j.dstOffsetY, plan.dstSize().width, plan.dstSize().height}));
         } else {
             remapLinear(j.src, j.dst, j.remap->view(), Border::Constant, j.value);
         }
