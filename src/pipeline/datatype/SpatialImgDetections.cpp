@@ -2,7 +2,6 @@
 
 #include <array>
 #include <cstddef>
-#include <memory>
 #include <vector>
 
 #include "depthai/common/DepthUnit.hpp"
@@ -13,7 +12,6 @@
 #include "depthai/common/Size2f.hpp"
 #include "depthai/common/SpatialKeypoint.hpp"
 #include "depthai/pipeline/datatype/Transformable.hpp"
-#include "depthai/utility/ImageManipImpl.hpp"
 #include "depthai/utility/matrixOps.hpp"
 #ifdef DEPTHAI_ENABLE_PROTOBUF
     #include "depthai/schemas/SpatialImgDetections.pb.h"

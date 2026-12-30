@@ -1,7 +1,5 @@
 #pragma once
 #include <cstdint>
-#include <memory>
-#include <stdexcept>
 #include <vector>
 
 #include "depthai/pipeline/datatype/Buffer.hpp"

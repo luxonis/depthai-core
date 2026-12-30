@@ -1,11 +1,8 @@
 #include "depthai/common/ImgTransformations.hpp"
 
-#include <assert.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstring>
 #include <depthai/utility/matrixOps.hpp>
 #include <stdexcept>
 #include <string>

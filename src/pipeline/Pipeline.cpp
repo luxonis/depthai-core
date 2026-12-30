@@ -14,10 +14,8 @@
 #include <XLink/XLinkPublicDefines.h>
 
 #include <algorithm>
-#include <cassert>
 #include <cctype>
 #include <cmath>
-#include <cstdlib>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -30,7 +28,6 @@
 
 #include "depthai/pipeline/NodeConnectionSchema.hpp"
 #include "depthai/pipeline/node/IMU.hpp"
-#include "depthai/pipeline/node/ImageManip.hpp"
 #include "depthai/pipeline/node/StereoDepth.hpp"
 #include "depthai/pipeline/node/host/Record.hpp"
 #include "depthai/pipeline/node/internal/PipelineEventAggregation.hpp"
@@ -44,7 +41,6 @@
 #include "pipeline/node/host/ReplayPrepare.hpp"
 #include "properties/GlobalProperties.hpp"
 #include "spdlog/fmt/fmt.h"
-#include "utility/Compression.hpp"
 #include "utility/DistortionRefinementUtils.hpp"
 #include "utility/Environment.hpp"
 #include "utility/ErrorMacros.hpp"

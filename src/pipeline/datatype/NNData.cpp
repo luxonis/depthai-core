@@ -1,8 +1,5 @@
 #include "depthai/pipeline/datatype/NNData.hpp"
 
-#include <cassert>
-#include <limits>
-#include <unordered_map>
 #include <vector>
 
 #include "depthai/pipeline/datatype/ADatatype.hpp"
