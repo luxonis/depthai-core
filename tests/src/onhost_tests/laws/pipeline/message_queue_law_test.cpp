@@ -270,17 +270,27 @@ TEST_CASE("a send on a full blocking queue returns only after there is space") {
 static long threadId() {
     return syscall(SYS_gettid);
 }
-static bool sleeps(long thread) {
-    std::ifstream file("/proc/self/task/" + std::to_string(thread) + "/stat");
-    std::string text;
-    std::getline(file, text);
-    return text.find(") S ") != std::string::npos;
+// All threads are asleep at one moment. Then none of them only waits for a short lock of another one: each is in the wait of the queue
+static bool sleepTogether(const std::vector<std::atomic<long>>& threads) {
+    std::array<std::string, 2> switches;  // Two looks. The same numbers: no thread ran between them
+    for(auto& look : switches) {
+        for(const auto& thread : threads) {
+            std::ifstream file("/proc/self/task/" + std::to_string(thread) + "/status");
+            bool asleep = false;
+            for(std::string line; std::getline(file, line);) {
+                if(line.rfind("State:", 0) == 0) asleep = line.find("sleeping") != std::string::npos;
+                if(line.find("ctxt_switches") != std::string::npos) look += line;
+            }
+            if(!asleep) return false;
+        }
+    }
+    return switches[0] == switches[1];
 }
-#else  // No way to see it: the thread probably waits
+#else  // No way to see it: the threads probably wait
 static long threadId() {
     return 1;
 }
-static bool sleeps(long) {
+static bool sleepTogether(const std::vector<std::atomic<long>>&) {
     return true;
 }
 #endif
@@ -321,7 +331,7 @@ TEST_CASE("close() ends each waiting call") {
                 ++errors;
             }
         }));
-    if(!early) CHECK(soon([&] { return std::all_of(ids.begin(), ids.end(), [](const auto& id) { return id != 0 && sleeps(id); }); }));
+    if(!early) CHECK(soon([&] { return std::count(ids.begin(), ids.end(), 0) == 0 && sleepTogether(ids); }));
     q.close();
     for(auto& t : threads) t.get();
     if(wait.name == "get" || wait.name == "get with a timeout" || wait.name == "getAll" || wait.name == "send") CHECK(errors == waiters);
