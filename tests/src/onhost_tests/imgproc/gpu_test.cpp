@@ -270,3 +270,12 @@ TEST_CASE("gpu: warmupPlanes matches GPU availability without throwing", "[imgpr
     const bool ready = gp::warmupPlanes();
     if(!gp::available()) CHECK_FALSE(ready);
 }
+
+TEST_CASE("gpu: the resize tables of a crop do not fit a crop with another start", "[imgproc][gpu]") {
+    ip::ResizePlan plan, moved;
+    plan.prepare({64, 48}, {32, 24}, 0.5, 0.5, 0.25, 0, Elem::U8, 1);
+    moved.prepare({64, 48}, {32, 24}, 0.5, 0.5, 0.75, 0, Elem::U8, 1);
+    const gp::ResizeTables tables(plan);
+    CHECK(tables.fits(plan));
+    CHECK_FALSE(tables.fits(moved));
+}

@@ -140,8 +140,8 @@ int32_t dai_remap_gather_map(const DaiImage* map_x, const DaiImage* map_y, int32
 int32_t dai_remap_half_map(const DaiImage* map, const DaiImage* out);
 int32_t dai_remap_compose_gather(const DaiImage* outer, const DaiImage* inner, int32_t inner_pitch, const DaiImage* out);
 
-int32_t dai_resize_plan_words(int32_t src_w, int32_t src_h, int32_t dst_w, int32_t dst_h, double fx, double fy, int32_t elem, int32_t channels, int32_t interp, uint32_t* words, int32_t* dst_size);
-int32_t dai_resize_plan_init(uint32_t* plan, uint32_t words, int32_t src_w, int32_t src_h, int32_t dst_w, int32_t dst_h, double fx, double fy, int32_t elem, int32_t channels, int32_t interp);
+int32_t dai_resize_plan_words(int32_t src_w, int32_t src_h, int32_t dst_w, int32_t dst_h, double fx, double fy, double ox, double oy, int32_t elem, int32_t channels, int32_t interp, uint32_t* words, int32_t* dst_size);
+int32_t dai_resize_plan_init(uint32_t* plan, uint32_t words, int32_t src_w, int32_t src_h, int32_t dst_w, int32_t dst_h, double fx, double fy, double ox, double oy, int32_t elem, int32_t channels, int32_t interp);
 int32_t dai_resize_run(const uint32_t* plan, uint32_t words, const DaiImage* src_img, const DaiImage* dst_img);
 int32_t dai_resize_mask_paint(const uint32_t* plan, uint32_t words, const DaiImage* prob, const DaiImage* mask, int32_t unassigned, int32_t value);
 

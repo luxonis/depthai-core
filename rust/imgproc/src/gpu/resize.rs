@@ -88,7 +88,7 @@ pub fn enqueue_resize(
 }
 
 fn plan_words(sw: usize, sh: usize, dw: usize, dh: usize, elem: Elem, cn: usize) -> Result<Vec<u32>> {
-    let c = Config::new(sw as i32, sh as i32, dw as i32, dh as i32, 0.0, 0.0, elem as i32, cn as i32, Interp::Linear as i32)?;
+    let c = Config::new(sw as i32, sh as i32, dw as i32, dh as i32, 0.0, 0.0, 0.0, 0.0, elem as i32, cn as i32, Interp::Linear as i32)?;
     let mut w = vec![0; c.words()];
     c.init(&mut w);
     Ok(w)
