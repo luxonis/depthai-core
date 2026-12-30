@@ -32,6 +32,7 @@
 #include "depthai/pipeline/node/ToF.hpp"
 #include "pipeline/Pipeline.hpp"
 #include "utility/Logging.hpp"
+#include "utility/SensorHealth.hpp"
 
 namespace dai {
 
@@ -47,9 +48,12 @@ constexpr std::uint32_t POWER_SUPPLY_IR_RAMP_STEPS = 10;
 constexpr auto DIAGNOSTIC_OUTPUT_TIMEOUT = std::chrono::seconds(10);
 constexpr auto POWER_SUPPLY_IR_RAMP_INTERVAL = std::chrono::milliseconds(100);
 constexpr auto POWER_SUPPLY_POLL_INTERVAL = std::chrono::milliseconds(100);
-constexpr auto BANDWIDTH_RECONNECT_TIMEOUT = std::chrono::seconds(10);
+constexpr auto BANDWIDTH_RECONNECT_TIMEOUT = std::chrono::seconds(20);  // An RVC2 PoE device needs about 8 s to reboot
 constexpr auto BANDWIDTH_RECONNECT_POLL_INTERVAL = std::chrono::milliseconds(100);
 constexpr auto STOP_POLL_INTERVAL = std::chrono::milliseconds(100);
+constexpr auto CAMERA_IMAGE_TIMEOUT = std::chrono::seconds(3);  // Auto exposure needs up to a second from a dark start
+constexpr auto CAMERA_IMAGE_POLL_INTERVAL = std::chrono::milliseconds(5);
+constexpr std::size_t IMU_HEALTH_PACKETS = 100;
 
 struct HealthCheckStopRequested {};  // Not a std::exception on purpose: the step handlers would report it as a failed check
 
@@ -169,6 +173,10 @@ std::string healthCheckIssueStageToString(HealthCheckIssueStage stage) {
             return "imuCalibration";
         case HealthCheckIssueStage::PowerSupply:
             return "powerSupply";
+        case HealthCheckIssueStage::CameraImage:
+            return "cameraImage";
+        case HealthCheckIssueStage::Temperature:
+            return "temperature";
         default:
             return "unknown";
     }
@@ -322,6 +330,7 @@ void setRequestedChecksFailed(HealthCheckMetrics& metrics, const HealthCheckConf
     }
     if(config.verifyCameraFunctionality) {
         metrics.cameraFunctionality = HealthCheckResult::FAIL;
+        metrics.cameraImage = HealthCheckResult::FAIL;
     }
     if(config.verifyCameraCalibration) {
         metrics.cameraCalibration = HealthCheckResult::FAIL;
@@ -334,6 +343,9 @@ void setRequestedChecksFailed(HealthCheckMetrics& metrics, const HealthCheckConf
     }
     if(config.verifyPowerSupply) {
         metrics.powerSupplyFunctionality = HealthCheckResult::FAIL;
+    }
+    if(config.checkTemperature) {
+        metrics.temperature = HealthCheckResult::FAIL;
     }
 }
 
@@ -448,6 +460,83 @@ bool verifyImuCalibrationMetadata(const std::string& imuName, const std::optiona
     }
 }
 
+void checkCameraImages(const std::vector<std::pair<CameraBoardSocket, std::shared_ptr<MessageQueue>>>& cameraQueues,
+                       std::vector<utility::ImageHealthCheck>& images,
+                       HealthCheckMetrics& metrics,
+                       const std::function<bool()>& shouldStop) {
+    const auto isDone = [](const utility::ImageHealthCheck& image) {
+        return image.result() == utility::ImageHealth::GOOD || image.result() == utility::ImageHealth::UNKNOWN;
+    };
+    const auto deadline = std::chrono::steady_clock::now() + CAMERA_IMAGE_TIMEOUT;
+    while(!std::all_of(images.begin(), images.end(), isDone) && std::chrono::steady_clock::now() < deadline) {
+        throwIfStopRequested(shouldStop);
+        for(std::size_t i = 0; i < images.size(); ++i) {
+            while(auto frame = cameraQueues[i].second->tryGet<ImgFrame>()) images[i].add(*frame);
+        }
+        std::this_thread::sleep_for(CAMERA_IMAGE_POLL_INTERVAL);
+    }
+
+    for(std::size_t i = 0; i < images.size(); ++i) {
+        const auto result = images[i].result();
+        if(result == utility::ImageHealth::UNKNOWN) continue;
+        if(result == utility::ImageHealth::GOOD) {
+            if(metrics.cameraImage == HealthCheckResult::NOT_RUN) metrics.cameraImage = HealthCheckResult::PASS;
+            continue;
+        }
+        metrics.cameraImage = HealthCheckResult::FAIL;
+        metrics.issues.emplace_back(
+            HealthCheckIssueType::Warning, HealthCheckIssueStage::CameraImage, utility::describeImageProblem(cameraQueues[i].first, result));
+    }
+}
+
+void checkImuReadings(std::vector<IMUPacket> packets,
+                      const std::shared_ptr<MessageQueue>& imuQueue,
+                      HealthCheckMetrics& metrics,
+                      const std::function<bool()>& shouldStop) {
+    const auto deadline = std::chrono::steady_clock::now() + DIAGNOSTIC_OUTPUT_TIMEOUT;
+    while(packets.size() < IMU_HEALTH_PACKETS) {
+        bool timedOut = false;
+        const auto imuData = getUntil<IMUData>(imuQueue, deadline, timedOut, shouldStop);
+        if(timedOut || imuData == nullptr) break;
+        packets.insert(packets.end(), imuData->packets.begin(), imuData->packets.end());
+    }
+    if(packets.size() < IMU_HEALTH_PACKETS) {
+        metrics.imuFunctionality = HealthCheckResult::FAIL;
+        metrics.issues.emplace_back(HealthCheckIssueType::Error, HealthCheckIssueStage::ImuFunctionality, "IMU stopped streaming packets.");
+        return;
+    }
+
+    const auto health = utility::checkImuHealth(packets);
+    if(health.accelerometerStuck || health.gyroscopeStuck) {
+        metrics.imuFunctionality = HealthCheckResult::FAIL;
+        metrics.issues.emplace_back(HealthCheckIssueType::Error, HealthCheckIssueStage::ImuFunctionality, utility::describeStuckImu(health.accelerometerStuck));
+        return;
+    }
+    metrics.imuFunctionality = HealthCheckResult::PASS;
+    if(!health.isGravityPlausible()) {
+        std::ostringstream message;
+        message << "The accelerometer measures " << std::fixed << std::setprecision(1) << health.acceleration
+                << " m/s^2, expected about 9.8. Keep the device still and run the check again.";
+        metrics.issues.emplace_back(HealthCheckIssueType::Warning, HealthCheckIssueStage::ImuFunctionality, message.str());
+    }
+}
+
+void checkTemperature(const std::shared_ptr<Device>& device, HealthCheckMetrics& metrics) {
+    try {
+        metrics.chipTemperatureCelsius = utility::getHottestChipTemperature(*device);
+    } catch(const std::exception& ex) {
+        metrics.temperature = HealthCheckResult::FAIL;
+        metrics.issues.emplace_back(
+            HealthCheckIssueType::Error, HealthCheckIssueStage::Temperature, std::string("The device did not report its chip temperature: ") + ex.what());
+        return;
+    }
+    metrics.temperature = metrics.chipTemperatureCelsius < utility::MAX_CHIP_TEMPERATURE_CELSIUS ? HealthCheckResult::PASS : HealthCheckResult::FAIL;
+    if(metrics.temperature == HealthCheckResult::FAIL) {
+        metrics.issues.emplace_back(
+            HealthCheckIssueType::Warning, HealthCheckIssueStage::Temperature, utility::describeHotChip(metrics.chipTemperatureCelsius));
+    }
+}
+
 void runDiagnosticPipeline(const std::shared_ptr<Device>& device,
                            const HealthCheckConfig& config,
                            const std::vector<CameraBoardSocket>& connectedCameras,
@@ -457,6 +546,7 @@ void runDiagnosticPipeline(const std::shared_ptr<Device>& device,
                            const std::function<bool()>& shouldStop) {
     Pipeline pipeline(device);
     pipeline.setAutoCalibrationMode(Pipeline::AutoCalibrationMode::OFF);
+    pipeline.setHealthMonitoring(false);
     std::vector<std::pair<CameraBoardSocket, std::shared_ptr<MessageQueue>>> cameraQueues;
     std::shared_ptr<MessageQueue> imuQueue;
 
@@ -510,6 +600,7 @@ void runDiagnosticPipeline(const std::shared_ptr<Device>& device,
 
         if(!cameraQueues.empty() && shouldCreateCameraStreams) {
             bool allCamerasStreaming = true;
+            std::vector<utility::ImageHealthCheck> images;
             for(auto& socketAndQueue : cameraQueues) {
                 bool timedOut = false;
                 auto frame = getUntil<ImgFrame>(socketAndQueue.second, std::chrono::steady_clock::now() + DIAGNOSTIC_OUTPUT_TIMEOUT, timedOut, shouldStop);
@@ -528,9 +619,11 @@ void runDiagnosticPipeline(const std::shared_ptr<Device>& device,
                     }
                     break;
                 }
+                images.emplace_back().add(*frame);
             }
             if(config.verifyCameraFunctionality && metrics.cameraFunctionality == HealthCheckResult::NOT_RUN) {
                 metrics.cameraFunctionality = allCamerasStreaming ? HealthCheckResult::PASS : HealthCheckResult::FAIL;
+                checkCameraImages(cameraQueues, images, metrics, shouldStop);
             }
         }
 
@@ -541,7 +634,7 @@ void runDiagnosticPipeline(const std::shared_ptr<Device>& device,
                 metrics.imuFunctionality = HealthCheckResult::FAIL;
                 metrics.issues.emplace_back(HealthCheckIssueType::Error, HealthCheckIssueStage::ImuFunctionality, "IMU did not stream packets.");
             } else {
-                metrics.imuFunctionality = HealthCheckResult::PASS;
+                checkImuReadings(std::move(imuData->packets), imuQueue, metrics, shouldStop);
             }
         }
 
@@ -552,6 +645,8 @@ void runDiagnosticPipeline(const std::shared_ptr<Device>& device,
                 metrics.powerSupplyFunctionality = HealthCheckResult::FAIL;
             }
         }
+
+        if(config.checkTemperature) checkTemperature(device, metrics);  // Before the stop: it disconnects an RVC2 device
 
         const bool irDisableSucceeded = irGuard.disable();
         if(config.verifyPowerSupply && metrics.powerSupplyFunctionality == HealthCheckResult::NOT_RUN && !irDisableSucceeded) {
@@ -590,6 +685,7 @@ void runDiagnosticPipeline(const std::shared_ptr<Device>& device,
 void measureBandwidth(const std::shared_ptr<Device>& device, HealthCheckMetrics& metrics, const std::function<bool()>& shouldStop) {
     Pipeline pipeline(device);
     pipeline.setAutoCalibrationMode(Pipeline::AutoCalibrationMode::OFF);
+    pipeline.setHealthMonitoring(false);
 
     auto benchmarkOut = pipeline.create<node::BenchmarkOut>();
     benchmarkOut->setRunOnHost(false);
@@ -768,16 +864,24 @@ HealthCheckMetrics runChecks(const DeviceInfo& devInfo, const HealthCheckConfig&
         logger::info("Health check: Running diagnostic pipeline");
         runDiagnosticPipeline(device, config, connectedCameras, tofSockets, imuName, metrics, shouldStop);
     }
+    if(config.checkTemperature && metrics.temperature == HealthCheckResult::NOT_RUN) checkTemperature(device, metrics);
 
     throwIfStopRequested(shouldStop);
     if(config.measureBandwidth) {
         logger::info("Health check: Measuring bandwidth");
+        const bool rebootsOnClose = device->getPlatform() == Platform::RVC2;
+        const auto openDeviceInfo = device->getDeviceInfo();
+        const auto rebootingDevice = openDeviceInfo.protocol == X_LINK_TCP_IP ? openDeviceInfo.name : openDeviceInfo.getDeviceId();
         device.reset();
 
-        std::string lastErrorMessage;
+        std::string lastErrorMessage = "The device did not come back after a restart.";
         auto deadline = std::chrono::steady_clock::now() + BANDWIDTH_RECONNECT_TIMEOUT;
         while(std::chrono::steady_clock::now() < deadline) {
             throwIfStopRequested(shouldStop);
+            if(rebootsOnClose && !std::get<0>(DeviceBase::getDeviceByIdOrName(rebootingDevice))) {  // The old firmware still answers for a second
+                std::this_thread::sleep_for(BANDWIDTH_RECONNECT_POLL_INTERVAL);
+                continue;
+            }
             try {
                 device = std::make_shared<Device>(devInfo);
                 break;
@@ -819,6 +923,9 @@ std::string HealthCheckMetrics::toString() const {
            << "  imuFunctionality=" << healthCheckResultToString(imuFunctionality) << ",\n"
            << "  imuCalibration=" << healthCheckResultToString(imuCalibration) << ",\n"
            << "  powerSupplyFunctionality=" << healthCheckResultToString(powerSupplyFunctionality) << ",\n"
+           << "  cameraImage=" << healthCheckResultToString(cameraImage) << ",\n"
+           << "  temperature=" << healthCheckResultToString(temperature) << ",\n"
+           << "  chipTemperatureCelsius=" << chipTemperatureCelsius << ",\n"
            << "  deviceInUse=" << deviceInUse << ",\n"
            << "  deviceInSetupMode=" << deviceInSetupMode << ",\n"
            << "  missingUdevRules=" << missingUdevRules << ",\n"

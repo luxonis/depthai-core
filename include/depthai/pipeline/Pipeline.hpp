@@ -16,6 +16,7 @@
 #include "AssetManager.hpp"
 #include "DeviceNode.hpp"
 #include "Node.hpp"
+#include "PipelineHealth.hpp"
 #include "PipelineStateApi.hpp"
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/WorldConstraints.hpp"
@@ -34,6 +35,10 @@
 namespace dai {
 
 namespace fs = std::filesystem;
+
+namespace utility {
+class HealthMonitor;
+}  // namespace utility
 
 enum class PipelineAutoCalibrationMode : int {
     OFF = 0,
@@ -224,6 +229,12 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     std::mutex devicePipelineMonitorMtx;
     void startDevicePipelineMonitor();
     void joinDevicePipelineMonitor();
+    bool healthMonitoring = true;
+    std::shared_ptr<utility::HealthMonitor> healthMonitor;
+    std::shared_ptr<const std::function<void(const PartHealth&)>> healthCallback;  // Atomic access: copying a Python callback under a mutex can deadlock
+    void setHealthMonitoring(bool enable);
+    void setHealthCallback(std::function<void(const PartHealth&)> callback);
+    std::vector<PartHealth> getHealth() const;
     struct RecordPull {
         bool copied = false;
         bool removed = false;
@@ -868,6 +879,35 @@ class Pipeline {
      */
     void setDeviceStateCallback(std::function<void(std::shared_ptr<Device>, DeviceState)> callback) {
         impl()->setDeviceStateCallback(std::move(callback));
+    }
+
+    /**
+     * Get the health of the cameras, the IMU and the chip temperature of every device in the running pipeline.
+     *
+     * The checks use only the data that the pipeline already sends to the host, so a camera that is used only on the
+     * device is reported as UNKNOWN. A problem is reported after it lasts about 10 seconds: a camera or IMU that sends
+     * no data, an image that is black, has no detail or does not change, an IMU that repeats the same value, and a chip
+     * close to the temperature at which it slows down or shuts down. Each new problem is also logged once as a warning.
+     *
+     * @returns One entry per camera, IMU and device. Empty before the start of the pipeline and when monitoring is off
+     */
+    std::vector<PartHealth> getHealth() const {
+        return impl()->getHealth();
+    }
+
+    /**
+     * Set a callback invoked when a part gets the status WARNING and when it loses it, see getHealth(). It is invoked
+     * from a pipeline thread; do not block in it.
+     */
+    void setHealthCallback(std::function<void(const PartHealth&)> callback) {
+        impl()->setHealthCallback(std::move(callback));
+    }
+
+    /**
+     * Turn the health monitoring on or off, see getHealth(). On by default; set before the pipeline is built.
+     */
+    void setHealthMonitoring(bool enable) {
+        impl()->setHealthMonitoring(enable);
     }
 
     /**

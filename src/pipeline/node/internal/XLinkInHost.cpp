@@ -36,6 +36,14 @@ void XLinkInHost::disconnect() {
     isWaitingForReconnect.notify_all();
 }
 
+void XLinkInHost::setMessageObserver(std::function<void(const ADatatype&)> observer) {
+    messageObserver = std::move(observer);
+}
+
+bool XLinkInHost::isSending() const {
+    return sending;
+}
+
 bool XLinkInHost::parkUntilReconnect(const std::shared_ptr<XLinkConnection>& lostConn, bool streamOpenFailed) {
     using namespace std::chrono;
     const auto parkStart = steady_clock::now();
@@ -146,10 +154,13 @@ void XLinkInHost::run() {
                                   spdlog::to_hex(metadata));
                 }
 
+                if(messageObserver) messageObserver(*msg);
+                sending = true;
                 {
                     auto blockEvent = this->outputBlockEvent();
                     out.send(msg);
                 }
+                sending = false;
             } catch(const dai::MessageQueue::QueueException& ex) {
                 logger::info("XLinkInHost node stopped - exception: {}", ex.what());
                 break;

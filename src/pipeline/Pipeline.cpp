@@ -44,6 +44,7 @@
 #include "utility/DistortionRefinementUtils.hpp"
 #include "utility/Environment.hpp"
 #include "utility/ErrorMacros.hpp"
+#include "utility/HealthMonitor.hpp"
 #include "utility/HolisticRecordReplay.hpp"
 #include "utility/Logging.hpp"
 #include "utility/PipelineImplHelper.hpp"
@@ -1688,6 +1689,24 @@ void PipelineImpl::build() {
 
     checkDeviceLimits(getAllNodes());
 
+    if(buildingOnHost && healthMonitoring) {
+        healthMonitor = std::make_shared<utility::HealthMonitor>();
+        std::unordered_map<const Node*, std::shared_ptr<utility::SensorMonitor>> sensors;
+        for(const auto& node : allNodes) {
+            if(node->runOnHost()) continue;
+            if(const auto camera = std::dynamic_pointer_cast<node::Camera>(node); camera && inputSourceDevices.count(&camera->mockIsp) == 0) {
+                sensors[node.get()] =
+                    healthMonitor->addSensor(getAssignedDevice(node), HealthPart::CAMERA, camera->getBoardSocket(), camera->getMaxRequestedFps());
+            } else if(const auto imu = std::dynamic_pointer_cast<node::IMU>(node); imu && inputSourceDevices.count(&imu->mockIn) == 0) {
+                sensors[node.get()] = healthMonitor->addSensor(getAssignedDevice(node), HealthPart::IMU, CameraBoardSocket::AUTO, 0.0f);
+            }
+        }
+        for(const auto& [output, bridge] : bridgesOut) {
+            const auto sensor = sensors.find(&output->getParent());
+            healthMonitor->addBridge(bridgeHostDevices.at(bridge.xLinkInHost->id), bridge.xLinkInHost, sensor != sensors.end() ? sensor->second : nullptr);
+        }
+    }
+
     isBuild = true;
 }
 
@@ -1937,6 +1956,7 @@ void PipelineImpl::startDevicePipelineMonitor() {
 #endif
     }
     if(getAllAssignedDevices().empty()) return;
+    if(healthMonitor) healthMonitor->restart();
 
     std::lock_guard<std::mutex> lock(devicePipelineMonitorMtx);
     devicePipelineMonitorThread = std::thread([this, replayDevices = std::move(replayDevices), recordDevices = std::move(recordDevices)]() {
@@ -1991,6 +2011,7 @@ void PipelineImpl::startDevicePipelineMonitor() {
                     }
                     return;
                 }
+                if(healthMonitor) healthMonitor->update(std::atomic_load(&healthCallback));
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
@@ -2124,6 +2145,19 @@ DeviceState PipelineImpl::getDeviceState(const std::shared_ptr<Device>& device) 
 void PipelineImpl::setDeviceStateCallback(std::function<void(std::shared_ptr<Device>, DeviceState)> callback) {
     std::lock_guard<std::mutex> lock(deviceStateMtx);
     deviceStateCallback = std::move(callback);
+}
+
+void PipelineImpl::setHealthMonitoring(bool enable) {
+    if(isBuild) throw std::runtime_error("setHealthMonitoring() must be called before the pipeline is built");
+    healthMonitoring = enable;
+}
+
+void PipelineImpl::setHealthCallback(std::function<void(const PartHealth&)> callback) {
+    std::atomic_store(&healthCallback, std::make_shared<const std::function<void(const PartHealth&)>>(std::move(callback)));
+}
+
+std::vector<PartHealth> PipelineImpl::getHealth() const {
+    return isBuild && healthMonitor ? healthMonitor->get() : std::vector<PartHealth>{};
 }
 
 void PipelineImpl::wait() {

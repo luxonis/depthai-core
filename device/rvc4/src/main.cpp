@@ -48,6 +48,7 @@
 #include "pipeline/MultiDeviceCalibrationStore.hpp"
 #include "pipeline/PipelineBuilder.hpp"
 #include "pipeline/Pool.hpp"
+#include "pipeline/node/Camera/LensMonitor.hpp"
 #include "pipeline/node/Measurements.hpp"
 #include "pipeline/node/NeuralNetwork/NeuralNetwork.hpp"
 #include "pipeline/node/NeuralNetwork/rvc4/UdoRuntime.hpp"
@@ -1214,9 +1215,16 @@ int main(int argc, char** args) {
             // return Measurements::getInstance().getMemoryInfoLeonRt();
         });
         rpcHandle(*mainRpc, "getChipTemperature", []() {
-            // TODO(themarpe) - port
-            // return Measurements::getInstance().getChipTemperature();
+            const auto measured = Measurements(pipelineBuilder.getSystemLogger()).getChipTemperature();
+            dai::ChipTemperature temperature;
+            temperature.css = measured.cpuss;
+            temperature.mss = measured.video;
+            temperature.upa = measured.gpuss;
+            temperature.dss = measured.ddr;
+            temperature.average = measured.average;
+            return temperature;
         });
+        rpcHandle(*mainRpc, "getLensHealth", []() { return dai::gate::LensMonitor::getAll(); });
         rpcHandle(*mainRpc, "getLeonCssCpuUsage", []() {
             // TODO(themarpe) - port
             // return Measurements::getInstance().getCpuUsageLeonOs();

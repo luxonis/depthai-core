@@ -33,6 +33,7 @@ struct HealthCheckConfig {
     bool verifyPowerSupply;
 
     std::chrono::milliseconds powerSupplyCheckDuration;
+    bool checkTemperature;
 
     explicit HealthCheckConfig(bool checkUsbGeneration = true,
                                bool measureBandwidth = true,
@@ -41,7 +42,8 @@ struct HealthCheckConfig {
                                bool verifyImuFunctionality = true,
                                bool verifyImuCalibration = true,
                                bool verifyPowerSupply = true,
-                               std::chrono::milliseconds powerSupplyCheckDuration = std::chrono::seconds(20))
+                               std::chrono::milliseconds powerSupplyCheckDuration = std::chrono::seconds(20),
+                               bool checkTemperature = true)
         : checkUsbGeneration(checkUsbGeneration),
           measureBandwidth(measureBandwidth),
           verifyCameraFunctionality(verifyCameraFunctionality),
@@ -49,7 +51,8 @@ struct HealthCheckConfig {
           verifyImuFunctionality(verifyImuFunctionality),
           verifyImuCalibration(verifyImuCalibration),
           verifyPowerSupply(verifyPowerSupply),
-          powerSupplyCheckDuration(powerSupplyCheckDuration) {}
+          powerSupplyCheckDuration(powerSupplyCheckDuration),
+          checkTemperature(checkTemperature) {}
 };
 
 /**
@@ -73,6 +76,8 @@ enum class HealthCheckIssueStage : std::uint8_t {
     ImuFunctionality,
     ImuCalibration,
     PowerSupply,
+    CameraImage,
+    Temperature,
 };
 
 /**
@@ -104,6 +109,20 @@ struct HealthCheckMetrics {
     bool missingUdevRules = false;
 
     std::vector<HealthCheckIssue> issues;
+
+    /**
+     * FAIL when an image of a color or mono camera is black, has no detail or does not change. Part of verifyCameraFunctionality.
+     * A covered lens, a dark room and a broken sensor can look the same. NOT_RUN when no camera has an image to check, such as a ToF camera.
+     */
+    HealthCheckResult cameraImage = HealthCheckResult::NOT_RUN;
+    /**
+     * FAIL when the chip is close to the temperature at which it slows down or shuts down.
+     */
+    HealthCheckResult temperature = HealthCheckResult::NOT_RUN;
+    /**
+     * Highest chip temperature in degrees Celsius, 0 when it was not measured.
+     */
+    float chipTemperatureCelsius = 0.0f;
 
     std::string toString() const;
 };

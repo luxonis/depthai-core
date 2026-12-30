@@ -15,6 +15,7 @@
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/node/Camera.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/node/Camera/LensMonitor.hpp"
 #include "pipeline/node/ImageManip/ImageManip.hpp"
 #include "utilities/ClockOffset.hpp"
 #include "utilities/FpsRegulator.hpp"
@@ -87,6 +88,7 @@ class Camera : public node::Camera {
 
     size_t maxResolutionIndex;
     std::shared_ptr<spdlog::async_logger>& logger = ThreadedNode::pimpl->logger;
+    std::unique_ptr<LensMonitor> lensMonitor;  // Declared before cameraSensor, so the sensor stops calling it before it goes
     std::unique_ptr<CameraSensor> cameraSensor;
     std::mutex tofExposureMutex;
     bool tofExposureEnabled = true;

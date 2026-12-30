@@ -52,6 +52,7 @@ class Pipeline;
 class PipelineImpl;
 class CrashDumpManager;
 class DeviceReplayCache;
+class DeviceLensHealth;
 /**
  * The core of depthai device for RAII, connects to device and maintains watchdog, timesync, ...
  */
@@ -59,6 +60,7 @@ class DeviceBase {
     friend class PipelineImpl;      // Needed for reconnections
     friend class CrashDumpManager;  // Needed for gate access during crash dump collection
     friend class DeviceReplayCache;
+    friend class DeviceLensHealth;  // Reads the lens checks that run on the device
 
    public:
     /// Default search time for constructors which discover devices. A device that still answers as held by a host (booted, as
@@ -840,7 +842,8 @@ class DeviceBase {
     MemoryInfo getLeonMssHeapUsage();
 
     /**
-     * Retrieves current chip temperature as measured by device
+     * Retrieves current chip temperature as measured by device.
+     * On RVC4: css is the CPU, mss the video block, upa the GPU, dss the DDR controller, and average also includes the modem and camera blocks.
      *
      * @returns Temperature of various onboard sensors
      */
