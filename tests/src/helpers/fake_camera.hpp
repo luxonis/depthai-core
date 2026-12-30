@@ -31,6 +31,8 @@
 #include <sstream>
 #include <thread>
 
+inline const int noReplay = unsetenv("DEPTHAI_REPLAY");  // A build for replay tests sets it for all tests: the device would play a recording
+
 class FakeCamera {
    public:
     using Json = nlohmann::json;
