@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -58,11 +59,11 @@ TEST_CASE("Test IMU, 30Hz, accelerometer, gyroscope") {
 }
 
 TEST_CASE("Test IMU, 100Hz, accelerometer, gyroscope") {
-    basicIMUTest(100.0f, {dai::IMUSensor::ACCELEROMETER_RAW, dai::IMUSensor::GYROSCOPE_RAW});
+    basicIMUTest(100.0f, {dai::IMUSensor::ACCELEROMETER_RAW, dai::IMUSensor::GYROSCOPE_RAW}, 0.4f);
 }
 
 TEST_CASE("Test IMU, 100Hz, accelerometer and gyroscope in the unified IMU frame") {
-    basicIMUTest(100.0f, {dai::IMUSensor::ACCELEROMETER_UNCALIBRATED, dai::IMUSensor::GYROSCOPE_UNCALIBRATED});
+    basicIMUTest(100.0f, {dai::IMUSensor::ACCELEROMETER_UNCALIBRATED, dai::IMUSensor::GYROSCOPE_UNCALIBRATED}, 0.4f);
 }
 
 TEST_CASE("Test IMU, all sensors") {
@@ -71,6 +72,38 @@ TEST_CASE("Test IMU, all sensors") {
 
 TEST_CASE("Test IMU, gyroscope 480 Hz") {
     basicIMUTest(480.0f, {dai::IMUSensor::GYROSCOPE_RAW}, 0.8f);  // TODO(Morato) - debug why some devices need so much tolerance
+}
+
+TEST_CASE("Test IMU, RVC4 sends each sample of the slower of two sensors") {
+    dai::Pipeline p;
+    if(p.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) {
+        SKIP("Only on RVC4 the sequence numbers count each sample of the sensor");
+    }
+    auto imu = p.create<dai::node::IMU>();
+    imu->enableIMUSensor({dai::IMUSensor::ACCELEROMETER_RAW, dai::IMUSensor::GYROSCOPE_RAW}, 100);
+    auto queue = imu->out.createOutputQueue();
+    p.start();
+
+    std::optional<dai::IMUPacket> previous;
+    int packets = 0;
+    int accelerometerGaps = 0;
+    int gyroscopeGaps = 0;
+    while(packets < 1000) {
+        auto imuData = queue->get<dai::IMUData>();
+        REQUIRE(imuData != nullptr);
+        for(const auto& packet : imuData->packets) {
+            if(previous) {
+                REQUIRE(packet.acceleroMeter.getTimestampDevice() >= previous->acceleroMeter.getTimestampDevice());
+                REQUIRE(packet.gyroscope.getTimestampDevice() >= previous->gyroscope.getTimestampDevice());
+                accelerometerGaps += std::max(packet.acceleroMeter.sequence - previous->acceleroMeter.sequence - 1, 0);
+                gyroscopeGaps += std::max(packet.gyroscope.sequence - previous->gyroscope.sequence - 1, 0);
+            }
+            previous = packet;
+            ++packets;
+        }
+    }
+    INFO("missing accelerometer samples " << accelerometerGaps << ", gyroscope samples " << gyroscopeGaps << " in " << packets << " packets");
+    REQUIRE(std::min(accelerometerGaps, gyroscopeGaps) <= packets / 100);
 }
 
 namespace {

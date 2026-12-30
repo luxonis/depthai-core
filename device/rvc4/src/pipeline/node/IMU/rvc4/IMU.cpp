@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -44,11 +45,20 @@ bool IMU::probed = false;
 std::mutex IMU::imuMtx;
 std::atomic<bool> IMU::instanceCount{0};
 
-uint64_t producedGeneration = 0;
-uint64_t consumedGeneration = 0;
 bool readerStopped = false;
 std::condition_variable cv;
-static dai::IMUPacket packet;  // File-scope state below is safe only with the single instance that IMU::instanceCount enforces in run()
+enum ReportSlot : size_t { ACCELEROMETER, GYROSCOPE, MAGNETOMETER, ROTATION_VECTOR, REPORT_SLOTS };
+constexpr size_t MAX_PENDING_SAMPLES = 256;
+struct PendingSample {
+    std::chrono::steady_clock::time_point time;
+    dai::IMUPacket packet;
+};
+struct PendingSamples {  // File-scope state below is safe only with the single instance that IMU::instanceCount enforces in run()
+    std::deque<PendingSample> samples;
+    std::chrono::steady_clock::time_point last, lastTaken;
+    std::chrono::steady_clock::duration period{};
+};
+static std::array<PendingSamples, REPORT_SLOTS> pendingSamples;
 static dai::ImuCalibrationParams imuCalibrationParams = {};
 static std::vector<std::vector<float>> imuRotationMatrix = dai::kIdentityRotationMatrix;
 static bool rotateAccelerometerUncalibrated = false;
@@ -56,6 +66,71 @@ static bool rotateGyroscopeUncalibrated = false;
 static bool rotateMagnetometerUncalibrated = false;
 static bool applyAccelerometerCalibration = false;
 static bool applyGyroscopeCalibration = false;
+
+static std::optional<ReportSlot> reportSlot(uint32_t sensorType) {
+    switch(sensorType) {
+        case SENSOR_TYPE_ACCELEROMETER_UNCALIBRATED:
+            return ACCELEROMETER;
+        case SENSOR_TYPE_GYROSCOPE_UNCALIBRATED:
+            return GYROSCOPE;
+        case SENSOR_TYPE_MAGNETIC_FIELD_UNCALIBRATED:
+            return MAGNETOMETER;
+        case SENSOR_TYPE_ROTATION_VECTOR:
+            return ROTATION_VECTOR;
+        default:
+            return std::nullopt;
+    }
+}
+
+static void pushSample(size_t slot, std::chrono::steady_clock::time_point time, const dai::IMUPacket& packet) {
+    auto& pending = pendingSamples[slot];
+    if(pending.last != std::chrono::steady_clock::time_point{}) {
+        const auto step = time - pending.last;
+        pending.period = pending.period == std::chrono::steady_clock::duration::zero() ? step : pending.period + (step - pending.period) / 16;
+    }
+    pending.last = time;
+    if(pending.samples.size() == MAX_PENDING_SAMPLES) {
+        pending.samples.pop_front();
+    }
+    pending.samples.push_back({time, packet});
+}
+
+static bool takeSlowestWithNearestSamples(const std::array<bool, REPORT_SLOTS>& enabled, dai::IMUPacket& packet) {
+    std::optional<size_t> slowest;
+    for(size_t slot = 0; slot < REPORT_SLOTS; ++slot) {
+        if(!enabled[slot]) continue;
+        if(pendingSamples[slot].samples.empty() || pendingSamples[slot].period == std::chrono::steady_clock::duration::zero()) return false;
+        if(!slowest || pendingSamples[slot].period > pendingSamples[*slowest].period) slowest = slot;
+    }
+    if(!slowest) return false;
+    auto& anchor = pendingSamples[*slowest].samples;
+    while(!anchor.empty() && anchor.front().time <= pendingSamples[*slowest].lastTaken) anchor.pop_front();
+    for(; !anchor.empty(); anchor.pop_front()) {
+        const auto pairTime = anchor.front().time;
+        bool partnersNear = true;
+        for(size_t slot = 0; slot < REPORT_SLOTS; ++slot) {
+            if(!enabled[slot] || slot == *slowest) continue;
+            auto& samples = pendingSamples[slot].samples;
+            while(samples.size() > 1 && abs(samples[1].time - pairTime) <= abs(samples[0].time - pairTime)) samples.pop_front();
+            const auto distance = samples.front().time - pairTime;
+            if(samples.size() == 1 && -2 * distance > pendingSamples[slot].period) return false;
+            partnersNear = partnersNear && abs(distance) <= pendingSamples[slot].period;
+        }
+        if(!partnersNear) continue;
+        const dai::IMUPacket none;
+        const auto taken = [&](size_t slot) -> const dai::IMUPacket& { return enabled[slot] ? pendingSamples[slot].samples.front().packet : none; };
+        packet.acceleroMeter = taken(ACCELEROMETER).acceleroMeter;
+        packet.gyroscope = taken(GYROSCOPE).gyroscope;
+        packet.magneticField = taken(MAGNETOMETER).magneticField;
+        packet.rotationVector = taken(ROTATION_VECTOR).rotationVector;
+        for(size_t slot = 0; slot < REPORT_SLOTS; ++slot) {
+            if(enabled[slot]) pendingSamples[slot].lastTaken = pendingSamples[slot].samples.front().time;
+        }
+        anchor.pop_front();
+        return true;
+    }
+    return false;
+}
 
 static void applyImuRotation(float& x, float& y, float& z) {
     if(!dai::is3x3Matrix(imuRotationMatrix) || dai::isZeroRotationMatrix(imuRotationMatrix)) {
@@ -186,13 +261,14 @@ static void setTimestampFromPackets(std::shared_ptr<dai::IMUData>& imuData) {
     imuData->tsDevice = deviceTs;
     imuData->tsSystem = systemTs;
 }
-void IMU::readGenericDataProducer(char* shared_buff_ptr, size_t sharedBuffSize, uint32_t sampleRateHz, bool shouldSignal) {
+void IMU::readGenericDataProducer(char* shared_buff_ptr, size_t sharedBuffSize, uint32_t sampleRateHz) {
     if(nullptr == shared_buff_ptr) {
         return;
     }
 
     SensorEventReader reader(shared_buff_ptr, sharedBuffSize);
     SensorSample sample;
+    dai::IMUPacket packet;
 
     while(isRunning()) {
         const SensorEventReader::Status status = reader.next(sample);
@@ -218,12 +294,9 @@ void IMU::readGenericDataProducer(char* shared_buff_ptr, size_t sharedBuffSize, 
                 packet.rotationVector.tsDevice = getTimestamp(sample.timestamp);
                 packet.rotationVector.timestamp = getHostTimestamp(packet.rotationVector.tsDevice);
                 packet.rotationVector.tsSystem = getTimestampSystem(sample.timestamp);
-
-                if(shouldSignal) ++producedGeneration;
+                pushSample(ROTATION_VECTOR, packet.rotationVector.tsDevice.get(), packet);
             }
-            if(shouldSignal) {
-                cv.notify_one();
-            }
+            cv.notify_one();
         }
     }
 
@@ -234,9 +307,10 @@ void IMU::readGenericDataProducer(char* shared_buff_ptr, size_t sharedBuffSize, 
     cv.notify_all();
 }
 
-void IMU::readMuxedDataProducer(char* shared_buff_ptr, size_t sharedBuffSize, uint32_t sampleRateHz, bool shouldSignal) {
+void IMU::readMuxedDataProducer(char* shared_buff_ptr, size_t sharedBuffSize, uint32_t sampleRateHz) {
     if(nullptr == shared_buff_ptr) return;
 
+    dai::IMUPacket packet;
     int previous_counter = 0;
     char* temp = shared_buff_ptr;
     char* end_ptr = shared_buff_ptr + sharedBuffSize;
@@ -249,7 +323,7 @@ void IMU::readMuxedDataProducer(char* shared_buff_ptr, size_t sharedBuffSize, ui
             continue;
         }
 
-        bool newPacket = true;
+        const auto slot = reportSlot(data.type);
         {
             std::lock_guard<std::mutex> dataLock(imuMtx);
             switch(data.type) {
@@ -308,14 +382,13 @@ void IMU::readMuxedDataProducer(char* shared_buff_ptr, size_t sharedBuffSize, ui
                     break;
                 }
                 default:
-                    newPacket = false;
                     break;
             }
 
-            if(shouldSignal && newPacket) ++producedGeneration;
+            if(slot) pushSample(*slot, getTimestamp(data.timestamp).get(), packet);
         }
 
-        if(shouldSignal && newPacket) {
+        if(slot) {
             cv.notify_one();
         }
 
@@ -509,10 +582,7 @@ void IMU::run() {
     std::vector<JoiningThread> activeProducerThreads;
     const std::unique_ptr<IMU, void (*)(IMU*)> stopProducersOnExit(this, [](IMU* imu) { imu->stop(); });
     auto imuDataOut = std::make_shared<dai::IMUData>();
-    bool accelerometerEnabled = false;
-    bool gyroscopeEnabled = false;
-    bool magnetometerEnabled = false;
-    bool rotationVectorEnabled = false;
+    std::array<bool, REPORT_SLOTS> enabledReports{};
 
     if(!mockInEnabled) {
         err = Probe();
@@ -556,30 +626,12 @@ void IMU::run() {
             }
             reportIdsRequested.insert(sensorConfig.sensorType);
             initialReports.push_back(std::move(sensorConfig));
-
-            switch(initialReports.back().sensorType) {
-                case SENSOR_TYPE_ACCELEROMETER_UNCALIBRATED:
-                    accelerometerEnabled = true;
-                    break;
-                case SENSOR_TYPE_GYROSCOPE_UNCALIBRATED:
-                    gyroscopeEnabled = true;
-                    break;
-                case SENSOR_TYPE_MAGNETIC_FIELD_UNCALIBRATED:
-                    magnetometerEnabled = true;
-                    break;
-                case SENSOR_TYPE_ROTATION_VECTOR:
-                    rotationVectorEnabled = true;
-                    break;
-                default:
-                    break;
-            }
+            if(const auto slot = reportSlot(initialReports.back().sensorType)) enabledReports[*slot] = true;
         }
 
         if(initialReports.size() == 0) {
             throw std::runtime_error("You didn't enable any sensor reports for IMU.");
         }
-
-        unsigned int sensorIDWithMinSampleRateHz = 0;
 
         for(auto i = 0; i < initialReports.size(); i++) {
             int ret = initialReports.at(i).sensorDirectChannel.queryAttributes(initialReports.at(i).streamConfig);
@@ -589,11 +641,6 @@ void IMU::run() {
             }
             initialReports.at(i).sensorDirectChannel.adjustSampleRate(initialReports.at(i).streamConfig.sampleRateHz,
                                                                       initialReports.at(i).streamConfig.resampled);
-
-            sensorIDWithMinSampleRateHz =
-                initialReports.at(sensorIDWithMinSampleRateHz).streamConfig.sampleRateHz < initialReports.at(i).streamConfig.sampleRateHz
-                    ? sensorIDWithMinSampleRateHz
-                    : i;
 
             if(initialReports.at(i).streamConfig.sampleRateHz > initialReports.at(i).sensorDirectChannel.supportedSampleRates().back()) {
                 logger->warn("Max sample rate for {} sensor is: {} Hz. Configured to max sample rate available.",
@@ -610,24 +657,18 @@ void IMU::run() {
                 continue;
             }
 
-            bool shouldSignal = (i == sensorIDWithMinSampleRateHz) ? true : false;
-
             const size_t sharedBufferSize = SensorDirectChannel::sharedBufferSize();
             memset(shared_buff_ptr, 0, sharedBufferSize);
 
             std::thread producerThread =
                 (initialReports.at(i).streamConfig.channelType == SensorChannelType::GENERIC)
-                    ? std::thread(
-                          &IMU::readGenericDataProducer, this, shared_buff_ptr, sharedBufferSize, initialReports.at(i).streamConfig.sampleRateHz, shouldSignal)
-                    : std::thread(
-                          &IMU::readMuxedDataProducer, this, shared_buff_ptr, sharedBufferSize, initialReports.at(i).streamConfig.sampleRateHz, shouldSignal);
+                    ? std::thread(&IMU::readGenericDataProducer, this, shared_buff_ptr, sharedBufferSize, initialReports.at(i).streamConfig.sampleRateHz)
+                    : std::thread(&IMU::readMuxedDataProducer, this, shared_buff_ptr, sharedBufferSize, initialReports.at(i).streamConfig.sampleRateHz);
 
             activeProducerThreads.push_back(std::move(producerThread));
         }
     }
 
-    dai::IMUPacket lastEmittedPacket;
-    bool packetEmitted = false;
     unsigned int sampleCnt = 0;
     std::int64_t messageSequence = 0;
     while(mainLoop()) {
@@ -651,20 +692,16 @@ void IMU::run() {
             dai::gate::logTiming(logger, this->getName(), tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);
         } else {
             {
+                dai::IMUPacket packet;
                 std::unique_lock<std::mutex> dataLock(imuMtx);
-                cv.wait(dataLock, []() { return readerStopped || consumedGeneration != producedGeneration; });
-                consumedGeneration = producedGeneration;
-
-                const bool duplicateEnabledReport =
-                    (accelerometerEnabled && packet.acceleroMeter.tsDevice.get() <= lastEmittedPacket.acceleroMeter.tsDevice.get())
-                    || (gyroscopeEnabled && packet.gyroscope.tsDevice.get() <= lastEmittedPacket.gyroscope.tsDevice.get())
-                    || (magnetometerEnabled && packet.magneticField.tsDevice.get() <= lastEmittedPacket.magneticField.tsDevice.get())
-                    || (rotationVectorEnabled && packet.rotationVector.tsDevice.get() <= lastEmittedPacket.rotationVector.tsDevice.get());
-                if(packetEmitted && duplicateEnabledReport) {
+                bool taken = takeSlowestWithNearestSamples(enabledReports, packet);
+                while(!taken && !readerStopped) {
+                    cv.wait(dataLock);
+                    taken = takeSlowestWithNearestSamples(enabledReports, packet);
+                }
+                if(!taken) {
                     continue;
                 }
-                lastEmittedPacket = packet;
-                packetEmitted = true;
 
                 imuDataOut->packets.push_back(packet);
                 ++sampleCnt;
