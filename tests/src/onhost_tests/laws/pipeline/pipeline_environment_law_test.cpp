@@ -9,6 +9,7 @@ static const int environment = [] {  // depthai reads each variable one time
     return setenv("DEPTHAI_RECORD", (folder / "record").c_str(), 1) + setenv("DEPTHAI_REPLAY", (folder / "replay").c_str(), 1);
 }();
 
+#ifdef DEPTHAI_ENABLE_BACKWARD  // Else there is no signal handler
 TEST_CASE("one initialization with a signal handler", "[.]") {
     const auto handler = [] {
         struct sigaction now = {};
@@ -23,6 +24,7 @@ TEST_CASE("one initialization with a signal handler", "[.]") {
 TEST_CASE("initialize() installs a signal handler, unless DEPTHAI_INSTALL_SIGNAL_HANDLER is 0") {
     inNewProcesses({{"one initialization with a signal handler", {"", "DEPTHAI_INSTALL_SIGNAL_HANDLER=0"}}});
 }
+#endif
 
 TEST_CASE("DEPTHAI_RECORD and DEPTHAI_REPLAY switch a pipeline on when their folder is there, and both together do nothing") {
     Rig rig(1);

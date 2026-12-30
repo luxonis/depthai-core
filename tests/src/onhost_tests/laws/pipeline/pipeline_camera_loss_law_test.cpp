@@ -57,6 +57,10 @@ struct WatchedRig : Rig {
             throw std::runtime_error("the callback fails on purpose");
         });
     }
+    ~WatchedRig() {  // The callback uses the members
+        p.stop();
+        p.wait();
+    }
     Events take(size_t count) {  // Waits for count events
         soon([&] {
             std::lock_guard<std::mutex> lock(mtx);

@@ -567,10 +567,15 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_ENABLE_PROTOBUF AND DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
     foreach(name pipeline_auto_calibration_law_test pipeline_camera_life_law_test pipeline_camera_loss_law_test pipeline_device_law_test
                  pipeline_environment_law_test pipeline_recordings_law_test)
-        dai_add_test(${name} src/onhost_tests/laws/pipeline/${name}.cpp)
-        dai_set_test_labels(${name} onhost ci)
-        set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "DEPTHAI_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/law_cache/${name}" "DEPTHAI_PIPELINE_DEBUGGING=0")
+        if(NOT name STREQUAL "pipeline_recordings_law_test" OR DEPTHAI_MERGED_TARGET)  # depthai::core copies recordings only when OpenCV is merged into it
+            dai_add_test(${name} src/onhost_tests/laws/pipeline/${name}.cpp)
+            dai_set_test_labels(${name} onhost ci)
+            set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "DEPTHAI_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/law_cache/${name}" "DEPTHAI_PIPELINE_DEBUGGING=0")
+        endif()
     endforeach()
+    if(DEPTHAI_ENABLE_BACKWARD)
+        target_compile_definitions(pipeline_environment_law_test PRIVATE DEPTHAI_ENABLE_BACKWARD)
+    endif()
 endif()
 
 # StreamMessageParser tests

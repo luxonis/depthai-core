@@ -2,6 +2,7 @@
 #include <XLink/XLinkPlatform.h>
 
 #include "../../../helpers/law_test.hpp"
+#include "depthai/pipeline/datatype/GateControl.hpp"
 #include "depthai/pipeline/datatype/ImgAnnotations.hpp"
 #include "depthai/pipeline/datatype/StreamMessageParser.hpp"
 #include "pipeline/datatype/PacketizedData.hpp"
@@ -132,8 +133,11 @@ static std::vector<Message> allMessages() {
         dai::StereoDepthConfig, dai::NeuralDepthConfig, dai::GPUStereoConfig, dai::FeatureTrackerConfig, dai::ThermalConfig, dai::ToFConfig,
         dai::TrackedFeatures, dai::BenchmarkReport, dai::MessageGroup, dai::MapData, dai::TransformData, dai::PointCloudConfig, dai::PointCloudData,
         dai::RGBDData, dai::ImageAlignConfig, dai::ImgAnnotations, dai::ImageFiltersConfig, dai::ToFDepthConfidenceFilterConfig, dai::ObjectTrackerConfig,
+#ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
         dai::DynamicCalibrationControl, dai::DynamicCalibrationResult, dai::AutoCalibrationConfig, dai::AutoCalibrationResult, dai::CalibrationQuality,
-        dai::CalibrationMetrics, dai::CoverageData, dai::SegmentationParserConfig, dai::PipelineEvent, dai::PipelineState,
+        dai::CalibrationMetrics, dai::CoverageData,
+#endif
+        dai::SegmentationParserConfig, dai::PipelineEvent, dai::PipelineState,
         dai::PipelineEventAggregationConfig, dai::VppConfig, dai::PacketizedData, dai::AlignConfig, dai::ImgDetectionsFilterConfig, beta::Classifications,
         beta::Keypoints, beta::Clusters, beta::Map2D, beta::Lines, beta::Predictions, beta::FastSAMParserConfig, beta::HRNetParserConfig,
         beta::MLSDParserConfig, beta::MPPalmDetectionParserConfig, beta::PPTextDetectionParserConfig, beta::RFDETRParserConfig, beta::SCRFDParserConfig,
@@ -177,6 +181,16 @@ TEST_CASE("each message type goes through the parser and comes back with its cla
     REQUIRE(got != nullptr);
     CHECK((got->minConfidence == config->minConfidence && got->labelsToKeep == config->labelsToKeep));
     // ADatatype has no content. Transformable is only a base class: no object of it is sent
-    CHECK((withoutClass == std::set<DatatypeEnum>{DatatypeEnum::ADatatype, DatatypeEnum::Transformable}));
+    std::set<DatatypeEnum> expected{DatatypeEnum::ADatatype, DatatypeEnum::Transformable};
+#ifndef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
+    expected.insert({DatatypeEnum::DynamicCalibrationControl,
+                     DatatypeEnum::DynamicCalibrationResult,
+                     DatatypeEnum::AutoCalibrationConfig,
+                     DatatypeEnum::AutoCalibrationResult,
+                     DatatypeEnum::CalibrationQuality,
+                     DatatypeEnum::CalibrationMetrics,
+                     DatatypeEnum::CoverageData});
+#endif
+    CHECK(withoutClass == expected);
     CHECK(typeOf(StreamMessageParser::parseMessage(packetOf(std::make_shared<dai::ADatatype>()))) == DatatypeEnum::ADatatype);
 }

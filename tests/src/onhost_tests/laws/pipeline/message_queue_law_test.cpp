@@ -1,5 +1,10 @@
 #include <deque>
+#include <fstream>
 #include <future>
+#ifdef __linux__
+    #include <sys/syscall.h>
+    #include <unistd.h>
+#endif
 
 #include "../../../helpers/law_test.hpp"
 #include "depthai/utility/PipelineEventDispatcher.hpp"
@@ -261,6 +266,24 @@ TEST_CASE("a send on a full blocking queue returns only after there is space") {
     CHECK(drain(q) == std::vector<int64_t>{1});
 }
 
+#ifdef __linux__
+static long threadId() {
+    return syscall(SYS_gettid);
+}
+static bool sleeps(long thread) {
+    std::ifstream file("/proc/self/task/" + std::to_string(thread) + "/stat");
+    std::string text;
+    std::getline(file, text);
+    return text.find(") S ") != std::string::npos;
+}
+#else  // No way to see it: the thread probably waits
+static long threadId() {
+    return 1;
+}
+static bool sleeps(long) {
+    return true;
+}
+#endif
 TEST_CASE("close() ends each waiting call") {
     static std::atomic<int> found;  // Messages that waitAny() reported
     const auto wait = GENERATE(Call{"get", [](auto& q) { q.get(); }},
@@ -285,19 +308,20 @@ TEST_CASE("close() ends each waiting call") {
     const bool full = wait.name.rfind("send", 0) == 0;
     MessageQueue q(1, true);
     if(full) q.send(numbered(0));
-    std::atomic<int> started{0}, errors{0};
+    std::atomic<int> errors{0};
+    std::vector<std::atomic<long>> ids(static_cast<size_t>(waiters));
     found = 0;
     std::vector<std::future<void>> threads;
     for(int i = 0; i < waiters; ++i)
-        threads.push_back(std::async(std::launch::async, [&] {
-            ++started;
+        threads.push_back(std::async(std::launch::async, [&, &id = ids[static_cast<size_t>(i)]] {
+            id = threadId();
             try {
                 wait.call(q);
             } catch(const Closed&) {
                 ++errors;
             }
         }));
-    if(!early) CHECK(soon([&] { return started == waiters; }));
+    if(!early) CHECK(soon([&] { return std::all_of(ids.begin(), ids.end(), [](const auto& id) { return id != 0 && sleeps(id); }); }));
     q.close();
     for(auto& t : threads) t.get();
     if(wait.name == "get" || wait.name == "get with a timeout" || wait.name == "getAll" || wait.name == "send") CHECK(errors == waiters);
@@ -308,17 +332,17 @@ TEST_CASE("close() ends each waiting call") {
 TEST_CASE("a timeout is not shorter than its value") {
     bool timedOut = false;
     MessageQueue q(1, true);
-    const auto start = std::chrono::steady_clock::now();
-    const auto passed = [&] { return std::chrono::steady_clock::now() - start; };
-    CHECK(q.get(10ms, timedOut) == nullptr);
-    CHECK((timedOut && passed() >= 10ms));
-    CHECK(q.getAll(10ms, timedOut).empty());
-    CHECK((timedOut && passed() >= 20ms));
-    CHECK_FALSE(MessageQueue::waitAny({q}, 10ms));
-    CHECK(passed() >= 30ms);
+    const auto takes10ms = [](const std::function<void()>& call) {
+        const auto start = std::chrono::steady_clock::now();
+        call();
+        return std::chrono::steady_clock::now() - start >= 10ms;
+    };
+    CHECK(takes10ms([&] { CHECK((q.get(10ms, timedOut) == nullptr && timedOut)); }));
+    timedOut = false;
+    CHECK(takes10ms([&] { CHECK((q.getAll(10ms, timedOut).empty() && timedOut)); }));
+    CHECK(takes10ms([&] { CHECK_FALSE(MessageQueue::waitAny({q}, 10ms)); }));
     q.send(numbered(0));
-    CHECK_FALSE(q.send(numbered(1), 10ms));
-    CHECK(passed() >= 40ms);
+    CHECK(takes10ms([&] { CHECK_FALSE(q.send(numbered(1), 10ms)); }));
     CHECK(drain(q) == std::vector<int64_t>{0});
 }
 
