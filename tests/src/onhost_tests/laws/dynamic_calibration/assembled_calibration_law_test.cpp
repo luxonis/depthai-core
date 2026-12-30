@@ -42,7 +42,7 @@ Pose randomPose(Rand& r) {                                              // 0 to 
 bool equal(const Rows& a, const Pose& b) {
     const auto m = b.matrix();
     for(size_t i = 0; i < 16; ++i)
-        if(std::abs(a[i / 4][i % 4] - m[i / 4][i % 4]) > 1e-5f)
+        if(!(std::abs(a[i / 4][i % 4] - m[i / 4][i % 4]) <= 1e-5f))
             return false;  // About 40 float32 roundings (6e-8) of values below 1 (rotation) and 0.7 (meters)
     return true;
 }

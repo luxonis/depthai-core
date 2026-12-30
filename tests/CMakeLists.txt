@@ -947,7 +947,7 @@ endif()
 
 # Rule tests of dynamic calibration, auto calibration and distortion refinement (src/helpers/law_test.hpp)
 # The test beds switch pipeline debugging on for all tests. It adds nodes to each pipeline, and these tests compare the exact graph
-if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+if(DEPTHAI_HAVE_OPENCV_SUPPORT AND DEPTHAI_MERGED_TARGET)  # Some of these nodes need OpenCV in depthai::core
     foreach(name assembled_calibration_law_test distortion_refinement_law_test refinement_nodes_law_test)
         dai_add_test(${name} src/onhost_tests/laws/dynamic_calibration/${name}.cpp)
         dai_set_test_labels(${name} onhost ci)
