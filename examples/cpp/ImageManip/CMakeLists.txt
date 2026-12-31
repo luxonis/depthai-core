@@ -11,10 +11,10 @@ if(DEPTHAI_FETCH_ARTIFACTS)
 endif()
 
 dai_add_example(image_manip_resize image_manip_resize.cpp ON OFF)
-dai_set_example_test_labels(image_manip_resize ondevice rvc2_all rvc4 rvc4rgb ci)
+dai_set_example_test_labels(image_manip_resize ondevice rvc2_all rvc4 rvc4rgb ci_weekly)
 
 dai_add_example(image_manip_multi_ops image_manip_multi_ops.cpp ON OFF)
-dai_set_example_test_labels(image_manip_multi_ops ondevice rvc2_all rvc4 rvc4rgb ci)
+dai_set_example_test_labels(image_manip_multi_ops ondevice rvc2_all rvc4 rvc4rgb ci_weekly)
 
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_example(image_manip_all_ops image_manip_all_ops.cpp ON OFF)
@@ -23,4 +23,4 @@ if(DEPTHAI_FETCH_ARTIFACTS)
 endif()
 
 dai_add_example(image_manip_remap image_manip_remap.cpp ON OFF)
-dai_set_example_test_labels(image_manip_remap ondevice rvc2_all rvc4 rvc4rgb ci)
+dai_set_example_test_labels(image_manip_remap ondevice rvc2_all rvc4 rvc4rgb ci_weekly)

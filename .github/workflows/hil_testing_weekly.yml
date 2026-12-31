@@ -56,6 +56,7 @@ jobs:
     uses: ./.github/workflows/test_child.yml
     with:
       flavor: "vanilla"
+      test_label: "ci|ci_weekly"
       luxonis_os_versions_to_test: "['1.35.0','1.45.0','1.49.1']"
       luxonis_os_versions_to_test_rgb: "['1.49.1']"
       luxonis_os_versions_to_test_usb: "['1.49.1']"
