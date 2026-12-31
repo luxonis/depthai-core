@@ -82,6 +82,13 @@ struct Eye {
         }
         return false;
     }
+    template <typename Condition>
+    bool holds(Condition condition) {
+        for(int i = 0; i < 10; ++i) {
+            if(!condition(*picture())) return false;
+        }
+        return true;
+    }
     bool exposes(const Exposure& exposure) {
         return becomes(manual(exposure), [&](const dai::ImgFrame& frame) { return has(frame, exposure); });
     }
@@ -187,6 +194,10 @@ void looks(Eye& eye, bool contrast) {
         eye.skip(15);
         const double usual = eye.look().*knob.effect;
         CAPTURE(knob.name, usual);
+        if(usual < 0.2) {
+            WARN("The scene is too even for the control " << knob.name << ": " << usual);
+            continue;
+        }
         CHECK(eye.becomes(turnedTo(knob.less), [&](dai::ImgFrame& frame) { return lookOf(frame).*knob.effect < 0.93 * usual; }));
         if(knob.more) CHECK(eye.becomes(turnedTo(*knob.more), [&](dai::ImgFrame& frame) { return lookOf(frame).*knob.effect > 1.05 * usual; }));
         CHECK(eye.becomes(turnedTo(knob.usual), [&](dai::ImgFrame& frame) { return std::abs(lookOf(frame).*knob.effect - usual) < 0.05 * usual; }));
@@ -239,17 +250,27 @@ void compensation(Eye& eye) {
 
 void limits(Eye& eye) {
     for(const int limit : {5000, 1000}) {
-        const int least = std::min(limit, exposureOf(*eye.picture()).time);
-        CAPTURE(limit, least);
-        const auto within = [=](const dai::ImgFrame& frame) {
+        const int before = exposureOf(*eye.picture()).time;
+        CAPTURE(limit, before);
+        if(before <= limit) {
+            WARN("The scene is too bright for the exposure limit " << limit << ": " << before);
+            continue;
+        }
+        const auto isAtLimit = [=](const dai::ImgFrame& frame) {
             const int time = exposureOf(frame).time;
-            return time <= limit + limit / 100 && time > 0.8 * least;
+            return time <= limit + limit / 100 && time > 0.8 * limit;
         };
-        CHECK(eye.becomes([=](Control& c) { c.setAutoExposureLimit(static_cast<uint32_t>(limit)); }, within));
-        for(int i = 0; i < 10; ++i) CHECK(within(*eye.picture()));
+        CHECK(eye.becomes([=](Control& c) { c.setAutoExposureLimit(static_cast<uint32_t>(limit)); }, isAtLimit));
+        CHECK(eye.holds(isAtLimit));
     }
     if(!eye.isRvc2) {
-        CHECK(eye.becomes([](Control& c) { c.setAutoExposureMaxISO(200); }, [](const dai::ImgFrame& frame) { return exposureOf(frame).sensitivity <= 202; }));
+        const auto isWithin = [](const dai::ImgFrame& frame) { return exposureOf(frame).sensitivity <= 202; };
+        if(eye.becomes([](Control&) {}, [&](const dai::ImgFrame& frame) { return !isWithin(frame); }, 60)) {
+            CHECK(eye.becomes([](Control& c) { c.setAutoExposureMaxISO(200); }, isWithin));
+            CHECK(eye.holds(isWithin));
+        } else {
+            WARN("The scene is too bright for the sensitivity limit");
+        }
         eye.send([](Control& c) { c.setAutoExposureMaxISO(1600); });
     }
     eye.send([](Control& c) { c.setAutoExposureLimit(33000); });
