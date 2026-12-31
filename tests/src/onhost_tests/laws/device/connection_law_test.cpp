@@ -130,6 +130,11 @@ TEST_CASE("a search finds each camera also when the cameras answer on more than 
     }));
 }
 
+TEST_CASE("a search does not find the fake camera of another program", "[.]") {
+    noFilter();
+    for(const auto& d : DeviceBase::getAllConnectedDevices()) CHECK(d.getDeviceId() != mode());
+}
+
 TEST_CASE("a host waits for a camera that is in use until it is free, but not longer than the search time", "[.]") {
     FakeBootloader fake({0, 0, 28}, dai::bootloader::Type::NETWORK);
     const auto firmware = std::filesystem::temp_directory_path() / ("connection_law_" + fake.camera.id);
@@ -202,6 +207,8 @@ TEST_CASE("the host asks a camera to start its bootloader and waits for it", "[.
 }
 
 TEST_CASE("the search for a camera and the connection to it") {  // Each search has a pause of 0.5 s
+    FakeCamera other;
+    other.visible = true;
     inNewProcesses(
         {{"a search finds exactly the cameras that the environment permits, with their data",
           {"LAW_MODE=ID", "LAW_MODE=NAME", "LAW_MODE=PLATFORM", "LAW_MODE=PROTOCOL"}},
@@ -211,6 +218,7 @@ TEST_CASE("the search for a camera and the connection to it") {  // Each search 
          {"a camera is found by its id in the state that the host wants", {""}},
          {"a camera is found by its id or its address, and tells if it is in the setup mode", {""}},
          {"a search finds each camera also when the cameras answer on more than one network", {""}},
+         {"a search does not find the fake camera of another program", {"LAW_MODE=" + other.id}},
          {"a host waits for a camera that is in use until it is free, but not longer than the search time",
           {"DEPTHAI_SEARCH_TIMEOUT=20000 LAW_MODE=released", "DEPTHAI_SEARCH_TIMEOUT=300 LAW_MODE=held"}},
          {"the search time comes from the environment, and a bad value gives 10 seconds",
