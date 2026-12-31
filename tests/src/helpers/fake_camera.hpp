@@ -21,6 +21,7 @@
 #include <depthai/pipeline/datatype/StreamMessageParser.hpp>
 #include <depthai/xlink/XLinkConstants.hpp>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -463,6 +464,16 @@ class FakeCamera {
         }
     }
 
+    static bool isPortOfThisProgram(in_port_t port) {
+        for(const auto& entry : std::filesystem::directory_iterator("/proc/self/fd")) {
+            sockaddr_in a = {};
+            socklen_t length = sizeof(a);
+            const int s = std::stoi(entry.path().filename().string());
+            if(getsockname(s, reinterpret_cast<sockaddr*>(&a), &length) == 0 && a.sin_family == AF_INET && a.sin_port == port) return true;
+        }
+        return false;
+    }
+
     void answerSearches() {
         struct Reply {  // The two forms of the answer: XLink, src/pc/protocols/tcpip_host.cpp
             uint32_t command;
@@ -481,7 +492,7 @@ class FakeCamera {
                 socklen_t length = sizeof(from);
                 if(!(p.revents & POLLIN) || recvfrom(p.fd, &command, sizeof(command), 0, reinterpret_cast<sockaddr*>(&from), &length) != 4) continue;
                 const bool asked = p.fd == search || visible || (sessions > 0 && socket < 0);  // A host stops a search at 64 answers, also of other programs
-                if(!online || !asked) continue;
+                if(!online || !asked || (p.fd == broadcast && !isPortOfThisProgram(from.sin_port))) continue;
                 if(command == 3) state = X_LINK_BOOTLOADER;
                 if(command != 1) continue;
                 static const std::map<XLinkDeviceState_t, uint32_t> states = {{X_LINK_BOOTED, 1},
