@@ -1,8 +1,4 @@
-#include <cstdio>
 #include <iostream>
-
-#include "depthai/pipeline/node/host/Record.hpp"
-#include "utility.hpp"
 
 // Includes common necessary includes for development using depthai library
 #include "depthai/depthai.hpp"
@@ -37,7 +33,5 @@ int main(int argc, char** argv) {
             auto imuData = imuQ->get<dai::IMUData>();
             std::cout << imuData->str() << std::endl;
         }
-
-        pipeline.stop();
     }
 }

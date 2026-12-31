@@ -40,10 +40,8 @@ int main() {
     while(pipeline.isRunning() && !quitEvent) {
         for(const auto& [name, queue] : outputQueues) {
             auto videoIn = queue->get<dai::ImgFrame>();
-            if(videoIn != nullptr) {
-                // Visualizing the frame on slower hosts might have overhead
-                cv::imshow(name, videoIn->getCvFrame());
-            }
+            // Visualizing the frame on slower hosts might have overhead
+            cv::imshow(name, videoIn->getCvFrame());
         }
 
         if(cv::waitKey(1) == 'q') {

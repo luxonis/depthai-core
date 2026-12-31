@@ -294,12 +294,8 @@ int main(int argc, char** argv) {
             auto depthFrame = depthQueue->get<dai::ImgFrame>();
             auto confidenceFrame = confidenceQueue->get<dai::ImgFrame>();
 
-            if(depthFrame != nullptr) {
-                cv::imshow("depth", dai::utility::colorizeDepthFrame(*depthFrame).getCvFrame());
-            }
-            if(confidenceFrame != nullptr) {
-                cv::imshow("confidence", colorizeConfidence(confidenceFrame->getFrame()));
-            }
+            cv::imshow("depth", dai::utility::colorizeDepthFrame(*depthFrame).getCvFrame());
+            cv::imshow("confidence", colorizeConfidence(confidenceFrame->getFrame()));
 
             if(cv::waitKey(1) == 'q') {
                 pipeline.stop();
