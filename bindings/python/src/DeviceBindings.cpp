@@ -81,14 +81,14 @@ static void bindConstructors(ARG& arg) {
                  return std::make_unique<D>(std::move(nameOrDeviceId));
              }),
              py::arg("nameOrDeviceId"),
-             DOC(dai, DeviceBase, DeviceBase, 9))
+             DOC(dai, DeviceBase, DeviceBase, 8))
         .def(py::init([](std::string nameOrDeviceId, UsbSpeed maxUsbSpeed) {
                  py::gil_scoped_release release;
                  return std::make_unique<D>(std::move(nameOrDeviceId), maxUsbSpeed);
              }),
              py::arg("nameOrDeviceId"),
              py::arg("maxUsbSpeed"),
-             DOC(dai, DeviceBase, DeviceBase, 10));
+             DOC(dai, DeviceBase, DeviceBase, 9));
 }
 
 void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
