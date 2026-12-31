@@ -9,12 +9,6 @@
 #include <string>
 #include <unordered_map>
 
-#define DEBUG 0
-
-#ifndef DEBUG
-    #define DEBUG 0
-#endif
-
 namespace dai {
 namespace gate {
 
