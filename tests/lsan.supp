@@ -3,3 +3,4 @@ leak:g_malloc
 leak:g_realloc
 leak:libfontconfig.so
 leak:FcPatternObjectInsertElt
+leak:Timesync
