@@ -36,7 +36,6 @@ void bind_apriltagconfig(pybind11::module& m, void* pCallstack) {
         .def_readwrite("deglitch", &AprilTagConfig::QuadThresholds::deglitch, DOC(dai, AprilTagConfig, QuadThresholds, deglitch));
 
     aprilTagConfig.def(py::init<>())
-        .def(py::init<>())
         .def_readwrite("family", &AprilTagConfig::family, DOC(dai, AprilTagConfig, family))
         .def_readwrite("quadDecimate", &AprilTagConfig::quadDecimate, DOC(dai, AprilTagConfig, quadDecimate))
         .def_readwrite("quadSigma", &AprilTagConfig::quadSigma, DOC(dai, AprilTagConfig, quadSigma))

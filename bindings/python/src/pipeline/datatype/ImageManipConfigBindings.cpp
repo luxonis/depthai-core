@@ -102,9 +102,5 @@ void bind_imagemanipconfig(pybind11::module& m, void* pCallstack) {
         .def("getBackgroundColor", &ImageManipConfig::getBackgroundColor, DOC(dai, ImageManipConfig, getBackgroundColor))
         .def("getFrameType", &ImageManipConfig::getFrameType, DOC(dai, ImageManipConfig, getFrameType))
         .def("setUndistort", &ImageManipConfig::setUndistort, py::arg("undistort"), DOC(dai, ImageManipConfig, setUndistort))
-        .def("getUndistort", &ImageManipConfig::getUndistort, DOC(dai, ImageManipConfig, getUndistort))
-        .def("setColormap",
-             static_cast<ImageManipConfig& (ImageManipConfig::*)(Colormap)>(&ImageManipConfig::setColormap),
-             py::arg("colormap"),
-             DOC(dai, ImageManipConfig, setColormap));
+        .def("getUndistort", &ImageManipConfig::getUndistort, DOC(dai, ImageManipConfig, getUndistort));
 }

@@ -203,23 +203,11 @@ void bind_neuralnetwork(pybind11::module& m, void* pCallstack) {
         .def("setBlob", py::overload_cast<const std::filesystem::path&>(&NeuralNetwork::setBlob), py::arg("path"), DOC(dai, node, NeuralNetwork, setBlob, 2))
         .def(
             "setOtherModelFormat",
-            [](NeuralNetwork& self, py::bytes model) {
-                const std::string_view data = model;
-                self.setOtherModelFormat(std::vector<uint8_t>(data.begin(), data.end()));
-            },
-            py::arg("model"),
-            DOC(dai, node, NeuralNetwork, setOtherModelFormat))
-        .def(
-            "setOtherModelFormat",
             [](NeuralNetwork& self, py::array_t<uint8_t, py::array::c_style | py::array::forcecast> model) {
                 self.setOtherModelFormat(std::vector<uint8_t>(model.data(), model.data() + model.size()));
             },
             py::arg("model"),
             DOC(dai, node, NeuralNetwork, setOtherModelFormat))
-        .def("setOtherModelFormat",
-             py::overload_cast<const std::filesystem::path&>(&NeuralNetwork::setOtherModelFormat),
-             py::arg("path"),
-             DOC(dai, node, NeuralNetwork, setOtherModelFormat, 2))
         .def("setModelPath", &NeuralNetwork::setModelPath, py::arg("modelPath"), DOC(dai, node, NeuralNetwork, setModelPath))
         .def("setNumShavesPerInferenceThread",
              &NeuralNetwork::setNumShavesPerInferenceThread,

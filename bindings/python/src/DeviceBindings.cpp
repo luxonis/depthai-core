@@ -75,13 +75,6 @@ static void bindConstructors(ARG& arg) {
              }),
              py::arg("deviceInfo"),
              DOC(dai, DeviceBase, DeviceBase, 7))
-        .def(py::init([](const DeviceInfo& deviceInfo, UsbSpeed maxUsbSpeed) {
-                 py::gil_scoped_release release;
-                 return std::make_unique<D>(deviceInfo, maxUsbSpeed);
-             }),
-             py::arg("deviceInfo"),
-             py::arg("maxUsbSpeed"),
-             DOC(dai, DeviceBase, DeviceBase, 8))
 
         .def(py::init([](std::string nameOrDeviceId) {
                  py::gil_scoped_release release;
