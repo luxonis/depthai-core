@@ -86,20 +86,17 @@ void bind_imgdetections(pybind11::module& m, void* pCallstack) {
             "detections",
             [](ImgDetections& det) -> std::vector<ImgDetection>& { return det.detections; },
             [](ImgDetections& det, std::vector<ImgDetection>& val) { det.detections = val; },
-            DOC(dai, ImgDetectionsT, detections),
-            py::return_value_policy::reference_internal)
+            DOC(dai, ImgDetectionsT, detections))
         .def_property(
             "segmentationMaskWidth",
             [](ImgDetections& det) -> size_t& { return det.segmentationMaskWidth; },
             [](ImgDetections& det, size_t val) { det.segmentationMaskWidth = val; },
-            DOC(dai, ImgDetectionsT, segmentationMaskWidth),
-            py::return_value_policy::reference_internal)
+            DOC(dai, ImgDetectionsT, segmentationMaskWidth))
         .def_property(
             "segmentationMaskHeight",
             [](ImgDetections& det) -> size_t& { return det.segmentationMaskHeight; },
             [](ImgDetections& det, size_t val) { det.segmentationMaskHeight = val; },
-            DOC(dai, ImgDetectionsT, segmentationMaskHeight),
-            py::return_value_policy::reference_internal)
+            DOC(dai, ImgDetectionsT, segmentationMaskHeight))
         .def(
             "getTransformation", [](ImgDetections& msg) { return msg.transformation; }, DOC(dai, ImgFrame, getTransformation))
         .def(

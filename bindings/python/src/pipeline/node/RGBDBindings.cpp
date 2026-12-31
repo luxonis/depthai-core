@@ -20,10 +20,8 @@ void bind_rgbd(pybind11::module& m, void* pCallstack) {
     cb(m, pCallstack);
 
     rgbdNode.def("setDepthUnit", &dai::node::RGBD::setDepthUnit, py::arg("depthUnit"), DOC(dai, node, RGBD, setDepthUnit))
-        .def_property_readonly(
-            "inColor", [](RGBD& node) { return &node.inColor; }, py::return_value_policy::reference_internal)
-        .def_property_readonly(
-            "inDepth", [](RGBD& node) { return &node.inDepth; }, py::return_value_policy::reference_internal)
+        .def_property_readonly("inColor", [](RGBD& node) { return &node.inColor; })
+        .def_property_readonly("inDepth", [](RGBD& node) { return &node.inDepth; })
         .def_readonly("pcl", &RGBD::pcl, DOC(dai, node, RGBD, pcl))
         .def_readonly("rgbd", &RGBD::rgbd, DOC(dai, node, RGBD, rgbd))
         .def("build", static_cast<std::shared_ptr<RGBD> (RGBD::*)()>(&RGBD::build))
