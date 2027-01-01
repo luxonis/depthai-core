@@ -1,13 +1,9 @@
-#include <pybind11/stl.h>
-
 #include "../../pipeline/node/Common.hpp"
-#include "../../pipeline/node/NodeBindings.hpp"
 #include "depthai/beta/node/MultiDeviceCalibration.hpp"
 
 void bind_beta_multi_device_calibration(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     using namespace dai::beta::node;
-    namespace py = pybind11;
     using namespace pybind11::literals;
 
     auto node = ADD_BETA_NODE_DERIVED(MultiDeviceCalibration, dai::node::ThreadedHostNode);

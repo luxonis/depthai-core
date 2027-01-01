@@ -1,5 +1,7 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -46,7 +48,6 @@ double calculateImageDifference(const cv::Mat& img1, const cv::Mat& img2, int bl
 
     int numChannels = img1.channels();
 
-    // Resize images to be the same size and divisible by blockSize
     cv::Size commonSize = img1.size();
     commonSize.width -= commonSize.width % blockSize;
     commonSize.height -= commonSize.height % blockSize;
@@ -68,8 +69,7 @@ double calculateImageDifference(const cv::Mat& img1, const cv::Mat& img2, int bl
 
             cv::Mat hist1, hist2;
             if(numChannels == 3) {
-                // Compute color histograms
-                int histSize[] = {8, 8, 8};  // BGR histogram
+                int histSize[] = {8, 8, 8};
                 float range[] = {0, 256};
                 const float* ranges[] = {range, range, range};
                 int channels[] = {0, 1, 2};
@@ -77,7 +77,6 @@ double calculateImageDifference(const cv::Mat& img1, const cv::Mat& img2, int bl
                 cv::calcHist(&block1, 1, channels, cv::Mat(), hist1, 3, histSize, ranges, true, false);
                 cv::calcHist(&block2, 1, channels, cv::Mat(), hist2, 3, histSize, ranges, true, false);
             } else if(numChannels == 1) {
-                // Compute grayscale histogram
                 int histSize = 256;
                 float range[] = {0, 256};
                 const float* ranges[] = {range};
@@ -155,7 +154,28 @@ std::shared_ptr<dai::ImgFrame> createInputFrame(const cv::Mat& inputImage,
     return inputFrame;
 }
 
-void runCpuGpuBackendComparison(dai::Pipeline& pipeline, dai::ImgFrame::Type type, const std::vector<ManipComparisonCase>& cases, bool enableUndistort) {
+std::vector<std::uint8_t> visiblePixels(const dai::ImgFrame& frame) {
+    const auto data = frame.getData();
+    const auto type = frame.getType();
+    const std::size_t rowBytes = frame.getWidth() * (type == dai::ImgFrame::Type::BGR888i ? 3 : 1);
+    std::vector<std::uint8_t> out;
+    const auto plane = [&](std::size_t offset, std::size_t rows) {
+        for(std::size_t y = 0; y < rows; ++y) {
+            const auto row = data.begin() + static_cast<std::ptrdiff_t>(offset + y * frame.getStride());
+            out.insert(out.end(), row, row + static_cast<std::ptrdiff_t>(rowBytes));
+        }
+    };
+    plane(frame.fb.p1Offset, frame.getHeight());
+    if(type == dai::ImgFrame::Type::NV12) plane(frame.fb.p2Offset, frame.getHeight() / 2);
+    if(type == dai::ImgFrame::Type::BGR888p) {
+        plane(frame.fb.p2Offset, frame.getHeight());
+        plane(frame.fb.p3Offset, frame.getHeight());
+    }
+    return out;
+}
+
+void runCpuGpuBackendComparison(
+    dai::Pipeline& pipeline, dai::ImgFrame::Type type, const std::vector<ManipComparisonCase>& cases, bool enableUndistort, bool samePixels = false) {
     auto cpuManip = pipeline.create<dai::node::ImageManip>()->build();
     auto gpuManip = pipeline.create<dai::node::ImageManip>()->build();
     std::shared_ptr<dai::MessageQueue> cameraOutputQueue;
@@ -226,7 +246,16 @@ void runCpuGpuBackendComparison(dai::Pipeline& pipeline, dai::ImgFrame::Type typ
         REQUIRE(cpuFrame->getHeight() == gpuFrame->getHeight());
         REQUIRE(cpuFrame->getType() == gpuFrame->getType());
 
-        requireImagesSimilar(cpuFrame->getCvFrame(), gpuFrame->getCvFrame());
+        if(samePixels) {
+            const auto cpuPixels = visiblePixels(*cpuFrame);
+            const auto gpuPixels = visiblePixels(*gpuFrame);
+            REQUIRE(cpuPixels.size() == gpuPixels.size());
+            std::size_t different = 0;
+            for(std::size_t i = 0; i < cpuPixels.size(); ++i) different += cpuPixels[i] != gpuPixels[i];
+            REQUIRE(different == 0);
+        } else {
+            requireImagesSimilar(cpuFrame->getCvFrame(), gpuFrame->getCvFrame());
+        }
     }
 
     pipeline.stop();
@@ -236,7 +265,6 @@ void runCpuGpuBackendComparison(dai::Pipeline& pipeline, dai::ImgFrame::Type typ
 
 TEST_CASE("Host and Device impl comparison") {
     dai::Pipeline p;
-    // Use multiple manips to properly check DS for different types
     auto manipDeviceGRAY8 = p.create<dai::node::ImageManip>();
     manipDeviceGRAY8->setRunOnHost(false);
     manipDeviceGRAY8->inputConfig.setReusePreviousMessage(false);
@@ -365,16 +393,13 @@ TEST_CASE("Host and Device impl comparison") {
 
     p.start();
 
-    // Check operations: crop, scale up, scale down, background
     {
-        // Full scale down
         std::cout << "FSD" << std::endl;
         auto cfg = std::make_shared<dai::ImageManipConfig>();
         cfg->setOutputSize(300, 300, dai::ImageManipConfig::ResizeMode::STRETCH);
         doConfig(cfg);
     }
     {
-        // Full scale up
         std::cout << "FSU" << std::endl;
         auto cfg = std::make_shared<dai::ImageManipConfig>();
         cfg->setOutputSize(1000, 1000, dai::ImageManipConfig::ResizeMode::STRETCH);
@@ -383,26 +408,22 @@ TEST_CASE("Host and Device impl comparison") {
     {
         std::cout << "C" << std::endl;
         auto cfg = std::make_shared<dai::ImageManipConfig>();
-        // Lenna should be 512x512
         cfg->addCrop(100, 50, 400, 400);
         doConfig(cfg);
     }
     {
-        // Letterbox scale up
         std::cout << "LSU" << std::endl;
         auto cfg = std::make_shared<dai::ImageManipConfig>();
         cfg->setOutputSize(1000, 800, dai::ImageManipConfig::ResizeMode::LETTERBOX);
         doConfig(cfg);
     }
     {
-        // Letterbox scale down
         std::cout << "LSD" << std::endl;
         auto cfg = std::make_shared<dai::ImageManipConfig>();
         cfg->setOutputSize(400, 300, dai::ImageManipConfig::ResizeMode::LETTERBOX);
         doConfig(cfg);
     }
     {
-        // Setting background
         std::cout << "BS" << std::endl;
         auto cfg = std::make_shared<dai::ImageManipConfig>();
         cfg->setOutputSize(1000, 1000, dai::ImageManipConfig::ResizeMode::NONE);
@@ -410,7 +431,6 @@ TEST_CASE("Host and Device impl comparison") {
         doConfig(cfg);
     }
     {
-        // Setting background
         std::cout << "BM" << std::endl;
         auto cfg = std::make_shared<dai::ImageManipConfig>();
         cfg->setOutputSize(1000, 1000, dai::ImageManipConfig::ResizeMode::NONE);
@@ -477,6 +497,47 @@ TEST_CASE("ImageManip GPU backend matches CPU backend", "[ImageManip][GPU][ondev
     }
 }
 
+TEST_CASE("ImageManip GPU resize gives the bytes of the CPU resize", "[ImageManip][GPU][ondevice]") {
+    const std::vector<ManipComparisonCase> cases = {
+        {"down 1.5x", cv::Size(640, 360), [](dai::ImageManipConfig& cfg) { cfg.setOutputSize(640, 360, dai::ImageManipConfig::ResizeMode::STRETCH); }},
+        {"down 2x", cv::Size(480, 270), [](dai::ImageManipConfig& cfg) { cfg.setOutputSize(480, 270, dai::ImageManipConfig::ResizeMode::STRETCH); }},
+        {"down and up", cv::Size(416, 704), [](dai::ImageManipConfig& cfg) { cfg.setOutputSize(416, 704, dai::ImageManipConfig::ResizeMode::STRETCH); }},
+        {"up", cv::Size(1920, 1080), [](dai::ImageManipConfig& cfg) { cfg.setOutputSize(1920, 1080, dai::ImageManipConfig::ResizeMode::STRETCH); }},
+        {"tail width", cv::Size(642, 362), [](dai::ImageManipConfig& cfg) { cfg.setOutputSize(642, 362, dai::ImageManipConfig::ResizeMode::STRETCH); }},
+        {"letterbox", cv::Size(640, 640), [](dai::ImageManipConfig& cfg) { cfg.setOutputSize(640, 640, dai::ImageManipConfig::ResizeMode::LETTERBOX); }},
+        {"letterbox with background",
+         cv::Size(640, 640),
+         [](dai::ImageManipConfig& cfg) {
+             cfg.setOutputSize(640, 640, dai::ImageManipConfig::ResizeMode::LETTERBOX);
+             cfg.setBackgroundColor(16, 80, 210);
+         }},
+        {"pillarbox with background",
+         cv::Size(640, 640),
+         [](dai::ImageManipConfig& cfg) {
+             cfg.addCrop(0, 0, 360, 540);
+             cfg.setOutputSize(640, 640, dai::ImageManipConfig::ResizeMode::LETTERBOX);
+             cfg.setBackgroundColor(16, 80, 210);
+         }},
+        {"1:1 letterbox",
+         cv::Size(400, 400),
+         [](dai::ImageManipConfig& cfg) {
+             cfg.addCrop(0, 0, 400, 300);
+             cfg.setOutputSize(400, 400, dai::ImageManipConfig::ResizeMode::LETTERBOX);
+             cfg.setBackgroundColor(24, 128, 200);
+         }},
+        {"crop at odd position and resize",
+         cv::Size(300, 200),
+         [](dai::ImageManipConfig& cfg) {
+             cfg.addCrop(101, 51, 641, 401);
+             cfg.setOutputSize(300, 200, dai::ImageManipConfig::ResizeMode::STRETCH);
+         }},
+    };
+    for(const auto type : {dai::ImgFrame::Type::GRAY8, dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::BGR888i, dai::ImgFrame::Type::BGR888p}) {
+        auto pipeline = createPipelineWithGpuOrSkip();
+        runCpuGpuBackendComparison(*pipeline, type, cases, /*enableUndistort=*/false, /*samePixels=*/true);
+    }
+}
+
 void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipProperties::PerformanceMode perfMode, dai::ImgFrame::Type type) {
     dai::Pipeline p;
     auto manip = p.create<dai::node::ImageManip>()->build();
@@ -500,7 +561,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
     p.start();
     inputQueue->send(inputFrame);
 
-    // Scale up
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(2048, 1024);
@@ -511,7 +571,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
         REQUIRE(outFrame->getHeight() == 1024);
     }
 
-    // Scale up crop
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(1500, 1500, dai::ImageManipConfig::ResizeMode::CENTER_CROP);
@@ -522,7 +581,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
         REQUIRE(outFrame->getHeight() == 1500);
     }
 
-    // Scale up letterbox
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(1500, 1500, dai::ImageManipConfig::ResizeMode::LETTERBOX);
@@ -533,7 +591,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
         REQUIRE(outFrame->getHeight() == 1500);
     }
 
-    // Scale up letterbox bg
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(1500, 1500, dai::ImageManipConfig::ResizeMode::LETTERBOX);
@@ -545,7 +602,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
         REQUIRE(outFrame->getHeight() == 1500);
     }
 
-    // Scale down
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(600, 400);
@@ -556,7 +612,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
         REQUIRE(outFrame->getHeight() == 400);
     }
 
-    // Scale down crop
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(600, 400, dai::ImageManipConfig::ResizeMode::CENTER_CROP);
@@ -567,7 +622,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
         REQUIRE(outFrame->getHeight() == 400);
     }
 
-    // Scale down letterbox
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(600, 400, dai::ImageManipConfig::ResizeMode::LETTERBOX);
@@ -578,7 +632,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
         REQUIRE(outFrame->getHeight() == 400);
     }
 
-    // Scale down letterbox bg
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->setOutputSize(600, 400, dai::ImageManipConfig::ResizeMode::LETTERBOX);
@@ -590,7 +643,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
         REQUIRE(outFrame->getHeight() == 400);
     }
 
-    // Crop
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->addCrop(100, 200, 600, 400);
@@ -601,7 +653,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
         REQUIRE(outFrame->getHeight() == 400);
     }
 
-    // Affine
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->addCropRotatedRect(dai::RotatedRect(dai::Point2f(350, 250), dai::Size2f(600, 400), 20));
@@ -612,7 +663,6 @@ void runManipTests(dai::ImageManipProperties::Backend backend, dai::ImageManipPr
         REQUIRE(outFrame->getHeight() == 400);
     }
 
-    // Scale down small
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
         cfg->addCrop(100, 100, 199, 199);

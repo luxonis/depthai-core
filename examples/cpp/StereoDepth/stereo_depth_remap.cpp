@@ -72,7 +72,6 @@ int main() {
 
     // Create output queues
     auto colorOut = colorCamOut->createOutputQueue();
-    auto rightOut = monoRightOut->createOutputQueue();
     auto stereoOut = stereo->depth.createOutputQueue();
 
     pipeline.start();
@@ -88,7 +87,6 @@ int main() {
         if(!colorFrame->validateTransformations() || !stereoFrame->validateTransformations()) {
             std::cerr << "Invalid transformations!" << std::endl;
             throw std::runtime_error("Invalid transformations!");
-            continue;
         }
 
         // Get frames

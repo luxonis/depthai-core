@@ -125,14 +125,12 @@ while True:
         REQUIRE_FALSE(hasTimedOut);
         REQUIRE(imuData != nullptr);
         REQUIRE_FALSE(imuData->packets.empty());
-        // The cameras must keep running next to the IMU
         for(auto& queue : cameraQueues) {
             bool cameraTimedOut = false;
             auto frame = queue->get(std::chrono::duration<double>(5), cameraTimedOut);
             REQUIRE_FALSE(cameraTimedOut);
             REQUIRE(frame != nullptr);
         }
-        // An IMU error fails the boot even when IMU data arrives
         const auto imuErrorsAtEnd = loggedImuErrors();
         CAPTURE(imuErrorsAtEnd);
         REQUIRE(imuErrorsAtEnd.empty());

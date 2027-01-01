@@ -68,8 +68,8 @@ struct PointPort {
     PointPort(T x, T y) : x(x), y(y) {}
 };
 
-template <typename _Tp, typename _DotTp>
-static int SklanskyPort(PointPort<_Tp>** array, int start, int end, int* stack, int nsign, int sign2) {
+template <typename Tp, typename DotTp>
+static int SklanskyPort(PointPort<Tp>** array, int start, int end, int* stack, int nsign, int sign2) {  // NOLINT(readability-identifier-naming): OpenCV name
     int incr = end > start ? 1 : -1;
     int pprev = start, pcur = pprev + incr, pnext = pcur + incr;
     int stacksize = 3;
@@ -83,18 +83,18 @@ static int SklanskyPort(PointPort<_Tp>** array, int start, int end, int* stack, 
     stack[1] = pcur;
     stack[2] = pnext;
 
-    end += incr;  // make end = afterend
+    end += incr;
 
     while(pnext != end) {
-        _Tp cury = array[pcur]->y;
-        _Tp nexty = array[pnext]->y;
-        _Tp by = nexty - cury;
+        Tp cury = array[pcur]->y;
+        Tp nexty = array[pnext]->y;
+        Tp by = nexty - cury;
 
         if(sign(by) != nsign) {
-            _Tp ax = array[pcur]->x - array[pprev]->x;
-            _Tp bx = array[pnext]->x - array[pcur]->x;
-            _Tp ay = cury - array[pprev]->y;
-            _DotTp convexity = (_DotTp)ay * (_DotTp)bx - (_DotTp)ax * (_DotTp)by;  // if >0 then convex angle
+            Tp ax = array[pcur]->x - array[pprev]->x;
+            Tp bx = array[pnext]->x - array[pcur]->x;
+            Tp ay = cury - array[pprev]->y;
+            DotTp convexity = static_cast<DotTp>(ay) * static_cast<DotTp>(bx) - static_cast<DotTp>(ax) * static_cast<DotTp>(by);
 
             if(sign(convexity) == sign2 && (ax != 0 || ay != 0)) {
                 pprev = pcur;
@@ -416,8 +416,8 @@ static void rotatingCalipersPort(const PointPort<float>* points, int n, int mode
                     buf[6] = area;
                 }
             } break;
-        } /*switch */
-    } /* for */
+        }
+    }
 
     switch(mode) {
         case CALIPERS_MINAREARECT: {

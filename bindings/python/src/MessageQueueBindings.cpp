@@ -1,16 +1,11 @@
 #include "MessageQueueBindings.hpp"
 
-#include <pybind11/chrono.h>
-#include <pybind11/functional.h>
-#include <pybind11/gil.h>
-#include <pybind11/pybind11.h>
-#include <pybind11/stl.h>
-
 #include <algorithm>
 #include <chrono>
 
 #include "depthai/pipeline/MessageQueue.hpp"
 #include "depthai/pipeline/datatype/ADatatype.hpp"
+#include "pipeline/MessageQueueAccess.hpp"
 
 py::object messageQueueException;  // Needed to be able to catch in C++ after it's raised on the Python side
 namespace dai {
@@ -137,7 +132,7 @@ void MessageQueueBindings::bind(pybind11::module& m, void* pCallstack) {
                 do {
                     {
                         py::gil_scoped_release release;
-                        d = obj.get(milliseconds(100), timedout);  // Poll in 100 ms steps, so Python interrupts are checked in between
+                        d = obj.get(milliseconds(100), timedout);
                     }
                     if(PyErr_CheckSignals() != 0) throw py::error_already_set();
                 } while(timedout);
@@ -185,10 +180,12 @@ void MessageQueueBindings::bind(pybind11::module& m, void* pCallstack) {
             "send",
             [](MessageQueue& obj, const std::shared_ptr<ADatatype>& msg) {
                 bool sent = false;
+                bool firstAttempt = true;
                 do {
                     {
                         py::gil_scoped_release release;
-                        sent = obj.send(msg, milliseconds(100));
+                        sent = firstAttempt ? obj.send(msg, milliseconds(100)) : MessageQueueAccess::sendWithoutCallbacks(obj, msg, milliseconds(100));
+                        firstAttempt = false;
                     }
                     if(PyErr_CheckSignals() != 0) throw py::error_already_set();
                 } while(!sent);
@@ -199,12 +196,14 @@ void MessageQueueBindings::bind(pybind11::module& m, void* pCallstack) {
             "send",
             [](MessageQueue& obj, const std::shared_ptr<ADatatype>& msg, milliseconds timeout) {
                 bool sent = false;
+                bool firstAttempt = true;
                 milliseconds timeoutLeft = timeout;
                 do {
                     {
                         auto toSleep = std::min(milliseconds(100), timeoutLeft);
                         py::gil_scoped_release release;
-                        sent = obj.send(msg, toSleep);
+                        sent = firstAttempt ? obj.send(msg, toSleep) : MessageQueueAccess::sendWithoutCallbacks(obj, msg, toSleep);
+                        firstAttempt = false;
                         timeoutLeft -= toSleep;
                     }
                     if(PyErr_CheckSignals() != 0) throw py::error_already_set();

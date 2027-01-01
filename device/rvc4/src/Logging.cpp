@@ -62,7 +62,7 @@ void Logging::start() {
                 break;
             }
 
-            using namespace std::chrono_literals;  // Rate limit, for bigger transfers
+            using namespace std::chrono_literals;
             std::this_thread::sleep_for(10ms);
         }
     });

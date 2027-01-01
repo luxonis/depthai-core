@@ -167,7 +167,7 @@ void MapOutputParser::setConfig(const dai::nn_archive::v1::Head& head) {
     DAI_CHECK_V(head.parser == NAME, "The provided head is not a MapOutputParser head, got '{}'.", head.parser);
 
     const std::size_t numOutputs = head.outputs.has_value() ? head.outputs->size() : 0;
-    DAI_CHECK_V(numOutputs == 1, "MapOutputParser expects exactly 1 output layer, got {} layers.", numOutputs);
+    DAI_CHECK_V(head.outputs.has_value() && numOutputs == 1, "MapOutputParser expects exactly 1 output layer, got {} layers.", numOutputs);
     setOutputLayerName(head.outputs->front());
 
     const auto& extraParams = head.metadata.extraParams;
@@ -254,8 +254,9 @@ void MapOutputParser::run() {
         auto map = computeMapOutput(std::move(tensor));
 
         auto message = createMapMessage(std::move(map), configSnapshot.minMaxScaling);
-        if(nnData->transformation.has_value()) {
-            message->setTransformation(*nnData->transformation);
+        const auto& transformation = nnData->transformation;
+        if(transformation.has_value()) {
+            message->setTransformation(*transformation);
         }
         message->setBufferMetadataFrom(nnData);
 

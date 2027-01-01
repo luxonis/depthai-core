@@ -1,15 +1,8 @@
 
 #pragma once
 
-#include <cstdint>
-#include <depthai/device/Device.hpp>
-#include <depthai/device/DeviceBootloader.hpp>
-#include <depthai/openvino/OpenVINO.hpp>
-#include <mutex>
-#include <string>
+#include <atomic>
 #include <thread>
-#include <unordered_map>
-#include <vector>
 
 namespace dai {
 
@@ -27,8 +20,6 @@ class XLinkGlobalProfilingLogger {
     void operator=(XLinkGlobalProfilingLogger const&) = delete;
 
     void enable(bool enable);
-    void setRate(float hz);
-    float getRate();
 };
 
 }  // namespace dai

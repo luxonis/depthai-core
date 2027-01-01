@@ -111,24 +111,11 @@ struct BoardConfig {
 
     bool nonExclusiveMode = false;
 
-    // TODO(themarpe) - add later when applicable
-    // // Socket description
-    // struct Socket {
-    //     int i2cBus;
-    //     int mipiStart, mipiEnd;  // inclusive
-    //     int gpioPwr, gpioRst;
-    //     float voltageCore, voltageAnalog, voltageInterface;
-    //     // TODO(themarpe) - tbd if better placed here
-    //     // std::optional<CameraBoardSocket> syncTo;
-    // };
-    // std::unordered_map<CameraBoardSocket, Socket> socket;
-
     /// Camera description
     struct Camera {
         std::string name;
-        // TODO(themarpe) - add later when applicable
-        // std::vector<std::string> sensorName;
         std::optional<CameraSensorType> sensorType = std::nullopt;
+        /// Sensor readout for cameras that leave their image orientation at AUTO. The calibration must be made without it.
         std::optional<CameraImageOrientation> orientation = std::nullopt;
     };
     std::unordered_map<CameraBoardSocket, Camera> camera;

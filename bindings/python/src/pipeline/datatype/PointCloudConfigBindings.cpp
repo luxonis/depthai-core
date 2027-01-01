@@ -1,11 +1,5 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/PointCloudConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_pointcloudconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -35,11 +29,11 @@ void bind_pointcloudconfig(pybind11::module& m, void* pCallstack) {
         .def("getTransformationMatrix", &PointCloudConfig::getTransformationMatrix, DOC(dai, PointCloudConfig, getTransformationMatrix))
         .def(
             "setTransformationMatrix",
-            [](PointCloudConfig& cfg, std::array<std::array<float, 3>, 3> mat) { return cfg.setTransformationMatrix(mat); },
+            [](PointCloudConfig& cfg, std::array<std::array<float, 3>, 3> mat) -> PointCloudConfig& { return cfg.setTransformationMatrix(mat); },
             DOC(dai, PointCloudConfig, setTransformationMatrix))
         .def(
             "setTransformationMatrix",
-            [](PointCloudConfig& cfg, std::array<std::array<float, 4>, 4> mat) { return cfg.setTransformationMatrix(mat); },
+            [](PointCloudConfig& cfg, std::array<std::array<float, 4>, 4> mat) -> PointCloudConfig& { return cfg.setTransformationMatrix(mat); },
             DOC(dai, PointCloudConfig, setTransformationMatrix))
         .def("getLengthUnit", &PointCloudConfig::getLengthUnit, DOC(dai, PointCloudConfig, getLengthUnit))
         .def("setLengthUnit", &PointCloudConfig::setLengthUnit, DOC(dai, PointCloudConfig, setLengthUnit))

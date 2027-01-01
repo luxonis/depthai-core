@@ -96,6 +96,12 @@ class EventsManager {
      */
     explicit EventsManager(std::string apiKey = "", bool uploadCachedOnStart = false);
     explicit EventsManager(bool uploadCachedOnStart) : EventsManager("", uploadCachedOnStart) {}
+    /**
+     * Same as the constructor with a std::string. Without it, EventsManager("key") would select the constructor with a bool.
+     * A null pointer is an empty key.
+     */
+    explicit EventsManager(const char* apiKey, bool uploadCachedOnStart = false)
+        : EventsManager(std::string(apiKey == nullptr ? "" : apiKey), uploadCachedOnStart) {}
     ~EventsManager();
 
     /**
@@ -198,7 +204,7 @@ class EventsManager {
         std::chrono::milliseconds baseDelay{100};
     };
 
-    bool fetchConfigurationLimits(const bool retryOnFail);  // retryOnFail: retry until success, unless the apiKey is empty
+    bool fetchConfigurationLimits(const bool retryOnFail);
     void uploadFileBatch(std::deque<std::shared_ptr<SnapData>> inputSnapBatch);
     bool uploadGroup(std::shared_ptr<SnapData> snapData, dai::proto::event::FileUploadGroupResult prepareGroupResult);
     bool uploadFile(std::shared_ptr<FileData> fileData, std::string uploadUrl);
@@ -211,7 +217,7 @@ class EventsManager {
     void uploadCachedSnaps();
     bool checkForCachedData(const std::filesystem::path& directory);
     void clearCachedData();
-    std::filesystem::path prepareCacheDir();  // runs a pending start-up clear, then returns the cache directory
+    std::filesystem::path prepareCacheDir();
 
     std::string token;
     std::string url;

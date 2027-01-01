@@ -1,11 +1,8 @@
 #include "depthai/common/ImgTransformations.hpp"
 
-#include <assert.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstring>
 #include <depthai/utility/matrixOps.hpp>
 #include <stdexcept>
 #include <string>
@@ -117,7 +114,7 @@ void ImgTransformation::calcCrops() {
     if(cropsValid) return;
     const uint32_t inWidth = srcWidth;
     const uint32_t inHeight = srcHeight;
-    float sourceMinX = 0.0f;  // Same source region of interest as ImageManip computes
+    float sourceMinX = 0.0f;
     float sourceMaxX = (float)inWidth;
     float sourceMinY = 0.0f;
     float sourceMaxY = (float)inHeight;
@@ -130,7 +127,7 @@ void ImgTransformation::calcCrops() {
         sourceMaxX = std::min(sourceMaxX, std::ceil(maxx));
         sourceMaxY = std::min(sourceMaxY, std::ceil(maxy));
     }
-    const bool empty = !(sourceMinX < sourceMaxX && sourceMinY < sourceMaxY);  // e.g. a crop that covers only padding
+    const bool empty = !(sourceMinX < sourceMaxX && sourceMinY < sourceMaxY);
     srcCrop = empty ? RotatedRect{} : RotatedRect{Rect{sourceMinX, sourceMinY, sourceMaxX - sourceMinX, sourceMaxY - sourceMinY, false}};
     dstCrop = empty ? srcCrop : transformRect(srcCrop);
     cropsValid = true;
@@ -283,7 +280,7 @@ ImgTransformation& ImgTransformation::addCrop(int x, int y, int width, int heigh
     std::array<std::array<float, 3>, 4> corners = {{{0, 0, 1}, {(float)width, 0, 1}, {(float)width, (float)height, 1}, {0, (float)height, 1}}};
     std::vector<std::array<float, 2>> srcCorners(4);
     for(auto i = 0; i < 4; ++i) {
-        auto corner = matrix::dehomogenizePoint3(matrix::matVecMul(transformationMatrix, corners[i]));
+        auto corner = matrix::dehomogenizePoint3(matrix::matVecMul(transformationMatrixInv, corners[i]));
         srcCorners[i] = {corner[0], corner[1]};
     }
     auto rect = impl::getOuterRotatedRect(srcCorners);

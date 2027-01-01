@@ -67,12 +67,10 @@ def enableUARTonAllDevices(enable):
         for reg in regs:
             dev.shell(f"devmem {reg} 32 {val}")
 
-# Function to run ctest with specific environment variables and labels
 def run_ctest(env_vars, labels, test_label="ci", timeout=1000, excluded_labels=None, blocking=True, name=""):
     env = os.environ.copy()
     env_vars["DEPTHAI_PIPELINE_DEBUGGING"] = "1"
-    
-    # Add LSAN suppressions if the file exists
+
     lsan_supp_path = pathlib.Path(__file__).parent / "lsan.supp"
     if lsan_supp_path.exists():
         lsan_supp_path = lsan_supp_path.resolve()
@@ -108,7 +106,6 @@ def run_ctest(env_vars, labels, test_label="ci", timeout=1000, excluded_labels=N
         cmd.extend(["-LE", excluded_pattern])
 
     for label in labels:
-        # Encapsulate label in ^label$ to match exactly
         label = f"^{label}$"
         cmd.extend(["-L", label])
     thread = ResultThread(cmd, env, name)
@@ -128,7 +125,6 @@ if __name__ == "__main__":
     if sys.stdout is not None:
         sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser()
-    # Positional argument for the path to the test directory
     default_path = pathlib.Path(__file__) / ".." / ".." / "build"
     parser.add_argument(
         "--test_dir",
@@ -214,9 +210,7 @@ if __name__ == "__main__":
         parser.error("--rvc2-protocol requires --rvc2 or --rvc2replay")
     test_dir = args.test_dir
     print("Going to run tests in directory:", test_dir)
-    # cd to the test directory
     os.chdir(pathlib.Path(test_dir).resolve())
-    # Example test configurations
     all_configs = [
         {
             "name": "Host",
@@ -273,11 +267,9 @@ if __name__ == "__main__":
         },
     ]
 
-    # List to keep track of results
     resultThreads = []
     replay_common_excluded_labels = ["noreplayci"]
 
-    # Filter configurations based on command-line arguments
     if args.rvc4:
         test_configs = [config for config in all_configs if "rvc4" in config.get("labels", []) and config.get("env", {}).get("DEPTHAI_PROTOCOL") == "tcpip"]
     elif args.rvc4usb:
@@ -325,7 +317,6 @@ if __name__ == "__main__":
         resultThread = run_ctest(env_vars, labels, args.test_label, args.timeout, excluded_labels=excluded_labels, blocking=False, name=name)
         resultThreads.append((name, resultThread))
 
-    # Process the results
     any_failures = False
     for name, resultThread in resultThreads:
         resultThread.join()

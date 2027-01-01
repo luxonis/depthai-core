@@ -24,7 +24,7 @@ namespace dai {
 namespace gate {
 
 void Thermal::buildStage2() {
-    std::vector<CameraBoardSocket> usedSockets;  // cameras that Thermal nodes built before this one started; one node per camera
+    std::vector<CameraBoardSocket> usedSockets;
     for(const auto& node : getParentPipeline().getAllNodes()) {
         const auto other = std::dynamic_pointer_cast<Thermal>(node);
         if(other && other.get() != this && other->cameraSensor) usedSockets.push_back(other->socket);

@@ -1,7 +1,6 @@
 #include "depthai/pipeline/node/Script.hpp"
 
 #include "depthai/pipeline/Pipeline.hpp"
-#include "openvino/BlobReader.hpp"
 #include "utility/Platform.hpp"
 
 namespace dai {

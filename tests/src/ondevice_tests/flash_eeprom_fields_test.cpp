@@ -1,6 +1,8 @@
+#include <array>
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <cstdlib>
 #include <depthai/depthai.hpp>
 #include <iomanip>
 #include <memory>
@@ -8,8 +10,8 @@
 #include <string>
 #include <thread>
 
-// Nodes
 #include "depthai/common/CameraBoardSocket.hpp"
+#include "depthai/device/EepromError.hpp"
 
 class EepromRestoreGuard {
    public:
@@ -48,37 +50,29 @@ TEST_CASE("EEPROM modify + round-trip") {
     auto device = std::make_shared<dai::Device>();
     REQUIRE(device != nullptr);
 
-    // Always restore
     EepromRestoreGuard restore(device);
 
-    //
-    // 1. Read the factory EEPROM
-    //
     dai::CalibrationHandler factoryCalib = device->readCalibration();
     dai::EepromData eeprom = factoryCalib.getEepromData();
 
-    //
-    // 2. Modify ONLY allowed fields
-    //
     eeprom.housingExtrinsics.toCameraSocket = dai::CameraBoardSocket::CAM_B;
     eeprom.housingExtrinsics.translation = {1.f, 2.f, 3.f};
     eeprom.housingExtrinsics.specTranslation = {1.f, 2.f, 3.f};
 
     eeprom.housingExtrinsics.rotationMatrix = {{1.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f, 1.f}};
 
-    //
-    // 3. Repack
-    //
     dai::CalibrationHandler modifiedCalib(eeprom);
+    const bool storesRefinements = device->getPlatform() == dai::Platform::RVC4;
+    dai::DistortionRefinement refinement;
+    if(storesRefinements) {
+        refinement.nx = refinement.ny = 4;
+        refinement.gridBounds = {-1, -1, 1, 1};
+        for(int i = 0; i < 32; ++i) refinement.coefficients.push_back(0.001 * i);
+        modifiedCalib.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, refinement);
+    }
 
-    //
-    // 4. Flash — ALLOWED because we didn't touch protected fields
-    //
     REQUIRE_NOTHROW(device->flashCalibration(modifiedCalib));
 
-    //
-    // 5. Read back and test
-    //
     auto readBack = device->readCalibration();
     auto eeprom2 = readBack.getEepromData();
 
@@ -93,30 +87,19 @@ TEST_CASE("EEPROM modify + round-trip") {
     for(int r = 0; r < 3; r++)
         for(int c = 0; c < 3; c++) REQUIRE(eeprom2.housingExtrinsics.rotationMatrix[r][c] == Catch::Approx(expected[r][c]));
 
-    REQUIRE_NOTHROW(restore.restore());
-}
+    if(storesRefinements) {
+        const auto stored = readBack.getDistortionRefinement(dai::CameraBoardSocket::CAM_B);
+        REQUIRE(stored.has_value());
+        CHECK(stored->nx == refinement.nx);
+        CHECK(stored->ny == refinement.ny);
+        CHECK(stored->gridBounds == refinement.gridBounds);
+        CHECK(stored->coefficients == refinement.coefficients);
 
-TEST_CASE("RVC4 stores a flashed distortion refinement until a calibration without one is flashed") {
-    auto device = std::make_shared<dai::Device>();
-    if(device->getPlatform() != dai::Platform::RVC4) SKIP("Only RVC4 stores refinements");
-    EepromRestoreGuard restore(device);
-    auto calibration = device->readCalibration();
-    dai::DistortionRefinement refinement;
-    refinement.nx = refinement.ny = 4;
-    refinement.gridBounds = {-1, -1, 1, 1};
-    for(int i = 0; i < 32; ++i) refinement.coefficients.push_back(0.001 * i);
-    calibration.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, refinement);
+        modifiedCalib.clearDistortionRefinement(dai::CameraBoardSocket::CAM_B);
+        device->flashCalibration(modifiedCalib);
+        CHECK_FALSE(device->readCalibration().getDistortionRefinement(dai::CameraBoardSocket::CAM_B).has_value());
+    }
 
-    device->flashCalibration(calibration);
-    const auto stored = device->readCalibration().getDistortionRefinement(dai::CameraBoardSocket::CAM_B);
-    REQUIRE(stored.has_value());
-    CHECK(stored->nx == refinement.nx);
-    CHECK(stored->gridBounds == refinement.gridBounds);
-    CHECK(stored->coefficients == refinement.coefficients);
-
-    calibration.clearDistortionRefinement(dai::CameraBoardSocket::CAM_B);
-    device->flashCalibration(calibration);
-    CHECK_FALSE(device->readCalibration().getDistortionRefinement(dai::CameraBoardSocket::CAM_B).has_value());
     REQUIRE_NOTHROW(restore.restore());
 }
 
@@ -175,3 +158,130 @@ TEST_CASE("DynamicCalibration flashes refinements on RVC4 and applies them at ru
     REQUIRE_NOTHROW(restore.restore());
 }
 #endif
+
+TEST_CASE("RVC4 EEPROM rejects invalid matrices, oversized fields, and invalid version high bits") {
+    auto device = std::make_shared<dai::Device>();
+    if(device->getPlatform() != dai::Platform::RVC4) SKIP("RVC4-only EEPROM validation test");
+    EepromRestoreGuard restore(device);
+
+    const dai::EepromData original = device->readCalibration().getEepromData();
+
+    {
+        dai::EepromData badRows = original;
+        badRows.housingExtrinsics.toCameraSocket = dai::CameraBoardSocket::CAM_B;
+        badRows.housingExtrinsics.rotationMatrix = {{1.f, 0.f}};
+        REQUIRE_THROWS_WITH(device->flashCalibration(dai::CalibrationHandler(badRows)), Catch::Matchers::ContainsSubstring("housingExtrinsics.rotationMatrix"));
+
+        dai::EepromData badCols = original;
+        badCols.housingExtrinsics.toCameraSocket = dai::CameraBoardSocket::CAM_B;
+        badCols.housingExtrinsics.rotationMatrix = {{1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f}};
+        REQUIRE_THROWS_WITH(device->flashCalibration(dai::CalibrationHandler(badCols)), Catch::Matchers::ContainsSubstring("housingExtrinsics.rotationMatrix"));
+    }
+
+    for(const uint32_t badVersion : {0u, 99u, 0x10000007u, 0x55000007u}) {
+        CAPTURE(badVersion);
+        dai::EepromData bad = original;
+        bad.distortionRefinements.clear();
+        bad.version = badVersion;
+        REQUIRE_THROWS_WITH(device->flashCalibration(dai::CalibrationHandler(bad)), Catch::Matchers::ContainsSubstring("version"));
+    }
+
+    {
+        dai::EepromData exactCustom = original;
+        exactCustom.boardCustom = "1234567";
+        REQUIRE_NOTHROW(device->flashCalibration(dai::CalibrationHandler(exactCustom)));
+        CHECK(device->readCalibration().getEepromData().boardCustom == "1234567");
+
+        dai::EepromData tooLongCustom = original;
+        tooLongCustom.boardCustom = "12345678";
+        REQUIRE_THROWS_AS(device->flashCalibration(dai::CalibrationHandler(tooLongCustom)), dai::EepromError);
+    }
+
+    if(!original.cameraData.empty()) {
+        dai::EepromData badDistortion = original;
+        badDistortion.cameraData.begin()->second.distortionCoeff.assign(15, 0.0f);
+        REQUIRE_THROWS_AS(device->flashCalibration(dai::CalibrationHandler(badDistortion)), dai::EepromError);
+    }
+
+    {
+        dai::EepromData tooManyCameras = original;
+        const std::array<dai::CameraBoardSocket, 9> sockets = {dai::CameraBoardSocket::CAM_A,
+                                                               dai::CameraBoardSocket::CAM_B,
+                                                               dai::CameraBoardSocket::CAM_C,
+                                                               dai::CameraBoardSocket::CAM_D,
+                                                               dai::CameraBoardSocket::CAM_E,
+                                                               dai::CameraBoardSocket::CAM_F,
+                                                               dai::CameraBoardSocket::CAM_G,
+                                                               dai::CameraBoardSocket::CAM_H,
+                                                               dai::CameraBoardSocket::CAM_I};
+        for(const auto socket : sockets) {
+            tooManyCameras.cameraData.emplace(socket, dai::CameraInfo{});
+        }
+        REQUIRE_THROWS_AS(device->flashCalibration(dai::CalibrationHandler(tooManyCameras)), dai::EepromError);
+    }
+
+    CHECK(device->readCalibration().getEepromData().boardCustom == "1234567");
+    REQUIRE_NOTHROW(restore.restore());
+}
+
+TEST_CASE("RVC4 EEPROM protected-field roundtrip for 16/24-char deviceName, 25-char rejection, and V3 calibration") {
+    auto device = std::make_shared<dai::Device>();
+    if(device->getPlatform() != dai::Platform::RVC4) SKIP("RVC4-only EEPROM test");
+    const char* allowEnv = std::getenv("DEPTHAI_ALLOW_FACTORY_FLASHING");
+    const std::string allowStr = allowEnv != nullptr ? allowEnv : "";
+    if(allowStr != "235539980" && allowStr != "868632271") {
+        SKIP("Requires protected EEPROM flashing permissions (DEPTHAI_ALLOW_FACTORY_FLASHING=235539980)");
+    }
+
+    EepromRestoreGuard restore(device);
+    const dai::EepromData original = device->readCalibration().getEepromData();
+
+    // 16-char and 24-char deviceName span batch_name (15 chars) + batch2_name (9 chars); 25 chars must fail.
+    for(const std::string name : {"0123456789abcdef", "0123456789abcdef01234567"}) {
+        CAPTURE(name);
+        dai::EepromData updated = original;
+        updated.deviceName = name;
+        REQUIRE_NOTHROW(device->flashCalibration(dai::CalibrationHandler(updated)));
+        CHECK(device->readCalibration().getEepromData().deviceName == name);
+    }
+    {
+        dai::EepromData tooLong = original;
+        tooLong.deviceName = "0123456789abcdef012345678";
+        REQUIRE_THROWS_AS(device->flashCalibration(dai::CalibrationHandler(tooLong)), dai::EepromError);
+    }
+
+    {
+        dai::EepromData v3{};
+        v3.version = 3;
+        v3.boardName = "OAK-V3-TEST";
+        v3.boardRev = "R1V3";
+        v3.cameraData[dai::CameraBoardSocket::CAM_A].specHfovDeg = 69.5f;
+        v3.cameraData[dai::CameraBoardSocket::CAM_B].specHfovDeg = 71.25f;
+        v3.cameraData[dai::CameraBoardSocket::CAM_B].extrinsics.specTranslation = {7.5f, 0.f, 0.f};
+        v3.cameraData[dai::CameraBoardSocket::CAM_C].extrinsics.specTranslation = {3.75f, 0.f, 0.f};
+        v3.stereoRectificationData.rectifiedRotationLeft = {{1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f, 1.f}};
+
+        REQUIRE_NOTHROW(device->flashCalibration(dai::CalibrationHandler(v3)));
+        const dai::EepromData loaded = device->readCalibration().getEepromData();
+        CHECK(loaded.version == 3);
+        CHECK(loaded.boardName == "OAK-V3-TEST");
+        CHECK(loaded.boardRev == "R1V3");
+        REQUIRE(loaded.cameraData.count(dai::CameraBoardSocket::CAM_A) == 1);
+        REQUIRE(loaded.cameraData.count(dai::CameraBoardSocket::CAM_B) == 1);
+        REQUIRE(loaded.cameraData.count(dai::CameraBoardSocket::CAM_C) == 1);
+        CHECK(loaded.cameraData.at(dai::CameraBoardSocket::CAM_A).specHfovDeg == Catch::Approx(69.5f));
+        CHECK(loaded.cameraData.at(dai::CameraBoardSocket::CAM_B).specHfovDeg == Catch::Approx(71.25f));
+        CHECK(loaded.cameraData.at(dai::CameraBoardSocket::CAM_C).specHfovDeg == Catch::Approx(71.25f));
+        CHECK(loaded.cameraData.at(dai::CameraBoardSocket::CAM_C).extrinsics.specTranslation.x == Catch::Approx(-7.5f));
+        CHECK(loaded.cameraData.at(dai::CameraBoardSocket::CAM_B).extrinsics.specTranslation.x == Catch::Approx(3.75f));
+        REQUIRE(loaded.stereoRectificationData.rectifiedRotationLeft.size() == 3);
+        for(size_t r = 0; r < 3; ++r) {
+            REQUIRE(loaded.stereoRectificationData.rectifiedRotationLeft[r].size() == 3);
+            for(size_t c = 0; c < 3; ++c) {
+                CHECK(loaded.stereoRectificationData.rectifiedRotationLeft[r][c] == Catch::Approx(r == c ? 1.f : 0.f));
+            }
+        }
+    }
+
+    REQUIRE_NOTHROW(restore.restore());
+}

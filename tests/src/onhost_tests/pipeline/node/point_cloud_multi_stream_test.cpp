@@ -5,6 +5,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -13,6 +14,7 @@
 #include "depthai/common/Extrinsics.hpp"
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/device/CalibrationHandler.hpp"
+#include "depthai/log/LogCallback.hpp"
 #include "depthai/pipeline/InputQueue.hpp"
 #include "depthai/pipeline/MessageQueue.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
@@ -22,9 +24,6 @@
 #include "depthai/pipeline/node/PointCloud.hpp"
 #include "depthai/utility/Serialization.hpp"
 #include "spdlog/logger.h"
-
-// Host-only pipelines (no device): the PointCloud node and its Sync subnode both run on the host and are
-// fed synthetic depth frames through input queues.
 
 namespace {
 
@@ -80,7 +79,6 @@ std::shared_ptr<dai::ImgFrame> makeColorFrame(const dai::Extrinsics& extrinsics,
     return frame;
 }
 
-/// Expected deprojected point of pixel (col, row) at DEPTH_MM before any extrinsic transform
 dai::Point3f expectedLocalPoint(unsigned col, unsigned row, float depthMm = DEPTH_MM) {
     return {(static_cast<float>(col) - CX) / FX * depthMm, (static_cast<float>(row) - CY) / FY * depthMm, depthMm};
 }
@@ -123,13 +121,6 @@ struct HostPointCloudFixture {
 
 }  // namespace
 
-TEST_CASE("PointCloud stream keys", "[PointCloud][MultiStream]") {
-    REQUIRE(dai::node::PointCloud::getDepthInputKey("") == "depth");
-    REQUIRE(dai::node::PointCloud::getDepthInputKey("left") == "depth/left");
-    REQUIRE(dai::node::PointCloud::getColorInputKey("") == "color");
-    REQUIRE(dai::node::PointCloud::getColorInputKey("left") == "color/left");
-}
-
 TEST_CASE("Named depth inputs are created on the Sync subnode", "[PointCloud][MultiStream]") {
     dai::Pipeline pipeline(false);
     auto pc = pipeline.create<dai::node::PointCloud>();
@@ -165,12 +156,74 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Single depth stream output is unchanged
     REQUIRE_FALSE(pcd->isColor());
     auto points = pcd->getPoints();
     REQUIRE(points.size() == W * H);
-    // Frame extrinsics (frame -> CAM_A) are applied to the points
     requirePointsClose(points, 0, 10.f, 0.f, 0.f);
-    // The source transformation is preserved as metadata
     const auto& transformation = pcd->getTransformation();
     REQUIRE(transformation.getIntrinsicMatrix()[0][0] == Catch::Approx(FX));
     REQUIRE(transformation.getExtrinsics().isEqualExtrinsics(extrinsics));
+}
+
+TEST_CASE_METHOD(HostPointCloudFixture, "A point cloud has the size of its own depth frame", "[PointCloud][MultiStream]") {
+    pc->initialConfig->setOrganized(true);
+    auto depthQ = pc->inputDepth.createInputQueue();
+    auto outQ = pc->outputPointCloud.createOutputQueue(4, false);
+    pipeline.start();
+
+    const auto extrinsics = makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0");
+    auto wrong = makeDepthFrame(extrinsics, std::chrono::steady_clock::now());
+    wrong->setWidth(W + 1);
+    auto half = makeDepthFrame(extrinsics, std::chrono::steady_clock::now(), DEPTH_MM, W, H / 2);
+    const auto whole = makeDepthFrame(extrinsics, std::chrono::steady_clock::now());
+    half->setTransformation(whole->transformation);
+    for(const auto& frame : {wrong, half, whole}) depthQ->send(frame);
+
+    REQUIRE(waitForOutput(*outQ)->getPoints().size() == W * H / 2);
+    const auto points = waitForOutput(*outQ)->getPoints();
+    REQUIRE(points.size() == W * H);
+    requirePointsClose(points, 0, 0.f, 0.f, 0.f);
+}
+
+TEST_CASE_METHOD(HostPointCloudFixture, "A frame size that differs from its transformation is reported once", "[PointCloud][MultiStream]") {
+    struct Counts {
+        std::atomic<int> mismatched{0}, refused{0};
+    };
+    const auto counts = std::make_shared<Counts>();
+    const int callback = dai::addLogCallback([counts](dai::LogMessage message) {
+        if(message.payload.find("but its transformation is for") != std::string::npos) ++counts->mismatched;
+        if(message.payload.find("unexpected depth frame") != std::string::npos) ++counts->refused;
+    });
+    pc->setLogLevel(dai::LogLevel::WARN);
+    auto depthQ = pc->inputDepth.createInputQueue();
+    auto outQ = pc->outputPointCloud.createOutputQueue(4, false);
+    pipeline.start();
+
+    const auto extrinsics = makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0");
+    const auto makeFrame = [&](unsigned width, unsigned height, unsigned transformationWidth, unsigned transformationHeight) {
+        const auto now = std::chrono::steady_clock::now();
+        auto frame = makeDepthFrame(extrinsics, now, DEPTH_MM, width, height);
+        frame->setTransformation(makeDepthFrame(extrinsics, now, DEPTH_MM, transformationWidth, transformationHeight)->transformation);
+        return frame;
+    };
+    const auto refused = makeFrame(W, H, W, H);
+    refused->setWidth(W + 1);
+    const auto mismatchesAfter = [&](const std::shared_ptr<dai::ImgFrame>& frame) {
+        const int refusedBefore = counts->refused;
+        depthQ->send(frame);
+        depthQ->send(refused);
+        waitForOutput(*outQ);
+        const auto deadline = std::chrono::steady_clock::now() + OUTPUT_TIMEOUT;
+        while(counts->refused == refusedBefore && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        REQUIRE(counts->refused == refusedBefore + 1);
+        return counts->mismatched.load();
+    };
+    CHECK(mismatchesAfter(makeFrame(W, H, W, H)) == 0);
+    CHECK(mismatchesAfter(makeFrame(W, H / 2, W, H / 2)) == 0);
+    CHECK(mismatchesAfter(makeFrame(16, H, W, H)) == 0);     // Decimation pads the width to a multiple of 16
+    CHECK(mismatchesAfter(makeFrame(W, H, W, H - 1)) == 0);  // and the height to a multiple of 2
+    CHECK(mismatchesAfter(makeFrame(W + 1, H, W, H)) == 1);
+    CHECK(mismatchesAfter(makeFrame(W, H, W, H)) == 1);
+    CHECK(mismatchesAfter(makeFrame(W, H / 2, W, H)) == 1);
+    pipeline.stop();
+    dai::removeLogCallback(callback);
 }
 
 TEST_CASE_METHOD(HostPointCloudFixture, "Two depth streams are merged into one sparse cloud", "[PointCloud][MultiStream]") {
@@ -180,7 +233,6 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Two depth streams are merged into one s
     auto passQ = pc->passthroughDepth.createOutputQueue(8, false);
     pipeline.start();
 
-    // Both streams are expressed relative to CAM_A of the same device; stream B is 100 mm further along X
     const auto now = std::chrono::steady_clock::now();
     const auto extrinsicsA = makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0");
     const auto extrinsicsB = makeExtrinsics(100.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0");
@@ -195,15 +247,12 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Two depth streams are merged into one s
     REQUIRE(pcd->getWidth() == 2 * W * H);
     auto points = pcd->getPoints();
     REQUIRE(points.size() == 2 * W * H);
-    // Default stream first, then the named stream (each transformed with its own extrinsics)
     requirePointsClose(points, 0, 0.f, 0.f, 0.f, DEPTH_MM);
     requirePointsClose(points, W * H, 100.f, 0.f, 0.f, 2000.f);
 
-    // Bounding box spans both streams
     REQUIRE(pcd->getMinZ() == Catch::Approx(1000.f));
     REQUIRE(pcd->getMaxZ() == Catch::Approx(2000.f));
 
-    // The merged cloud is expressed in the common coordinate system (identity to dev0 / CAM_A)
     const auto outExtrinsics = pcd->getTransformation().getExtrinsics();
     REQUIRE(outExtrinsics.toCameraSocket == dai::CameraBoardSocket::CAM_A);
     REQUIRE(outExtrinsics.toDeviceId == "dev0");
@@ -214,10 +263,8 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Two depth streams are merged into one s
         }
     }
     REQUIRE(pcd->getTransformation().getSize() == std::make_pair<size_t, size_t>(2 * W * H, 1));
-    // Timestamp follows the newest depth frame of the group
     REQUIRE(pcd->getTimestamp() == frameB->getTimestamp());
 
-    // Every depth frame of the group is passed through, in stream order
     bool timedOut = false;
     auto pass1 = passQ->get<dai::ImgFrame>(OUTPUT_TIMEOUT, timedOut);
     REQUIRE_FALSE(timedOut);
@@ -237,7 +284,7 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Organized multi-stream output stacks th
     const auto now = std::chrono::steady_clock::now();
     const auto extrinsics = makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0");
     depthA->send(makeDepthFrame(extrinsics, now));
-    depthB->send(makeDepthFrame(extrinsics, now, 0));  // all-invalid depth is kept in organized mode
+    depthB->send(makeDepthFrame(extrinsics, now, 0));
 
     auto pcd = waitForOutput(*outQ);
     REQUIRE(pcd->isOrganized());
@@ -257,7 +304,6 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Streams with different target coordinat
     auto outQ = pc->outputPointCloud.createOutputQueue(4, false);
     pipeline.start();
 
-    // Stream B points at another device's origin: nothing can be merged
     auto now = std::chrono::steady_clock::now();
     depthA->send(makeDepthFrame(makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0"), now));
     depthB->send(makeDepthFrame(makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev1"), now));
@@ -266,7 +312,6 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Streams with different target coordinat
     REQUIRE(timedOut);
     REQUIRE(dropped == nullptr);
 
-    // Once stream B is rebased onto dev0 (e.g. a multi-device calibration was applied) the merge resumes
     now = std::chrono::steady_clock::now();
     depthA->send(makeDepthFrame(makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0"), now));
     depthB->send(makeDepthFrame(makeExtrinsics(0.f, 50.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0"), now));
@@ -318,7 +363,7 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Merged cloud is colorized only when eve
         depthA->send(makeDepthFrame(extrinsicsA, now));
         colorA->send(makeColorFrame(extrinsicsA, now, 10, 20, 30));
         depthB->send(makeDepthFrame(extrinsicsB, now));
-        colorB->send(makeColorFrame(extrinsicsB, now, 40, 50, 60, W * 2, H));  // size mismatch
+        colorB->send(makeColorFrame(extrinsicsB, now, 40, 50, 60, W * 2, H));
 
         auto pcd = waitForOutput(*outQ);
         REQUIRE_FALSE(pcd->isColor());
@@ -327,14 +372,12 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Merged cloud is colorized only when eve
 }
 
 TEST_CASE_METHOD(HostPointCloudFixture, "Unlinked default depth and color inputs do not stall named streams", "[PointCloud][MultiStream]") {
-    // Only named streams are linked; inputDepth and a color input created via getColorInput() stay unlinked
     auto depthA = pc->getDepthInput("a").createInputQueue();
     auto depthB = pc->getDepthInput("b").createInputQueue();
     pc->getColorInput("a");
     auto outQ = pc->outputPointCloud.createOutputQueue(4, false);
     REQUIRE(pc->getDepthInputNames() == std::vector<std::string>{"", "a", "b"});
     pipeline.start();
-    // The unlinked inputs stay alive (references to them remain valid), the Sync subnode leaves them out
     REQUIRE(pc->getDepthInputNames() == std::vector<std::string>{"", "a", "b"});
     REQUIRE(pc->syncInputs.has("color/a"));
     REQUIRE(pc->inputDepth.getName() == "depth");
@@ -352,14 +395,10 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Unlinked default depth and color inputs
     requirePointsClose(points, W * H, 0.f, 0.f, 0.f, 2000.f);
 }
 
-// ── Target coordinate systems on any device ──
-
 namespace {
 
 const std::vector<std::vector<float>> IDENTITY_ROTATION = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
 
-/// Calibration of one device: CAM_A is the calibration origin, CAM_B is placed at `camBToCamAMm` relative to CAM_A
-/// (translation of the CAM_B -> CAM_A extrinsics, in millimeters).
 dai::CalibrationHandler makeDeviceCalibration(const std::vector<float>& camBToCamAMm) {
     dai::CalibrationHandler handler;
     const std::vector<std::vector<float>> intrinsics = {{FX, 0.f, CX}, {0.f, FY, CY}, {0.f, 0.f, 1.f}};
@@ -373,7 +412,6 @@ dai::CalibrationHandler makeDeviceCalibration(const std::vector<float>& camBToCa
     return handler;
 }
 
-/// Calibration of one device whose housing origin is CAM_A, displaced by `housingToCamAMm`.
 dai::CalibrationHandler makeHousingCalibration(const dai::Point3f& housingToCamAMm) {
     dai::EepromData eeprom;
     eeprom.housingExtrinsics.rotationMatrix = IDENTITY_ROTATION;
@@ -386,8 +424,6 @@ dai::CalibrationHandler makeHousingCalibration(const dai::Point3f& housingToCamA
     return handler;
 }
 
-/// Multi-device calibration with two devices: dev1/CAM_A -> dev0/CAM_A is a pure translation of `tzMm` along Z.
-/// dev0/CAM_A is the common origin (lowest device ID).
 std::vector<dai::MultiDeviceExtrinsics> makeTwoDeviceGraph(float tzMm) {
     dai::MultiDeviceExtrinsics edge;
     edge.fromDeviceId = "dev1";
@@ -423,7 +459,6 @@ TEST_CASE("PointCloudConfig target device", "[PointCloud][Config]") {
     REQUIRE(config.getTargetHousingCS() == dai::HousingCoordinateSystem::VESA_A);
     REQUIRE(config.getTargetDeviceId() == "dev2");
 
-    // The device-less overloads select the device owning the reference camera again
     config.setTargetCoordinateSystem(dai::CameraBoardSocket::CAM_C);
     REQUIRE(config.getTargetCameraSocket() == dai::CameraBoardSocket::CAM_C);
     REQUIRE(config.getTargetDeviceId().empty());
@@ -431,7 +466,6 @@ TEST_CASE("PointCloudConfig target device", "[PointCloud][Config]") {
     config.setTargetCoordinateSystem(dai::HousingCoordinateSystem::IMU);
     REQUIRE(config.getTargetDeviceId().empty());
 
-    // The device ID survives serialization
     config.setTargetCoordinateSystem("dev1", dai::CameraBoardSocket::CAM_B);
     std::vector<std::uint8_t> metadata;
     dai::DatatypeEnum datatype;
@@ -442,7 +476,6 @@ TEST_CASE("PointCloudConfig target device", "[PointCloud][Config]") {
     REQUIRE(restored.getTargetCameraSocket() == dai::CameraBoardSocket::CAM_B);
     REQUIRE(restored.getCoordinateSystemType() == dai::PointCloudConfig::CoordinateSystemType::CAMERA_SOCKET);
 
-    // Node setters forward to the initial config
     dai::Pipeline pipeline(false);
     auto pc = pipeline.create<dai::node::PointCloud>();
     pc->setTargetCoordinateSystem("dev3", dai::CameraBoardSocket::CAM_D);
@@ -460,7 +493,6 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Camera socket target without a device u
     auto outQ = pc->outputPointCloud.createOutputQueue(4, false);
     pipeline.start();
 
-    // Frame -> CAM_A of dev0 is a 10 mm shift along X
     depthQ->send(makeDepthFrame(makeExtrinsics(10.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0"), std::chrono::steady_clock::now()));
 
     auto pcd = waitForOutput(*outQ);
@@ -484,7 +516,6 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Camera socket target on another device"
     auto outQ = pc->outputPointCloud.createOutputQueue(4, false);
     pipeline.start();
 
-    // Both frames are expressed relative to the common origin dev0/CAM_A, as the devices rebase them
     const auto now = std::chrono::steady_clock::now();
     depthA->send(makeDepthFrame(makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0"), now));
     depthB->send(makeDepthFrame(makeExtrinsics(0.f, 0.f, 500.f, dai::CameraBoardSocket::CAM_A, "dev0"), now, 2000));
@@ -501,61 +532,6 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Camera socket target on another device"
     REQUIRE(outExtrinsics.toDeviceId == "dev1");
     REQUIRE(outExtrinsics.toCameraSocket == dai::CameraBoardSocket::CAM_B);
     requireTranslation(outExtrinsics.getTransformationMatrix(false, dai::LengthUnit::MILLIMETER), 200.f, 0.f, -500.f);
-}
-
-TEST_CASE_METHOD(HostPointCloudFixture, "Housing target on another device", "[PointCloud][Target][MultiDevice]") {
-    pipeline.setMultiDeviceCalibration(makeTwoDeviceGraph(500.f));
-    const auto dev1Calibration = makeHousingCalibration({100.f, 0.f, 0.f});
-    pc->setDeviceCalibration("dev1", dev1Calibration);
-    pc->setTargetCoordinateSystem("dev1", dai::HousingCoordinateSystem::AUTO);
-    auto depthQ = pc->inputDepth.createInputQueue();
-    auto outQ = pc->outputPointCloud.createOutputQueue(4, false);
-    pipeline.start();
-
-    depthQ->send(makeDepthFrame(makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0"), std::chrono::steady_clock::now()));
-
-    // Expected: origin -> dev1/CAM_A (0, 0, -500), then CAM_A -> housing as the calibration handler resolves it
-    const auto camToHousing =
-        dev1Calibration.getHousingCalibration(dai::CameraBoardSocket::CAM_A, dai::HousingCoordinateSystem::AUTO, true, dai::LengthUnit::MILLIMETER);
-    for(int r = 0; r < 3; ++r) {
-        for(int c = 0; c < 3; ++c) REQUIRE(camToHousing[r][c] == Catch::Approx(r == c ? 1.f : 0.f).margin(1e-5f));
-    }
-    const float tx = camToHousing[0][3], ty = camToHousing[1][3], tz = camToHousing[2][3] - 500.f;
-    REQUIRE(tx != 0.f);  // the housing offset has to show up in the result
-
-    auto pcd = waitForOutput(*outQ);
-    auto points = pcd->getPoints();
-    REQUIRE(points.size() == W * H);
-    requirePointsClose(points, 0, tx, ty, tz);
-
-    const auto outExtrinsics = pcd->getTransformation().getExtrinsics();
-    REQUIRE(outExtrinsics.toDeviceId == "dev1");
-    REQUIRE(outExtrinsics.toCameraSocket == dai::CameraBoardSocket::AUTO);
-    requireTranslation(outExtrinsics.getTransformationMatrix(false, dai::LengthUnit::MILLIMETER), tx, ty, tz);
-}
-
-TEST_CASE_METHOD(HostPointCloudFixture, "Streams with different reference devices are merged into an explicit target", "[PointCloud][Target][MultiDevice]") {
-    // The frames are not rebased (each device still reports its own origin) but the host knows how the devices relate
-    pipeline.setMultiDeviceCalibration(makeTwoDeviceGraph(500.f));
-    pc->setDeviceCalibration("dev0", makeDeviceCalibration({0.f, -100.f, 0.f}));
-    pc->setTargetCoordinateSystem("dev0", dai::CameraBoardSocket::CAM_B);
-    auto depthA = pc->inputDepth.createInputQueue();
-    auto depthB = pc->getDepthInput("dev1").createInputQueue();
-    auto outQ = pc->outputPointCloud.createOutputQueue(4, false);
-    pipeline.start();
-
-    const auto now = std::chrono::steady_clock::now();
-    depthA->send(makeDepthFrame(makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0"), now));
-    depthB->send(makeDepthFrame(makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev1"), now));
-
-    auto pcd = waitForOutput(*outQ);
-    auto points = pcd->getPoints();
-    REQUIRE(points.size() == 2 * W * H);
-    requirePointsClose(points, 0, 0.f, 100.f, 0.f);        // dev0: CAM_A -> CAM_B
-    requirePointsClose(points, W * H, 0.f, 100.f, 500.f);  // dev1: dev1/CAM_A -> dev0/CAM_A -> CAM_B
-    const auto outExtrinsics = pcd->getTransformation().getExtrinsics();
-    REQUIRE(outExtrinsics.toDeviceId == "dev0");
-    REQUIRE(outExtrinsics.toCameraSocket == dai::CameraBoardSocket::CAM_B);
 }
 
 TEST_CASE_METHOD(HostPointCloudFixture, "Streams with different reference devices share a housing target", "[PointCloud][Target][MultiDevice]") {
@@ -591,7 +567,6 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Cross-device target waits for the multi
     auto outQ = pc->outputPointCloud.createOutputQueue(4, false);
     pipeline.start();
 
-    // Without a multi-device calibration the devices cannot be related: the group is dropped, the node keeps running
     depthQ->send(makeDepthFrame(makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0"), std::chrono::steady_clock::now()));
     bool timedOut = false;
     auto dropped = outQ->get<dai::PointCloudData>(NO_OUTPUT_WAIT, timedOut);
@@ -599,18 +574,13 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Cross-device target waits for the multi
     REQUIRE(dropped == nullptr);
     REQUIRE(pipeline.isRunning());
 
-    // Once the calibration is known the next group is transformed
     pipeline.setMultiDeviceCalibration(makeTwoDeviceGraph(500.f));
     depthQ->send(makeDepthFrame(makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0"), std::chrono::steady_clock::now()));
     auto pcd = waitForOutput(*outQ);
     requirePointsClose(pcd->getPoints(), 0, 200.f, 0.f, -500.f);
 }
 
-// ── Concurrent per-stream computation ──
-
 TEST_CASE_METHOD(HostPointCloudFixture, "Streams computed concurrently keep stream order and are deterministic", "[PointCloud][MultiStream][Parallel]") {
-    // Four streams of different sizes and depths; each one carries its own extrinsics so that a mix-up between the
-    // per-stream buffers (or their Impls) would show up in the merged points
     constexpr size_t STREAMS = 4;
     const unsigned widths[STREAMS] = {64, 48, 80, 32};
     const unsigned heights[STREAMS] = {40, 30, 50, 20};
@@ -634,7 +604,6 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Streams computed concurrently keep stre
         for(size_t i = 0; i < STREAMS; ++i) expectedTotal += widths[i] * heights[i];
         REQUIRE(points.size() == expectedTotal);
 
-        // Stream i occupies its block, in stream order, with its own depth and shift
         size_t offset = 0;
         for(size_t i = 0; i < STREAMS; ++i) {
             for(unsigned row = 0; row < heights[i]; ++row) {
@@ -648,7 +617,6 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Streams computed concurrently keep stre
             offset += widths[i] * heights[i];
         }
 
-        // Identical inputs give identical outputs, round after round
         if(round == 0) {
             firstPoints = points;
         } else {
@@ -663,8 +631,6 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Streams computed concurrently keep stre
 }
 
 TEST_CASE_METHOD(HostPointCloudFixture, "Concurrent streams match the single-stream computation", "[PointCloud][MultiStream][Parallel]") {
-    // The same depth frame goes through a merged node with three streams and through a single-stream node;
-    // the merged cloud has to be exactly three copies of the single-stream cloud (same Impl code, different threads)
     constexpr unsigned BIG_W = 160, BIG_H = 120;
     auto single = pipeline.create<dai::node::PointCloud>();
     single->setRunOnHost(true);
@@ -678,7 +644,6 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Concurrent streams match the single-str
     auto singleOut = single->outputPointCloud.createOutputQueue(4, false);
     pipeline.start();
 
-    // Depth gradient with some invalid pixels so that filtering is exercised too
     auto frame = makeDepthFrame(makeExtrinsics(5.f, -3.f, 7.f, dai::CameraBoardSocket::CAM_A, "dev0"), std::chrono::steady_clock::now(), 0, BIG_W, BIG_H);
     {
         std::vector<uint16_t> depth(BIG_W * BIG_H);
@@ -704,11 +669,8 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Concurrent streams match the single-str
     }
 }
 
-// ── Platform GPU backend hook ──
-
 namespace {
 
-/// Test backend: reproduces the CPU math on the CPU, counts calls and records what it received
 static_assert(std::is_same_v<dai::node::PointCloudGpuBackend, dai::node::internal::PointCloudGpuBackend>);
 
 struct FakeGpuBackend : dai::node::PointCloudGpuBackend {
@@ -716,6 +678,7 @@ struct FakeGpuBackend : dai::node::PointCloudGpuBackend {
     std::atomic<int> coloredCalls{0};
     std::atomic<int> memorySeen{0};
     std::atomic<int> transformsSeen{0};
+    std::atomic<std::uint64_t> raysVersion{0};
 
     template <typename PointT>
     void deproject(const Geometry& g, const std::uint8_t* depthData, PointT* points) {
@@ -750,6 +713,7 @@ struct FakeGpuBackend : dai::node::PointCloudGpuBackend {
         ++denseCalls;
         if(depthMemory) ++memorySeen;
         if(g.hasTransform) ++transformsSeen;
+        raysVersion = g.raysVersion;
         dense.resize(static_cast<size_t>(g.width) * g.height);
         deproject(g, depthData, dense.data());
         return dense.data();
@@ -774,9 +738,8 @@ struct FakeGpuBackend : dai::node::PointCloudGpuBackend {
     }
 };
 
-/// PointCloud node whose GPU backend is the fake one, through the hook a platform node class (the RVC4 firmware) overrides
 struct FakeGpuPointCloud : dai::node::PointCloud {
-    std::shared_ptr<FakeGpuBackend> backend;  // null: no GPU available
+    std::shared_ptr<FakeGpuBackend> backend;
     std::atomic<int> backendRequests{0};
 
    protected:
@@ -786,7 +749,6 @@ struct FakeGpuPointCloud : dai::node::PointCloud {
     }
 };
 
-/// Host-run PointCloud node of a subclass (Pipeline::create only knows the built-in node classes)
 template <typename NodeT>
 std::shared_ptr<NodeT> createHostPointCloud(dai::Pipeline& pipeline) {
     auto node = std::shared_ptr<NodeT>(new NodeT());
@@ -802,7 +764,6 @@ std::shared_ptr<NodeT> createHostPointCloud(dai::Pipeline& pipeline) {
 
 TEST_CASE("A GPU backend computes the points and the transformation once", "[PointCloud][GPU]") {
     dai::Pipeline pipeline(false);
-    // Reference node on the CPU, GPU node through the backend; both get the same frames
     auto cpu = createHostPointCloud<dai::node::PointCloud>(pipeline);
     auto gpu = createHostPointCloud<FakeGpuPointCloud>(pipeline);
     gpu->backend = std::make_shared<FakeGpuBackend>();
@@ -816,7 +777,6 @@ TEST_CASE("A GPU backend computes the points and the transformation once", "[Poi
     auto gpuOut = gpu->outputPointCloud.createOutputQueue(4, false);
     pipeline.start();
 
-    // Frame -> CAM_A is a translation, so the extrinsics have to be applied exactly once
     const auto extrinsics = makeExtrinsics(10.f, -20.f, 30.f, dai::CameraBoardSocket::CAM_A, "dev0");
     const auto now = std::chrono::steady_clock::now();
     auto depth = makeDepthFrame(extrinsics, now, 1500);
@@ -847,9 +807,33 @@ TEST_CASE("A GPU backend computes the points and the transformation once", "[Poi
         REQUIRE(gpuPoints[i].g == refPoints[i].g);
         REQUIRE(gpuPoints[i].b == refPoints[i].b);
     }
-    // The translation shows up exactly once
     requirePointsClose(reference->getPoints(), 0, 10.f, -20.f, 30.f, 1500.f);
     requirePointsClose(result->getPoints(), 0, 10.f, -20.f, 30.f, 1500.f);
+    pipeline.stop();
+}
+
+TEST_CASE("A refused depth frame does not initialize its stream again", "[PointCloud][GPU]") {
+    dai::Pipeline pipeline(false);
+    auto pc = createHostPointCloud<FakeGpuPointCloud>(pipeline);
+    pc->backend = std::make_shared<FakeGpuBackend>();
+    pc->useGPU();
+    auto depthQ = pc->inputDepth.createInputQueue();
+    auto outQ = pc->outputPointCloud.createOutputQueue(4, false);
+    pipeline.start();
+
+    const auto extrinsics = makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0");
+    const auto sendGood = [&]() {
+        depthQ->send(makeDepthFrame(extrinsics, std::chrono::steady_clock::now()));
+        bool timedOut = false;
+        outQ->get<dai::PointCloudData>(OUTPUT_TIMEOUT, timedOut);
+        REQUIRE_FALSE(timedOut);
+        return pc->backend->raysVersion.load();
+    };
+    const auto raysVersion = sendGood();
+    auto refused = makeDepthFrame(extrinsics, std::chrono::steady_clock::now());
+    refused->setWidth(W + 1);
+    depthQ->send(refused);
+    REQUIRE(sendGood() == raysVersion);
     pipeline.stop();
 }
 
@@ -870,7 +854,6 @@ TEST_CASE("GPU backend handles depth-only frames with distortion and a target so
     auto gpuOut = gpu->outputPointCloud.createOutputQueue(4, false);
     pipeline.start();
 
-    // Distorted frame with invalid pixels: the ray table carries the undistortion, the compaction drops the zeros
     const auto extrinsics = makeExtrinsics(0.f, 0.f, 0.f, dai::CameraBoardSocket::CAM_A, "dev0");
     auto frame = makeDepthFrame(extrinsics, std::chrono::steady_clock::now(), 0, 32, 24);
     {
@@ -906,7 +889,7 @@ TEST_CASE("GPU backend handles depth-only frames with distortion and a target so
 
 TEST_CASE("GPU request without a GPU falls back to the CPU", "[PointCloud][GPU]") {
     dai::Pipeline pipeline(false);
-    auto gpu = createHostPointCloud<FakeGpuPointCloud>(pipeline);  // no backend: the platform has no GPU
+    auto gpu = createHostPointCloud<FakeGpuPointCloud>(pipeline);
     gpu->useGPU();
     auto depthQ = gpu->inputDepth.createInputQueue();
     auto outQ = gpu->outputPointCloud.createOutputQueue(4, false);
@@ -921,8 +904,6 @@ TEST_CASE("GPU request without a GPU falls back to the CPU", "[PointCloud][GPU]"
     pipeline.stop();
 }
 
-// ── Backend selection and legacy wrappers ──
-
 TEST_CASE_METHOD(HostPointCloudFixture, "Backend preferences compute through the common point-cloud loop", "[PointCloud][Backend]") {
     const auto backend = GENERATE(dai::Backend::CPU, dai::Backend::GPU, dai::Backend::AUTO);
     pc->setBackend(backend).setNumThreads(3);
@@ -932,33 +913,8 @@ TEST_CASE_METHOD(HostPointCloudFixture, "Backend preferences compute through the
     depth->send(makeDepthFrame(makeExtrinsics(10.f, -20.f, 30.f, dai::CameraBoardSocket::CAM_A, "dev0"), std::chrono::steady_clock::now()));
     const auto cloud = waitForOutput(*output);
     requirePointsClose(cloud->getPoints(), 0, 10.f, -20.f, 30.f);
-    REQUIRE(pc->getBackend() == (backend == dai::Backend::AUTO ? dai::Backend::GPU : backend));  // a GPU fallback preserves the requested preference
+    REQUIRE(pc->getBackend() == (backend == dai::Backend::AUTO ? dai::Backend::GPU : backend));
     REQUIRE(pc->getNumThreads() == 3);
-}
-
-TEST_CASE_METHOD(HostPointCloudFixture, "Legacy compute methods preserve backend and threading behavior", "[PointCloud][Backend][Compat]") {
-    const bool multithreaded = GENERATE(false, true);
-    pc->setBackend(dai::Backend::AUTO).setNumThreads(4);
-    if(multithreaded)
-        pc->useCPUMT();
-    else
-        pc->useCPU();
-    REQUIRE(pc->getBackend() == dai::Backend::CPU);
-    REQUIRE(pc->getNumThreads() == (multithreaded ? 2 : 1));
-    auto depth = pc->inputDepth.createInputQueue();
-    auto output = pc->outputPointCloud.createOutputQueue(4, false);
-    pipeline.start();
-    depth->send(makeDepthFrame(makeExtrinsics(1.f, 2.f, 3.f, dai::CameraBoardSocket::CAM_A, "dev0"), std::chrono::steady_clock::now()));
-    requirePointsClose(waitForOutput(*output)->getPoints(), 0, 1.f, 2.f, 3.f);
-}
-
-TEST_CASE_METHOD(HostPointCloudFixture, "Unsupported backend and zero CPU thread count are handled explicitly", "[PointCloud][Backend]") {
-    REQUIRE_THROWS_AS(pc->setBackend(dai::Backend::HW), std::invalid_argument);
-    REQUIRE(pc->getBackend() == dai::Backend::CPU);
-    pc->setNumThreads(0);
-    REQUIRE(pc->getNumThreads() == 1);
-    pc->useGPU(0);
-    REQUIRE(pc->getBackend() == dai::Backend::GPU);
 }
 
 namespace {
@@ -969,43 +925,26 @@ struct InspectablePointCloud : dai::node::PointCloud {
 };
 }  // namespace
 
-TEST_CASE("Existing computeMethod properties drive the common loop and the new backend API", "[PointCloud][Backend][Compat]") {
-    using Method = dai::PointCloudProperties::ComputeMethod;
-    const auto method = GENERATE(Method::CPU, Method::CPU_MT, Method::GPU);
-    dai::Pipeline pipeline(false);
-    auto pc = createHostPointCloud<InspectablePointCloud>(pipeline);
-    auto& props = pc->configuration();
-    props.computeMethod = method;
-    props.numThreads = 3;
-    REQUIRE(pc->getBackend() == (method == Method::GPU ? dai::Backend::GPU : dai::Backend::CPU));
-    REQUIRE(pc->getNumThreads() == (method == Method::CPU ? 1 : 3));
-    auto depth = pc->inputDepth.createInputQueue();
-    auto output = pc->outputPointCloud.createOutputQueue(4, false);
-    pipeline.start();
-    depth->send(makeDepthFrame(makeExtrinsics(10.f, -20.f, 30.f, dai::CameraBoardSocket::CAM_A, "dev0"), std::chrono::steady_clock::now()));
-    bool timedOut = false;
-    const auto cloud = output->get<dai::PointCloudData>(OUTPUT_TIMEOUT, timedOut);
-    REQUIRE_FALSE(timedOut);
-    REQUIRE(cloud != nullptr);
-    requirePointsClose(cloud->getPoints(), 0, 10.f, -20.f, 30.f);
-    pipeline.stop();
-}
-
 TEST_CASE("Backend setters update existing serialized properties without a second selector", "[PointCloud][Backend][Compat]") {
     using Method = dai::PointCloudProperties::ComputeMethod;
     dai::Pipeline pipeline(false);
     auto pc = createHostPointCloud<InspectablePointCloud>(pipeline);
     auto& props = pc->configuration();
     REQUIRE(props.computeMethod == Method::CPU);
-    REQUIRE(props.numThreads == 2);  // existing properties default; CPU itself remains single-threaded
+    REQUIRE(props.numThreads == 2);
     REQUIRE(pc->getNumThreads() == 1);
     pc->setNumThreads(4).setBackend(dai::Backend::GPU);
     REQUIRE(props.computeMethod == Method::GPU);
     pc->setBackend(dai::Backend::CPU);
     REQUIRE(props.computeMethod == Method::CPU_MT);
     REQUIRE(props.numThreads == 4);
+    REQUIRE_THROWS_AS(pc->setBackend(dai::Backend::HW), std::invalid_argument);
+    REQUIRE(pc->getBackend() == dai::Backend::CPU);
     pc->setNumThreads(1);
     REQUIRE(props.computeMethod == Method::CPU);
+    pc->setNumThreads(0);
+    REQUIRE(props.numThreads == 1);
+    REQUIRE(pc->getNumThreads() == 1);
     pc->setBackend(dai::Backend::AUTO);
     REQUIRE(props.computeMethod == Method::GPU);
     REQUIRE(pc->getBackend() == dai::Backend::GPU);

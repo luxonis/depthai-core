@@ -31,11 +31,7 @@ class DmaFramePool : public std::enable_shared_from_this<DmaFramePool> {
             throw std::runtime_error("Failed to retrieve ImgFrame from pool");
         }
 
-        auto self = shared_from_this();
-        return std::shared_ptr<ImgFrame>(frame.get(), [self, frame = std::move(frame)](ImgFrame*) mutable {
-            dai::gate::DmaFramePool::resetFrame(*frame);
-            self->availableFrames.push(std::move(frame));
-        });
+        return lend(std::move(frame));
     }
 
     std::shared_ptr<ImgFrame> tryGet(std::chrono::milliseconds timeout = std::chrono::milliseconds(0)) {
@@ -44,11 +40,7 @@ class DmaFramePool : public std::enable_shared_from_this<DmaFramePool> {
             return {};
         }
 
-        auto self = shared_from_this();
-        return std::shared_ptr<ImgFrame>(frame.get(), [self, frame = std::move(frame)](ImgFrame*) mutable {
-            dai::gate::DmaFramePool::resetFrame(*frame);
-            self->availableFrames.push(std::move(frame));
-        });
+        return lend(std::move(frame));
     }
 
     size_t getCapacity() const {
@@ -64,6 +56,17 @@ class DmaFramePool : public std::enable_shared_from_this<DmaFramePool> {
     }
 
    private:
+    std::shared_ptr<ImgFrame> lend(std::shared_ptr<ImgFrame> frame) {
+        auto self = shared_from_this();
+        auto poolMemory = frame->data;
+        ImgFrame* lentFrame = frame.get();
+        return std::shared_ptr<ImgFrame>(lentFrame, [self, frame = std::move(frame), poolMemory = std::move(poolMemory)](ImgFrame*) mutable {
+            frame->data = std::move(poolMemory);
+            dai::gate::DmaFramePool::resetFrame(*frame);
+            self->availableFrames.push(std::move(frame));
+        });
+    }
+
     DmaFramePool(size_t numFrames, size_t maxFrameSize, std::string heapPath)
         : availableFrames(numFrames), maxFrameSize(maxFrameSize), heapPath(std::move(heapPath)) {
         if(numFrames == 0) {

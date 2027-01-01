@@ -141,7 +141,7 @@ void RFDETRParser::setConfig(const dai::nn_archive::v1::Head& head) {
         setMaskConfidence(maskConfJson.get<float>());
     }
 
-    const std::vector<std::string> headOutputs = head.outputs.value_or(std::vector<std::string>{});  // Positional: boxes, class logits, optional mask logits
+    const std::vector<std::string> headOutputs = head.outputs.value_or(std::vector<std::string>{});
     DAI_CHECK_V(headOutputs.empty() || headOutputs.size() == 2 || headOutputs.size() == 3,
                 "RFDETRParser expects 2 outputs for detection or 3 outputs for segmentation, got {} outputs: [{}].",
                 headOutputs.size(),
@@ -280,8 +280,9 @@ void RFDETRParser::run() {
                                                                          detections.segmentationMask,
                                                                          detections.maskWidth,
                                                                          detections.maskHeight);
-        if(nnData->transformation.has_value()) {
-            utilities::DetectionUtils::setTransformationAndBounds(*message, *nnData->transformation);
+        const auto& transformation = nnData->transformation;
+        if(transformation.has_value()) {
+            utilities::DetectionUtils::setTransformationAndBounds(*message, *transformation);
         }
         message->setBufferMetadataFrom(nnData);
 

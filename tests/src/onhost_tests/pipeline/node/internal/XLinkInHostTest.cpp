@@ -23,8 +23,6 @@ class XLinkInHostTestable : public XLinkInHost {
 }  // namespace node
 }  // namespace dai
 
-using trompeloeil::_;  // for wildcard matching if needed
-
 dai::StreamPacketDesc getRawBuffer(std::shared_ptr<dai::ImgFrame> frame) {
     auto span = frame->getData();
     std::vector<std::uint8_t> pixelData(span.begin(), span.end());
@@ -67,7 +65,6 @@ dai::StreamPacketDesc getRawBuffer(std::shared_ptr<dai::PacketizedData> packetiz
 }
 
 std::vector<dai::StreamPacketDesc> getPackets(std::shared_ptr<dai::ImgFrame> frame, size_t maxPacketSize) {
-    // 1. Prepare the full buffer
     auto span = frame->getData();
     std::vector<std::uint8_t> pixelData(span.begin(), span.end());
     std::vector<std::uint8_t> metadata = dai::StreamMessageParser::serializeMetadata(frame);
@@ -173,11 +170,9 @@ TEST_CASE("XLinkInHost - readData") {
         cv::Mat mat(2, 2, CV_8UC1, cv::Scalar(1));
         frame->setCvFrame(mat, dai::ImgFrame::Type::GRAY8);
 
-        // 1. Prepare the chunks
         auto packetVec = getPackets(frame, 100);
         auto fullPacket = getRawBuffer(frame);
 
-        // 2. Prepare the header that tells readData how many chunks to expect
         auto packetizedData = std::make_shared<dai::PacketizedData>(packetVec.size(), fullPacket.length);
         dai::StreamPacketDesc headerPacket = getRawBuffer(packetizedData);
 
@@ -185,19 +180,15 @@ TEST_CASE("XLinkInHost - readData") {
         std::vector<std::unique_ptr<trompeloeil::expectation>> expectations;
         REQUIRE(packetVec.size() == 4);
 
-        // EXPECTATION 1: The Header
         REQUIRE_CALL(xlinkIn, readStreamMessage()).IN_SEQUENCE(seq).LR_RETURN(std::move(headerPacket));
         REQUIRE_CALL(xlinkIn, readStreamMessage()).IN_SEQUENCE(seq).LR_RETURN(std::move(packetVec[0]));
         REQUIRE_CALL(xlinkIn, readStreamMessage()).IN_SEQUENCE(seq).LR_RETURN(std::move(packetVec[1]));
         REQUIRE_CALL(xlinkIn, readStreamMessage()).IN_SEQUENCE(seq).LR_RETURN(std::move(packetVec[2]));
         REQUIRE_CALL(xlinkIn, readStreamMessage()).IN_SEQUENCE(seq).LR_RETURN(std::move(packetVec[3]));
 
-        // 3. Act
         auto result = xlinkIn.readData();
 
-        // 4. Assert
         REQUIRE(result != nullptr);
-        // Note: readData should return the RECONSTRUCTED ImgFrame, not the PacketizedData descriptor
         auto imgGot = std::dynamic_pointer_cast<dai::ImgFrame>(result);
         REQUIRE(imgGot->getType() == dai::ImgFrame::Type::GRAY8);
         auto cvFrame = imgGot->getCvFrame();
@@ -211,11 +202,9 @@ TEST_CASE("XLinkInHost - readData") {
         cv::Mat mat(2, 2, CV_8UC1, cv::Scalar(1));
         frame->setCvFrame(mat, dai::ImgFrame::Type::GRAY8);
 
-        // 1. Prepare the chunks
         auto packetVec = getPackets(frame, 100);
         auto fullPacket = getRawBuffer(frame);
 
-        // 2. Prepare the header that tells readData how many chunks to expect
         auto packetizedData = std::make_shared<dai::PacketizedData>(packetVec.size(), fullPacket.length + 200);
         dai::StreamPacketDesc headerPacket = getRawBuffer(packetizedData);
 
@@ -223,14 +212,12 @@ TEST_CASE("XLinkInHost - readData") {
         std::vector<std::unique_ptr<trompeloeil::expectation>> expectations;
         REQUIRE(packetVec.size() == 4);
 
-        // EXPECTATION 1: The Header
         REQUIRE_CALL(xlinkIn, readStreamMessage()).IN_SEQUENCE(seq).LR_RETURN(std::move(headerPacket));
         REQUIRE_CALL(xlinkIn, readStreamMessage()).IN_SEQUENCE(seq).LR_RETURN(std::move(packetVec[0]));
         REQUIRE_CALL(xlinkIn, readStreamMessage()).IN_SEQUENCE(seq).LR_RETURN(std::move(packetVec[1]));
         REQUIRE_CALL(xlinkIn, readStreamMessage()).IN_SEQUENCE(seq).LR_RETURN(std::move(packetVec[2]));
         REQUIRE_CALL(xlinkIn, readStreamMessage()).IN_SEQUENCE(seq).LR_RETURN(std::move(packetVec[3]));
 
-        // 3. Act
         REQUIRE_THROWS_AS(xlinkIn.readData(), std::runtime_error);
     }
 }

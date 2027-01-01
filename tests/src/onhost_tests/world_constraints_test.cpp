@@ -56,14 +56,12 @@ TEST_CASE("WorldConstraints parses the documented JSON form", "[WorldConstraints
     REQUIRE_FALSE(constraints.toJson().contains("markers"));
     REQUIRE_FALSE(constraints.toJson().contains("lengthUnit"));
 
-    // Entries built in code may give their length in another unit; it is stored in meters.
     REQUIRE(dai::WorldConstraints::MarkerDistance(0, 1, 15.0f, dai::LengthUnit::CENTIMETER).distance == Catch::Approx(0.15f));
     REQUIRE(dai::WorldConstraints::MarkerSocketDistance(0, Socket::CAM_A, 1200.0f, dai::LengthUnit::MILLIMETER).distance == Catch::Approx(1.2f));
     REQUIRE(dai::WorldConstraints::MarkerSize(0, 4.0f, dai::LengthUnit::INCH).size == Catch::Approx(0.1016f).epsilon(1e-3));
     REQUIRE(dai::WorldConstraints::MarkerSize(0, 0.1f).size == Catch::Approx(0.1f));
     REQUIRE_FALSE(constraints.empty());
 
-    // Round trip through the documented form and through the wire form.
     const auto roundTrip = dai::WorldConstraints::fromJson(constraints.toJson());
     REQUIRE(roundTrip.markerDistances[0].distance == Catch::Approx(0.84f));
     REQUIRE(roundTrip.markerType == dai::MarkerType::ARUCO);
@@ -80,7 +78,6 @@ TEST_CASE("WorldConstraints parses the documented JSON form", "[WorldConstraints
     REQUIRE(roundTrip.markerSizes[0].size == Catch::Approx(0.15f));
     REQUIRE(fromWire.markerSizes[0].marker == 43);
 
-    // Keep all documented dictionary spellings, including names without DICT_.
     for(const char* spelling : {"DICT_APRILTAG_36h11", "DICT_APRILTAG_36H11", "dict_apriltag_36h11"}) {
         REQUIRE(dai::arucoDictionaryFromString(spelling) == dai::ArucoDictionary::DICT_APRILTAG_36h11);
     }
@@ -116,7 +113,6 @@ TEST_CASE("WorldConstraints preserves documented aliases and rejects conflicts",
     REQUIRE(numeric.socketDistances[0].socket == Socket::CAM_C);
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"dictionary":"4X4_100","arucoDictionary":"DICT_4X4_50"})"), std::invalid_argument);
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"markerDistances":[{"markers":[1,2],"markerA":3,"distance":1}]})"), std::invalid_argument);
-    // Both forms may name the same pair in either order; a different pair is still a conflict.
     REQUIRE(WorldConstraints::fromJsonString(R"({"markerDistances":[{"markers":[1,2],"markerA":2,"markerB":1,"distance":1}]})").markerDistances.size() == 1);
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"markerDistances":[{"markers":[1,2],"markerA":2,"markerB":3,"distance":1}]})"),
                       std::invalid_argument);
@@ -131,14 +127,12 @@ TEST_CASE("WorldConstraints rejects malformed input", "[WorldConstraints]") {
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"markerDistances": [{"markers": [1, 2, 3], "distance": 1}]})"), std::invalid_argument);
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"socketDistances": [{"marker": 1, "socket": "CAM_Z", "distance": 1}]})"), std::invalid_argument);
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"socketDistances": [{"marker": 1, "socket": "AUTO", "distance": 1}]})"), std::invalid_argument);
-    // Every length is in meters: a unit key is rejected instead of being interpreted.
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"lengthUnit": "cm", "markerDistances": [{"markers": [1, 2], "distance": 100}]})"),
                       std::invalid_argument);
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"lengthUnit": "m", "markerDistances": [{"markers": [1, 2], "distance": 1}]})"),
                       std::invalid_argument);
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"markerType": "cctag", "markerDistances": [{"markers": [1, 2], "distance": 1}]})"),
                       std::invalid_argument);
-    // Luxonis Markers are a known type, round-tripped without a dictionary.
     const auto luxonis = WorldConstraints::fromJsonString(R"({"markerType": "LUXONIS", "markerDistances": [{"markers": [0, 3], "distance": 0.5}]})");
     REQUIRE(luxonis.markerType == dai::MarkerType::LUXONIS);
     REQUIRE(luxonis.toJson().at("markerType") == "LUXONIS");
@@ -148,15 +142,12 @@ TEST_CASE("WorldConstraints rejects malformed input", "[WorldConstraints]") {
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"dictionary": "DICT_9X9", "markerDistances": [{"markers": [1, 2], "distance": 1}]})"),
                       std::invalid_argument);
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString("[1, 2]"), std::invalid_argument);
-    // Closed validation holes: socket out of range, negative or fractional marker ids, malformed JSON and missing keys
-    // all surface as std::invalid_argument, never as a nlohmann exception.
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"socketDistances": [{"marker": 1, "socket": 99, "distance": 1}]})"), std::invalid_argument);
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"markerDistances": [{"markers": [-3, 2], "distance": 1}]})"), std::invalid_argument);
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"markerDistances": [{"markers": [1.5, 2], "distance": 1}]})"), std::invalid_argument);
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"markerDistances": [{"markerA": 1, "distance": 1}]})"), std::invalid_argument);
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"markerDistances": [{"markers": [1, 2], "distance": "far"}]})"), std::invalid_argument);
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString("{not json"), std::invalid_argument);
-    // Enumerators given as numbers are range-checked.
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"arucoDictionary": 99, "markerDistances": [{"markers": [1, 2], "distance": 1}]})"),
                       std::invalid_argument);
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"markerType": 7, "markerDistances": [{"markers": [1, 2], "distance": 1}]})"), std::invalid_argument);
@@ -168,9 +159,7 @@ TEST_CASE("WorldConstraints rejects malformed input", "[WorldConstraints]") {
                       std::invalid_argument);
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"arucoDictionary": 4294967296, "markerDistances": [{"markers": [1, 2], "distance": 1}]})"),
                       std::invalid_argument);
-    // The largest int32 parses as an integer and is then rejected for its dictionary.
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"markerDistances": [{"markers": [2147483647, 0], "distance": 1}]})"), std::invalid_argument);
-    // Luxonis Markers only carry ids 0..kLuxonisMarkerIdMax.
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"markerType": "LUXONIS", "markerDistances": [{"markers": [6, 7], "distance": 1}]})"),
                       std::invalid_argument);
     REQUIRE_THROWS_AS(WorldConstraints::fromJsonString(R"({"markerType": "LUXONIS", "markerSizes": [{"marker": 9, "size": 0.1}]})"), std::invalid_argument);
@@ -218,13 +207,11 @@ TEST_CASE("WorldConstraints JSON is strict", "[WorldConstraints]") {
         }
         return false;
     };
-    // A key outside the documented form is an error: a misspelled list would otherwise be dropped without a word.
     REQUIRE(rejected(R"({"markerDistance": [{"markers": [1, 2], "distance": 1}]})", "unknown key \"markerDistance\""));
     REQUIRE(rejected(R"({"markersizes": [{"marker": 1, "size": 0.1}]})", "unknown key \"markersizes\""));
     REQUIRE(rejected(R"({"markerDistances": [{"markers": [1, 2], "distance": 1, "unit": "cm"}]})", "unknown key \"unit\""));
     REQUIRE(rejected(R"({"markerSizes": [{"marker": 1, "size": 0.1, "sise": 0.2}]})", "unknown key \"sise\""));
     REQUIRE(rejected(R"({"lengthUnit": "cm"})", "every distance and size is in meters"));
-    // Names match in any case; previously documented aliases still work.
     REQUIRE(WorldConstraints::fromJsonString(
                 R"({"markerType": "Aruco", "arucoDictionary": "dict_4x4_100", "socketDistances": [{"marker": 1, "socket": "cam_b", "distance": 1}]})")
                 .socketDistances[0]
@@ -236,9 +223,7 @@ TEST_CASE("WorldConstraints JSON is strict", "[WorldConstraints]") {
     for(const char* socket : {R"("Z")", "99", R"("AUTO")"}) {
         REQUIRE(rejected(std::string(R"({"socketDistances": [{"marker": 1, "socket": )") + socket + R"(, "distance": 1}]})", "concrete socket"));
     }
-    // A dictionary has no meaning for Luxonis Markers.
     REQUIRE(rejected(R"({"markerType": "LUXONIS", "arucoDictionary": "DICT_4X4_50", "markerSizes": [{"marker": 1, "size": 0.1}]})", "aruco only"));
-    // Wrong shapes and missing members name what is wrong.
     REQUIRE(rejected(R"({"markerDistances": {"markers": [1, 2], "distance": 1}})", "\"markerDistances\" must be an array"));
     REQUIRE(rejected(R"({"markerSizes": [[1, 0.1]]})", "must be a JSON object"));
     REQUIRE(rejected(R"({"markerSizes": [{"marker": 1}]})", "needs \"size\""));
@@ -246,23 +231,17 @@ TEST_CASE("WorldConstraints JSON is strict", "[WorldConstraints]") {
     REQUIRE(rejected(R"({"markerDistances": [{"markers": 3, "distance": 1}]})", "array of two marker ids"));
     REQUIRE(rejected(R"({"markerDistances": [{"markers": [1, 2], "distance": "0.5"}]})", "must be a number of meters"));
     REQUIRE(rejected(R"({"markerDistances": [{"markers": [1, 2], "distance": 1e40}]})", "out of range"));
-    // The same thing measured twice is ambiguous, in either order of the markers.
     REQUIRE(rejected(R"({"markerDistances": [{"markers": [1, 2], "distance": 0.15}, {"markers": [2, 1], "distance": 0.45}]})", "given twice"));
     REQUIRE(
         rejected(R"({"socketDistances": [{"marker": 1, "socket": "CAM_A", "distance": 1}, {"marker": 1, "socket": "CAM_A", "distance": 1}]})", "given twice"));
-    // A marker id the dictionary does not contain can never be detected.
     REQUIRE(rejected(R"({"markerSizes": [{"marker": 77, "size": 0.1}]})", "DICT_4X4_50 has marker ids 0..49, got 77"));
     REQUIRE(rejected(R"({"arucoDictionary": "DICT_APRILTAG_16h5", "markerDistances": [{"markers": [1, 30], "distance": 1}]})", "0..29, got 30"));
     REQUIRE(WorldConstraints::fromJsonString(R"({"arucoDictionary": "DICT_4X4_100", "markerSizes": [{"marker": 77, "size": 0.1}]})").markerSizes.size() == 1);
-    // A directory is not a constraints file.
     REQUIRE_THROWS_AS(WorldConstraints::fromFile(std::filesystem::temp_directory_path()), std::invalid_argument);
     REQUIRE_THROWS_AS(WorldConstraints::fromFile("/nonexistent/world_constraints.json"), std::invalid_argument);
-    // A key given twice in one object would silently lose one of its values; separate entries may repeat keys.
     REQUIRE(rejected(R"({"markerSizes": [{"marker": 1, "size": "large", "size": 0.1}]})", "\"size\" is given twice"));
     REQUIRE(rejected(R"({"markerSizes": [], "markerSizes": [{"marker": 1, "size": 0.1}]})", "\"markerSizes\" is given twice"));
     REQUIRE(WorldConstraints::fromJsonString(R"({"markerSizes": [{"marker": 1, "size": 0.1}, {"marker": 2, "size": 0.1}]})").markerSizes.size() == 2);
-    // A file holds one document: whatever follows it is an error, trailing whitespace excepted.
-    // A directory of its own, so that test runs in parallel do not share the file; removed even when an assertion fails.
     struct TemporaryDirectory {
         std::filesystem::path path = std::filesystem::temp_directory_path() / ("depthai_world_constraints_test_" + std::to_string(std::random_device{}()));
         TemporaryDirectory() {
@@ -309,7 +288,6 @@ TEST_CASE("DynamicCalibration compares world constraints with the reconstructed 
         const double x = point[0] - positions.at(socket);
         return std::array<float, 2>{static_cast<float>(500.0 * x / point[2] + 640.0), static_cast<float>(500.0 * point[1] / point[2] + 400.0)};
     };
-    // Markers 1 and 2 are 0.5 m apart, 2 m in front of the cameras; marker 1 is a 10 cm square facing them.
     const std::array<double, 3> marker1{-0.25, 0.0, 2.0};
     const std::array<double, 3> marker2{0.25, 0.0, 2.0};
     std::deque<dai::MarkerObservationSet> sets(3);
@@ -364,10 +342,8 @@ TEST_CASE("DynamicCalibration compares world constraints with the reconstructed 
     REQUIRE(*assembledResiduals[1].measured == Catch::Approx(std::hypot(0.25 + 1.925, 2.0)).epsilon(0.01));
     REQUIRE_FALSE(assembledResiduals[1].fits());
     REQUIRE(assembledResiduals[2].fits());
-    // Choosing another reconstruction frame must not change any measurement.
     const auto otherBase = validation::worldConstraintResiduals(constraints, sets, calibration, Socket::CAM_C, cameras);
     for(size_t i = 0; i < residuals.size(); ++i) REQUIRE(*otherBase[i].measured == Catch::Approx(*residuals[i].measured));
-    // Image transformation intrinsics can differ from EEPROM intrinsics after cropping.
     auto croppedSets = sets;
     for(auto& set : croppedSets) {
         for(auto& [id, centers] : set.centers)
@@ -389,7 +365,6 @@ TEST_CASE("DynamicCalibration compares world constraints with the reconstructed 
     }
     const auto croppedResiduals = validation::worldConstraintResiduals(constraints, croppedSets, calibration, Socket::CAM_B, croppedCameras);
     for(size_t i = 0; i < residuals.size(); ++i) REQUIRE(*croppedResiduals[i].measured == Catch::Approx(*residuals[i].measured));
-    // A distance typed in centimeters and a wrong marker size stand out; the correct socket distance does not.
     constraints.markerDistances = {{1, 2, 50.f}};
     constraints.markerSizes = {{1, 0.15f}};
     residuals = validation::worldConstraintResiduals(constraints, sets, calibration, Socket::CAM_B, cameras);
@@ -400,18 +375,15 @@ TEST_CASE("DynamicCalibration compares world constraints with the reconstructed 
     REQUIRE(residuals[1].fits());
     REQUIRE(*residuals[2].measured == Catch::Approx(0.10).epsilon(0.01));
     REQUIRE_FALSE(residuals[2].fits());
-    // Short lengths get an absolute allowance on top of the relative one.
     REQUIRE(validation::ConstraintResidual{"", 0.05, 0.058}.fits());
     REQUIRE_FALSE(validation::ConstraintResidual{"", 0.05, 0.062}.fits());
     REQUIRE(validation::ConstraintResidual{"", 1.0, 1.14}.fits());
     REQUIRE_FALSE(validation::ConstraintResidual{"", 1.0, 0.84}.fits());
-    // A marker no frame set shows to two cameras has nothing to compare with.
     constraints.markerSizes = {{7, 0.10f}};
     residuals = validation::worldConstraintResiduals(constraints, sets, calibration, Socket::CAM_B, cameras);
     REQUIRE(residuals.size() == 3);
     REQUIRE_FALSE(residuals[2].measured.has_value());
     REQUIRE_FALSE(residuals[2].fits());
-    // Failed triangulation must reject constraints rather than disappearing from the check.
     auto singleView = sets;
     for(auto& set : singleView)
         for(auto& [id, centers] : set.centers) centers.erase(Socket::CAM_C);
@@ -424,7 +396,6 @@ TEST_CASE("DynamicCalibration compares world constraints with the reconstructed 
     REQUIRE_FALSE(validation::ConstraintResidual{"", 1.0, std::numeric_limits<double>::quiet_NaN()}.fits());
     REQUIRE_FALSE(validation::ConstraintResidual{"", 1.0, std::numeric_limits<double>::infinity()}.fits());
 
-    // A Luxonis Marker: the size is the outer diameter of its ring, here 10 cm around marker 1, facing the cameras.
     {
         auto ringSets = sets;
         for(auto& set : ringSets) {
@@ -450,7 +421,6 @@ TEST_CASE("DynamicCalibration compares world constraints with the reconstructed 
         REQUIRE_FALSE(ringResiduals[0].fits());
     }
 
-    // The epipolar error may not grow past both limits when constraints are applied.
     REQUIRE_FALSE(validation::epipolarErrorContradictsConstraints(0.22, 0.23));
     REQUIRE_FALSE(validation::epipolarErrorContradictsConstraints(3.0, 0.6));
     REQUIRE_FALSE(validation::epipolarErrorContradictsConstraints(0.1, 0.4));
@@ -488,13 +458,10 @@ TEST_CASE("DynamicCalibration assembles world constraints from marker observatio
     };
 
     std::deque<dai::MarkerObservationSet> sets(3);
-    // Frame set 0: both markers in both stereo cameras -> two points, one marker distance, one socket distance.
     sets[0].centers[37] = {{Socket::CAM_B, {100.f, 200.f}}, {Socket::CAM_C, {80.f, 201.f}}};
     sets[0].centers[43] = {{Socket::CAM_B, {600.f, 210.f}}, {Socket::CAM_C, {578.f, 211.f}}};
-    // Frame set 1: marker 43 seen by one camera only -> only marker 37 counts, no marker distance.
     sets[1].centers[37] = {{Socket::CAM_B, {101.f, 200.f}}, {Socket::CAM_C, {81.f, 201.f}}};
     sets[1].centers[43] = {{Socket::CAM_B, {600.f, 210.f}}};
-    // Frame set 2: marker 43 only -> a point but no distance at all.
     sets[2].centers[43] = {{Socket::CAM_B, {600.f, 210.f}}, {Socket::CAM_C, {578.f, 211.f}}};
 
     DclUtils::WorldConstraintsSummary summary;
@@ -515,13 +482,11 @@ TEST_CASE("DynamicCalibration assembles world constraints from marker observatio
     REQUIRE(world.points[0].observations[0].pixel[0] == Catch::Approx(100.0));
     REQUIRE_FALSE(world.empty());
 
-    // Without the auxiliary socket the socket distances are skipped, the marker distance stays.
     sensors.erase(Socket::CAM_A);
     const auto withoutAuxiliary = DclUtils::buildWorldConstraints(constraints, sets, sensorForSocket);
     REQUIRE(withoutAuxiliary.pointDistances.size() == 1);
     REQUIRE(withoutAuxiliary.sensorDistances.empty());
 
-    // A socket distance to a camera that is itself an image input resolves to that connected sensor.
     auto toImageInput = constraints;
     toImageInput.socketDistances = {{37, Socket::CAM_C, 1.2f}};
     const auto withImageInput = DclUtils::buildWorldConstraints(toImageInput, sets, sensorForSocket);
@@ -529,7 +494,6 @@ TEST_CASE("DynamicCalibration assembles world constraints from marker observatio
     REQUIRE(withImageInput.sensorDistances[0].sensor == sensors[Socket::CAM_C]);
     REQUIRE(withImageInput.sensorDistances[0].distanceMeters == Catch::Approx(1.2));
 
-    // A marker size adds one observation per sensor that saw the marker of a scene point.
     auto sized = constraints;
     sized.markerDistances.clear();
     sized.socketDistances.clear();
@@ -538,7 +502,7 @@ TEST_CASE("DynamicCalibration assembles world constraints from marker observatio
     dai::MarkerOutline outline;
     outline.corners = {{{1.f, 2.f}}, {{3.f, 2.f}}, {{3.f, 4.f}}, {{1.f, 4.f}}};
     outlined[0].outlines[43] = {{Socket::CAM_B, outline}, {Socket::CAM_C, outline}};
-    outlined[1].outlines[43] = {{Socket::CAM_B, outline}};  // this marker is no scene point in frame set 1
+    outlined[1].outlines[43] = {{Socket::CAM_B, outline}};
     DclUtils::WorldConstraintsSummary sizedSummary;
     const auto withSizes = DclUtils::buildWorldConstraints(sized, outlined, sensorForSocket, &sizedSummary);
     REQUIRE(sizedSummary.markerSizes == 2);
@@ -552,10 +516,8 @@ TEST_CASE("DynamicCalibration assembles world constraints from marker observatio
     REQUIRE(withSizes.markerSizes[0].detection.corners.size() == 4);
     REQUIRE(withSizes.markerSizes[0].detection.corners[2][1] == Catch::Approx(4.0));
     REQUIRE_FALSE(withSizes.empty());
-    // Without outlines there is nothing to measure the size against.
     REQUIRE(DclUtils::buildWorldConstraints(sized, sets, sensorForSocket).markerSizes.empty());
 
-    // Nothing seen by two cameras: no constraints at all.
     std::deque<dai::MarkerObservationSet> single(1);
     single[0].centers[37] = {{Socket::CAM_B, {100.f, 200.f}}};
     REQUIRE(DclUtils::buildWorldConstraints(constraints, single, sensorForSocket).empty());
@@ -563,7 +525,7 @@ TEST_CASE("DynamicCalibration assembles world constraints from marker observatio
 
 TEST_CASE("DynamicCalibration accepts a frame set only when every required marker is seen by two cameras", "[WorldConstraints]") {
     using dai::node::DclUtils;
-    const auto constraints = dai::WorldConstraints::fromJsonString(kWorldJson);  // markers 37 and 43
+    const auto constraints = dai::WorldConstraints::fromJsonString(kWorldJson);
 
     dai::MarkerObservationSet complete;
     complete.centers[37] = {{Socket::CAM_B, {100.f, 200.f}}, {Socket::CAM_C, {80.f, 201.f}}};
@@ -576,7 +538,6 @@ TEST_CASE("DynamicCalibration accepts a frame set only when every required marke
     REQUIRE(accepted.observationSets == 4);
     REQUIRE(accepted.seenBy.at(37).size() == 2);
 
-    // Marker 43 in one camera only: not accepted, half of the markers acquired, the too-small size is reported.
     dai::MarkerObservationSet partial = complete;
     partial.centers[43].erase(Socket::CAM_C);
     const auto rejected = DclUtils::markerCoverage(constraints, partial, {{43, 18.5f}}, 4);
@@ -586,14 +547,12 @@ TEST_CASE("DynamicCalibration accepts a frame set only when every required marke
     REQUIRE(rejected.seenBy.at(43) == std::vector<Socket>{Socket::CAM_B});
     REQUIRE(rejected.tooSmallPx.at(43) == Catch::Approx(18.5f));
 
-    // Nothing seen at all.
     const auto empty = DclUtils::markerCoverage(constraints, dai::MarkerObservationSet{}, {}, 0);
     REQUIRE_FALSE(empty.accepted);
     REQUIRE(empty.missingMarkers == std::vector<int32_t>{37, 43});
     REQUIRE(empty.markersAcquired == Catch::Approx(0.0f));
     REQUIRE(empty.seenBy.empty());
 
-    // The block travels inside CoverageData.
     dai::CoverageData coverage;
     coverage.markers = rejected;
     nlohmann::json wire = coverage;
@@ -630,7 +589,6 @@ dcl::ImageData whiteImage(int width, int height) {
     return image;
 }
 
-/// Draws kMarker37 with `cell` pixels per cell, top-left corner at (x, y).
 void drawMarker37(dcl::ImageData& image, int x, int y, int cell) {
     for(int row = 0; row < 6; ++row) {
         for(int col = 0; col < 6; ++col) {
@@ -644,7 +602,6 @@ void drawMarker37(dcl::ImageData& image, int x, int y, int cell) {
     }
 }
 
-/// Reference points of the configured markers found in one image, keyed by marker id.
 std::map<int32_t, std::array<float, 2>> markerCenters(const dcl::ImageData& image, const dai::WorldConstraints& constraints) {
     auto detected = dai::node::DclUtils::detectConfiguredMarkers(image, constraints);
     REQUIRE(detected.passed());
@@ -660,7 +617,6 @@ TEST_CASE("DynamicCalibration detects marker centers through DCL", "[WorldConstr
     using dai::node::DclUtils;
     const auto constraints = dai::WorldConstraints::fromJsonString(kWorldJson);
 
-    // A white image holds no marker.
     REQUIRE(markerCenters(whiteImage(64, 64), constraints).empty());
 
     // Marker 37 drawn at 16 px per cell with its top-left corner at (40, 40): the center is the middle of the 96 px
@@ -688,13 +644,11 @@ TEST_CASE("DynamicCalibration detects marker centers through DCL", "[WorldConstr
     drawMarker37(bigEnough, 40, 40, 6);
     REQUIRE(markerCenters(bigEnough, constraints).count(37) == 1);
 
-    // A marker id that is not part of the constraints is dropped.
     auto others = constraints;
     others.markerDistances.clear();
     others.socketDistances = {{43, Socket::CAM_A, 1.0f}};
     REQUIRE(markerCenters(image, others).empty());
 
-    // The same id twice in one image is ambiguous: neither copy is used.
     drawMarker37(image, 200, 120, 16);
     REQUIRE(markerCenters(image, constraints).empty());
 }
@@ -730,7 +684,6 @@ TEST_CASE("DynamicCalibration detects Luxonis Marker centers through DCL", "[Wor
         REQUIRE(centers.at(id)[0] == Catch::Approx(uv[0]).margin(0.3));
         REQUIRE(centers.at(id)[1] == Catch::Approx(uv[1]).margin(0.3));
     }
-    // A ring smaller than DclUtils::kMinMarkerSizePx (outer radius 10 px, 20 px diameter) is dropped.
     {
         auto small = whiteImage(640, 480);
         std::fill(small.data.begin(), small.data.end(), static_cast<uint8_t>(190));
@@ -742,7 +695,6 @@ TEST_CASE("DynamicCalibration detects Luxonis Marker centers through DCL", "[Wor
         }
         REQUIRE(markerCenters(small, constraints).empty());
     }
-    // Ids outside the constraints are dropped, and an ArUco spec sees no Luxonis Marker.
     constraints.socketDistances.clear();
     constraints.markerDistances = {{0, 4, 0.6f}};
     REQUIRE(markerCenters(image, constraints).size() == 2);

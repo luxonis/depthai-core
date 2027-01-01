@@ -3,7 +3,6 @@
 
 #include "depthai/depthai.hpp"
 
-// Every ThermalConfig field, the histogram ROI too, keeps its value through a device roundtrip. Needs no thermal camera.
 TEST_CASE("ThermalConfig survives a device roundtrip", "[ThermalConfig]") {
     using Config = dai::ThermalConfig;
     dai::Pipeline pipeline;

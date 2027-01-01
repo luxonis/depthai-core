@@ -71,7 +71,6 @@ def test_native_owner_preserves_python_virtual_callback(message_type):
     owner = MessageOwner(message)
     del message
     gc.collect()
-    # Invoke the C++ virtual without first recovering the Python wrapper.
     assert owner.visualize() is None
     assert calls == ["Python callback survived"]
     assert ref() is not None
@@ -90,7 +89,7 @@ def test_transformable_message_callback_survives_native_ownership():
 
         def transformTo(self, target):
             calls.append(self.marker)
-            result = dai.TransformableBuffer()
+            result = CustomMessage()
             result.setTransformation(target)
             result.setSequenceNum(self.marker)
             return result
@@ -105,6 +104,8 @@ def test_transformable_message_callback_survives_native_ownership():
     assert transformed.getSequenceNum() == 73
     assert transformed.getTransformation().isEqualTransformation(target)
     assert calls == [73]
+    assert type(transformed) is CustomMessage
+    assert type(dai.TransformableBuffer.transformTo(owner.get(), target)) is CustomMessage
     assert ref() is not None
     del owner
     gc.collect()

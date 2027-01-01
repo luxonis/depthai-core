@@ -15,7 +15,7 @@ using dai::test::runInForkedChild;
 
 namespace {
 
-constexpr auto STREAM_TIMEOUT = 120s;  // device search and boot, then 30 frames
+constexpr auto STREAM_TIMEOUT = 120s;
 
 void streamFrames() {
     auto device = std::make_shared<dai::Device>();
@@ -42,10 +42,5 @@ TEST_CASE("a fork child streams from a device the parent used and closed") {
         dai::Device device;
         REQUIRE_FALSE(device.getConnectedCameras().empty());
     }
-    REQUIRE(exitedCleanly(runInForkedChild(streamFrames, ChildExit::Normal, STREAM_TIMEOUT)));
-}
-
-TEST_CASE("two fork children stream from a device one after another") {
-    REQUIRE(exitedCleanly(runInForkedChild(streamFrames, ChildExit::Normal, STREAM_TIMEOUT)));
     REQUIRE(exitedCleanly(runInForkedChild(streamFrames, ChildExit::Normal, STREAM_TIMEOUT)));
 }

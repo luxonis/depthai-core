@@ -50,6 +50,10 @@ cmake --build build --parallel 10
 
 The first configure builds the vcpkg dependencies and takes a long time.
 
+The image kernels in `rust/imgproc` are a Rust crate (std only, no cargo in the build): `cmake/depthaiRust.cmake`
+downloads Rust 1.89.0 into `<build>/rust` (or `$DEPTHAI_RUST_CACHE_DIR`), calls `rustc` directly and links the archive
+into `depthai-core`. Only `src/imgproc/*.cpp` call its C interface.
+
 The build also builds the RVC4 firmware from `device/rvc4` in Docker. It
 needs bash and a running Docker engine, `DEPTHAI_ACCEPT_VENDOR_EULA=yes`
 for each build, and `DEPTHAI_ACCEPT_QUALCOMM_LICENSE=yes` for the first
@@ -75,6 +79,10 @@ ctest -L rvc2            # needs an RVC2 device
 ctest -L rvc4            # needs an RVC4 device
 ```
 
+One more label says when the CI runs a test: `ci` in each camera run,
+`ci_nightly` only at night, `ci_weekly` only in the weekly Linux run. Give a
+new example `ci_weekly`. It gets `ci` when it runs code that no test runs.
+
 Every new node, message, feature and bug fix needs a test that exercises
 the real behaviour. A change to a type that derives from `Buffer` needs a
 serialization roundtrip test that runs on RVC2 and RVC4.
@@ -83,16 +91,18 @@ serialization roundtrip test that runs on RVC2 and RVC4.
 
 CI pins clang-format-18 and clang-tidy-18. Use only these versions.
 
-CI also lints the comments in the changed lines (`ci/check_comments.py`,
-the `Comment lint` workflow). A comment on a line of its own fails it, in
-every C++ and Python file except `tests/`, `examples/`, `3rdparty/`,
-`external/`, `shared/`, `generated/`, `src/bspatch/`, the vendor headers
-and dot-folders. Allowed: a Doxygen comment on a public or protected
-declaration in `include/**/*.hpp`, the `} // namespace` comments of
-clang-format, tool directives (NOLINT, clang-format off/on, noqa,
-type: ignore) and license text. Comments at the end of a line of code and
-TODOs are not checked for now. Say it in the code instead: names,
-functions, types, tests. Run the check before you open or update a PR.
+CI also lints the comments in the changed lines (`ci/check_comments.py`, the
+`Comment lint` workflow). A new comment fails it, on a line of its own or at
+the end of a line of code, in every C++, Python and CMake file, tests too.
+Not checked: the C++ and Python code in `examples/`, third-party code
+(`3rdparty/`, `external/`, `shared/`, `src/bspatch/`, `cmake/ports/`, ...),
+`generated/`, the vendor headers and dot-folders. Allowed: a Doxygen comment
+on a public or protected declaration in `include/**/*.hpp`, the
+`} // namespace` comments of clang-format, tool directives (NOLINT,
+clang-format off/on, noqa, type: ignore) and license text. A comment that was
+already at the end of a line can stay when you change that line. TODOs are
+not checked for now. Say it in the code instead: names, functions, types,
+tests. Run the check before you open or update a PR.
 
 ```bash
 cmake -S . -B build -DDEPTHAI_CLANG_FORMAT=ON
@@ -102,6 +112,7 @@ git --no-pager diff          # any diff here is a CI failure
 cmake -S . -B build -DDEPTHAI_CLANG_TIDY=ON -DCLANG_TIDY_BIN=/usr/bin/clang-tidy-18
 
 bash ci/check_datatype_enum_consistency.sh
+python ci/check_design.py      # changed lines: time as a number, catch(...), callback under a lock
 bash ci/check_protobuf_consistency.sh
 
 pip install -r ci/requirements-binding-check.txt   # once, for tree-sitter

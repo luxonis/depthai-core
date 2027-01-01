@@ -1,8 +1,5 @@
 #include "CommonBindings.hpp"
 
-#include <pybind11/detail/common.h>
-#include <pybind11/pybind11.h>
-#include <pybind11/stl/filesystem.h>
 #include <pybind11/stl_bind.h>
 
 #include <array>

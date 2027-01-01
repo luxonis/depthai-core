@@ -106,7 +106,8 @@ inline bool pixelsWithin(const dai::ImgFrame& left, const dai::ImgFrame& right, 
             const int b = planesR[p].offset + row * planesR[p].stride;
             for(int col = 0; col < planesL[p].rowBytes; ++col) {
                 if(a + col >= static_cast<int>(dataL.size()) || b + col >= static_cast<int>(dataR.size())) return false;
-                if(std::abs(static_cast<int>(dataL[static_cast<std::size_t>(a + col)]) - static_cast<int>(dataR[static_cast<std::size_t>(b + col)]))
+                if(std::abs(static_cast<int>(dataL[static_cast<std::size_t>(a) + static_cast<std::size_t>(col)])
+                            - static_cast<int>(dataR[static_cast<std::size_t>(b) + static_cast<std::size_t>(col)]))
                    > tolerance)
                     return false;
             }
@@ -124,7 +125,7 @@ inline double meanY(const dai::ImgFrame& frame) {
     int count = 0;
     for(int row = 0; row < height; ++row) {
         for(int col = 0; col < width; ++col) {
-            const auto at = static_cast<std::size_t>(row * stride + col);
+            const auto at = static_cast<std::size_t>(row) * static_cast<std::size_t>(stride) + static_cast<std::size_t>(col);
             if(at >= data.size()) break;
             sum += data[at];
             ++count;
@@ -371,38 +372,5 @@ struct DeviceReplay {
         return *pipeline;
     }
 };
-
-inline std::string makeDeviceSource(DeviceReplay& fx, const std::filesystem::path& hostDaiDir) {
-    int count = 0;
-    for(const auto& entry : std::filesystem::directory_iterator(hostDaiDir)) {
-        if(entry.is_regular_file() && entry.path().extension() == ".dai") ++count;
-    }
-    const auto name = record_test::uniqueName("src");
-    dai::Pipeline pipeline(fx.device);
-    record_test::DeviceLogCapture log(*fx.device, dai::LogLevel::DEBUG);
-    auto replay = pipeline.create<dai::node::ReplayVideo>();
-    setSource(*replay, hostDaiDir);
-    setPersistentUpload(*replay, false);
-    setFast(*replay);
-    auto rec = pipeline.create<dai::node::RecordVideo>();
-    record_test::setFormat(*rec, record_test::Format::RAW_FRAMES);
-    record_test::setRecordingName(*rec, name);
-    record_test::setStreamName(*rec, "cam");
-    record_test::setTransferToHost(*rec, false);
-    record_test::setKeepOnDevice(*rec, true);
-    record_test::setOutputDirectory(*rec, std::filesystem::path(dai::platform::getTempPath()));
-    replay->out.link(rec->input);
-    auto status = rec->status.createOutputQueue(16, true);
-    pipeline.start();
-    REQUIRE(record_test::getFor<dai::RecordStatus>(*status, std::chrono::seconds(20)) != nullptr);
-    const auto last = "Record wrote frame " + std::to_string(count - 1);
-    REQUIRE(log.waitFor(last, std::chrono::seconds(60)));
-    const auto done = record_test::getStatus(*rec);
-    REQUIRE(done != nullptr);
-    const auto path = done->path;
-    pipeline.stop();
-    fx.reopenIfClosed();
-    return path + "/cam";
-}
 
 }  // namespace replay_test

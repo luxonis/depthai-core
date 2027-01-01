@@ -1,9 +1,5 @@
-#include <pybind11/chrono.h>
-#include <pybind11/stl.h>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/Clusters.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_beta_clusters(pybind11::module& m, void* pCallstack) {
     using namespace dai;

@@ -9,8 +9,8 @@
 namespace dai {
 namespace utility {
 
-std::vector<int32_t> referencedMarkerIds(const WorldConstraints& constraints);          // Sorted, without duplicates
-std::vector<CameraBoardSocket> referencedSockets(const WorldConstraints& constraints);  // Sorted, without duplicates
+std::vector<int32_t> referencedMarkerIds(const WorldConstraints& constraints);
+std::vector<CameraBoardSocket> referencedSockets(const WorldConstraints& constraints);
 
 }  // namespace utility
 }  // namespace dai

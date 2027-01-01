@@ -1,6 +1,5 @@
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/HRNetParserConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_beta_hrnetparserconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;

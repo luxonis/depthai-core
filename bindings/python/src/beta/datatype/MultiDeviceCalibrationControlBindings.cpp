@@ -1,12 +1,7 @@
-#include <pybind11/pybind11.h>
-
-#include <memory>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/MultiDeviceCalibrationControl.hpp"
 
 void bind_beta_multidevicecalibrationcontrol(pybind11::module& m, void* pCallstack) {
-    namespace py = pybind11;
     using namespace dai;
     using Control = beta::MultiDeviceCalibrationControl;
     using Commands = Control::Commands;

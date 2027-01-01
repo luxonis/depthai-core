@@ -361,7 +361,7 @@ void SCRFDParser::run() {
                                                                               config.maxDetections,
                                                                               anchors);
 
-        const std::vector<std::uint32_t> labels(detections.bboxes.size(), 0);  // Keypoints carry no scores: confidence -1, as in the source message creator
+        const std::vector<std::uint32_t> labels(detections.bboxes.size(), 0);
         std::vector<std::string> mappedLabelNames;
         if(!properties.labelNames.empty()) {
             mappedLabelNames.assign(detections.bboxes.size(), properties.labelNames.front());

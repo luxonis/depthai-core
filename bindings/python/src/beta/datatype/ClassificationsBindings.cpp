@@ -1,12 +1,7 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-#include <pybind11/stl.h>
-
 #include <cstring>
 
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/Classifications.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 namespace {
 

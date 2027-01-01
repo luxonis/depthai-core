@@ -22,7 +22,7 @@ import shlex
 import subprocess
 import sys
 
-QUALCOMM_HEADER = re.compile(r"qairt|aistack|snpe|fastcv|/opt/qcom/", re.IGNORECASE)  # Also matches repo SDK wrappers
+QUALCOMM_HEADER = re.compile(r"qairt|aistack|snpe|fastcv|/opt/qcom/", re.IGNORECASE)
 
 
 def parse(entry):

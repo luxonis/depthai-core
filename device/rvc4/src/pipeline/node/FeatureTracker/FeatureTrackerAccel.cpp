@@ -26,7 +26,7 @@ dai_device_image templateImage(const ImgFrame& frame) {
     return image;
 }
 
-std::shared_ptr<AcceleratorMemory> toAcceleratorMemory(ImgFrame& frame, uint32_t size) {  // Frame keeps the buffer alive; size: unit input size, the copy size
+std::shared_ptr<AcceleratorMemory> toAcceleratorMemory(ImgFrame& frame, uint32_t size) {
     auto memory = AcceleratorMemory::convert(frame.data, size);
     frame.data = memory;
     return memory;
@@ -59,7 +59,7 @@ int CornerDetector::Config() {
 }
 
 void CornerDetector::Run(std::shared_ptr<dai::ImgFrame> inImageData) {
-    std::shared_ptr<AcceleratorMemory> memory;  // No frame: the vendor module throws "ImgData error"
+    std::shared_ptr<AcceleratorMemory> memory;
     dai_device_image image{};
     if(inImageData) {
         memory = toAcceleratorMemory(*inImageData, dai_device_corner_in_min_bytes(handle.get()));
@@ -177,10 +177,8 @@ int DescriptorCalculator::Open() {
 int DescriptorCalculator::Init(std::shared_ptr<dai::ImgFrame> inFrame, bool runAsync) {
     dai_device_image image{};
     if(inFrame) image = templateImage(*inFrame);
-    return device::returnDriverStatus(  // runAsync: the vendor module returns DAI_STATUS_UNSUPPORTED, so this throws
-        dai_device_descriptor_init(handle.get(), inFrame ? &image : nullptr, runAsync ? 1 : 0),
-        DESCRIPTOR_UNIT,
-        "dai_device_descriptor_init");
+    return device::returnDriverStatus(
+        dai_device_descriptor_init(handle.get(), inFrame ? &image : nullptr, runAsync ? 1 : 0), DESCRIPTOR_UNIT, "dai_device_descriptor_init");
 }
 
 int DescriptorCalculator::Config() {
@@ -196,7 +194,7 @@ void DescriptorCalculator::Run(std::shared_ptr<dai::ImgFrame> inImageData, const
         searchPositions[i].x = positions[i].x;
         searchPositions[i].y = positions[i].y;
     }
-    std::shared_ptr<AcceleratorMemory> memory;  // No frame: the vendor module returns DAI_STATUS_INVALID_ARGUMENT
+    std::shared_ptr<AcceleratorMemory> memory;
     dai_device_image image{};
     if(inImageData) {
         memory = toAcceleratorMemory(*inImageData, dai_device_descriptor_in_min_bytes(handle.get()));

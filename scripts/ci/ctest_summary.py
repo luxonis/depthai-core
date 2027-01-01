@@ -137,7 +137,9 @@ def main() -> int:
                 status = normalize_name(result_match.group("status").lstrip("*"))
                 if status == "Passed":
                     results[config][num] = "passed"
-                elif status.startswith("Skipped") or status == "Not Run (Disabled)":
+                elif status == "Not Run (Disabled)":
+                    results[config][num] = "disabled"
+                elif status.startswith("Skipped"):
                     results[config][num] = "skipped"
                 else:
                     results[config][num] = "failed"
@@ -149,7 +151,7 @@ def main() -> int:
                 ensure_config(list_config)
                 continue
 
-            failed_match = FAILED_LIST_RE.search(line) if list_config is not None else None  # Other lines: test output
+            failed_match = FAILED_LIST_RE.search(line) if list_config is not None else None
             if failed_match and failed_match.group("config").strip() == list_config:
                 num = failed_match.group("num").strip()
                 name = normalize_name(failed_match.group("name"))
@@ -175,8 +177,9 @@ def main() -> int:
             if summary is None and not results[config] and not failures[config]:
                 print(f"| {config} | n/a | n/a | n/a |")
             elif summary is None:
-                failed = len(failures[config])  # ctest counts skipped tests as passed
-                total = len(set(results[config]) | set(failures[config]))
+                failed = len(failures[config])
+                counted = {num for num, status in results[config].items() if status != "disabled"}
+                total = len(counted | set(failures[config]))
                 print(f"| {config} (incomplete, no ctest summary) | {total - failed} | {failed} | {total} |")
             else:
                 passed, failed, total = summary

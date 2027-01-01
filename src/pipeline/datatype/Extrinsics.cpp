@@ -135,7 +135,7 @@ bool Extrinsics::isEqualExtrinsics(const Extrinsics& other, float epsilon) const
 }
 
 bool Extrinsics::hasCompatibleCoordinateSystem(const Extrinsics& to) const {
-    const bool sameTargetDevice = toDeviceId == to.toDeviceId;  // XNOR
+    const bool sameTargetDevice = toDeviceId == to.toDeviceId;
 
     const bool compatibleTargetSockets =
         toCameraSocket == CameraBoardSocket::AUTO || to.toCameraSocket == CameraBoardSocket::AUTO || toCameraSocket == to.toCameraSocket;

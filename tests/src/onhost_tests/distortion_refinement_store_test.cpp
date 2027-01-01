@@ -1,5 +1,3 @@
-// The RVC4 firmware's distortion refinement store (device/rvc4/src/DistortionRefinementStore.hpp), on a temporary
-// directory instead of /persist/calibration.
 #include <catch2/catch_all.hpp>
 #include <filesystem>
 #include <fstream>
@@ -34,7 +32,7 @@ TEST_CASE("Distortion refinement store keeps the refinements bound to their EEPR
     CHECK(loaded.at(dai::CameraBoardSocket::CAM_B).nx == 4);
     CHECK(dai::loadDistortionRefinements(directory / "distortion-refinement-factory.cbor", eeprom, "device").empty());
 
-    CHECK_THROWS(dai::loadDistortionRefinements(file, otherEeprom, "device"));  // the EEPROM changed after the refinements were stored
+    CHECK_THROWS(dai::loadDistortionRefinements(file, otherEeprom, "device"));
     CHECK_THROWS(dai::loadDistortionRefinements(file, eeprom, "other-device"));
 
     SECTION("A corrupted file is rejected") {

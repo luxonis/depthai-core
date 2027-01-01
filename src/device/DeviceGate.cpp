@@ -104,7 +104,7 @@ DeviceGate::DeviceGate(const DeviceInfo& deviceInfo) : deviceInfo(deviceInfo) {
     } else if(deviceInfo.platform == X_LINK_RVC4) {
         version = DEPTHAI_DEVICE_RVC4_VERSION;
     } else {
-        throw std::runtime_error("Unknown platform");  // Should never happen
+        throw std::runtime_error("Unknown platform");
     }
 
     if(deviceInfo.protocol == X_LINK_USB_EP) {
@@ -527,14 +527,14 @@ void DeviceGate::waitForSessionEnd() {
             case SessionState::CREATED:
             case SessionState::RUNNING:
             case SessionState::STOPPING:
-                break;  // Nothing to do, wait for another state change
+                break;
             case SessionState::ERROR_STATE:
                 logger::error("DeviceGate session state is in error state - exiting");
-                return;  // Session is in error state, we can exit
+                return;
             case SessionState::STOPPED:
             case SessionState::CRASHED:
             case SessionState::DESTROYED:
-                return;  // Session is destroyed, we can exit
+                return;
         }
         if(std::chrono::steady_clock::now() >= deadline) {
             logger::warn("DeviceGate session did not end within {} s - continuing", gateSessionEndTimeout.count());

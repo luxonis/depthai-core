@@ -6,7 +6,6 @@
 #include <depthai/pipeline/node/Camera.hpp>
 #include <depthai/pipeline/node/ImageFilters.hpp>
 #include <depthai/properties/ToFProperties.hpp>
-#include <fstream>
 
 #include "depthai/config/config.hpp"
 #include "depthai/pipeline/datatype/ToFConfig.hpp"

@@ -99,5 +99,4 @@ with dai.Pipeline() as pipeline:
         cv2.imshow("depth", colorizedDepth)
         key = cv2.waitKey(1)
         if key == ord("q"):
-            pipeline.stop()
             break

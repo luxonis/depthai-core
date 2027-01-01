@@ -19,6 +19,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
@@ -159,11 +160,82 @@ __kernel void reduce_voxels(__global const float* points, __global const int* he
     #define POINTCLOUD_GPU_ZERO_COPY 0
 #endif
 
+template <typename Handle, typename Release>
+class ClHandle {
+   public:
+    ClHandle() = default;
+    explicit ClHandle(Handle h) : handle(h) {}
+    ~ClHandle() {
+        reset();
+    }
+    ClHandle(const ClHandle&) = delete;
+    ClHandle& operator=(const ClHandle&) = delete;
+    ClHandle(ClHandle&& other) noexcept : handle(std::exchange(other.handle, nullptr)) {}
+    ClHandle& operator=(ClHandle&& other) noexcept {
+        if(this != &other) {
+            reset();
+            handle = std::exchange(other.handle, nullptr);
+        }
+        return *this;
+    }
+    void reset(Handle h = nullptr) {
+        if(handle != nullptr) {
+            Release{}(handle);
+        }
+        handle = h;
+    }
+    Handle get() const {
+        return handle;
+    }
+    Handle* put() {
+        reset();
+        return &handle;
+    }
+    explicit operator bool() const {
+        return handle != nullptr;
+    }
+
+   private:
+    Handle handle = nullptr;
+};
+
+struct ClContextRelease {
+    void operator()(cl_context h) const {
+        clReleaseContext(h);
+    }
+};
+struct ClProgramRelease {
+    void operator()(cl_program h) const {
+        clReleaseProgram(h);
+    }
+};
+struct ClQueueRelease {
+    void operator()(cl_command_queue h) const {
+        clReleaseCommandQueue(h);
+    }
+};
+struct ClKernelRelease {
+    void operator()(cl_kernel h) const {
+        clReleaseKernel(h);
+    }
+};
+struct ClEventRelease {
+    void operator()(cl_event h) const {
+        clReleaseEvent(h);
+    }
+};
+
+using ClContext = ClHandle<cl_context, ClContextRelease>;
+using ClProgram = ClHandle<cl_program, ClProgramRelease>;
+using ClCommandQueue = ClHandle<cl_command_queue, ClQueueRelease>;
+using ClKernel = ClHandle<cl_kernel, ClKernelRelease>;
+using ClEvent = ClHandle<cl_event, ClEventRelease>;
+
 struct SharedContext {
     cl_platform_id platform = nullptr;
     cl_device_id device = nullptr;
-    cl_context context = nullptr;
-    cl_program program = nullptr;
+    ClContext context;
+    ClProgram program;
     bool ioCoherentHostPtr = false;
     bool dmabufHostPtr = false;
     bool ionHostPtr = false;
@@ -183,16 +255,16 @@ struct SharedContext {
         ionHostPtr = extHostPtr && utility::hasExtensionToken(extensions, "cl_qcom_ion_host_ptr");
     #endif
 #endif
-        context = clCreateContext(nullptr, 1, &device, nullptr, nullptr, &status);
+        context.reset(clCreateContext(nullptr, 1, &device, nullptr, nullptr, &status));
         utility::checkStatus(status, "clCreateContext");
         const char* source = kKernelSource;
-        program = clCreateProgramWithSource(context, 1, &source, nullptr, &status);
+        program.reset(clCreateProgramWithSource(context.get(), 1, &source, nullptr, &status));
         utility::checkStatus(status, "clCreateProgramWithSource");
-        status = clBuildProgram(program, 1, &device, nullptr, nullptr, nullptr);
+        status = clBuildProgram(program.get(), 1, &device, nullptr, nullptr, nullptr);
         if(status != CL_SUCCESS) {
             std::ostringstream error;
             error << "clBuildProgram failed with OpenCL error " << status;
-            const std::string buildLog = utility::getBuildLog(program, device);
+            const std::string buildLog = utility::getBuildLog(program.get(), device);
             if(!buildLog.empty()) error << '\n' << buildLog;
             throw utility::ClExecutionError(error.str());
         }
@@ -204,32 +276,6 @@ struct SharedContext {
     }
 };
 
-struct ReusableBuffer {
-    cl_mem buffer = nullptr;
-    std::size_t sizeBytes = 0;
-    cl_mem_flags flags = 0;
-    const void* hostPtr = nullptr;  // zero-copy imports only
-    int dmaBufFd = -1;
-
-    ReusableBuffer() = default;
-    ReusableBuffer(const ReusableBuffer&) = delete;
-    ReusableBuffer& operator=(const ReusableBuffer&) = delete;
-    ~ReusableBuffer() {
-        release();
-    }
-    void release() {
-        if(buffer != nullptr) clReleaseMemObject(buffer);
-        buffer = nullptr;
-        sizeBytes = 0;
-        flags = 0;
-        hostPtr = nullptr;
-        dmaBufFd = -1;
-    }
-    bool matches(std::size_t bytes, cl_mem_flags wantedFlags, const void* wantedHostPtr) const {
-        return buffer != nullptr && sizeBytes == bytes && flags == wantedFlags && hostPtr == wantedHostPtr;
-    }
-};
-
 struct InputBinding {
     cl_mem buffer = nullptr;
     cl_int offsetBytes = 0;
@@ -238,20 +284,25 @@ struct InputBinding {
 class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
    public:
     OpenClPointCloudBackend(std::uint32_t gpuDevice, std::shared_ptr<spdlog::logger> log) : shared(SharedContext::get()), logger(std::move(log)) {
-        (void)gpuDevice;  // the RVC4 has a single GPU
+        (void)gpuDevice;
         cl_int status = CL_SUCCESS;
 #if CL_TARGET_OPENCL_VERSION >= 200
         const cl_queue_properties queueProperties[] = {CL_QUEUE_PROPERTIES, CL_QUEUE_PROFILING_ENABLE, 0};
-        queue = clCreateCommandQueueWithProperties(shared->context, shared->device, queueProperties, &status);
+        queue.reset(clCreateCommandQueueWithProperties(shared->context.get(), shared->device, queueProperties, &status));
 #else
-        queue = clCreateCommandQueue(shared->context, shared->device, CL_QUEUE_PROFILING_ENABLE, &status);
+        queue.reset(clCreateCommandQueue(shared->context.get(), shared->device, CL_QUEUE_PROFILING_ENABLE, &status));
 #endif
         utility::checkStatus(status, "clCreateCommandQueue");
-        kernel = clCreateKernel(shared->program, "depth_to_points", &status);
+        kernel.reset(clCreateKernel(shared->program.get(), "depth_to_points", &status));
         utility::checkStatus(status, "clCreateKernel(depth_to_points)");
-        coloredKernel = clCreateKernel(shared->program, "depth_to_points_colored", &status);
+        coloredKernel.reset(clCreateKernel(shared->program.get(), "depth_to_points_colored", &status));
         utility::checkStatus(status, "clCreateKernel(depth_to_points_colored)");
-        selfTest();
+        try {
+            selfTest();
+        } catch(...) {
+            finishAndUnmap();
+            throw;
+        }
         if(logger) {
             logger->info("PointCloud GPU backend ready (OpenCL{}{}, {} output)",
                          shared->dmabufHostPtr ? ", dma-buf import" : (shared->ionHostPtr ? ", ION import" : ", staged copies"),
@@ -261,34 +312,21 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
     }
 
     ~OpenClPointCloudBackend() override {
-        if(queue != nullptr) clFinish(queue);
-        unmapOutput();
-        zeroCopyInputs.clear();
-        stagedDepth.release();
-        stagedColor.release();
-        rays.release();
-        transform.release();
-        output.release();
-        outputMemory.reset();
-        if(clearKernel) clReleaseKernel(clearKernel);
-        if(insertKernel) clReleaseKernel(insertKernel);
-        if(reduceKernel) clReleaseKernel(reduceKernel);
-        if(coloredKernel != nullptr) clReleaseKernel(coloredKernel);
-        if(kernel != nullptr) clReleaseKernel(kernel);
-        if(queue != nullptr) clReleaseCommandQueue(queue);
+        finishAndUnmap();
     }
 
     const Point3f* computeDense(const Geometry& geometry, const std::uint8_t* depthData, const std::shared_ptr<Memory>& depthMemory) override {
         const std::size_t count = static_cast<std::size_t>(geometry.width) * geometry.height;
         if(count == 0) return nullptr;
         unmapOutput();
+        pendingUploads.clear();
         prepareConstants(geometry, count);
         const auto depth = bindInput(depthData, depthMemory, count * sizeof(std::uint16_t), stagedDepth);
         releaseVoxels();
         ensureOutput(count * sizeof(Point3f));
 
         bindProjection(geometry, depth, nullptr, output.buffer, count, geometry.markInvalid ? std::numeric_limits<float>::quiet_NaN() : 0);
-        return static_cast<const Point3f*>(run(kernel, count, count * sizeof(Point3f)));
+        return static_cast<const Point3f*>(run(kernel.get(), count, count * sizeof(Point3f)));
     }
 
     const Point3fRGBA* computeDenseColored(const Geometry& geometry,
@@ -300,6 +338,7 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
         const std::size_t count = static_cast<std::size_t>(geometry.width) * geometry.height;
         if(count == 0) return nullptr;
         unmapOutput();
+        pendingUploads.clear();
         prepareConstants(geometry, count);
         const auto depth = bindInput(depthData, depthMemory, count * sizeof(std::uint16_t), stagedDepth);
         const auto color = bindInput(colorData, colorMemory, count * 3, stagedColor);
@@ -307,13 +346,14 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
         ensureOutput(count * sizeof(Point3fRGBA));
 
         bindProjection(geometry, depth, &color, output.buffer, count, geometry.markInvalid ? std::numeric_limits<float>::quiet_NaN() : 0);
-        return static_cast<const Point3fRGBA*>(run(coloredKernel, count, count * sizeof(Point3fRGBA)));
+        return static_cast<const Point3fRGBA*>(run(coloredKernel.get(), count, count * sizeof(Point3fRGBA)));
     }
 
     bool computeVoxels(const Geometry& geometry, const ImgFrame& depthFrame, const ImgFrame* colorFrame, float edge, std::vector<uint8_t>& data) override {
         const size_t count = static_cast<size_t>(geometry.width) * geometry.height;
         if(!count) return false;
         unmapOutput();
+        pendingUploads.clear();
         prepareConstants(geometry, count);
         const auto depth = bindInput(depthFrame.getData().data(), depthFrame.data, count * sizeof(uint16_t), stagedDepth);
         InputBinding color;
@@ -321,11 +361,11 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
         const cl_int stride = colorFrame ? 4 : 3;
         size_t slots = 1;
         while(slots < 2 * count) slots *= 2;
-        auto allocate = [&](ReusableBuffer& buf, size_t bytes) {
+        auto allocate = [&](utility::CachedBuffer& buf, size_t bytes) {
             if(buf.sizeBytes == bytes) return;
             buf.release();
             cl_int status;
-            buf.buffer = clCreateBuffer(shared->context, CL_MEM_READ_WRITE, bytes, nullptr, &status);
+            buf.buffer = clCreateBuffer(shared->context.get(), CL_MEM_READ_WRITE, bytes, nullptr, &status);
             utility::checkStatus(status, "clCreateBuffer(voxels)");
             buf.sizeBytes = bytes;
         };
@@ -337,46 +377,49 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
         allocate(numCells, sizeof(cl_int));
         if(!clearKernel) {
             cl_int status;
-            clearKernel = clCreateKernel(shared->program, "clear_voxels", &status);
+            ClKernel clear(clCreateKernel(shared->program.get(), "clear_voxels", &status));
             utility::checkStatus(status, "clCreateKernel(clear_voxels)");
-            insertKernel = clCreateKernel(shared->program, "insert_voxels", &status);
+            ClKernel insert(clCreateKernel(shared->program.get(), "insert_voxels", &status));
             utility::checkStatus(status, "clCreateKernel(insert_voxels)");
-            reduceKernel = clCreateKernel(shared->program, "reduce_voxels", &status);
+            ClKernel reduce(clCreateKernel(shared->program.get(), "reduce_voxels", &status));
             utility::checkStatus(status, "clCreateKernel(reduce_voxels)");
+            clearKernel = std::move(clear);
+            insertKernel = std::move(insert);
+            reduceKernel = std::move(reduce);
         }
         bindProjection(geometry, depth, colorFrame ? &color : nullptr, dense.buffer, count, std::numeric_limits<float>::quiet_NaN());
         auto launch = [&](cl_kernel k, size_t n) {
-            utility::checkStatus(clEnqueueNDRangeKernel(queue, k, 1, nullptr, &n, nullptr, 0, nullptr, nullptr), "clEnqueueNDRangeKernel(voxels)");
+            utility::checkStatus(clEnqueueNDRangeKernel(queue.get(), k, 1, nullptr, &n, nullptr, 0, nullptr, nullptr), "clEnqueueNDRangeKernel(voxels)");
         };
-        setArg(clearKernel, 0, owners.buffer);
-        setArg(clearKernel, 1, heads.buffer);
-        setArg(clearKernel, 2, numCells.buffer);
-        launch(clearKernel, slots);
-        launch(colorFrame ? coloredKernel : kernel, count);
-        setArg(insertKernel, 0, dense.buffer);
-        setArg(insertKernel, 1, owners.buffer);
-        setArg(insertKernel, 2, heads.buffer);
-        setArg(insertKernel, 3, links.buffer);
-        setArg(insertKernel, 4, static_cast<cl_int>(slots - 1));
-        setArg(insertKernel, 5, edge);
-        setArg(insertKernel, 6, stride);
-        setArg(insertKernel, 7, numCells.buffer);
-        launch(insertKernel, count);
-        setArg(reduceKernel, 0, dense.buffer);
-        setArg(reduceKernel, 1, heads.buffer);
-        setArg(reduceKernel, 2, links.buffer);
-        setArg(reduceKernel, 3, centroids.buffer);
-        setArg(reduceKernel, 4, numCells.buffer);
-        setArg(reduceKernel, 5, stride);
-        launch(reduceKernel, slots);
+        setArg(clearKernel.get(), 0, owners.buffer);
+        setArg(clearKernel.get(), 1, heads.buffer);
+        setArg(clearKernel.get(), 2, numCells.buffer);
+        launch(clearKernel.get(), slots);
+        launch(colorFrame ? coloredKernel.get() : kernel.get(), count);
+        setArg(insertKernel.get(), 0, dense.buffer);
+        setArg(insertKernel.get(), 1, owners.buffer);
+        setArg(insertKernel.get(), 2, heads.buffer);
+        setArg(insertKernel.get(), 3, links.buffer);
+        setArg(insertKernel.get(), 4, static_cast<cl_int>(slots - 1));
+        setArg(insertKernel.get(), 5, edge);
+        setArg(insertKernel.get(), 6, stride);
+        setArg(insertKernel.get(), 7, numCells.buffer);
+        launch(insertKernel.get(), count);
+        setArg(reduceKernel.get(), 0, dense.buffer);
+        setArg(reduceKernel.get(), 1, heads.buffer);
+        setArg(reduceKernel.get(), 2, links.buffer);
+        setArg(reduceKernel.get(), 3, centroids.buffer);
+        setArg(reduceKernel.get(), 4, numCells.buffer);
+        setArg(reduceKernel.get(), 5, stride);
+        launch(reduceKernel.get(), slots);
         cl_uint kept = 0;
-        utility::checkStatus(clEnqueueReadBuffer(queue, numCells.buffer, CL_TRUE, 0, sizeof(kept), &kept, 0, nullptr, nullptr), "clEnqueueReadBuffer(count)");
-        for(auto event : pendingUploads) clReleaseEvent(event);
+        utility::checkStatus(clEnqueueReadBuffer(queue.get(), numCells.buffer, CL_TRUE, 0, sizeof(kept), &kept, 0, nullptr, nullptr),
+                             "clEnqueueReadBuffer(count)");
         pendingUploads.clear();
         if(kept > count) return false;
         data.resize(kept * stride * sizeof(float));
         if(kept)
-            utility::checkStatus(clEnqueueReadBuffer(queue, centroids.buffer, CL_TRUE, 0, data.size(), data.data(), 0, nullptr, nullptr),
+            utility::checkStatus(clEnqueueReadBuffer(queue.get(), centroids.buffer, CL_TRUE, 0, data.size(), data.data(), 0, nullptr, nullptr),
                                  "clEnqueueReadBuffer(centroids)");
         if(!voxelsReported && logger) logger->info("PointCloud GPU backend computes voxels");
         voxelsReported = true;
@@ -384,12 +427,25 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
     }
 
    private:
+    void finishAndUnmap() noexcept {
+        if(queue) clFinish(queue.get());
+        try {
+            unmapOutput();
+        } catch(const std::exception& ex) {
+            if(logger) logger->warn("PointCloud GPU backend: could not end the CPU access to the output ({})", ex.what());
+        } catch(...) {
+            if(logger) logger->warn("PointCloud GPU backend: could not end the CPU access to the output");
+        }
+        if(queue) clFinish(queue.get());
+        pendingUploads.clear();
+    }
+
     void releaseVoxels() {
         for(auto* buffer : {&dense, &centroids, &owners, &heads, &links, &numCells}) buffer->release();
     }
 
     void bindProjection(const Geometry& geometry, InputBinding depth, const InputBinding* color, cl_mem target, size_t count, float invalidZ) {
-        auto k = color ? coloredKernel : kernel;
+        auto k = color ? coloredKernel.get() : kernel.get();
         cl_uint arg = 0;
         setArg(k, arg++, depth.buffer);
         setArg(k, arg++, static_cast<cl_int>(depth.offsetBytes / sizeof(uint16_t)));
@@ -415,12 +471,12 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
 
     void prepareConstants(const Geometry& geometry, std::size_t count) {
         const std::size_t rayBytes = count * 2 * sizeof(float);  // Point2f is more than two floats: the table is packed into float2 pairs
-        if(!rays.matches(rayBytes, CL_MEM_READ_ONLY, nullptr) || raysVersion != geometry.raysVersion) {
-            if(!rays.matches(rayBytes, CL_MEM_READ_ONLY, nullptr)) {
+        if(!rays.matches(rayBytes, CL_MEM_READ_ONLY, false, nullptr, -1, nullptr) || raysVersion != geometry.raysVersion) {
+            if(!rays.matches(rayBytes, CL_MEM_READ_ONLY, false, nullptr, -1, nullptr)) {
                 rays.release();
                 utility::validateBufferSize(shared->device, rayBytes, "clCreateBuffer(rays)");
                 cl_int status = CL_SUCCESS;
-                rays.buffer = clCreateBuffer(shared->context, CL_MEM_READ_ONLY, rayBytes, nullptr, &status);
+                rays.buffer = clCreateBuffer(shared->context.get(), CL_MEM_READ_ONLY, rayBytes, nullptr, &status);
                 utility::checkStatus(status, "clCreateBuffer(rays)");
                 rays.sizeBytes = rayBytes;
                 rays.flags = CL_MEM_READ_ONLY;
@@ -431,7 +487,7 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
                 packedRays[2 * i] = geometry.rays[i].x;
                 packedRays[2 * i + 1] = geometry.rays[i].y;
             }
-            utility::checkStatus(clEnqueueWriteBuffer(queue, rays.buffer, CL_TRUE, 0, rayBytes, packedRays.data(), 0, nullptr, nullptr),
+            utility::checkStatus(clEnqueueWriteBuffer(queue.get(), rays.buffer, CL_TRUE, 0, rayBytes, packedRays.data(), 0, nullptr, nullptr),
                                  "clEnqueueWriteBuffer(rays)");
             raysVersion = geometry.raysVersion;
         }
@@ -444,14 +500,14 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
         }
         if(transform.buffer == nullptr) {
             cl_int status = CL_SUCCESS;
-            transform.buffer = clCreateBuffer(shared->context, CL_MEM_READ_ONLY, sizeof(flat), nullptr, &status);
+            transform.buffer = clCreateBuffer(shared->context.get(), CL_MEM_READ_ONLY, sizeof(flat), nullptr, &status);
             utility::checkStatus(status, "clCreateBuffer(transform)");
             transform.sizeBytes = sizeof(flat);
             transform.flags = CL_MEM_READ_ONLY;
             transformValid = false;
         }
         if(!transformValid || flat != currentTransform) {
-            utility::checkStatus(clEnqueueWriteBuffer(queue, transform.buffer, CL_TRUE, 0, sizeof(flat), flat.data(), 0, nullptr, nullptr),
+            utility::checkStatus(clEnqueueWriteBuffer(queue.get(), transform.buffer, CL_TRUE, 0, sizeof(flat), flat.data(), 0, nullptr, nullptr),
                                  "clEnqueueWriteBuffer(transform)");
             currentTransform = flat;
             transformValid = true;
@@ -461,6 +517,7 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
     void ensureOutput(std::size_t bytes) {  // Own cached dma-buf: CL_MEM_ALLOC_HOST_PTR maps uncached here, too slow to read 12 MB
         if(output.buffer != nullptr && output.sizeBytes == bytes) return;
         unmapOutput();
+        if(output.buffer != nullptr && queue) clFinish(queue.get());
         output.release();
         outputMemory.reset();
         utility::validateBufferSize(shared->device, bytes, "clCreateBuffer(points)");
@@ -483,6 +540,8 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
                         output.flags = flags;
                         output.hostPtr = info->hostPtr;
                         output.dmaBufFd = info->dmaBufFd;
+                        output.usesExternalImport = true;
+                        output.externalMemory = info->allocationOwner;
                         outputMemory = std::move(memory);
                         return;
                     }
@@ -497,13 +556,13 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
             outputImportWarned = true;
         }
 #endif
-        output.buffer = clCreateBuffer(shared->context, CL_MEM_WRITE_ONLY | CL_MEM_ALLOC_HOST_PTR, bytes, nullptr, &status);
+        output.buffer = clCreateBuffer(shared->context.get(), CL_MEM_WRITE_ONLY | CL_MEM_ALLOC_HOST_PTR, bytes, nullptr, &status);
         utility::checkStatus(status, "clCreateBuffer(points)");
         output.sizeBytes = bytes;
         output.flags = CL_MEM_WRITE_ONLY | CL_MEM_ALLOC_HOST_PTR;
     }
 
-    InputBinding bindInput(const std::uint8_t* data, const std::shared_ptr<Memory>& memory, std::size_t requiredBytes, ReusableBuffer& staged) {
+    InputBinding bindInput(const std::uint8_t* data, const std::shared_ptr<Memory>& memory, std::size_t requiredBytes, utility::CachedBuffer& staged) {
 #if POINTCLOUD_GPU_ZERO_COPY
         if(memory && (shared->dmabufHostPtr || shared->ionHostPtr)) {
             if(auto offsetMemory = std::dynamic_pointer_cast<OffsetMemory>(memory)) {
@@ -511,27 +570,27 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
                     const std::size_t totalBytes = offsetMemory->getData().size();
                     const std::size_t offset = offsetMemory->getOffset();
                     if(offset + requiredBytes <= totalBytes && offset <= static_cast<std::size_t>(std::numeric_limits<cl_int>::max()) && offset % 4 == 0) {
-                        if(auto* imported = importZeroCopy(*info, totalBytes)) {
-                            return {imported->buffer, static_cast<cl_int>(offset)};
+                        if(cl_mem imported = importZeroCopy(*info, totalBytes)) {
+                            return {imported, static_cast<cl_int>(offset)};
                         }
                     }
                 }
             }
         }
 #endif
-        if(!staged.matches(requiredBytes, CL_MEM_READ_ONLY, nullptr)) {
+        if(!staged.matches(requiredBytes, CL_MEM_READ_ONLY, false, nullptr, -1, nullptr)) {
             staged.release();
             utility::validateBufferSize(shared->device, requiredBytes, "clCreateBuffer(input)");
             cl_int status = CL_SUCCESS;
-            staged.buffer = clCreateBuffer(shared->context, CL_MEM_READ_ONLY, requiredBytes, nullptr, &status);
+            staged.buffer = clCreateBuffer(shared->context.get(), CL_MEM_READ_ONLY, requiredBytes, nullptr, &status);
             utility::checkStatus(status, "clCreateBuffer(input)");
             staged.sizeBytes = requiredBytes;
             staged.flags = CL_MEM_READ_ONLY;
         }
-        cl_event uploadEvent = nullptr;
-        utility::checkStatus(clEnqueueWriteBuffer(queue, staged.buffer, CL_FALSE, 0, requiredBytes, data, 0, nullptr, &uploadEvent),
+        ClEvent uploadEvent;
+        utility::checkStatus(clEnqueueWriteBuffer(queue.get(), staged.buffer, CL_FALSE, 0, requiredBytes, data, 0, nullptr, uploadEvent.put()),
                              "clEnqueueWriteBuffer(input)");
-        pendingUploads.push_back(uploadEvent);
+        pendingUploads.push_back(std::move(uploadEvent));
         return {staged.buffer, 0};
     }
 
@@ -546,7 +605,7 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
             hostPtr.ext_host_ptr.host_cache_policy = info.hostCachePolicy;
             hostPtr.dmabuf_filedesc = info.dmaBufFd;
             hostPtr.dmabuf_hostptr = info.hostPtr;
-            buffer = clCreateBuffer(shared->context, flags, totalBytes, &hostPtr, &status);
+            buffer = clCreateBuffer(shared->context.get(), flags, totalBytes, &hostPtr, &status);
     #endif
         } else if(shared->ionHostPtr) {
     #if defined(CL_MEM_ION_HOST_PTR_QCOM)
@@ -555,7 +614,7 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
             hostPtr.ext_host_ptr.host_cache_policy = info.hostCachePolicy;
             hostPtr.ion_filedesc = info.dmaBufFd;
             hostPtr.ion_hostptr = info.hostPtr;
-            buffer = clCreateBuffer(shared->context, flags, totalBytes, &hostPtr, &status);
+            buffer = clCreateBuffer(shared->context.get(), flags, totalBytes, &hostPtr, &status);
     #endif
         } else {
             status = CL_INVALID_OPERATION;
@@ -567,43 +626,43 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
         return buffer;
     }
 
-    ReusableBuffer* importZeroCopy(utility::ExternalMemoryInfo info, std::size_t totalBytes) {
+    cl_mem importZeroCopy(utility::ExternalMemoryInfo info, std::size_t totalBytes) {
         const cl_mem_flags flags = CL_MEM_READ_ONLY | CL_MEM_USE_HOST_PTR | CL_MEM_EXT_HOST_PTR_QCOM;
-        for(auto& cached : zeroCopyInputs) {
-            if(cached->matches(totalBytes, flags, info.hostPtr) && cached->dmaBufFd == info.dmaBufFd) return cached.get();
-        }
-        if(zeroCopyInputs.size() >= 16) zeroCopyInputs.clear();  // Frame pools rotate over a handful of buffers
+        auto& cached = utility::findImport(zeroCopyInputs, totalBytes, flags, info.hostPtr, info.dmaBufFd, info.allocationOwner);
+        if(cached.buffer != nullptr) return cached.buffer;
     #if defined(CL_MEM_HOST_IOCOHERENT_QCOM)
         if(shared->ioCoherentHostPtr) info.hostCachePolicy = CL_MEM_HOST_IOCOHERENT_QCOM;
     #endif
         cl_int status = CL_SUCCESS;
         cl_mem buffer = createImportedBuffer(flags, info, totalBytes, status);
         if(status != CL_SUCCESS || buffer == nullptr) {
+            zeroCopyInputs.pop_back();
             if(logger && !zeroCopyWarned) {
                 logger->warn("PointCloud GPU backend: zero-copy import failed with OpenCL error {}; using staged copies", status);
                 zeroCopyWarned = true;
             }
             return nullptr;
         }
-        auto cached = std::make_unique<ReusableBuffer>();
-        cached->buffer = buffer;
-        cached->sizeBytes = totalBytes;
-        cached->flags = flags;
-        cached->hostPtr = info.hostPtr;
-        cached->dmaBufFd = info.dmaBufFd;
-        zeroCopyInputs.push_back(std::move(cached));
-        return zeroCopyInputs.back().get();
+        cached.buffer = buffer;
+        cached.sizeBytes = totalBytes;
+        cached.flags = flags;
+        cached.hostPtr = info.hostPtr;
+        cached.dmaBufFd = info.dmaBufFd;
+        cached.usesExternalImport = true;
+        cached.externalMemory = info.allocationOwner;
+        return buffer;
     }
 #endif
 
     const void* run(cl_kernel k, std::size_t count, std::size_t bytes) {
         const std::size_t global = count;
-        cl_event kernelEvent = nullptr;
-        cl_event mapEvent = nullptr;
-        utility::checkStatus(clEnqueueNDRangeKernel(queue, k, 1, nullptr, &global, nullptr, 0, nullptr, &kernelEvent), "clEnqueueNDRangeKernel");
+        ClEvent kernelEvent;
+        ClEvent mapEvent;
+        utility::checkStatus(clEnqueueNDRangeKernel(queue.get(), k, 1, nullptr, &global, nullptr, 0, nullptr, kernelEvent.put()), "clEnqueueNDRangeKernel");
         cl_int status = CL_SUCCESS;
-        mappedOutput = clEnqueueMapBuffer(queue, output.buffer, CL_TRUE, CL_MAP_READ, 0, bytes, 0, nullptr, &mapEvent, &status);
+        void* const mapped = clEnqueueMapBuffer(queue.get(), output.buffer, CL_TRUE, CL_MAP_READ, 0, bytes, 0, nullptr, mapEvent.put(), &status);
         utility::checkStatus(status, "clEnqueueMapBuffer(points)");
+        mappedOutput = mapped;
         if(outputMemory) {
             if(!outputIoCoherent) {
                 outputMemory->syncStartCpuAccess(DmaHeapMemory::CpuSyncAccess::Read);
@@ -611,20 +670,28 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
             }
             mappedOutput = outputMemory->getData().data();
         }
-        recordProfile(kernelEvent, mapEvent, count);
+        recordProfile(kernelEvent.get(), mapEvent.get(), count);
         return mappedOutput;
     }
 
     void unmapOutput() {
-        if(cpuAccessActive && outputMemory) {
-            outputMemory->syncEndCpuAccess(DmaHeapMemory::CpuSyncAccess::Read);
+        const bool endCpuAccess = std::exchange(cpuAccessActive, false);
+        void* const mapped = std::exchange(mappedOutput, nullptr);
+        auto unmapBuffer = [&]() noexcept {
+            if(mapped != nullptr && output.buffer != nullptr && queue) {
+                void* const unmapPtr = outputMemory ? static_cast<void*>(outputMemory->getData().data()) : mapped;
+                clEnqueueUnmapMemObject(queue.get(), output.buffer, unmapPtr, 0, nullptr, nullptr);
+            }
+        };
+        if(endCpuAccess && outputMemory) {
+            try {
+                outputMemory->syncEndCpuAccess(DmaHeapMemory::CpuSyncAccess::Read);
+            } catch(...) {
+                unmapBuffer();
+                throw;
+            }
         }
-        cpuAccessActive = false;
-        if(mappedOutput != nullptr && output.buffer != nullptr) {
-            void* mapped = outputMemory ? static_cast<void*>(outputMemory->getData().data()) : mappedOutput;  // The map returned the import's host pointer
-            clEnqueueUnmapMemObject(queue, output.buffer, mapped, 0, nullptr, nullptr);
-        }
-        mappedOutput = nullptr;
+        unmapBuffer();
     }
 
     static double eventMilliseconds(cl_event event) {
@@ -635,16 +702,13 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
     }
 
     void recordProfile(cl_event kernelEvent, cl_event mapEvent, std::size_t count) {
-        for(cl_event upload : pendingUploads) {
-            profileUploadMs += eventMilliseconds(upload);
-            clReleaseEvent(upload);
+        for(const auto& upload : pendingUploads) {
+            profileUploadMs += eventMilliseconds(upload.get());
         }
         profileZeroCopyFrames += pendingUploads.empty() ? 1 : 0;
         pendingUploads.clear();
         profileKernelMs += eventMilliseconds(kernelEvent);
         profileMapMs += eventMilliseconds(mapEvent);
-        clReleaseEvent(kernelEvent);
-        clReleaseEvent(mapEvent);
         if(++profileFrames >= PROFILE_INTERVAL) {
             if(logger) {
                 logger->debug("PointCloud GPU: {} points, per frame upload {:.2f} ms, kernel {:.2f} ms, map {:.2f} ms ({} of {} frames imported zero-copy)",
@@ -708,20 +772,20 @@ class OpenClPointCloudBackend : public node::internal::PointCloudGpuBackend {
 
     std::shared_ptr<SharedContext> shared;
     std::shared_ptr<spdlog::logger> logger;
-    cl_command_queue queue = nullptr;
-    cl_kernel kernel = nullptr;
-    cl_kernel coloredKernel = nullptr;
-    cl_kernel clearKernel = nullptr, insertKernel = nullptr, reduceKernel = nullptr;
-    ReusableBuffer dense, centroids, owners, heads, links, numCells;
+    ClCommandQueue queue;
+    ClKernel kernel;
+    ClKernel coloredKernel;
+    ClKernel clearKernel, insertKernel, reduceKernel;
+    std::shared_ptr<DmaHeapMemory> outputMemory;  // Declared before output so output's cl_mem releases first
+    utility::CachedBuffer dense, centroids, owners, heads, links, numCells;
     bool voxelsReported = false;
-    ReusableBuffer rays, transform, output, stagedDepth, stagedColor;
-    std::vector<std::unique_ptr<ReusableBuffer>> zeroCopyInputs;
+    utility::CachedBuffer rays, transform, output, stagedDepth, stagedColor;
+    utility::ImportedBuffers zeroCopyInputs;
     void* mappedOutput = nullptr;
-    std::shared_ptr<DmaHeapMemory> outputMemory;  // set when the output is a zero-copy dma-buf
     bool cpuAccessActive = false;
     bool outputIoCoherent = false;
     bool outputImportWarned = false;
-    std::vector<cl_event> pendingUploads;
+    std::vector<ClEvent> pendingUploads;
     static constexpr unsigned PROFILE_INTERVAL = 30;
     unsigned profileFrames = 0;
     unsigned profileZeroCopyFrames = 0;

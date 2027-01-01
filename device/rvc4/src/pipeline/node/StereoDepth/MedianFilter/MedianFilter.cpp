@@ -1,12 +1,20 @@
 #include "MedianFilter.hpp"
 
-#include <cassert>
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
-#include <opencv2/calib3d.hpp>
+#include <stdexcept>
+
+#include "imgproc/Filter.hpp"
 
 namespace dai2 {
+
+namespace {
+
+dai::imgproc::ImageView disparityView(const dai::ImgFrame& frame) {
+    auto data = frame.data->getData();
+    const int width = static_cast<int>(frame.getWidth()), height = static_cast<int>(frame.getHeight());
+    return dai::imgproc::ImageView::wrap(data.data(), data.size(), width, height, std::int64_t{width} * 2, dai::imgproc::Elem::U16, 1);
+}
+
+}  // namespace
 
 MedianFilter::MedianFilter() {}
 
@@ -16,9 +24,7 @@ int MedianFilter::Init() {
 
 MedianFilter::~MedianFilter() {}
 
-void MedianFilter::process(std::shared_ptr<dai::ImgFrame>& disparityFrame, int medianSize) {
-    cv::Mat cvDisparity = cv::Mat(disparityFrame->getHeight(), disparityFrame->getWidth(), CV_16UC1, disparityFrame->data->getData().data());
-
+void MedianFilter::process(const dai::ImgFrame& disparityFrame, dai::ImgFrame& outFrame, int medianSize) {
     if(medianSize % 2 == 0) {
         throw std::runtime_error("Median filter size must be odd");
     }
@@ -26,10 +32,9 @@ void MedianFilter::process(std::shared_ptr<dai::ImgFrame>& disparityFrame, int m
         throw std::runtime_error("Median filter size must be <= 5");
     }
 
-    cv::Mat cvDisparityFiltered = cv::Mat(disparityFrame->getHeight(), disparityFrame->getWidth(), CV_16UC1);
-    cv::medianBlur(cvDisparity, cvDisparityFiltered, medianSize);
-
-    std::memcpy(disparityFrame->data->getData().data(), cvDisparityFiltered.data, cvDisparityFiltered.total() * cvDisparityFiltered.elemSize());
+    outFrame.setMetadata(disparityFrame);
+    if(disparityFrame.getWidth() == 0 || disparityFrame.getHeight() == 0) return;
+    dai::imgproc::medianBlur(disparityView(disparityFrame), disparityView(outFrame), medianSize);
 }
 
 }  // namespace dai2

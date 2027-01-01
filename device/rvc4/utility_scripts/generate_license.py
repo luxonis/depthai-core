@@ -50,7 +50,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--version", required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--fwp-archive", type=Path, default=None)
-    parser.add_argument("--manifest-root", type=Path, default=None, help="Directory of vcpkg.json (default: the repository root)")
     parser.add_argument("--triplet", default="rvc4")
     parser.add_argument("--vcpkg-root", type=Path, default=repo_root / "vcpkg")
     parser.add_argument("--install-root", type=Path, default=repo_root / "build_docker_arm64_rvc4" / "vcpkg_installed")
@@ -78,11 +77,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--license-output", type=Path, required=True)
     parser.add_argument("--spdx-output", type=Path, default=None)
     parser.add_argument("--cyclonedx-output", type=Path, default=None)
-    parser.add_argument(
-        "--generated-at",
-        default=None,
-        help="Optional ISO-8601 timestamp. Defaults to the current UTC time.",
-    )
     return parser.parse_args()
 
 
@@ -120,7 +114,6 @@ def collect_packages(args: argparse.Namespace) -> dict[str, Any]:
         str(collector),
         "--repo-root",
         str(args.repo_root),
-        *(["--manifest-root", str(args.manifest_root)] if args.manifest_root else []),
         "--triplet",
         args.triplet,
         "--vcpkg-root",
@@ -129,7 +122,6 @@ def collect_packages(args: argparse.Namespace) -> dict[str, Any]:
         str(args.install_root),
         "--output",
         str(output_path),
-        "--skip-license-report",
     ]
     if args.private_module_root:
         cmd += ["--private-module-root", str(args.private_module_root)]
@@ -147,13 +139,7 @@ def collect_packages(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def package_license(package: dict[str, Any]) -> str:
-    return (
-        package.get("license_expression")
-        or package.get("inferred_license_expression")
-        or package.get("license_concluded")
-        or package.get("license_declared")
-        or NOASSERTION
-    )
+    return package.get("license_expression") or NOASSERTION
 
 
 def package_version(package: dict[str, Any]) -> str | None:
@@ -264,7 +250,7 @@ def generate_license_bundle(
     vcpkg_ports: VcpkgPorts | None = None,
 ) -> str:
     packages = sorted_packages(payload)
-    if vendor_license_text:  # The vendor license text lists its own third-party components
+    if vendor_license_text:
         packages = [package for package in packages if package.get("source_root") != PRIVATE_MODULE_NAME]
     lines = [
         license_text.rstrip(),
@@ -317,9 +303,9 @@ def main() -> int:
     args.repo_root = args.repo_root.resolve()
     args.vcpkg_root = args.vcpkg_root.resolve()
     args.install_root = args.install_root.resolve()
-    generated_at = args.generated_at or dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    generated_at = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
-    payload = collect_packages(args)  # the collector reports the private module that it found (or did not find)
+    payload = collect_packages(args)
 
     license_input = resolve_license_input(args.license_input)
     print(f"Firmware package license preamble: {license_input}")
@@ -332,7 +318,7 @@ def main() -> int:
         print(f"warning: no --vendor-legal-dir: the bundle has no legal files of the {PRIVATE_MODULE_NAME} module", file=sys.stderr)
     vcpkg_ports = VcpkgPorts(
         repo_root=args.repo_root,
-        manifest_root=(args.manifest_root or args.repo_root).resolve(),
+        manifest_root=args.repo_root,
         vcpkg_root=args.vcpkg_root,
         builtin_baseline=(payload.get("vcpkg") or {}).get("registry_builtin_baseline"),
     )

@@ -4,6 +4,7 @@
 
 #include "depthai/pipeline/node/ImageManip.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 
 namespace dai {
 namespace gate {
@@ -32,6 +33,7 @@ class ManipResizer {
 
    public:
     MessageQueue inQ;
+    std::optional<dai::utility::ImageRefinementLookup> refinements;
 
     ManipResizer() = delete;
     ManipResizer(ImageManipConfig cfg, Node::Output& output) : cfg(cfg), outQ(output) {}

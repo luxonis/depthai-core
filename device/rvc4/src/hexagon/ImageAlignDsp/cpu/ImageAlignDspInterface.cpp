@@ -51,7 +51,7 @@ class Session {
     Session(Session&&) = delete;
     Session& operator=(Session&&) = delete;
 
-    uint64_t handle = static_cast<uint64_t>(-1);  // remote_handle64 of the FastRPC session
+    uint64_t handle = static_cast<uint64_t>(-1);
 
    private:
     std::string getURI() {

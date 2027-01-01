@@ -42,8 +42,6 @@ constexpr std::array<LiveCameraTestCase, kNeuralDepthModels.size()> kLiveCameraT
     {dai::DeviceModelZoo::NEURAL_DEPTH_192X120, 55.0f},
 }};
 
-// constexpr auto kDeviceRestartDelay = std::chrono::milliseconds(200);
-
 bool isModelSupported(const std::shared_ptr<dai::DeviceBase>& device, dai::DeviceModelZoo model) {
     const auto supportedModels = device->getSupportedDeviceModels();
     return std::find(supportedModels.begin(), supportedModels.end(), model) != supportedModels.end();
@@ -52,7 +50,6 @@ bool isModelSupported(const std::shared_ptr<dai::DeviceBase>& device, dai::Devic
 void testNeuralDepthModelBasic(dai::DeviceModelZoo model, float minFps) {
     constexpr float kFpsTolerance = 0.2f;
 
-    // std::this_thread::sleep_for(kDeviceRestartDelay);
     dai::Pipeline pipeline;
     auto device = pipeline.getDefaultDevice();
     if(!isModelSupported(device, model)) {
@@ -139,7 +136,6 @@ DepthStats computeDepthStats(const std::shared_ptr<dai::ImgFrame>& depthFrame) {
 }
 
 TEST_CASE("NeuralDepth replay produces expected results") {
-    // std::this_thread::sleep_for(kDeviceRestartDelay);
     dai::Pipeline pipeline;
     auto device = pipeline.getDefaultDevice();
 
@@ -197,7 +193,6 @@ TEST_CASE("NeuralDepth replay produces expected results") {
 }
 
 TEST_CASE("NeuralDepth replay aligns with StereoDepth medians") {
-    // std::this_thread::sleep_for(kDeviceRestartDelay);
     dai::Pipeline pipeline;
     auto device = pipeline.getDefaultDevice();
 
@@ -278,7 +273,6 @@ TEST_CASE("NeuralDepth follows runtime calibration updates") {
     auto disparityQueue = neuralDepth->disparity.createOutputQueue(4, false);
     auto configQueue = neuralDepth->inputConfig.createInputQueue();
 
-    // depth = multiplier / disparity, so depth * disparity recovers the disparity-to-depth multiplier independently of the scene
     auto medianDepthMultiplier = [&](size_t numFrames) {
         constexpr size_t kMaxFrames = 60;
         std::vector<double> multipliers;
@@ -294,7 +288,7 @@ TEST_CASE("NeuralDepth follows runtime calibration updates") {
                 }
             }
             const cv::Mat depthMat = depth->getFrame();
-            const cv::Mat disparityMat = disparity->getFrame();  // 16 subpixel levels
+            const cv::Mat disparityMat = disparity->getFrame();
             const size_t matchesBefore = multipliers.size();
             for(size_t px = 0; px < depthMat.total(); ++px) {
                 const auto depthValue = depthMat.ptr<uint16_t>()[px];

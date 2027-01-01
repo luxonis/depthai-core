@@ -130,7 +130,7 @@ std::chrono::nanoseconds ClockOffsetSynchronizer<Clock>::measureOffset() {
 
 template <typename Clock>
 std::chrono::nanoseconds ClockOffsetSynchronizer<Clock>::computeMedian(const std::deque<std::chrono::nanoseconds>& samples) {
-    DAI_CHECK_IN(!samples.empty());  // Ensure there are samples to compute median, should never be triggered
+    DAI_CHECK_IN(!samples.empty());
     std::vector<std::chrono::nanoseconds> copy(samples.begin(), samples.end());
     size_t mid = copy.size() / 2;
     std::nth_element(copy.begin(), copy.begin() + mid, copy.end());

@@ -1,8 +1,5 @@
-#include <memory>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/GPUStereoConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_gpustereoconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;

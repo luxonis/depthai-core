@@ -57,8 +57,8 @@ double sensorLoad(const IspSensorRequest& req) {
 }
 
 struct ParsedShared {
-    int ingress{-1};       // index into kIngressNames, -1 = unknown token
-    std::vector<int> ifes;  // processor IFE indices
+    int ingress{-1};
+    std::vector<int> ifes;
     bool bps{false};
     bool valid{false};
 };
@@ -161,7 +161,7 @@ IspRouteDecision manualDecision(const IspSensorRequest& req) {
 
 struct Packing {
     bool ok{false};
-    std::map<int, std::pair<int, int>> placement;  // socket -> (pool front end index, ingress slot); pool -1 = Bayer processing stage
+    std::map<int, std::pair<int, int>> placement;
 };
 
 Packing tryPack(const FleetState& base, const std::vector<const IspSensorRequest*>& pooled, bool allowBps) {

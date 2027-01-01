@@ -37,9 +37,6 @@ with dai.Pipeline() as pipeline:
     coverageQueue = dynCalib.coverageOutput.createOutputQueue()
     control = dynCalib.inputControl.createInputQueue()
 
-    device = pipeline.getDefaultDevice()
-    current = device.getCalibration()
-
     pipeline.start()
     time.sleep(1)
     control.send(dai.DynamicCalibrationControl.setPerformanceMode(dai.DynamicCalibrationControl.PerformanceMode.OPTIMIZE_PERFORMANCE))
@@ -66,4 +63,3 @@ with dai.Pipeline() as pipeline:
             if args.apply:
                 control.send(dai.DynamicCalibrationControl.applyCalibration(new))
             break
-    pipeline.stop()

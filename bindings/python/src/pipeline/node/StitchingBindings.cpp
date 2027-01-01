@@ -1,8 +1,4 @@
-#include <pybind11/chrono.h>
-#include <pybind11/stl.h>
-
 #include "Common.hpp"
-#include "NodeBindings.hpp"
 #include "depthai/pipeline/node/Stitching.hpp"
 
 void bind_stitching(pybind11::module& m, void* pCallstack) {
@@ -65,11 +61,9 @@ void bind_stitching(pybind11::module& m, void* pCallstack) {
 
     stitchingNode
         .def_property_readonly(
-            "sync",
-            [](Stitching& node) { return std::static_pointer_cast<dai::node::Sync>(node.sync->shared_from_this()); },  // Subnode<Sync> has no Python type
-            DOC(dai, node, Stitching, sync))
+            "sync", [](Stitching& node) { return std::static_pointer_cast<dai::node::Sync>(node.sync->shared_from_this()); }, DOC(dai, node, Stitching, sync))
         .def_property_readonly(
-            "inputs", [](Stitching& node) { return &node.inputs; }, py::return_value_policy::reference_internal, DOC(dai, node, Stitching, inputs))
+            "inputs", [](Stitching& node) { return &node.inputs; }, DOC(dai, node, Stitching, inputs))
         .def_readonly("out", &Stitching::out, DOC(dai, node, Stitching, out))
         .def_readonly("outSourceMasks", &Stitching::outSourceMasks, DOC(dai, node, Stitching, outSourceMasks))
         .def("build",

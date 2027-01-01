@@ -101,8 +101,6 @@ TEST_CASE("CBA EEPROM reads before startup preserve all camera streams", "[cba_e
     const std::array<std::vector<Socket>, 4> readOrders = {{{Socket::CAM_B}, {Socket::CAM_C}, {Socket::CAM_B, Socket::CAM_C}, {Socket::CAM_C, Socket::CAM_B}}};
     CAPTURE(order);
     SharedCbaFixture fixture;
-    // Each direction and order starts with a fresh device. Missing or empty
-    // EEPROMs must not prevent subsequent camera startup.
     for(const auto socket : readOrders.at(order)) {
         fixture.readAllowingUnavailableCalibration(socket);
     }

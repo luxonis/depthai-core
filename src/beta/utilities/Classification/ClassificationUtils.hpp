@@ -34,7 +34,7 @@ std::shared_ptr<Classifications> createClassificationMessage(const std::vector<s
 
 SequenceScores computeClassificationSequenceScores(ShapedTensorData tensor, bool isSoftmax);
 
-std::shared_ptr<Classifications> createClassificationSequenceMessage(const std::vector<std::string>& classes,  // Ordered by sequence position, never by score
+std::shared_ptr<Classifications> createClassificationSequenceMessage(const std::vector<std::string>& classes,
                                                                      const SequenceScores& scores,
                                                                      const std::vector<std::int32_t>& ignoredIndexes,
                                                                      bool removeDuplicates,
@@ -44,7 +44,7 @@ std::vector<float> getFlattenedTensorData(const dai::NNData& nnData, const std::
 
 ShapedTensorData getShapedTensorData(const dai::NNData& nnData, const std::string& tensorName, std::optional<TensorInfo::StorageOrder> order = std::nullopt);
 
-ShapedTensorData getNchwTensorData(const dai::NNData& nnData, const std::string& tensorName);  // Dequantized FP32; data permuted to NCHW, not re-labeled
+ShapedTensorData getNchwTensorData(const dai::NNData& nnData, const std::string& tensorName);
 
 }  // namespace ClassificationUtils
 }  // namespace utilities

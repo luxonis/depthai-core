@@ -152,17 +152,16 @@ class DynamicCalibrationControl : public Buffer {
      * Only one command may be active at any time. If no command is present,
      * the variant contains `std::monostate`.
      */
-    using Command = std::variant<std::monostate,                      ///< No command
-                                 Commands::Calibrate,                 ///< Run calibration
-                                 Commands::CalibrationQuality,        ///< Run calibration quality check
-                                 Commands::StartCalibration,          ///< Start periodic calibration
-                                 Commands::StopCalibration,           ///< Stop calibration
-                                 Commands::LoadImage,                 ///< Load an image
-                                 Commands::ApplyCalibration,          ///< Apply calibration data
-                                 Commands::ResetData,                 ///< Reset calibration data
-                                 Commands::SetPerformanceMode,        ///< Set performance mode
-                                 Commands::ComputeCalibrationMetrics  ///< Compute reprojection errot and confidence
-                                 >;
+    using Command = std::variant<std::monostate,
+                                 Commands::Calibrate,
+                                 Commands::CalibrationQuality,
+                                 Commands::StartCalibration,
+                                 Commands::StopCalibration,
+                                 Commands::LoadImage,
+                                 Commands::ApplyCalibration,
+                                 Commands::ResetData,
+                                 Commands::SetPerformanceMode,
+                                 Commands::ComputeCalibrationMetrics>;
 
     Command command{};
 

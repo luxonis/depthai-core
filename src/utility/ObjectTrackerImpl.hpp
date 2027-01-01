@@ -10,7 +10,7 @@ namespace impl {
 
 struct TrackerDetection {
     ImgDetection source;
-    Rect roi;  // Remapped pixel coordinates used only for tracking.
+    Rect roi;
 };
 
 class Tracker {

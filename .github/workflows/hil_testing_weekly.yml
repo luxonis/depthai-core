@@ -12,9 +12,13 @@ on:
         type: boolean
         default: true
       test_sanitizers:
-        description: Run sanitizer tests
+        description: Run ASan/UBSan sanitizer tests
         type: boolean
         default: true
+      test_tsan:
+        description: Run TSan tests
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -32,7 +36,9 @@ jobs:
       test_all: ${{ steps.selection.outputs.test_all }}
     steps:
       - id: selection
-        run: echo "test_all=${{ !inputs.test_os && !inputs.test_replay && !inputs.test_sanitizers }}" >> "$GITHUB_OUTPUT"
+        env:
+          TEST_ALL: ${{ !inputs.test_os && !inputs.test_replay && !inputs.test_sanitizers && !inputs.test_tsan }}
+        run: echo "test_all=$TEST_ALL" >> "$GITHUB_OUTPUT"
 
   rvc4-fwp:
     uses: ./.github/workflows/rvc4_fwp.yml
@@ -50,6 +56,7 @@ jobs:
     uses: ./.github/workflows/test_child.yml
     with:
       flavor: "vanilla"
+      test_label: "ci|ci_weekly"
       luxonis_os_versions_to_test: "['1.35.0','1.45.0','1.49.1']"
       luxonis_os_versions_to_test_rgb: "['1.49.1']"
       luxonis_os_versions_to_test_usb: "['1.49.1']"
@@ -65,7 +72,7 @@ jobs:
 
   run_tsan_tests:
     needs: [select_tests, rvc4-fwp]
-    if: inputs.test_sanitizers || needs.select_tests.outputs.test_all == 'true'
+    if: inputs.test_tsan
     uses: ./.github/workflows/test_child.yml
     with:
       flavor: "tsan"
@@ -168,6 +175,8 @@ jobs:
           family: core
           fallback-families: core-tests
 
+      - uses: ./.github/actions/rust-cache
+
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -188,6 +197,7 @@ jobs:
         shell: bash
         run: |
           prefix="$GITHUB_WORKSPACE/depthai_install"
+          # shellcheck disable=SC2046 # pkg-config prints several flags
           g++ -std=c++17 tests/integration/src/main.cpp -o integration-test-no-cmake -I"$prefix/include" $(pkg-config --cflags opencv4) -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -ldepthai-core $(pkg-config --libs opencv4)
           ./integration-test-no-cmake | tee integration-test-no-cmake.log
           grep -q "Frame cols: 2 rows: 2" integration-test-no-cmake.log
@@ -195,12 +205,15 @@ jobs:
   notify_slack:
     needs:
       - select_tests
+      - rvc4-fwp
+      - rvc4-fwp-asan-ubsan
       - run_vanilla_tests
       - run_tsan_tests
       - run_asan-ubsan_tests
       - run_windows_tests
       - run_replay_tests
       - run_vanilla_mac_tests
+      - build_without_cmake
     if: ${{ always() && github.ref_name == 'develop' }}
     runs-on: ['self-hosted', 'testbed-runner']
     steps:
@@ -219,6 +232,19 @@ jobs:
           GITHUB_REF: ${{ github.ref }}
           GITHUB_HEAD_REF: ${{ github.head_ref }}
           GITHUB_WORKFLOW: ${{ github.workflow }}
+          JOB_RESULTS: >-
+            {
+              "select_tests": "${{ needs.select_tests.result }}",
+              "rvc4-fwp": "${{ needs.rvc4-fwp.result }}",
+              "rvc4-fwp-asan-ubsan": "${{ needs.rvc4-fwp-asan-ubsan.result }}",
+              "run_vanilla_tests": "${{ (inputs.test_os || needs.select_tests.outputs.test_all == 'true') && needs.run_vanilla_tests.result || '' }}",
+              "run_tsan_tests": "${{ inputs.test_tsan && needs.run_tsan_tests.result || '' }}",
+              "run_asan-ubsan_tests": "${{ (inputs.test_sanitizers || needs.select_tests.outputs.test_all == 'true') && needs.run_asan-ubsan_tests.result || '' }}",
+              "run_windows_tests": "${{ (inputs.test_os || needs.select_tests.outputs.test_all == 'true') && needs.run_windows_tests.result || '' }}",
+              "run_replay_tests": "${{ (inputs.test_replay || needs.select_tests.outputs.test_all == 'true') && needs.run_replay_tests.result || '' }}",
+              "run_vanilla_mac_tests": "${{ (inputs.test_os || needs.select_tests.outputs.test_all == 'true') && needs.run_vanilla_mac_tests.result || '' }}",
+              "build_without_cmake": "${{ (inputs.test_os || needs.select_tests.outputs.test_all == 'true') && needs.build_without_cmake.result || '' }}"
+            }
         run: |
           python3 -m venv venv
           source venv/bin/activate
