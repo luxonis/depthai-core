@@ -282,7 +282,7 @@ def write_junit(
             name=suite_name,
             tests=str(suite_tests),
             failures=str(suite_failures),
-            errors="?",
+            errors="0",
             skipped=str(suite_skips),
             time="0",
             labels=description['labels'],
@@ -366,10 +366,7 @@ def write_junit(
                 name=f"#{num} {test_name}",
                 time=str(time),
             )
-            skip = ET.SubElement(
-                case,
-                "skip",
-            )
+            ET.SubElement(case, "skipped")
         
 
         for num, entry in parsed_passes.items():
