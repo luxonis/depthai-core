@@ -118,7 +118,7 @@ TEST_CASE("a link uses its specification when one value is not zero, and refuses
 }
 
 TEST_CASE("extrinsics work exactly when both ends reach the same origin") {
-    constexpr size_t CAMERAS = 4, TREES = 64, FORESTS = 125;
+    static constexpr size_t CAMERAS = 4, TREES = 64, FORESTS = 125;
     const std::array<S, 6> targets = {S::AUTO, S::CAM_A, S::CAM_B, S::CAM_C, S::CAM_D, S::CAM_J};
     std::map<std::string, size_t> seen;
     int arrays = 0;

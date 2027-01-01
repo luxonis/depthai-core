@@ -43,7 +43,7 @@ std::vector<Rows> malformed(const Rows& good) {
 
 TEST_CASE("a camera getter answers exactly when a calibration of version 4 or later holds its cameras") {
     using Get = std::function<void(const Calib&)>;
-    constexpr S A = S::CAM_A, B = S::CAM_B;
+    static constexpr S A = S::CAM_A, B = S::CAM_B;
     const std::array<Get, 3> intrinsics = {
         [](auto& c) { c.getCameraIntrinsics(A, 320, 240); }, [](auto& c) { c.getDefaultIntrinsics(A); }, [](auto& c) { c.getDistortionCoefficients(A); }};
     const std::array<Get, 6> ofOne = {[](auto& c) { c.getFov(A, true); },
