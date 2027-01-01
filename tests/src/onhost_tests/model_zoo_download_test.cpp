@@ -115,6 +115,8 @@ TEST_CASE("Model zoo downloads the models of a folder in name order", "[modelzoo
         if(line.find(".yaml:") == 1) order += line[0];
     }
     REQUIRE(order == "abcdefgh");
+}
+
 TEST_CASE("Model zoo sends only the requested HubAI download filters", "[modelzoo]") {
     dai::NNModelDescription description;
     description.model = "luxonis/test-model:variant:1.0.0";

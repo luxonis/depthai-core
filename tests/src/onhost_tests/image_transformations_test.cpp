@@ -445,7 +445,7 @@ TEST_CASE("Crops next to the origin stay in pixels", "[ImageManip][ImgTransforma
     frame.setType(dai::ImgFrame::Type::GRAY8);
     dai::ImageManipConfig config;
     config.addCrop(32, 24, 32, 24);  // Moves the center of the frame to (0.5, 0.5)
-    dai::impl::ImageManipOperations<dai::impl::_ImageManipMemory, dai::impl::ColorChangeH, dai::impl::WarpH> manip(dai::ImageManipProperties{});
+    dai::impl::ImageManipOperations<dai::impl::ImageManipMemory, dai::impl::ColorChangeH, dai::impl::WarpH> manip(dai::ImageManipProperties{});
     CHECK_NOTHROW(manip.build(config.base, config.outputFrameType, dai::impl::getSrcFrameSpecs(frame.fb), frame.getType()));
 }
 
