@@ -467,7 +467,6 @@ set(DEPTHAI_PLATFORM_SOURCES
     src/utilities/OSUtils.cpp
     src/utilities/PtpUtils.cpp
     src/utilities/DeviceModel.cpp
-    src/utilities/FastCvUtils.cpp
     src/utilities/StereoPairs.cpp
     src/utilities/FpsRegulator.cpp
 
@@ -551,7 +550,6 @@ target_include_directories(depthai-device-accel-api
 target_compile_definitions(depthai-device-accel-api
     INTERFACE
         TARGET_DEVICE_RVC4
-        DEPTHAI_HAVE_FASTCV_SUPPORT
         # spdlog uses the external fmt (the fmt and spdlog ports of vcpkg.json)
         SPDLOG_FMT_EXTERNAL
 )
@@ -735,7 +733,6 @@ target_link_libraries(depthai-device-core
 
     Eigen3::Eigen
     SNPE
-    fastcvopt
 
     gbm
     hardware

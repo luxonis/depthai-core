@@ -1437,7 +1437,7 @@ void Camera::run() {
     }
     refreshMultiDeviceCalibration();
 
-    for(auto& cameraOutput : currentOutputs) {  // FastCV (manip.Init()) must init after SNPE: race, so it runs here in run()
+    for(auto& cameraOutput : currentOutputs) {
         if(cameraOutput.resizer != nullptr) {
             std::optional<ImgFrame::Type> type = properties.outputRequests[cameraOutput.index].type;
             cameraOutput.resizer->runThreadedResizer(

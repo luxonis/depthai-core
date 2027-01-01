@@ -2,7 +2,7 @@
 """Which object files of the firmware build can go into the published build cache.
 
 An object file has code of the headers that its source includes. Luxonis may not redistribute the Qualcomm SDKs of
-this build (the Qualcomm AI Runtime SDK, FastCV) in any form, so an object file can be published only when its
+this build (the Qualcomm AI Runtime SDK) in any form, so an object file can be published only when its
 source includes none of their headers. docker/build.sh uses this script when a CI job makes the published build
 cache (ci/device-rvc4-build-cache.sh).
 
@@ -22,7 +22,7 @@ import shlex
 import subprocess
 import sys
 
-QUALCOMM_HEADER = re.compile(r"qairt|aistack|snpe|fastcv|/opt/qcom/", re.IGNORECASE)
+QUALCOMM_HEADER = re.compile(r"qairt|aistack|snpe|/opt/qcom/", re.IGNORECASE)
 
 
 def parse(entry):

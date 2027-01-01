@@ -18,7 +18,6 @@
 #include "depthai/utility/OffsetMemory.hpp"
 #include "depthai/utility/RectificationAlpha.hpp"
 #include "depthai/utility/matrixOps.hpp"
-#include "fastcv/fastcv.h"
 #include "gpu/ImageManipGPU.hpp"
 #include "imgproc/Calib.hpp"
 #include "imgproc/Gpu.hpp"
@@ -29,7 +28,6 @@
 #include "pipeline/NodeTiming.hpp"
 #include "utilities/AcceleratorMemory.hpp"
 #include "utilities/DmaHeapMemory.hpp"
-#include "utilities/FastCvUtils.hpp"
 #include "utilities/GpuAvailability.hpp"
 #include "utility/DistortionRefinementUtils.hpp"
 #include "utility/UndistortMap.hpp"
@@ -322,18 +320,6 @@ class WarpQ : public Warp {
     FrameSpecs dsImgAuxSpecs;
     bool canUseAccelerator();
     bool hwDownscale(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<OffsetMemory> dst, const ImgFrame::Type type);
-    bool fastCvDownscaleu8(const std::shared_ptr<OffsetMemory> src,
-                           std::shared_ptr<OffsetMemory> dst,
-                           size_t srcWidth,
-                           size_t srcHeight,
-                           size_t srcStride,
-                           size_t dstWidth,
-                           size_t dstHeight,
-                           size_t dstStride,
-                           uint16_t numChannels);
-
-    bool fastCvEnabled = true;
-    bool fastCvInitialized = false;
 
     std::shared_ptr<DmaHeapMemory> auxFrame;
 
@@ -377,23 +363,6 @@ class WarpQ : public Warp {
 
    public:
     void init(const ImageManipProperties& props) override {
-        fastCvEnabled = props.performanceMode != ImageManipProperties::PerformanceMode::PERFORMANCE;
-        if(fastCvEnabled && !fastCvInitialized) {
-            fastCvInitialized = true;
-            fcvOperationMode operMode = FASTCV_OP_PERFORMANCE;
-            switch(props.performanceMode) {
-                case ImageManipProperties::PerformanceMode::BALANCED:
-                    operMode = FASTCV_OP_PERFORMANCE;
-                    break;
-                case ImageManipProperties::PerformanceMode::LOW_POWER:
-                    operMode = FASTCV_OP_LOW_POWER;
-                    break;
-                default:
-                    break;
-            }
-            fcvInit(operMode);
-        }
-
         backend = props.backend;
         gpuEnabled = props.backend == ImageManipProperties::Backend::GPU || props.backend == ImageManipProperties::Backend::AUTO && utils::hasGPU();
         hwScalerEnabled = props.backend == ImageManipProperties::Backend::HW;
@@ -426,8 +395,6 @@ class WarpQ : public Warp {
 };
 
 class ColorChangeQ : public ColorChange {
-    std::shared_ptr<AcceleratorMemory> ccAuxFrame;
-
    public:
     void build(const FrameSpecs srcFrameSpecs, const FrameSpecs dstFrameSpecs, const ImgFrame::Type typeFrom, const ImgFrame::Type typeTo);
 
@@ -546,7 +513,6 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
                                       bool useCpu,
                                       std::shared_ptr<spdlog::async_logger> pLogger) {
     isRunning = true;
-    fcvInit(FASTCV_OP_PERFORMANCE);
     auto logger = std::make_shared<spdlog::async_logger>(*pLogger);
     this->resizerThread = std::make_unique<std::thread>([this, numFramesPool, logger, prepareSend, useCpu]() {
         ImageManipProperties properties;
@@ -558,7 +524,6 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
         } else {
             properties.backend = ImageManipProperties::Backend::AUTO;
         }
-        properties.performanceMode = ImageManipProperties::PerformanceMode::PERFORMANCE;
         impl::ImageManipOperations<DmaHeapMemory, ColorChangeQ, WarpQ> manip(properties, logger);
 
         std::shared_ptr<DmaFramePool> pool = nullptr;
@@ -887,30 +852,6 @@ void simpleSetBackground(uint8_t* dst,
             }
         }
     }
-}
-
-bool WarpQ::fastCvDownscaleu8(const std::shared_ptr<OffsetMemory> src,
-                              std::shared_ptr<OffsetMemory> dst,
-                              size_t srcWidth,
-                              size_t srcHeight,
-                              size_t srcStride,
-                              size_t dstWidth,
-                              size_t dstHeight,
-                              size_t dstStride,
-                              uint16_t numChannels) {
-    if(!fastCvEnabled) return false;
-    if((float)srcWidth / (float)dstWidth > 20.f || (float)srcHeight / (float)dstHeight > 20.f) {  // Limitation of downscaler
-        return false;
-    }
-    if(numChannels == 1)
-        fcvRun([&]() { fcvScaleDownMNu8(src->getData().data(), srcWidth, srcHeight, srcStride, dst->getData().data(), dstWidth, dstHeight, dstStride); });
-    else if(numChannels == 2)
-        fcvRun([&]() {
-            fcvScaleDownMNInterleaveu8(src->getData().data(), srcWidth, srcHeight, srcStride, dst->getData().data(), dstWidth, dstHeight, dstStride);
-        });
-    else
-        return false;
-    return true;
 }
 
 void copyData(const uint8_t* __restrict__ src,
@@ -1759,81 +1700,52 @@ void WarpQ::transform(const std::shared_ptr<OffsetMemory> srcData,
             const bool wholeArea =
                 std::abs(startX) + std::abs(static_cast<double>(dstContentWidth) / scaleX - static_cast<double>(appliedSrcWidth)) < 1e-3
                 && std::abs(startY) + std::abs(static_cast<double>(dstContentHeight) / scaleY - static_cast<double>(appliedSrcHeight)) < 1e-3;
-            bool useOpenCV = false;
-            if(gpu == nullptr && wholeArea && optOp == OptOp::SCALE_DOWN && bpp == 1 && numChannels <= 2
-               && fastCvDownscaleu8(srcData->offset(srcOffset),
-                                    dstData->offset(dstOffset),
-                                    appliedSrcWidth,
-                                    appliedSrcHeight,
-                                    srcStride,
-                                    dstContentWidth,
-                                    dstContentHeight,
-                                    dstStride,
-                                    numChannels)) {
-            } else if(gpu == nullptr && wholeArea && fastCvEnabled && bpp == 1 && numChannels == 1) {
-                int res = fcvRun([&]() {
-                    return fcvScaleu8(src + srcOffset,
-                                      appliedSrcWidth,
-                                      appliedSrcHeight,
-                                      srcStride,
-                                      dst + dstOffset,
-                                      dstContentWidth,
-                                      dstContentHeight,
-                                      dstStride,
-                                      FASTCV_INTERPOLATION_TYPE_AREA);
-                });
-                if(res != 0) useOpenCV = true;
-            } else {
-                useOpenCV = true;
-            }
-            if(useOpenCV) {
-                if(appliedSrcHeight == 0 || appliedSrcWidth == 0 || srcStride == 0)
-                    throw std::runtime_error(fmt::format("Source dimension is zero ({}x{}, {})", appliedSrcWidth, appliedSrcHeight, srcStride));
-                if(dstContentHeight == 0 || dstContentWidth == 0 || dstStride == 0)
-                    throw std::runtime_error(fmt::format("Destination dimension is zero ({}x{}, {})", dstContentWidth, dstContentHeight, dstStride));
+            if(appliedSrcHeight == 0 || appliedSrcWidth == 0 || srcStride == 0)
+                throw std::runtime_error(fmt::format("Source dimension is zero ({}x{}, {})", appliedSrcWidth, appliedSrcHeight, srcStride));
+            if(dstContentHeight == 0 || dstContentWidth == 0 || dstStride == 0)
+                throw std::runtime_error(fmt::format("Destination dimension is zero ({}x{}, {})", dstContentWidth, dstContentHeight, dstStride));
 
-                bool fallbackToWarp = false;
-                try {
-                    auto& plan = resizePlans[ssF > 1];
-                    const imgproc::Size from{static_cast<int>(appliedSrcWidth), static_cast<int>(appliedSrcHeight)};
-                    const imgproc::Size to{static_cast<int>(dstContentWidth), static_cast<int>(dstContentHeight)};
-                    if(wholeArea)
-                        plan.prepare(from, to, elem, numChannels, imgproc::Interp::Linear);
-                    else
-                        plan.prepare(from, to, scaleX, scaleY, startX, startY, elem, numChannels);
-                    const auto ox = static_cast<std::size_t>(std::max(offsetX, 0.f));
-                    const auto oy = static_cast<std::size_t>(std::max(offsetY, 0.f));
-                    if(gpu != nullptr && (appliedSrcWidth != dstContentWidth || appliedSrcHeight != dstContentHeight) && ox + dstContentWidth <= dstWidth
-                       && oy + dstContentHeight <= dstHeight) {
-                        const auto rawSrc = rawSrcView();
-                        const auto aligned = bpp == 1 ? rawSrc : imgproc::alignedView(rawSrc, gpuSrcCopies.emplace_back());
-                        const auto rawDst = dstView(0, dstWidth, dstHeight);
-                        const auto dstImg = bpp == 1 ? rawDst : gpuDstTargets.emplace_back(rawDst).view();
-                        if(!copies.resize.fits(plan)) copies.resize = imgproc::gpu::ResizeTables(plan);
-                        auto& job = gpuJob(aligned, dstImg, aligned.data() == rawSrc.data(), dstImg.data() == rawDst.data());
-                        job.resize = &copies.resize;
-                        job.dstOffsetX = static_cast<int>(ox);
-                        job.dstOffsetY = static_cast<int>(oy);
-                        if(bpp == 2 && hasBorder) {
-                            job.value[0] = static_cast<double>((background[0] & 0xFFu) * 0x0101u);
-                        }
-                    } else {
-                        if(gpu != nullptr && hasBorder) {
-                            const auto right = ox < dstWidth && dstContentWidth < dstWidth - ox ? dstWidth - ox - dstContentWidth : 0;
-                            const auto bottom = oy < dstHeight && dstContentHeight < dstHeight - oy ? dstHeight - oy - dstContentHeight : 0;
-                            simpleSetBackground(dst, dstWidth, dstHeight, dstStride, bpp, numChannels, ox, right, oy, bottom, background, *this->logger);
-                        }
-                        imgproc::resize(plan, srcView(), dstView(dstOffset, dstContentWidth, dstContentHeight));
+            bool fallbackToWarp = false;
+            try {
+                auto& plan = resizePlans[ssF > 1];
+                const imgproc::Size from{static_cast<int>(appliedSrcWidth), static_cast<int>(appliedSrcHeight)};
+                const imgproc::Size to{static_cast<int>(dstContentWidth), static_cast<int>(dstContentHeight)};
+                if(wholeArea)
+                    plan.prepare(from, to, elem, numChannels, imgproc::Interp::Linear);
+                else
+                    plan.prepare(from, to, scaleX, scaleY, startX, startY, elem, numChannels);
+                const auto ox = static_cast<std::size_t>(std::max(offsetX, 0.f));
+                const auto oy = static_cast<std::size_t>(std::max(offsetY, 0.f));
+                if(gpu != nullptr && (appliedSrcWidth != dstContentWidth || appliedSrcHeight != dstContentHeight) && ox + dstContentWidth <= dstWidth
+                   && oy + dstContentHeight <= dstHeight) {
+                    const auto rawSrc = rawSrcView();
+                    const auto aligned = bpp == 1 ? rawSrc : imgproc::alignedView(rawSrc, gpuSrcCopies.emplace_back());
+                    const auto rawDst = dstView(0, dstWidth, dstHeight);
+                    const auto dstImg = bpp == 1 ? rawDst : gpuDstTargets.emplace_back(rawDst).view();
+                    if(!copies.resize.fits(plan)) copies.resize = imgproc::gpu::ResizeTables(plan);
+                    auto& job = gpuJob(aligned, dstImg, aligned.data() == rawSrc.data(), dstImg.data() == rawDst.data());
+                    job.resize = &copies.resize;
+                    job.dstOffsetX = static_cast<int>(ox);
+                    job.dstOffsetY = static_cast<int>(oy);
+                    if(bpp == 2 && hasBorder) {
+                        job.value[0] = static_cast<double>((background[0] & 0xFFu) * 0x0101u);
                     }
-                } catch(const std::runtime_error& e) {
-                    fallbackToWarp = true;
+                } else {
+                    if(gpu != nullptr && hasBorder) {
+                        const auto right = ox < dstWidth && dstContentWidth < dstWidth - ox ? dstWidth - ox - dstContentWidth : 0;
+                        const auto bottom = oy < dstHeight && dstContentHeight < dstHeight - oy ? dstHeight - oy - dstContentHeight : 0;
+                        simpleSetBackground(dst, dstWidth, dstHeight, dstStride, bpp, numChannels, ox, right, oy, bottom, background, *this->logger);
+                    }
+                    imgproc::resize(plan, srcView(), dstView(dstOffset, dstContentWidth, dstContentHeight));
                 }
-                if(fallbackToWarp) {
-                    try {
-                        warp(false);
-                    } catch(const std::runtime_error& e) {
-                        throw std::runtime_error(fmt::format("cv::warpAffine failed: {}", e.what()));
-                    }
+            } catch(const std::runtime_error& e) {
+                fallbackToWarp = true;
+            }
+            if(fallbackToWarp) {
+                try {
+                    warp(false);
+                } catch(const std::runtime_error& e) {
+                    throw std::runtime_error(fmt::format("cv::warpAffine failed: {}", e.what()));
                 }
             }
         } break;
@@ -1863,8 +1775,6 @@ void ColorChangeQ::build(const FrameSpecs srcFrameSpecs, const FrameSpecs dstFra
     to = typeTo;
     srcSpecs = srcFrameSpecs;
     dstSpecs = dstFrameSpecs;
-    size_t newAuxFrameSize = ALIGN_UP(srcSpecs.height, DEPTHAI_HEIGHT_ALIGNMENT) * ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
-    if(!ccAuxFrame || ccAuxFrame->getOffsetSize() < newAuxFrameSize) ccAuxFrame = AcceleratorMemory::create(newAuxFrameSize);
 }
 
 void ColorChangeQ::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<OffsetMemory> dst) {
@@ -1890,26 +1800,26 @@ void ColorChangeQ::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_p
 
     switch(to) {
         case dai::ImgFrame::Type::RGB888p:
-            done = colorConvertToRGB888p({accelSrc, accelDst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToRGB888p({accelSrc, accelDst, srcSpecs, dstSpecs, from});
             break;
         case dai::ImgFrame::Type::BGR888p:
-            done = colorConvertToBGR888p({accelSrc, accelDst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToBGR888p({accelSrc, accelDst, srcSpecs, dstSpecs, from});
             break;
         case dai::ImgFrame::Type::RGB888i:
-            done = colorConvertToRGB888i({accelSrc, accelDst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToRGB888i({accelSrc, accelDst, srcSpecs, dstSpecs, from});
             break;
         case dai::ImgFrame::Type::BGR888i:
-            done = colorConvertToBGR888i({accelSrc, accelDst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToBGR888i({accelSrc, accelDst, srcSpecs, dstSpecs, from});
             break;
         case dai::ImgFrame::Type::NV12:
-            done = colorConvertToNV12({accelSrc, accelDst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToNV12({accelSrc, accelDst, srcSpecs, dstSpecs, from});
             break;
         case dai::ImgFrame::Type::YUV420p:
-            done = colorConvertToYUV420p({accelSrc, accelDst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToYUV420p({accelSrc, accelDst, srcSpecs, dstSpecs, from});
             break;
         case dai::ImgFrame::Type::GRAY8:
         case dai::ImgFrame::Type::RAW8:
-            done = colorConvertToGRAY8({accelSrc, accelDst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToGRAY8({accelSrc, accelDst, srcSpecs, dstSpecs, from});
             break;
         case ImgFrame::Type::YUV422i:
         case ImgFrame::Type::YUV444p:

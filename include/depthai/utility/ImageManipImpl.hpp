@@ -39,9 +39,6 @@
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     #define DEPTHAI_IMAGEMANIPV2_OPENCV 1
 #endif
-#ifdef DEPTHAI_HAVE_FASTCV_SUPPORT
-    #include <fastcv/fastcv.h>
-#endif
 #ifndef M_PI
     #define M_PI 3.14159265358979323846
 #endif
@@ -392,7 +389,6 @@ class Warp {
 };
 
 class WarpH : public Warp {
-    std::shared_ptr<ImageManipBuffer<uint32_t>> fastCvBorder;
     std::shared_ptr<ImageManipMemory> auxFrame;
 
     std::unique_ptr<UndistortOpenCvImpl> undistortImpl;
@@ -458,8 +454,6 @@ class ColorChange {
 };
 
 class ColorChangeH : public ColorChange {
-    std::shared_ptr<ImageManipMemory> ccAuxFrame;
-
    public:
     void build(const FrameSpecs srcFrameSpecs, const FrameSpecs dstFrameSpecs, const ImgFrame::Type typeFrom, const ImgFrame::Type typeTo);
 
@@ -561,7 +555,6 @@ struct ColorChangeArgs {
     FrameSpecs srcSpecs;
     FrameSpecs dstSpecs;
     ImgFrame::Type from;
-    std::shared_ptr<OffsetMemory> auxFrame;
 };
 FrameSpecs getSrcFrameSpecs(dai::ImgFrame::Specs srcSpecs);
 FrameSpecs getCcDstFrameSpecs(const FrameSpecs& srcSpecs, dai::ImgFrame::Type from, dai::ImgFrame::Type to);

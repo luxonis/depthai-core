@@ -113,7 +113,7 @@ short:
   vcpkg dependencies (binary archives, about 45 MB). The build downloads them for the commit of your checkout, or for
   the nearest of its 10 parent commits that has them, and compiles only the rest. A source that you changed is
   compiled: an object file of the cache is used only when the source and all its headers are the same. The firmware
-  sources that include headers of the Qualcomm AI Runtime SDK or of FastCV are not in the published cache; your build
+  sources that include headers of the Qualcomm AI Runtime SDK are not in the published cache; your build
   compiles them. With the published cache of the checkout commit, a first build takes about 70 s.
   `DEPTHAI_DEVICE_BUILD_CACHE=0` turns the download off.
 * **Caches on the host** that all checkouts share, in `~/.cache/depthai-device-sdk` (or `DEPTHAI_DEVICE_SDK_CACHE`):
@@ -144,7 +144,7 @@ Luxonis builds and publishes two images from `docker/Dockerfile.sdk`. You pull t
 
 | Image | For | Content |
 |---|---|---|
-| `ghcr.io/luxonis/depthai-device-sdk:os-<OS version>-<vendor commit>` | the release firmware (target `rvc4`) | Ubuntu 22.04, the build tools, the cross compiler of Ubuntu (`g++-11-aarch64-linux-gnu`, GCC 11.4 and binutils 2.38, the versions of the Luxonis OS SDK) without its own C library, the public sysroot of Luxonis OS `<OS version>`, the FastCV headers, protoc 3.19.6 |
+| `ghcr.io/luxonis/depthai-device-sdk:os-<OS version>-<vendor commit>` | the release firmware (target `rvc4`) | Ubuntu 22.04, the build tools, the cross compiler of Ubuntu (`g++-11-aarch64-linux-gnu`, GCC 11.4 and binutils 2.38, the versions of the Luxonis OS SDK) without its own C library, the public sysroot of Luxonis OS `<OS version>`, protoc 3.19.6 |
 | `ghcr.io/luxonis/depthai-device-sdk:os-<OS version>-<vendor commit>-dev` | the targets `rvc4-tsan` and `rvc4-asan-ubsan`, and `start_dev_shell.sh` | the same plus the sanitizer libraries of the compiler |
 
 `<vendor commit>` is the first 12 characters of the commit of the vendor repository that made the public sysroot. The
@@ -156,11 +156,9 @@ image when `DEPTHAI_DEVICE_SDK_IMAGE` is not set. The OS version of the image is
 (`DEPTHAI_DEVICE_RVC4_VENDOR_VERSION`): the build compares them.
 
 The images have no Qualcomm software that Luxonis may not redistribute: the sysroot has link stubs of the Qualcomm
-libraries (same names and symbols, no code; the device has the real libraries). Two Qualcomm SDKs give headers to
+libraries (same names and symbols, no code; the device has the real libraries). One Qualcomm SDK gives headers to
 the build:
 
-* **FastCV**: its headers are in the images. Qualcomm Innovation Center publishes them under the BSD-3-Clause-Clear
-  license (the license and notice files are in `/opt/rvc4-sysroot/usr/share/licenses/fastcv` of the images).
 * **QAIRT** (Qualcomm AI Runtime SDK, version 2.32.6.250402): not in the images, because Luxonis may not
   redistribute it. The build scripts keep the parts that the build uses (the SNPE headers and `libSNPE.so` of the
   device OS target, 22 MB) in a cache on the host, `~/.cache/depthai-device-sdk` (or `DEPTHAI_DEVICE_SDK_CACHE`), and
@@ -179,7 +177,7 @@ offload from source. `HEXAGON_SDK_DIR` (see above) does the same without a new i
 Each image has `/usr/share/doc/depthai-device-sdk/NOTICE.md`. It tells where the license texts and the source code
 of each part of the image are: the Ubuntu packages (`ubuntu-packages.tsv` in the same folder gives the source package
 and the version of each installed package, with a link to its source on Launchpad), numpy and the libraries in its
-wheel, the FastCV headers, protoc 3.19.6 (`/usr/local/bin/protoc`, the host compiler that matches `libprotobuf.so.30`
+wheel, protoc 3.19.6 (`/usr/local/bin/protoc`, the host compiler that matches `libprotobuf.so.30`
 in the sysroot), the depthai-core files and the public sysroot (`/opt/rvc4-sysroot/NOTICE.md`).
 `docker/sdk/write-notices.sh` writes these files when the image is built, and stops the build when a part has no
 license text.
