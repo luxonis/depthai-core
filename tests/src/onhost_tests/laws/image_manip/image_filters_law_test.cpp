@@ -357,9 +357,9 @@ TEMPLATE_TEST_CASE("a message that is not a picture gives no output", "", dai::n
         for(const auto& queue : host.out) queue->addCallback([&outputs] { ++outputs; });
         const auto picture = frameWith(Depth(2, 2, uint16_t{100}), Type::RAW16);
         for(size_t i = 0; i < host.in.size(); ++i) host.in[i]->send(i == wrong ? numbered(1) : picture);
-        REQUIRE(soon([&] { return host.in.back()->getSize() == 0; }));
-        host.pipeline.stop();
-        host.pipeline.wait();
+        REQUIRE(soon([&] { return std::all_of(host.in.begin(), host.in.end(), [](auto* in) { return in->getSize() == 0; }); }));
+        for(auto* in : host.in) in->close();
+        host.node->wait();
         CHECK(outputs == 0);
     }
 }
@@ -437,6 +437,7 @@ TEST_CASE("a filter configuration is new filters or an update, not both") {
 TEST_CASE("build() connects a filter node and takes the preset, which replaces all filters") {
     std::set<std::vector<uint8_t>> pictures;
     std::set<float> thresholds;
+    int changedAgain = 0;
     for(const auto preset : {Preset::TOF_LOW_RANGE, Preset::TOF_MID_RANGE, Preset::TOF_HIGH_RANGE}) {
         HostPipeline p;
         const auto first = p.create<dai::node::ImageFilters>()->build(preset), second = p.create<dai::node::ImageFilters>()->build(first->output, preset);
@@ -445,6 +446,7 @@ TEST_CASE("build() connects a filter node and takes the preset, which replaces a
         const std::array outputs{first->output.createOutputQueue(), second->output.createOutputQueue(), confidence->confidence.createOutputQueue()};
         p.start();
         Filters byMessage([](auto& node) { node.initialConfig->insertFilter(Median::KERNEL_5x5); });
+        Filters again([&](auto& node) { node.build(preset); });
         ConfidenceFilter alone([&](auto& node) { node.build(preset); });
         Config c;
         c.updateFilterAtIndex(1, Median::KERNEL_3x3).setProfilePreset(preset);
@@ -462,6 +464,8 @@ TEST_CASE("build() connects a filter node and takes the preset, which replaces a
                 REQUIRE(out.back() != nullptr);
             }
             CHECK(maxAbs(depthOf(*out[0]), depthOf(*byMessage({in})[0])) == 0);
+            CHECK(maxAbs(depthOf(*out[1]), depthOf(*again({out[0]})[0])) == 0);
+            changedAgain += maxAbs(depthOf(*out[1]), depthOf(*out[0])) > 0;
             CHECK(maxAbs(depthOf(*out[2]), depthOf(*alone({out[0], out[1]})[1])) == 0);
             if(i == 9) pictures.insert(std::vector<uint8_t>(out[0]->getData().begin(), out[0]->getData().end()));
         }
@@ -469,4 +473,5 @@ TEST_CASE("build() connects a filter node and takes the preset, which replaces a
     }
     CHECK(pictures.size() == 3);
     CHECK(thresholds.size() == 3);
+    CHECK(changedAgain > 0);
 }
