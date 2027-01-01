@@ -1639,26 +1639,26 @@ void ColorChangeH::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_p
     auto start = std::chrono::steady_clock::now();
     switch(to) {
         case dai::ImgFrame::Type::RGB888p:
-            done = colorConvertToRGB888p({src, dst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToRGB888p({src, dst, srcSpecs, dstSpecs, from});
             break;
         case dai::ImgFrame::Type::BGR888p:
-            done = colorConvertToBGR888p({src, dst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToBGR888p({src, dst, srcSpecs, dstSpecs, from});
             break;
         case dai::ImgFrame::Type::RGB888i:
-            done = colorConvertToRGB888i({src, dst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToRGB888i({src, dst, srcSpecs, dstSpecs, from});
             break;
         case dai::ImgFrame::Type::BGR888i:
-            done = colorConvertToBGR888i({src, dst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToBGR888i({src, dst, srcSpecs, dstSpecs, from});
             break;
         case dai::ImgFrame::Type::NV12:
-            done = colorConvertToNV12({src, dst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToNV12({src, dst, srcSpecs, dstSpecs, from});
             break;
         case dai::ImgFrame::Type::YUV420p:
-            done = colorConvertToYUV420p({src, dst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToYUV420p({src, dst, srcSpecs, dstSpecs, from});
             break;
         case dai::ImgFrame::Type::GRAY8:
         case dai::ImgFrame::Type::RAW8:
-            done = colorConvertToGRAY8({src, dst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToGRAY8({src, dst, srcSpecs, dstSpecs, from});
             break;
         case ImgFrame::Type::YUV422i:
         case ImgFrame::Type::YUV444p:

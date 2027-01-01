@@ -88,7 +88,7 @@ class ImageManip : public DeviceNodeCRTP<DeviceNode, ImageManip, ImageManipPrope
     ImageManip& setBackend(Backend backend);
 
     /**
-     * Set performance mode
+     * Set performance mode. It has no effect: all modes give the same result in the same way.
      * @param performanceMode Performance mode
      */
     ImageManip& setPerformanceMode(PerformanceMode performanceMode);
