@@ -2,7 +2,7 @@
 
 use crate::abi::{dst, export, no_overlap, require, src, DaiImage, Error};
 use crate::interp::INTER_BITS;
-use crate::num::{cv_round_f32, saturate_cast};
+use crate::num::{round_even_f32, saturate_cast};
 use crate::par;
 use crate::plane::Plane;
 use crate::simd;
@@ -16,9 +16,17 @@ const NS_PER_PX: f64 = 1.0;
 
 #[inline(always)]
 fn fixed_entry(x: f32, y: f32) -> ([i16; 2], u16) {
-    let ix = cv_round_f32(x * TAB as f32);
-    let iy = cv_round_f32(y * TAB as f32);
-    fixed_from_int(ix, iy)
+    fixed_from_int(fixed_coord(x), fixed_coord(y))
+}
+
+#[inline(always)]
+pub fn fixed_coord(v: f32) -> i32 {
+    let v = v * TAB as f32;
+    if v.is_nan() {
+        i32::MIN
+    } else {
+        round_even_f32(v) as i32
+    }
 }
 
 #[inline(always)]
@@ -156,7 +164,7 @@ mod neon {
         assert!(xy.len() >= 2 * n && my.map_or(mx.len() >= 2 * n, |my| mx.len() >= n && my.len() >= n));
         let round = |v: float32x4_t| unsafe {
             let v = vmulq_n_f32(v, TAB as f32);
-            vbslq_s32(vcaltq_f32(v, vdupq_n_f32(2_147_483_648.0)), vcvtnq_s32_f32(v), vdupq_n_s32(i32::MIN))
+            vbslq_s32(vceqq_f32(v, v), vcvtnq_s32_f32(v), vdupq_n_s32(i32::MIN))
         };
         for i in (0..n).step_by(8) {
             unsafe {
@@ -181,6 +189,7 @@ mod neon {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::num::cv_round_f32;
 
     #[test]
     fn nearest_offsets_round_and_saturate_like_the_scalar_formula() {

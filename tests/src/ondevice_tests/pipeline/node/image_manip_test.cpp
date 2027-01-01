@@ -103,6 +103,30 @@ cv::Mat referenceManipCrop(const cv::Mat& image, const cv::RotatedRect& rectangl
     return expected;
 }
 
+cv::Mat exactWarpAffine(const cv::Mat& source, const cv::Mat& transform, cv::Size size, const cv::Scalar& background) {
+    cv::Mat inverse;
+    cv::invertAffineTransform(transform, inverse);
+    const auto m = [&](int row, int col) { return inverse.at<double>(row, col); };
+    const int channels = source.channels();
+    cv::Mat out(size, CV_64FC(channels));
+    for(int y = 0; y < size.height; ++y) {
+        for(int x = 0; x < size.width; ++x) {
+            const double u = m(0, 0) * x + m(0, 1) * y + m(0, 2), v = m(1, 0) * x + m(1, 1) * y + m(1, 2);
+            const int u0 = static_cast<int>(std::floor(u)), v0 = static_cast<int>(std::floor(v));
+            const double fu = u - u0, fv = v - v0;
+            for(int c = 0; c < channels; ++c) {
+                const auto tap = [&](int px, int py) {
+                    const bool inside = px >= 0 && py >= 0 && px < source.cols && py < source.rows;
+                    return inside ? static_cast<double>(source.ptr<uint8_t>(py)[px * channels + c]) : background[c];
+                };
+                out.ptr<double>(y)[x * channels + c] =
+                    (1 - fv) * ((1 - fu) * tap(u0, v0) + fu * tap(u0 + 1, v0)) + fv * ((1 - fu) * tap(u0, v0 + 1) + fu * tap(u0 + 1, v0 + 1));
+            }
+        }
+    }
+    return out;
+}
+
 void checkManipCrop(const cv::Mat& actual, const cv::Mat& expected) {
     REQUIRE(actual.size() == expected.size());
     REQUIRE(actual.type() == expected.type());
@@ -351,8 +375,8 @@ TEST_CASE("ImageManip rotations of BGR frames keep their exact pixel values on R
     };
     // The checksums are the output of the RVC4 firmware
     const std::vector<Case> cases = {
-        {{1280, 800}, {1280, 800}, 10.f, 0xf4f1171e},
-        {{641, 479}, {333, 250}, -37.f, 0x8ed781eb},
+        {{1280, 800}, {1280, 800}, 10.f, 0xfb2c3ac6},
+        {{641, 479}, {333, 250}, -37.f, 0xc37c920f},
         {{640, 400}, {320, 48}, 180.f, 0x6d1debef},
     };
     auto manip = pipeline.create<dai::node::ImageManip>();
@@ -518,10 +542,11 @@ TEST_CASE("ImageManip rotated crops retain boundary pixels", "[imagemanip][crop-
                 transform.at<double>(0, 2) = (transform.at<double>(0, 2) + rectangle.size.width / 2.0 - rectangle.center.x) / subsampling;
                 transform.at<double>(1, 2) = (transform.at<double>(1, 2) + rectangle.size.height / 2.0 - rectangle.center.y) / subsampling;
                 atPixelCenters(transform);
-                cv::Mat expected;
                 const auto background = type == dai::ImgFrame::Type::NV12 ? (plane == 0 ? cv::Scalar(16) : cv::Scalar(128, 128)) : cv::Scalar();
-                cv::warpAffine(sourcePlanes[plane], expected, transform, outputPlanes[plane].size(), cv::INTER_LINEAR, cv::BORDER_CONSTANT, background);
-                CHECK(cv::norm(outputPlanes[plane], expected, cv::NORM_INF) <= 4.0);
+                const cv::Mat expected = exactWarpAffine(sourcePlanes[plane], transform, outputPlanes[plane].size(), background);
+                cv::Mat actual;
+                outputPlanes[plane].convertTo(actual, CV_64F);
+                CHECK(cv::norm(actual, expected, cv::NORM_INF) <= 1.0);
             }
         }
     }

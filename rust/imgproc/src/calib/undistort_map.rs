@@ -10,7 +10,7 @@ use crate::num::cv_round;
 use crate::plane::PlaneMut;
 use crate::{par, simd};
 
-const BITS: i32 = 5;
+const BITS: i32 = crate::interp::INTER_BITS as i32;
 const TAB: i32 = 1 << BITS;
 const BLOCK: usize = 32;
 const NS_PER_PX: f64 = 6.5;
@@ -208,8 +208,8 @@ impl UndistortModel {
 const SPAN: usize = 64;
 const NODES: usize = 6;
 const SPANS: usize = BLOCK / (NODES + 2);
-const FIT: f64 = 2e-4;
-const BEND: f64 = 1e-2;
+const FIT: f64 = 2e-4 * (TAB / 32) as f64;
+const BEND: f64 = 1e-2 * (TAB / 32) as f64;
 const MIN_DENOMINATOR: f64 = 0.05;
 const MAX_NEAR: u8 = SPAN as u8 / 4;
 
@@ -244,7 +244,7 @@ impl Fit {
         Fit { at, power, s: std::array::from_fn(|i| ((i as f64 - half) / half) as f32) }
     }
 
-    /// Whole part and polynomial of the values in units of 1/32 pixel, or None where the row is not smooth enough.
+    /// Whole part and polynomial of the values in units of 1/256 pixel, or None where the row is not smooth enough.
     #[inline(always)]
     fn coefficients(&self, v: &[f64]) -> Option<(i32, [f32; NODES], f32)> {
         let mut c = [0.0; NODES];
@@ -257,7 +257,7 @@ impl Fit {
         let (even, odd) = (c[0] + c[2] + c[4], c[1] + c[3] + c[5]);
         let error = (even - odd - v[0] * TAB as f64).abs().max((even + odd - v[1] * TAB as f64).abs());
         let size: f64 = c[1..].iter().map(|c| c.abs()).sum();
-        if !(error < FIT && size < 4096.0 && c[5].abs() < BEND && c[0].abs() < 1e6) {
+        if !(error < FIT && size < 128.0 * TAB as f64 && c[5].abs() < BEND && c[0].abs() < 1e6 * (TAB / 32) as f64) {
             return None;
         }
         let whole = c[0].round_ties_even();
@@ -588,8 +588,9 @@ mod tests {
         let camera = |u0: f64| [512.0, 0.0, u0, 0.0, 512.0, 0.0, 0.0, 0.0, 1.0];
         let tiny = [1e-15, 0.0, 0.0, 0.0];
         assert!(is_fitted_and_equal(camera(0.0), &tiny, camera(0.0), 1024) == (true, true));
-        assert!(!is_fitted_and_equal(camera(1.0 / 64.0), &tiny, camera(0.0), 1024).0);
-        assert!(!is_fitted_and_equal(camera(1.0 / 64.0 + 1e-7), &tiny, camera(0.0), 1024).0);
+        let half = 0.5 / TAB as f64;
+        assert!(!is_fitted_and_equal(camera(half), &tiny, camera(0.0), 1024).0);
+        assert!(!is_fitted_and_equal(camera(half + 1e-7), &tiny, camera(0.0), 1024).0);
         assert!(!is_fitted_and_equal(camera(0.0), &[], camera(0.0), 1024).0);
     }
 }

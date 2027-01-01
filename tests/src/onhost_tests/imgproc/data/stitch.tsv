@@ -23,7 +23,7 @@ stitch.seams/graphcut_color_grad/pair	f6dd1bc43383cb9b
 stitch.seams/graphcut_color_grad/three	49063362f9b8030c
 stitch.seams/graphcut_color_grad/apart	6ef2aa210c207703
 stitch.seams/graphcut_color_grad/tiny	a8d719259ae8ee16
-stitch.compose/plane/none/bands0/3x48x40	14b763a303a5f24d
-stitch.compose/plane/graphcut_color_grad/bands2/3x48x40	447918e3894199ee
-stitch.compose/plane/graphcut_color/bands5/2x37x29	e54edfa0b074c663
-stitch.compose/plane/voronoi/bands4/3x420x300	916d4fe876afc615
+stitch.compose/plane/none/bands0/3x48x40	46fcd4c8e280a8fc
+stitch.compose/plane/graphcut_color_grad/bands2/3x48x40	145b3fef2f33345b
+stitch.compose/plane/graphcut_color/bands5/2x37x29	6c98280fd6b631c0
+stitch.compose/plane/voronoi/bands4/3x420x300	4c52840001214cb4
