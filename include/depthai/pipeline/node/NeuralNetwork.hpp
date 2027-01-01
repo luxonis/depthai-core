@@ -162,7 +162,7 @@ class NeuralNetwork : public DeviceNodeCRTP<DeviceNode, NeuralNetwork, NeuralNet
      * Register a network model for lazy asset loading and use it once the pipeline is started. The file must remain available and unchanged until
      * the pipeline has been built.
      *
-     * @throws Error if file doesn't exist or isn't a valid network model.
+     * @throws Error if the path is not a readable regular file. The model contents are not checked here.
      * @param path Path to the network model
      */
     void setOtherModelFormat(const std::filesystem::path& path);

@@ -1,5 +1,4 @@
 #include <pybind11/eval.h>
-#include <pyerrors.h>
 
 #include <cstdio>
 #include <string>
@@ -11,7 +10,6 @@
 #include "depthai/pipeline/node/host/HostNode.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 
-extern py::handle daiNodeModule;
 extern py::object messageQueueException;  // Needed to be able to catch in C++ after it's raised on the Python side
 
 using namespace dai;
@@ -172,8 +170,7 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
 
     hostNode.def(py::init([]() { return std::make_unique<PyHostNode>(); }), AddHostNodeToPipeline{})
         .def("processGroup", &HostNode::processGroup)
-        .def_property_readonly(
-            "inputs", [](HostNode& node) { return &node.inputs; }, py::return_value_policy::reference_internal)
+        .def_property_readonly("inputs", [](HostNode& node) { return &node.inputs; })
         .def_readonly("out", &HostNode::out, DOC(dai, node, HostNode, out))
         .def("runSyncingOnHost", &HostNode::runSyncingOnHost, DOC(dai, node, HostNode, runSyncingOnHost))
         .def("runSyncingOnDevice", &HostNode::runSyncingOnDevice, DOC(dai, node, HostNode, runSyncingOnDevice))

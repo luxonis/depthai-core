@@ -1,6 +1,5 @@
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/MapOutputParserConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_beta_mapoutputparserconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;

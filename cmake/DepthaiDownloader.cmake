@@ -5,7 +5,6 @@ function(DepthaiDownload)
     set(DEPTHAI_BASE_URL "https://artifacts.luxonis.com/artifactory")
 
     set(DEPTHAI_REPO_SNAPSHOT "luxonis-myriad-snapshot-local")
-    set(DEPTHAI_REPO_RELEASE "luxonis-myriad-release-local")
 
     set(DEPTHAI_ARTIFACT_PREFIX "depthai-device-side")
 
@@ -30,7 +29,6 @@ function(DepthaiDownload)
         set(output_list_var "${ARGV5}")
         set(maturity "${ARGV6}")
         set(commit "${ARGV7}")
-        set(version "${ARGV8}")
 
     else()
         
@@ -38,7 +36,6 @@ function(DepthaiDownload)
         set(output_list_var "${ARGV1}")
         set(maturity "${ARGV2}")
         set(commit "${ARGV3}")
-        set(version "${ARGV4}")
 
     endif("${ARGV2}" STREQUAL "PATCH_ONLY")
 
@@ -51,14 +48,11 @@ function(DepthaiDownload)
     string(TOLOWER "${maturity}" maturity_lower)
 
     if(${maturity_lower} STREQUAL "snapshot")
-        set(_selected_repo "${DEPTHAI_REPO_SNAPSHOT}")
-
         string(CONFIGURE "@DEPTHAI_BASE_URL@/@DEPTHAI_REPO_SNAPSHOT@/@DEPTHAI_ARTIFACT_PREFIX@/@commit@" _download_directory_url)
 
         set(_version_commit_identifier "${commit}")
 
     elseif(${maturity_lower} STREQUAL "release")
-        set(_selected_repo "${DEPTHAI_REPO_RELEASE}")
 
         # TODO
         # Create download directory string

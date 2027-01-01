@@ -1,8 +1,10 @@
+#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 #include <cstdlib>
+#include <limits>
 #include <thread>
 
 #include "XLink/XLinkPublicDefines.h"
@@ -127,19 +129,15 @@ TEST_CASE("Camera pool sizes") {
             }
             cameras.push_back(camera);
         }
-        int timeToBlock = 20;
+        auto release = script->inputs["release"].createInputQueue();
         std::string scriptContent = isRvc4 ? R"(
             from depthai import BenchmarkReport)"
                                            : "";
         scriptContent += R"(
-            import time
-
             all_frames=[]
             max_id = )" + std::to_string(outQueues.size() - 1)
                          + R"(
-            start_time = time.time()
-            while time.time() - start_time < )"
-                         + std::to_string(timeToBlock) + R"(:
+            while node.inputs["release"].tryGet() is None:
                 for idx in range(max_id + 1):
                     the_key = str(idx)
                     frame = node.inputs["in" + the_key].tryGet()
@@ -158,29 +156,27 @@ TEST_CASE("Camera pool sizes") {
         )";
         script->setScript(scriptContent);
         pipeline.start();
-        auto startTime = std::chrono::steady_clock::now();
-        while(std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime).count() < timeToBlock - 5) {
-            for(int idx = 0; idx < outQueues.size(); ++idx) {
-                auto frame = outQueues[idx]->tryGet();
-                if(frame) {
-                    ++outQueuesCounter[idx];
+        std::vector<std::reference_wrapper<dai::MessageQueue>> anyQueue;
+        for(const auto& queue : outQueues) anyQueue.push_back(*queue);
+        const auto countFrames = [&](std::chrono::steady_clock::duration limit, int enough) {
+            const auto end = std::chrono::steady_clock::now() + limit;
+            while(*std::min_element(outQueuesCounter.begin(), outQueuesCounter.end()) < enough) {
+                const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(end - std::chrono::steady_clock::now());
+                if(left.count() <= 0 || !dai::MessageQueue::waitAny(anyQueue, left)) return;
+                for(size_t idx = 0; idx < outQueues.size(); ++idx) {
+                    while(outQueues[idx]->tryGet()) ++outQueuesCounter[idx];
                 }
             }
-        }
-        std::cout << "Got the first part frames\n" << std::flush;
+        };
+        countFrames(std::chrono::seconds(20), queueSize);
+        countFrames(std::chrono::seconds(2), std::numeric_limits<int>::max());
         for(const auto& count : outQueuesCounter) {
             REQUIRE(count == queueSize);
         }
-        while(std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime).count() < timeToBlock + 30) {
-            for(int idx = 0; idx < outQueues.size(); ++idx) {
-                auto frame = outQueues[idx]->tryGet();
-                if(frame) {
-                    ++outQueuesCounter[idx];
-                }
-            }
-        }
+        release->send(std::make_shared<dai::Buffer>());
+        countFrames(std::chrono::seconds(30), queueSize + 200);
         for(const auto& count : outQueuesCounter) {
-            REQUIRE(count > queueSize + 200);
+            REQUIRE(count >= queueSize + 200);
         }
     }
 }

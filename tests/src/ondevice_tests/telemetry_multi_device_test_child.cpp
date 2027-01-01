@@ -47,6 +47,7 @@ void stopScenarios(std::vector<DeviceScenario>& scenarios) {
 
 int main() {
     try {
+        dai::Device::getAnyAvailableDevice(std::chrono::seconds(30));
         auto availableDevices = dai::Device::getAllAvailableDevices();
         if(availableDevices.empty()) {
             fail("No available devices were detected");

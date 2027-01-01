@@ -1,9 +1,5 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/Transformable.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_transformable(pybind11::module& m, void* pCallstack) {
     using namespace dai;

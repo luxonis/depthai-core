@@ -4,7 +4,6 @@
 
 #include "depthai/device/CrashDump.hpp"
 #include "depthai/device/DeviceBase.hpp"
-#include "pybind11_json/pybind11_json.hpp"
 
 static void syncExtraToNative(py::handle self, dai::CrashDump& dump) {  // Python dict kept in sync with extra: a plain getter returns a copy, not a reference
     if(py::hasattr(self, "_extra_dict")) {

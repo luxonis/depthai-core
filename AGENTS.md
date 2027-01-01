@@ -79,6 +79,10 @@ ctest -L rvc2            # needs an RVC2 device
 ctest -L rvc4            # needs an RVC4 device
 ```
 
+One more label says when the CI runs a test: `ci` in each camera run,
+`ci_nightly` only at night, `ci_weekly` only in the weekly Linux run. Give a
+new example `ci_weekly`. It gets `ci` when it runs code that no test runs.
+
 Every new node, message, feature and bug fix needs a test that exercises
 the real behaviour. A change to a type that derives from `Buffer` needs a
 serialization roundtrip test that runs on RVC2 and RVC4.

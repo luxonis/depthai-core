@@ -7,7 +7,6 @@
 #include <vector>
 
 #include "depthai/depthai.hpp"
-#include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 
 // Global flag for graceful shutdown
 std::atomic<bool> quitEvent(false);
@@ -80,9 +79,6 @@ int main() {
 
         // Load NN archive
         dai::NNArchive nnArchive(archivePath);
-        auto config = nnArchive.getConfig<dai::nn_archive::v1::Config>();
-        int h = config.model.inputs[0].shape[2];
-        int w = config.model.inputs[0].shape[3];
 
         // Create detection network
         auto detectionNetwork = pipeline.create<dai::node::DetectionNetwork>();

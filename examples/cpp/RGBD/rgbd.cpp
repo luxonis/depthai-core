@@ -1,6 +1,3 @@
-#include <algorithm>
-
-#include "depthai/capabilities/ImgFrameCapability.hpp"
 #include "depthai/depthai.hpp"
 #include "rerun.hpp"
 #include "rerun/archetypes/depth_image.hpp"
@@ -45,7 +42,6 @@ class RerunNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, RerunNode> {
     }
 };
 int main() {
-    using namespace std;
     // Create pipeline
     dai::Pipeline pipeline;
     // Define sources and outputs

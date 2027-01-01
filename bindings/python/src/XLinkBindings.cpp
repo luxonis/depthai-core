@@ -1,7 +1,5 @@
 #include "XLinkBindings.hpp"
 
-#include <warnings.h>
-
 #include <cmath>
 #include <cstring>
 
