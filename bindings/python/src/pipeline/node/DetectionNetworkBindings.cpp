@@ -1,15 +1,10 @@
-#include <pybind11/cast.h>
-
 #include <memory>
 
 #include "Common.hpp"
-#include "NodeBindings.hpp"
 #include "depthai/capabilities/ImgFrameCapability.hpp"
 #include "depthai/modelzoo/Zoo.hpp"
 #include "depthai/pipeline/DeviceNodeGroup.hpp"
-#include "depthai/pipeline/Node.hpp"
 #include "depthai/pipeline/NodeGroup.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/DetectionNetwork.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
 void bind_detectionnetwork(pybind11::module& m, void* pCallstack) {
@@ -27,10 +22,11 @@ void bind_detectionnetwork(pybind11::module& m, void* pCallstack) {
     detectionNetwork
 #define DETECTION_NETWORK_BUILD_ARGS Node::Output &input, NNArchive &nnArchive
 #define DETECTION_NETWORK_BUILD_PYARGS py::arg("input"), py::arg("nnArchive")
-#define DETECTION_NETWORK_ARGS float confidenceThreshold
-#define DETECTION_NETWORK_PYARGS py::arg("confidenceThreshold") = 0.5
+#define DETECTION_NETWORK_ARGS std::optional<float> confidenceThreshold
+#define DETECTION_NETWORK_PYARGS py::arg("confidenceThreshold") = std::nullopt
     // TODO (Zimamazim) Automatically fetch default arguments to avoid duplicity
-#define DETECTION_NETWORK_CODE(OP) self OP setConfidenceThreshold(confidenceThreshold);
+#define DETECTION_NETWORK_CODE(OP) \
+    if(confidenceThreshold.has_value()) self OP setConfidenceThreshold(*confidenceThreshold);
         .def(
             "build",
             [](DetectionNetwork& self, DETECTION_NETWORK_BUILD_ARGS, DETECTION_NETWORK_ARGS) {

@@ -1,13 +1,9 @@
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/Vpp.hpp"
 
 void bind_vpp(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     using namespace dai::node;
-    using namespace pybind11::literals;
 
     py::class_<VppProperties> vppProperties(m, "VppProperties", DOC(dai, VppProperties));
     auto vpp = ADD_NODE(Vpp);

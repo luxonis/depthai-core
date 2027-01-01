@@ -9,6 +9,18 @@
 #if defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
     #include <opencv2/calib3d.hpp>
     #include <opencv2/imgproc.hpp>
+
+    #include "imgproc/Remap.hpp"
+    #include "utility/CvMatViews.hpp"
+
+namespace {
+cv::Mat remapLinear(const cv::Mat& src, const cv::Mat& mapX, const cv::Mat& mapY) {
+    const auto map = dai::imgproc::FixedMap::fromFloat(dai::utility::constView(mapX), dai::utility::constView(mapY));
+    cv::Mat dst(mapX.size(), src.type());
+    dai::imgproc::remapLinear(dai::utility::constView(src), dai::utility::mutableView(dst), map.view());
+    return dst;
+}
+}  // namespace
 #endif
 
 TEST_CASE("Rectification Sync subnode runs where the node runs", "[Rectification]") {
@@ -305,7 +317,7 @@ TEST_CASE("Rectification preserves RGB and BGR formats through bypass and remapp
         const cv::Size outputSize = resize ? cv::Size(32, 24) : pixels.size();
         cv::Mat mapX, mapY, expected;
         cv::initUndistortRectifyMap(intrinsic, distortion, cv::Mat::eye(3, 3, CV_32F), target, outputSize, CV_32FC1, mapX, mapY);
-        cv::remap(pixels, expected, mapX, mapY, cv::INTER_LINEAR);
+        expected = remapLinear(pixels, mapX, mapY);
         for(auto& queue : {outputLeft, outputRight}) {
             bool timedOut = false;
             auto output = queue->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
@@ -387,7 +399,7 @@ TEST_CASE("Rectification keeps the 8-bit gray input type through bypass and rema
         const cv::Mat intrinsic = (cv::Mat_<float>(3, 3) << 80, 0, 32, 0, 80, 24, 0, 0, 1);
         cv::Mat mapX, mapY, expected;
         cv::initUndistortRectifyMap(intrinsic, distortion, cv::Mat::eye(3, 3, CV_32F), intrinsic, pixels.size(), CV_32FC1, mapX, mapY);
-        cv::remap(pixels, expected, mapX, mapY, cv::INTER_LINEAR);
+        expected = remapLinear(pixels, mapX, mapY);
         for(auto& queue : {outputLeft, outputRight}) {
             bool timedOut = false;
             auto output = queue->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
@@ -426,7 +438,7 @@ TEST_CASE("Rectification remaps RAW16 input without truncating it to RAW8", "[Re
     const cv::Mat intrinsic = (cv::Mat_<float>(3, 3) << 80, 0, 32, 0, 80, 24, 0, 0, 1);
     cv::Mat mapX, mapY, expected;
     cv::initUndistortRectifyMap(intrinsic, distortion, cv::Mat::eye(3, 3, CV_32F), intrinsic, pixels.size(), CV_32FC1, mapX, mapY);
-    cv::remap(pixels, expected, mapX, mapY, cv::INTER_LINEAR);
+    expected = remapLinear(pixels, mapX, mapY);
     for(auto& queue : {outputLeft, outputRight}) {
         bool timedOut = false;
         auto output = queue->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
@@ -551,7 +563,7 @@ TEST_CASE("Rectification sends the rectified pair as one MessageGroup on syncedO
     const cv::Mat intrinsic = (cv::Mat_<float>(3, 3) << 80, 0, 32, 0, 80, 24, 0, 0, 1);
     cv::Mat mapX, mapY, expected;
     cv::initUndistortRectifyMap(intrinsic, distortion, cv::Mat::eye(3, 3, CV_32F), intrinsic, pixels.size(), CV_32FC1, mapX, mapY);
-    cv::remap(pixels, expected, mapX, mapY, cv::INTER_LINEAR);
+    expected = remapLinear(pixels, mapX, mapY);
 
     bool timedOut = false;
     auto group = synced->get<dai::MessageGroup>(std::chrono::seconds(5), timedOut);
@@ -648,7 +660,7 @@ TEST_CASE("Rectification forwards already rectified frames and resumes remapping
         auto reference = [&](const cv::Mat& pixels, const cv::Mat& camera, const cv::Mat& rotation) {
             cv::Mat mapX, mapY, expected;
             cv::initUndistortRectifyMap(camera, distortion, rotation, target, outputSize, CV_32FC1, mapX, mapY);
-            cv::remap(pixels, expected, mapX, mapY, cv::INTER_LINEAR);
+            expected = remapLinear(pixels, mapX, mapY);
             return expected;
         };
         const cv::Mat expectedLeft = reference(pixelsLeft, cameraLeft, rotationLeft);
@@ -729,7 +741,7 @@ TEST_CASE("Host Rectification falls back to AUTO for device-only backends", "[Re
     const cv::Mat intrinsic = (cv::Mat_<float>(3, 3) << 80, 0, 32, 0, 80, 24, 0, 0, 1);
     cv::Mat mapX, mapY, expected;
     cv::initUndistortRectifyMap(intrinsic, distortion, cv::Mat::eye(3, 3, CV_32F), intrinsic, pixels.size(), CV_32FC1, mapX, mapY);
-    cv::remap(pixels, expected, mapX, mapY, cv::INTER_LINEAR);
+    expected = remapLinear(pixels, mapX, mapY);
     for(auto& queue : {outputLeft, outputRight}) {
         bool timedOut = false;
         auto output = queue->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);

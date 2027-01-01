@@ -1,16 +1,8 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/VppConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_vppconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
-    using namespace pybind11::literals;
 
     py::class_<VppConfig, Py<VppConfig>, Buffer, py::smart_holder> vppConfig(m, "VppConfig", DOC(dai, VppConfig));
 

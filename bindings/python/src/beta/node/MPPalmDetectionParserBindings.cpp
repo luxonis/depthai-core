@@ -1,5 +1,3 @@
-#include <pybind11/stl.h>
-
 #include "depthai/beta/node/MPPalmDetectionParser.hpp"
 #include "pipeline/node/Common.hpp"
 

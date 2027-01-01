@@ -1,10 +1,6 @@
 #include "DeviceBindings.hpp"
 
 #include <hedley/hedley.h>
-#include <pybind11/chrono.h>
-#include <pybind11/detail/common.h>
-#include <pybind11/numpy.h>
-#include <pybind11/pytypes.h>
 #include <pybind11/stl_bind.h>
 
 #include <filesystem>
@@ -17,7 +13,6 @@
 #include "depthai/utility/CompilerWarnings.hpp"
 #include "depthai/utility/ReplayCache.hpp"
 #include "depthai/xlink/XLinkConnection.hpp"
-#include "pybind11_json/pybind11_json.hpp"
 
 PYBIND11_MAKE_OPAQUE(std::unordered_map<std::int8_t, dai::BoardConfig::GPIO>);
 PYBIND11_MAKE_OPAQUE(std::unordered_map<std::int8_t, dai::BoardConfig::UART>);
@@ -81,14 +76,14 @@ static void bindConstructors(ARG& arg) {
                  return std::make_unique<D>(std::move(nameOrDeviceId));
              }),
              py::arg("nameOrDeviceId"),
-             DOC(dai, DeviceBase, DeviceBase, 9))
+             DOC(dai, DeviceBase, DeviceBase, 8))
         .def(py::init([](std::string nameOrDeviceId, UsbSpeed maxUsbSpeed) {
                  py::gil_scoped_release release;
                  return std::make_unique<D>(std::move(nameOrDeviceId), maxUsbSpeed);
              }),
              py::arg("nameOrDeviceId"),
              py::arg("maxUsbSpeed"),
-             DOC(dai, DeviceBase, DeviceBase, 10));
+             DOC(dai, DeviceBase, DeviceBase, 9));
 }
 
 void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {

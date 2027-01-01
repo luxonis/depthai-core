@@ -9,10 +9,10 @@ use crate::simd;
 pub(super) const SEG: usize = 256;
 
 pub(super) const AB_BITS: u32 = 10;
-pub(super) const AB_SCALE: f64 = (1 << AB_BITS) as f64;
+pub(crate) const AB_SCALE: f64 = (1 << AB_BITS) as f64;
 const TAB: f64 = (1 << INTER_BITS) as f64;
-pub(super) const ROUND_DELTA: i32 = 1 << (AB_BITS - INTER_BITS - 1);
-pub(super) const SHIFT: u32 = AB_BITS - INTER_BITS;
+pub(crate) const ROUND_DELTA: i32 = 1 << (AB_BITS - INTER_BITS - 1);
+pub(crate) const SHIFT: u32 = AB_BITS - INTER_BITS;
 
 #[derive(Clone, Debug)]
 pub enum Warp {

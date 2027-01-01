@@ -1,13 +1,6 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/common/Point2f.hpp"
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_imagemanipconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -48,10 +41,13 @@ void bind_imagemanipconfig(pybind11::module& m, void* pCallstack) {
              py::arg("normalizedCoords") = false,
              DOC(dai, ImageManipConfig, addCropRotatedRect))
         .def(
-            "addScale", [](ImageManipConfig& self, float scale) { return self.addScale(scale); }, py::arg("scale"), DOC(dai, ImageManipConfig, addScale))
+            "addScale",
+            [](ImageManipConfig& self, float scale) -> ImageManipConfig& { return self.addScale(scale); },
+            py::arg("scale"),
+            DOC(dai, ImageManipConfig, addScale))
         .def(
             "addScale",
-            [](ImageManipConfig& self, float scaleX, float scaleY) { return self.addScale(scaleX, scaleY); },
+            [](ImageManipConfig& self, float scaleX, float scaleY) -> ImageManipConfig& { return self.addScale(scaleX, scaleY); },
             py::arg("scaleX"),
             py::arg("scaleY"),
             DOC(dai, ImageManipConfig, addScale))

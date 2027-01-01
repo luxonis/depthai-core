@@ -16,13 +16,13 @@ if(DEPTHAI_ENABLE_REMOTE_CONNECTION AND DEPTHAI_FETCH_ARTIFACTS)
 endif()
 
 dai_add_example(detection_network detection_network.cpp ON OFF)
-dai_set_example_test_labels(detection_network ondevice rvc2_all rvc4 rvc4rgb ci)
+dai_set_example_test_labels(detection_network ondevice rvc2_all rvc4 rvc4rgb ci_weekly)
 
 dai_add_example(detection_network_remap detection_network_remap.cpp ON OFF)
-dai_set_example_test_labels(detection_network_remap ondevice rvc2_all rvc4 ci)
+dai_set_example_test_labels(detection_network_remap ondevice rvc2_all rvc4 ci_weekly)
 
 dai_add_example(detection_and_segmentation detection_and_segmentation.cpp ON OFF)
-dai_set_example_test_labels(detection_and_segmentation rvc2_all rvc4 ci)
+dai_set_example_test_labels(detection_and_segmentation rvc2_all rvc4 ci_weekly)
 
 dai_add_example(detection_and_keypoints detection_and_keypoints.cpp ON OFF)
 dai_set_example_test_labels(detection_and_keypoints rvc2_all rvc4 ci)
