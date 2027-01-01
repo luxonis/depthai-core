@@ -11,7 +11,7 @@ if(DEPTHAI_FETCH_ARTIFACTS)
 endif()
 
 dai_add_example(neural_network neural_network.cpp ON OFF)
-dai_set_example_test_labels(neural_network ondevice rvc2_all rvc4 rvc4rgb ci)
+dai_set_example_test_labels(neural_network ondevice rvc2_all rvc4 rvc4rgb ci_weekly)
 
 if(DEPTHAI_FETCH_ARTIFACTS)
     dai_add_example(neural_network_multi_input neural_network_multi_input.cpp ON OFF)

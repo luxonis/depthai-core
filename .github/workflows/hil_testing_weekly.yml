@@ -56,6 +56,7 @@ jobs:
     uses: ./.github/workflows/test_child.yml
     with:
       flavor: "vanilla"
+      test_label: "ci|ci_weekly"
       luxonis_os_versions_to_test: "['1.35.0','1.45.0','1.49.1']"
       luxonis_os_versions_to_test_rgb: "['1.49.1']"
       luxonis_os_versions_to_test_usb: "['1.49.1']"
@@ -196,6 +197,7 @@ jobs:
         shell: bash
         run: |
           prefix="$GITHUB_WORKSPACE/depthai_install"
+          # shellcheck disable=SC2046 # pkg-config prints several flags
           g++ -std=c++17 tests/integration/src/main.cpp -o integration-test-no-cmake -I"$prefix/include" $(pkg-config --cflags opencv4) -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -ldepthai-core $(pkg-config --libs opencv4)
           ./integration-test-no-cmake | tee integration-test-no-cmake.log
           grep -q "Frame cols: 2 rows: 2" integration-test-no-cmake.log
