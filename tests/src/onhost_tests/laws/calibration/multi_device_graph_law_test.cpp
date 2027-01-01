@@ -205,11 +205,12 @@ TEST_CASE("the local origin is the end of the chain on RVC4 and the smallest soc
     const std::array<S, 3> sockets = {S::CAM_B, S::CAM_D, S::CAM_E};
     const std::array<S, 4> targets = {S::AUTO, S::CAM_B, S::CAM_D, S::CAM_E};
     std::map<S, int> accepted;
-    const auto read = [](const std::function<S()>& get) {
+    using Answer = std::pair<S, std::string>;
+    const auto read = [](const std::function<S()>& get) -> Answer {
         try {
-            return get();
-        } catch(const std::runtime_error&) {
-            return S::AUTO;
+            return {get(), ""};
+        } catch(const std::runtime_error& error) {
+            return {S::AUTO, error.what()};
         }
     };
     for(size_t n = 0; n < 64 * 8; ++n) {
@@ -217,33 +218,42 @@ TEST_CASE("the local origin is the end of the chain on RVC4 and the smallest soc
         for(size_t i = 0; i < 3; ++i)
             if(n >> i & 1) data.cameraData[sockets[i]].extrinsics = dai::Extrinsics(IDENTITY, {1, 0, 0}, targets[n >> (3 + 2 * i) & 3]);
         const auto present = [&](S s) { return data.cameraData.count(s) > 0; };
-        const auto endOfChain = [&](S at) {
-            for(int step = 0; step < 4 && present(at); ++step) {
+        const auto endOfChain = [&](S at) -> Answer {
+            for(int step = 0; step < 4; ++step) {
+                if(!present(at)) return {S::AUTO, "Invalid camera link"};
                 const S next = data.cameraData[at].extrinsics.toCameraSocket;
-                if(next == S::AUTO) return at;
+                if(next == S::AUTO) return {at, ""};
                 at = next;
             }
-            return S::AUTO;
+            return {S::AUTO, "Cyclic extrinsics"};
         };
         const auto first = std::find_if(sockets.begin(), sockets.end(), present);
         for(const bool rvc2 : {false, true}) {
             const auto local = dai::beta::describeLocalCalibration(data, rvc2 ? dai::Platform::RVC2 : dai::Platform::RVC4);
             for(const S s : sockets) {
                 CAPTURE(n, rvc2, s);
-                const S origin = rvc2 ? (first == sockets.end() ? S::AUTO : *first) : endOfChain(s);
-                CHECK(read([&] { return local.originOf(s); }) == origin);
+                const Answer smallest = first == sockets.end() ? Answer{S::AUTO, "No camera data"} : Answer{*first, ""};
+                const auto [origin, problem] = rvc2 ? smallest : endOfChain(s);
+                const auto [answer, error] = read([&] { return local.originOf(s); });
+                CHECK(answer == origin);
+                CHECK(error.empty() == problem.empty());
+                CHECK_THAT(error, ContainsSubstring(problem));
                 const auto byHandler = [&] {
                     S found = S::AUTO;
                     dai::CalibrationHandler(data).getExtrinsicsToOrigin(s, false, found);
                     return found;
                 };
-                if(!rvc2) CHECK(read(byHandler) == origin);
+                if(!rvc2) {
+                    const auto [byHandlerOrigin, byHandlerError] = read(byHandler);
+                    CHECK(byHandlerOrigin == origin);
+                    CHECK(byHandlerError.empty() == problem.empty());
+                }
                 const MultiDeviceCalibrationHandler h(Graph{edge("other", S::CAM_A, "this", s)});
                 std::string message;
                 try {
                     h.validateLocalOrigin("this", local);
-                } catch(const std::runtime_error& error) {
-                    message = error.what();
+                } catch(const std::runtime_error& refused) {
+                    message = refused.what();
                 }
                 const auto name = dai::toString(origin) + (rvc2 ? " (lowest-id socket)" : " (extrinsics chain root)");
                 CHECK(message.empty() == (present(s) && origin == s));

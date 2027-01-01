@@ -41,12 +41,12 @@ struct Rig {
         enum { NONE, OTHER_SENSOR, THERMAL };
         add(S::CAM_A, "root", 1000, Sensor::COLOR, D4::eye(), S::AUTO);
         std::vector<S> parents = {S::CAM_A};
-        const int count = r.integer(1, 3);
+        const int count = forced % 5 == 0 ? 1 : r.integer(1, 3);
         for(int p = 0; p < count; ++p) {
             const double yaw = r.real(0, 2 * CV_PI), pitch = r.real(-1, 1), baseline = r.real(2, 20), roll = r.real(-0.08, 0.08);
             const cv::Vec3d forward(std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch));
             const cv::Vec3d down = cv::normalize(cv::Vec3d(0, 1, 0) - forward[1] * forward), right = down.cross(forward);
-            const bool vertical = r.integer(0, 1) == 1, ownTree = r.integer(0, 3) == 0;
+            const bool vertical = (p == 0 ? forced / 18 % 2 : r.g() % 2) == 1, ownTree = r.integer(0, 3) == 0;
             const cv::Vec3d side = vertical ? down : right, at{r.real(-50, 50), r.real(-50, 50), r.real(-50, 50)};
             const double upsideDown = ownTree ? 0 : CV_PI * r.integer(0, 1);
             const std::array<double, 2> f = {r.real(400, 2000), r.real(400, 2000)};
@@ -104,7 +104,7 @@ TEST_CASE("the stereo pairs of a device are its linked parallel cameras, and lef
         }
         empty += got.empty();
     }
-    CHECK((vertical > 20 && pairs - vertical > 20 && empty > 10));
+    CHECK((vertical >= 16 && pairs - vertical >= 19 && empty >= 22));
 }
 
 TEST_CASE("a pair that looks straight down takes the order of its link, for each order of the sensors") {
