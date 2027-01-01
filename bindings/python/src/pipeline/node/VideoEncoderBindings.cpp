@@ -1,3 +1,5 @@
+#include <optional>
+
 #include "Common.hpp"
 #include "depthai/pipeline/node/VideoEncoder.hpp"
 
@@ -41,30 +43,32 @@ void bind_videoencoder(pybind11::module& m, void* pCallstack) {
         .def_readwrite("outputFrameSize", &VideoEncoderProperties::outputFrameSize);
 
     videoEncoder
-#define VIDEO_ENCODER_BUILD_ARGS Node::Output& input
-#define VIDEO_ENCODER_BUILD_PYARGS py::arg("input")
-#define VIDEO_ENCODER_ARGS float bitrate, float frameRate, VideoEncoderProperties::Profile profile, int keyframeFrequency, bool lossless, int quality
-#define VIDEO_ENCODER_PYARGS                                                                                                          \
-    py::arg("bitrate") = VideoEncoderProperties().bitrate, py::arg("frameRate") = VideoEncoderProperties().frameRate,                 \
-    py::arg("profile") = VideoEncoderProperties().profile, py::arg("keyframeFrequency") = VideoEncoderProperties().keyframeFrequency, \
-    py::arg("lossless") = VideoEncoderProperties().lossless, py::arg("quality") = VideoEncoderProperties().quality
-    // TODO (Zimamazim) Automatically fetch default arguments to avoid duplicity
-#define VIDEO_ENCODER_CODE(OP)                       \
-    self OP setBitrate(bitrate);                     \
-    self OP setFrameRate(frameRate);                 \
-    self OP setProfile(profile);                     \
-    self OP setKeyframeFrequency(keyframeFrequency); \
-    self OP setLossless(lossless);                   \
-    self OP setQuality(quality);
         .def(
             "build",
-            [](VideoEncoder& self, VIDEO_ENCODER_BUILD_ARGS, VIDEO_ENCODER_ARGS) {
+            [](VideoEncoder& self,
+               Node::Output& input,
+               std::optional<float> bitrate,
+               std::optional<float> frameRate,
+               std::optional<VideoEncoderProperties::Profile> profile,
+               std::optional<int> keyframeFrequency,
+               std::optional<bool> lossless,
+               std::optional<int> quality) {
                 self.build(input);
-                VIDEO_ENCODER_CODE(.)
+                if(bitrate.has_value()) self.setBitrate(static_cast<int>(*bitrate));
+                if(frameRate.has_value()) self.setFrameRate(*frameRate);
+                if(profile.has_value()) self.setProfile(*profile);
+                if(keyframeFrequency.has_value()) self.setKeyframeFrequency(*keyframeFrequency);
+                if(lossless.has_value()) self.setLossless(*lossless);
+                if(quality.has_value()) self.setQuality(*quality);
                 return std::static_pointer_cast<VideoEncoder>(self.shared_from_this());
             },
-            VIDEO_ENCODER_BUILD_PYARGS,
-            VIDEO_ENCODER_PYARGS)
+            py::arg("input"),
+            py::arg("bitrate") = std::nullopt,
+            py::arg("frameRate") = std::nullopt,
+            py::arg("profile") = std::nullopt,
+            py::arg("keyframeFrequency") = std::nullopt,
+            py::arg("lossless") = std::nullopt,
+            py::arg("quality") = std::nullopt)
         .def_readonly("input", &VideoEncoder::input, DOC(dai, node, VideoEncoder, input), DOC(dai, node, VideoEncoder, input))
         .def_readonly("bitstream", &VideoEncoder::bitstream, DOC(dai, node, VideoEncoder, bitstream), DOC(dai, node, VideoEncoder, bitstream))
         .def_readonly("out", &VideoEncoder::out, DOC(dai, node, VideoEncoder, out), DOC(dai, node, VideoEncoder, out))
