@@ -575,7 +575,7 @@ void EventsManager::uploadFileBatch(std::deque<std::shared_ptr<SnapData>> inputS
                 logger::info("BatchFileUploadResult response: \n{}", prepareBatchResults->DebugString());
             }
 
-            std::vector<std::future<bool>> groupUploadResults;
+            std::vector<std::pair<std::shared_ptr<SnapData>, std::future<bool>>> groupUploadResults;
             for(int i = 0; i < prepareBatchResults->groups_size(); i++) {
                 auto snapData = inputSnapBatch.at(i);
                 auto prepareGroupResult = prepareBatchResults->groups(i);
@@ -598,20 +598,24 @@ void EventsManager::uploadFileBatch(std::deque<std::shared_ptr<SnapData>> inputS
                     }
                     continue;
                 }
-                groupUploadResults.emplace_back(
-                    std::async(std::launch::async, [&, snap = std::move(snapData), group = std::move(prepareGroupResult)]() mutable {
-                        return uploadGroup(std::move(snap), std::move(group));
-                    }));
+                auto uploadFuture = std::async(std::launch::async, [&, snap = snapData, group = std::move(prepareGroupResult)]() mutable {
+                    return uploadGroup(std::move(snap), std::move(group));
+                });
+                groupUploadResults.emplace_back(std::move(snapData), std::move(uploadFuture));
             }
-            for(auto& uploadResult : groupUploadResults) {
+            std::deque<std::shared_ptr<SnapData>> failedSnaps;
+            for(auto& [snapData, uploadResult] : groupUploadResults) {
                 if(!uploadResult.valid() || !uploadResult.get()) {
-                    logger::info("Failed to upload all of the groups in the given batch");
-                    if(cacheIfCannotSend) {
-                        cacheSnapData(inputSnapBatch);
-                    } else {
-                        logger::warn("Caching is not enabled, dropping snapBatch");
-                    }
-                    return;
+                    snapData->eventData->event->clear_associate_files();
+                    failedSnaps.push_back(std::move(snapData));
+                }
+            }
+            if(!failedSnaps.empty()) {
+                logger::info("Failed to upload all of the groups in the given batch");
+                if(cacheIfCannotSend) {
+                    cacheSnapData(failedSnaps);
+                } else {
+                    logger::warn("Caching is not enabled, dropping snapBatch");
                 }
             }
             return;
@@ -626,11 +630,11 @@ bool EventsManager::uploadGroup(std::shared_ptr<SnapData> snapData, dai::proto::
         if(prepareFileResult.result_case() == proto::event::FileUploadResult::kAccepted) {
             auto associateFile = snapData->eventData->event->add_associate_files();
             associateFile->set_id(prepareFileResult.accepted().id());
-            fileUploadResults.emplace_back(std::async(
-                std::launch::async,
-                [&, fileData = std::move(snapData->fileGroup->fileData.at(i)), uploadUrl = std::move(prepareFileResult.accepted().upload_url())]() mutable {
-                    return uploadFile(std::move(fileData), std::move(uploadUrl));
-                }));
+            fileUploadResults.emplace_back(
+                std::async(std::launch::async,
+                           [&, fileData = snapData->fileGroup->fileData.at(i), uploadUrl = std::move(prepareFileResult.accepted().upload_url())]() mutable {
+                               return uploadFile(std::move(fileData), std::move(uploadUrl));
+                           }));
         } else {
             const auto& onFailure = snapData->eventData->onFailure;
             if(onFailure.has_value() && onFailure.value() != nullptr) {
