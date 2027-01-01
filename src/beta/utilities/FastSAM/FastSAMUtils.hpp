@@ -29,6 +29,7 @@ struct FastsamResult {
     std::size_t width = 0;
     std::size_t height = 0;
     std::size_t maskCount = 0;
+    std::size_t ignoredInstances = 0;
 };
 
 std::vector<std::size_t> nms(const std::vector<std::array<float, 4>>& boxes, const std::vector<float>& scores, float nmsThreshold);
