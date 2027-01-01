@@ -43,7 +43,6 @@ void send(dai::InputQueue& queue, std::vector<std::uint8_t> data, std::int64_t s
     queue.send(message);
 }
 
-// The next message that comes back must be this one, with its data intact
 void requireRoundTrip(dai::InputQueue& input, dai::MessageQueue& output, std::size_t size, std::int64_t sequenceNum) {
     send(input, pattern(size, sequenceNum), sequenceNum);
     bool timedOut = false;
@@ -85,7 +84,6 @@ TEST_CASE("RVC2 receives host messages larger than the LeonOS heap and drops the
 
     const auto heap = device->getLeonCssHeapUsage();
     const auto idleDdr = device->getDdrMemoryUsage();
-    // Larger than the free LeonOS heap, so no heap block can hold it and only the DDR area can receive it
     const std::size_t largerThanHeap = wholeCacheLines(static_cast<std::size_t>(heap.total - heap.used) + MiB);
     // Leave DDR for this message twice (the XLink receive buffer and the XLinkIn pool buffer), and more than
     // the 32 MiB that XLink leaves to the other users of the DDR area
@@ -93,13 +91,11 @@ TEST_CASE("RVC2 receives host messages larger than the LeonOS heap and drops the
     REQUIRE(ballastSize > 0);
 
     dai::Pipeline pipeline(device);
-    // An unused ImageManip output pool takes the rest of the DDR area at build time
     constexpr int BALLAST_FRAMES = 4;
     auto ballast = pipeline.create<dai::node::ImageManip>();
     ballast->setNumFramesPool(BALLAST_FRAMES);
     ballast->setMaxOutputFrameSize(static_cast<int>(ballastSize / BALLAST_FRAMES));
 
-    // Host -> device Sync -> host: the smallest bridge through the device
     auto sync = pipeline.create<dai::node::Sync>();
     auto demux = pipeline.create<dai::node::MessageDemux>();
     sync->out.link(demux->input);
@@ -119,18 +115,15 @@ TEST_CASE("RVC2 receives host messages larger than the LeonOS heap and drops the
     requireRoundTrip(*input, *output, 1024, 1);
     requireRoundTrip(*input, *output, largerThanHeap, 2);
 
-    // Larger than all free DDR and than the LeonOS heap: the device has no memory to receive it
     const auto ddr = device->getDdrMemoryUsage();
     const std::size_t tooLarge = wholeCacheLines(static_cast<std::size_t>(std::max<std::int64_t>(ddr.total - ddr.used, heap.total - heap.used)) + 4 * MiB);
     // 1 MiB more: the host sizes the stream for this message, and the group below must fit in it next to
     // the group's own packet, which the device holds while it reads the group's messages
     send(*input, std::vector<std::uint8_t>(tooLarge + MiB, 0xAB), 3);
 
-    // The link stays in sync: the next messages come back and the dropped one does not
     requireRoundTrip(*input, *output, 1024, 4);
     requireRoundTrip(*input, *output, MiB, 5);
 
-    // A group of which one message is dropped is dropped whole, and the stream stays in step
     auto group = std::make_shared<dai::MessageGroup>();
     auto small = std::make_shared<dai::Buffer>();
     small->setData(pattern(1024, 6));

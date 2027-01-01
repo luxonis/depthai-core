@@ -32,8 +32,6 @@ int main() {
 
     while(pipeline.isRunning() && !quitEvent) {
         auto videoIn = videoQueue->get<dai::ImgFrame>();
-        if(videoIn == nullptr) continue;
-
         cv::imshow("video", videoIn->getCvFrame());
 
         if(cv::waitKey(1) == 'q') {

@@ -798,8 +798,13 @@ TEST_CASE("ProtoSerializable save/load roundtrip for RGBDData", "[ProtoSerializa
 }
     #if defined(__linux__)
 TEST_CASE("ProtoSerializable reports a failed buffered file write", "[ProtoSerializable][Storage]") {
-    auto image = makeImgFrame(1);
-    REQUIRE_THROWS(image.save("/dev/full"));
+    REQUIRE(fs::is_character_file("/dev/full"));
+    ScopedTempDir tempDir("depthai_proto_full_device");
+    const auto path = tempDir.get() / "img_frame.dai";
+    fs::create_symlink("/dev/full", path);
+
+    const auto image = makeImgFrame(1);
+    REQUIRE_THROWS_WITH(image.save(path), Catch::Matchers::ContainsSubstring("Failed to close protobuf message"));
 }
     #endif
 #endif

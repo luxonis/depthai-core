@@ -122,7 +122,7 @@ bool RemoteConnectionImpl::initWebsocketServer(const std::string& address, uint1
     };
 
     foxglove::ServerOptions serverOptions;
-    serverOptions.numCallbackThreads = 1;                              // one thread handles all service callbacks
+    serverOptions.numCallbackThreads = 1;
     serverOptions.sendBufferPriorityLimitMessages = {{0, 3}, {1, 5}};  // 3 messages for low priority, 5 messages for high priority
     serverOptions.messageDropPolicy = foxglove::MessageDropPolicy::MAX_MESSAGE_COUNT;
     serverOptions.capabilities.emplace_back("services");
@@ -133,7 +133,7 @@ bool RemoteConnectionImpl::initWebsocketServer(const std::string& address, uint1
         if(dtype == DatatypeEnum::ImgDetections || dtype == DatatypeEnum::ImgAnnotations) {
             return 1;
         }
-        return 0;  // anything else is low priority
+        return 0;
     };
 
     server = foxglove::ServerFactory::createServer<websocketpp::connection_hdl>("DepthAI RemoteConnection", logHandler, serverOptions);
@@ -303,7 +303,7 @@ std::string getMimeType(const std::string& path) {
     if(it != mimeTypes.end()) {
         return it->second;
     }
-    return "application/octet-stream";  // Default binary type if no match
+    return "application/octet-stream";
 };
 
 bool RemoteConnectionImpl::initHttpServer(const std::string& address, uint16_t port) {
@@ -313,7 +313,7 @@ bool RemoteConnectionImpl::initHttpServer(const std::string& address, uint16_t p
         std::string requestedPath = req.matches[1];
 
         if(requestedPath.empty() || requestedPath == "/") {
-            requestedPath = "index.html";  // Default file
+            requestedPath = "index.html";
         }
         requestedPath = "index/" + requestedPath;
         auto fileData = visualizerFs.getFile(requestedPath);

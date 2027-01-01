@@ -1,7 +1,4 @@
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/ObjectTracker.hpp"
 
 void bind_objecttracker(pybind11::module& m, void* pCallstack) {

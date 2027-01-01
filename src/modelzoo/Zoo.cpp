@@ -41,7 +41,7 @@ static std::mutex modelZooSettingsMutex;  // Guards the settings copies only; ne
 static std::string modelZooHealthEndpoint = "https://easyml.cloud.luxonis.com/models/api/v1/health/";
 static std::string modelZooDownloadEndpoint = "https://easyml.cloud.luxonis.com/models/api/v1/models/download";
 static fs::path modelZooDefaultCachePath = dai::platform::getDaiCacheDir() / "models";
-static fs::path modelZooDefaultModelsPath = "depthai_models";  // folder
+static fs::path modelZooDefaultModelsPath = "depthai_models";
 
 #ifdef DEPTHAI_ENABLE_CURL
 class ZooManager {
@@ -289,10 +289,10 @@ nlohmann::json ZooManager::fetchModelDownloadLinks() {
 
     // clang-format off
     std::vector<std::pair<std::string, std::string>> optionalParams = {
-        {"optimizationLevel", modelDescription.optimizationLevel},
-        {"compressionLevel", modelDescription.compressionLevel},
-        {"snpeVersion", modelDescription.snpeVersion},
-        {"modelPrecisionType", modelDescription.modelPrecisionType}
+        {"optimization_level", modelDescription.optimizationLevel},
+        {"compression_level", modelDescription.compressionLevel},
+        {"snpe_version", modelDescription.snpeVersion},
+        {"model_precision_type", modelDescription.modelPrecisionType}
     };
     // clang-format on
     for(const auto& param : optionalParams) {
@@ -564,7 +564,7 @@ fs::path getModelFromZoo(
     bool isMetadataPresent = std::filesystem::exists(zooManager.getMetadataFilePath());
     bool useCachedModel = useCached && modelIsCached && isMetadataPresent;
 
-    bool performInternetCheck = utility::getEnvAs<bool>("DEPTHAI_ZOO_INTERNET_CHECK", true);  // default is true
+    bool performInternetCheck = utility::getEnvAs<bool>("DEPTHAI_ZOO_INTERNET_CHECK", true);
 
     bool internetIsAvailable = performInternetCheck && ZooManager::connectionToZooAvailable();
     nlohmann::json responseJson;
@@ -606,7 +606,7 @@ fs::path getModelFromZoo(
             return modelPath;
         }
 
-        logger::warn("Cached model hash does not match response hash, downloading anew ...");
+        logger::info("Cached model hash does not match response hash, downloading anew ...");
     }
 
     if(modelIsCached) {
@@ -679,7 +679,7 @@ bool downloadModelsFromZoo(const fs::path& path, const fs::path& cacheDirectory,
 }
 
 bool ZooManager::connectionToZooAvailable() {
-    int timeoutMs = utility::getEnvAs<int>("DEPTHAI_ZOO_INTERNET_CHECK_TIMEOUT", 1000);  // default is 1000ms
+    int timeoutMs = utility::getEnvAs<int>("DEPTHAI_ZOO_INTERNET_CHECK_TIMEOUT", 1000);
     const std::string host = dai::modelzoo::getHealthEndpoint();
 
     bool connected = false;

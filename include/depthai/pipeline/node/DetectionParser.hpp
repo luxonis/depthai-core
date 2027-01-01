@@ -320,8 +320,8 @@ class DetectionParser : public DeviceNodeCRTP<DeviceNode, DetectionParser, Detec
     void decodeMobilenet(dai::NNData& nnData, dai::ImgDetections& outDetections, float confidenceThr);
 
    private:
-    friend class DetectionNetwork;         // Uses setNNArchiveAndNetwork()
-    friend class SpatialDetectionNetwork;  // Uses setNNArchiveAndNetwork()
+    friend class DetectionNetwork;
+    friend class SpatialDetectionNetwork;
 
     struct ArchiveSettings {
         DetectionParserProperties properties;

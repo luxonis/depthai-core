@@ -92,7 +92,7 @@ void DeviceBootloader::createWatchdog() {
             } else if(requested < defaultWatchdogTimeout) {
                 logger::debug("DEPTHAI_WATCHDOG {} is shorter than the bootloader minimum, using {}", requested, defaultWatchdogTimeout);
             }
-        } catch(const std::logic_error& e) {  // invalid_argument and out_of_range from std::stoi
+        } catch(const std::logic_error& e) {
             logger::warn("DEPTHAI_WATCHDOG value invalid: {}", e.what());
         }
     }
@@ -136,7 +136,7 @@ void DeviceBootloader::createWatchdog() {
 
             try {
                 stream.write(reset);
-                const auto dummy = stream.readMove();  // Waits until the link falls down
+                const auto dummy = stream.readMove();
             } catch(const std::exception&) {
             }
         } catch(const std::exception&) {
@@ -290,7 +290,7 @@ void DeviceBootloader::init(bool embeddedMvcmd, const fs::path& pathToMvcmd, std
         }
 
     } catch(...) {
-        destroyWatchdog();  // Constructor context: close the threads here
+        destroyWatchdog();
         throw;
     }
 }
@@ -311,7 +311,7 @@ void DeviceBootloader::close() {
     logger::debug("DeviceBootloader closed, {}", duration_cast<milliseconds>(steady_clock::now() - t1).count());
 }
 
-bool DeviceBootloader::isClosed() const {  // The result can be stale as soon as it returns
+bool DeviceBootloader::isClosed() const {
     return closed || !watchdogRunning;
 }
 
@@ -801,7 +801,7 @@ nlohmann::json DeviceBootloader::readConfigData(Memory memory, Type type) {
         getConfigReq.offset = confStructure.offset.at(bootloader::Section::BOOTLOADER_CONFIG);
         getConfigReq.maxSize = confStructure.size.at(bootloader::Section::BOOTLOADER_CONFIG);
     } else {
-    }  // Default values mean AUTO
+    }
 
     sendRequestThrow(getConfigReq);
 
@@ -810,7 +810,7 @@ nlohmann::json DeviceBootloader::readConfigData(Memory memory, Type type) {
 
     receiveResponseThrow(resp);
     if(resp.success) {
-        auto bsonConfig = stream->read();  // One packet max
+        auto bsonConfig = stream->read();
         return nlohmann::json::from_bson(bsonConfig);
     } else {
         throw std::runtime_error(resp.errorMsg);
@@ -891,7 +891,7 @@ void DeviceBootloader::bootMemory(const std::vector<uint8_t>& embeddedFw) {
 
     stream->writeSplit(embeddedFw.data(), embeddedFw.size(), bootloader::XLINK_STREAM_MAX_SIZE);
 
-    try {  // Waits until the link falls down
+    try {
         stream->read();
     } catch(const std::exception&) {
     }
@@ -902,7 +902,7 @@ void DeviceBootloader::bootUsbRomBootloader() {
         throw std::runtime_error("Error trying to connect to device");
     }
 
-    try {  // Waits until the link falls down
+    try {
         stream->read();
     } catch(const std::exception&) {
     }
@@ -1094,7 +1094,7 @@ nlohmann::json DeviceBootloader::Config::toJson() const {
 
 DeviceBootloader::Config DeviceBootloader::Config::fromJson(const nlohmann::json& json) {
     Config cfg = json;
-    cfg.data = json;  // Keeps unknown values
+    cfg.data = json;
     return cfg;
 }
 

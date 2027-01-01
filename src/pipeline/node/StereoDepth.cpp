@@ -1,7 +1,7 @@
 #include "depthai/pipeline/node/StereoDepth.hpp"
 
-#include <fmt/format.h>  // fmt::format
-#include <fmt/std.h>     // std::filesystem::path formatting
+#include <fmt/format.h>
+#include <fmt/std.h>
 
 #include <cmath>
 #include <fstream>
@@ -306,7 +306,7 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
         } break;
 
         case PresetMode::DEFAULT: {
-            setRvc2ProfilePreset(PresetMode::DENSITY);  // DEFAULT is DENSITY plus settings that follow
+            setRvc2ProfilePreset(PresetMode::DENSITY);
             initialConfig->setLeftRightCheck(true);
             initialConfig->setExtendedDisparity(false);
             initialConfig->setSubpixel(true);
@@ -342,7 +342,7 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
         } break;
 
         case PresetMode::FACE: {
-            setRvc2ProfilePreset(PresetMode::DENSITY);  // FACE is DENSITY plus settings that follow
+            setRvc2ProfilePreset(PresetMode::DENSITY);
             initialConfig->setLeftRightCheck(true);
             initialConfig->setExtendedDisparity(true);
             initialConfig->setSubpixel(true);
@@ -378,7 +378,7 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
         } break;
 
         case PresetMode::HIGH_DETAIL: {
-            setRvc2ProfilePreset(PresetMode::ACCURACY);  // HIGH_DETAIL is ACCURACY plus settings that follow
+            setRvc2ProfilePreset(PresetMode::ACCURACY);
             initialConfig->setLeftRightCheck(true);
             initialConfig->setExtendedDisparity(true);
             initialConfig->setSubpixel(true);
@@ -414,7 +414,7 @@ void StereoDepth::setRvc2ProfilePreset(PresetMode mode) {
         } break;
 
         case PresetMode::ROBOTICS: {
-            setRvc2ProfilePreset(PresetMode::DENSITY);  // ROBOTICS is DENSITY plus settings that follow
+            setRvc2ProfilePreset(PresetMode::DENSITY);
             initialConfig->setLeftRightCheck(true);
             initialConfig->setExtendedDisparity(false);
             initialConfig->setSubpixel(true);

@@ -20,9 +20,7 @@ class Py : public T, public py::trampoline_self_life_support {  // Makes classes
    public:
     using T::T;
     dai::VisualizeType getVisualizationMessage() const override {
-        PYBIND11_OVERLOAD(dai::VisualizeType,      /* Return type */
-                          T,                       /* Parent class */
-                          getVisualizationMessage, /* Name of function in C++ (must match Python name) */
+        PYBIND11_OVERLOAD(dai::VisualizeType, T, getVisualizationMessage, /* Name of function in C++ (must match Python name) */
         );
     }
 };

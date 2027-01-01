@@ -3,6 +3,7 @@
 #include <catch2/catch_all.hpp>
 #include <cstdlib>
 #include <limits>
+#include <memory>
 #include <sstream>
 #include <string>
 
@@ -10,27 +11,22 @@
 #include "depthai/pipeline/node/SystemLogger.hpp"
 
 void testSystemLoggerNode(const dai::SystemInformation& info) {
-    // DDR memory
     REQUIRE(info.ddrMemoryUsage.used > 0);
     REQUIRE(info.ddrMemoryUsage.used < info.ddrMemoryUsage.total);
     REQUIRE(info.ddrMemoryUsage.remaining < info.ddrMemoryUsage.total);
 
-    // CMX Process memory
     REQUIRE(info.cmxMemoryUsage.used > 0);
     REQUIRE(info.cmxMemoryUsage.used < info.cmxMemoryUsage.total);
     REQUIRE(info.cmxMemoryUsage.remaining < info.cmxMemoryUsage.total);
 
-    // LeonCSS heap usage
     REQUIRE(info.leonCssMemoryUsage.used > 0);
     REQUIRE(info.leonCssMemoryUsage.used < info.leonCssMemoryUsage.total);
     REQUIRE(info.leonCssMemoryUsage.remaining < info.leonCssMemoryUsage.total);
 
-    // LeonMSS heap usage
     REQUIRE(info.leonMssMemoryUsage.used > 0);
     REQUIRE(info.leonMssMemoryUsage.used < info.leonMssMemoryUsage.total);
     REQUIRE(info.leonMssMemoryUsage.remaining < info.leonMssMemoryUsage.total);
 
-    // Average CPU Usage
     REQUIRE(info.leonCssCpuUsage.average > 0.0f);
     REQUIRE(info.leonCssCpuUsage.average < 1.0f);
     REQUIRE(info.leonMssCpuUsage.average > 0.0f);
@@ -49,19 +45,16 @@ void testSystemLoggerNode(const dai::SystemInformation& info) {
 void testSystemLoggerNode(const dai::SystemInformationRVC4& info) {
     const auto isUnavailableOrInRange = [](double value, double upperBound) { return value == -1 || (value >= 0 && value <= upperBound); };
 
-    // DDR memory
     REQUIRE(info.ddrMemoryUsage.used > 0);
     REQUIRE(info.ddrMemoryUsage.used < info.ddrMemoryUsage.total);
     REQUIRE(info.ddrMemoryUsage.remaining < info.ddrMemoryUsage.total);
 
-    // Device Process
     REQUIRE(info.processMemoryUsage > 0);
     REQUIRE(info.processMemoryUsage < info.ddrMemoryUsage.used / 1024);
     REQUIRE(info.processMemoryUsage < info.ddrMemoryUsage.total / 1024);
     REQUIRE(info.processCpuAvgUsage.average > 0.0f);
     REQUIRE(info.processCpuAvgUsage.average < 1.0f);
 
-    // Average CPU Usage
     REQUIRE(info.cpuAvgUsage.average > 0.0f);
     REQUIRE(info.cpuAvgUsage.average < 1.0f);
 
@@ -158,7 +151,6 @@ void runSystemLoggerTest(bool requireMetrics) {
             }
         }
     }
-    // Allow initial unavailable samples, but never accept a missing counter for the whole run.
     for(const auto& metric : metrics) {
         if(metric.required) {
             INFO("Expected SystemLogger metric stayed unavailable: " << metric.name);
@@ -171,6 +163,24 @@ void runSystemLoggerTest(bool requireMetrics) {
 
 TEST_CASE("Test SystemLogger Node") {
     runSystemLoggerTest(false);
+}
+
+TEST_CASE("SystemLogger measures the CPU time of an idle RVC4 firmware process in short periods") {
+    auto [found, info] = dai::Device::getAnyAvailableDevice();
+    REQUIRE(found);
+    if(info.platform != X_LINK_RVC4) SKIP("Only RVC4 reports the CPU usage of the firmware process");
+    dai::Pipeline p(std::make_shared<dai::Device>(info));
+    auto logger = p.create<dai::node::SystemLogger>();
+    logger->setRate(50.0f);
+    auto loggerQueue = logger->out.createOutputQueue();
+
+    p.start();
+    for(int i = 0; i < 50; i++) {
+        CAPTURE(i);
+        auto sysInfo = loggerQueue->get<dai::SystemInformationRVC4>();
+        REQUIRE(sysInfo != nullptr);
+        REQUIRE(sysInfo->processCpuAvgUsage.average > 0.0f);
+    }
 }
 
 TEST_CASE("SystemLogger reports expected RVC4 metrics", "[.][systemlogger-availability]") {

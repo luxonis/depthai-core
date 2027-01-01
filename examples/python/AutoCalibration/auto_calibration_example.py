@@ -119,5 +119,3 @@ with dai.Pipeline() as pipeline:
 
         if cv.waitKey(1) == ord("q"):
             break
-
-    pipeline.stop()

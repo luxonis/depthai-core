@@ -13,8 +13,8 @@
 namespace dai {
 class ThreadedNode::Impl {
    public:
-    static std::shared_ptr<spdlog::async_logger> makeLogger();  // on this process's log pool
-    void useProcessLogPool();                                   // a node made before fork() moves its logger to the child's pool before it builds or runs
+    static std::shared_ptr<spdlog::async_logger> makeLogger();
+    void useProcessLogPool();  // a node made before fork() moves its logger to the child's pool before it builds or runs
     std::shared_ptr<spdlog::async_logger> logger = makeLogger();
     std::uint64_t loggerProcessId = utility::currentProcessId();
     std::shared_ptr<std::mutex> waitMtx = std::make_shared<std::mutex>();

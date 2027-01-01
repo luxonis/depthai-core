@@ -26,8 +26,7 @@ class ArchiveUtil {
 
     struct archive* getA();
     void readEntry(struct archive_entry* entry, std::vector<uint8_t>& out);
-    void unpackArchiveInDirectory(const std::filesystem::path& directory);
-    bool readEntry(const std::string& entryName, std::vector<uint8_t>& out);  // false if entryName is not found; throws on other errors
+    bool readEntry(const std::string& entryName, std::vector<uint8_t>& out);
     ArchiveUtil(const ArchiveUtil&) = delete;
     ArchiveUtil& operator=(const ArchiveUtil&) = delete;
     ArchiveUtil(ArchiveUtil&&) = delete;

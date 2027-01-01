@@ -12,31 +12,17 @@ namespace dai {
 namespace utilities {
 namespace SegmentationParserUtils {
 
-void computeSegmentationMask(dai::SegmentationMask& outputMask,  // backgroundClass: class 0 is background and ignored in argmax
+void computeSegmentationMask(dai::SegmentationMask& outputMask,
                              const dai::NNData& nnData,
                              const dai::TensorInfo& tensorInfo,
                              const dai::SegmentationParserConfig& config,
                              const bool backgroundClass,
                              std::shared_ptr<spdlog::async_logger>& logger);
 
-template <typename T, bool backgroundClass>
-void tensorArgmax(span<std::uint8_t> dstData,
-                  span<const uint8_t> tensorSpan,
-                  dai::TensorInfo& tensorInfo,
-                  dai::SegmentationParserConfig& config,
-                  std::shared_ptr<spdlog::async_logger>& logger);
-
-template <bool backgroundClass>  // Separate from tensorArgmax to avoid template instantiation issues; NCHW (RVC2 FP16)
-void tensorArgmaxFP16(span<std::uint8_t> dst,
-                      span<const uint8_t> tensorSpan,
-                      dai::TensorInfo& tensorInfo,
-                      dai::SegmentationParserConfig& config,
-                      std::shared_ptr<spdlog::async_logger>& logger);
-
 void copySingleLayerMaskData(dai::SegmentationMask& outputMask,
-                             dai::NNData& nnData,
-                             dai::TensorInfo& tensorInfo,
-                             dai::SegmentationParserConfig& config,
+                             const dai::NNData& nnData,
+                             const dai::TensorInfo& tensorInfo,
+                             const dai::SegmentationParserConfig& config,
                              std::shared_ptr<spdlog::async_logger>& logger);
 
 }  // namespace SegmentationParserUtils

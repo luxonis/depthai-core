@@ -1,12 +1,5 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/AprilTags.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_apriltags(pybind11::module& m, void* pCallstack) {
     using namespace dai;

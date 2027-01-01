@@ -97,20 +97,25 @@ jobs:
     - uses: actions/checkout@v7
       with:
         submodules: 'recursive'
+        # HEAD and its first parent. On a pull request, HEAD is the merge commit and HEAD^1 is the base branch.
+        fetch-depth: 2
 
     - name: Restore vcpkg binary cache
       uses: ./.github/actions/vcpkg-cache/restore
       with:
-        family: core
-        fallback-families: core-tests
+        family: core-tests
+        fallback-families: core
+
+    - uses: ./.github/actions/rust-cache
 
     - name: Install dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install clang-tidy-18 libopencv-dev libudev-dev
+        sudo apt-get install clang-tidy-18 libopencv-dev libudev-dev libusb-1.0-0-dev
 
+    # Only the compile database (one entry for each source file, so no unity build) and the protobuf headers.
     - name: configure
-      run: cmake . -Bbuild -DDEPTHAI_CLANG_TIDY=ON -DCLANG_TIDY_BIN=/usr/bin/clang-tidy-18 -DDEPTHAI_ENABLE_DEVICE_RVC4_FW=OFF
+      run: cmake -S . -B build -D DEPTHAI_BUILD_TESTS=ON -D DEPTHAI_BUILD_EXAMPLES=ON -D DEPTHAI_UNITY_BUILD=OFF -D DEPTHAI_ENABLE_DEVICE_RVC4_FW=OFF
 
     - name: Prune vcpkg binary cache
       uses: ./.github/actions/vcpkg-cache/save
@@ -118,8 +123,26 @@ jobs:
         vcpkg-installed-dir: build/vcpkg_installed
         save: "false"
 
-    - name: Run clang-tidy
-      run: cmake --build build --parallel 4
+    - name: Generate protobuf headers
+      run: cmake --build build --target messages --parallel 4
+
+    # Checks only the changed lines. .clang-tidy gives the checks; the WarningsAsErrors checks fail the job.
+    # clang_tidy_diff_filter.py skips the files that this configuration does not compile (for example Basalt), and
+    # gives each changed header the compile command of a source that includes it.
+    # On a pull request into main and on a push, HEAD^1 is main and the diff is the whole release: no check there.
+    - name: Run clang-tidy on the changed lines
+      shell: bash
+      run: |
+        if [[ "$GITHUB_EVENT_NAME" != pull_request || "$GITHUB_BASE_REF" != develop ]]; then
+          echo "clang-tidy checks the changed lines of pull requests into develop only."
+          exit 0
+        fi
+        git diff -U0 --no-color HEAD^1 HEAD -- \
+          | python3 ci/clang_tidy_diff_filter.py build build/tidy -j 4 \
+          | clang-tidy-diff-18.py -p1 -path build/tidy -j4 -quiet -use-color \
+              -clang-tidy-binary clang-tidy-18 \
+              -iregex '(src|include/depthai|tests/src|examples/cpp)/.*\.(cpp|hpp)' \
+              -extra-arg=-Wno-unknown-warning-option
 
   minimal-build:
     runs-on: ubuntu-24.04
@@ -142,6 +165,8 @@ jobs:
       with:
         family: core
         fallback-families: core-tests
+
+    - uses: ./.github/actions/rust-cache
 
     - name: Configure minimal build
       run: cmake --preset minimal
@@ -235,11 +260,15 @@ jobs:
         family: core-tests
         fallback-families: core
 
+    - uses: ./.github/actions/rust-cache
+
     - name: Install dependencies
       if: matrix.os == 'macos-15'
       run: |
         brew update # the runner image can pair opencv@4 with an ffmpeg it was not built for
         brew install opencv@4
+        # Homebrew can publish a dependency before it rebuilds opencv@4 for it
+        brew linkage --test opencv@4 || brew reinstall --build-from-source opencv@4
 
     - name: Install dependencies
       if: matrix.os == 'ubuntu-24.04'
@@ -249,6 +278,7 @@ jobs:
 
     - name: Install dependencies
       if: runner.os == 'Windows'
+      shell: pwsh
       run: |
         choco install opencv --version=4.13.0 --yes
         echo "OpenCV_DIR=C:\tools\opencv\build" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -257,8 +287,9 @@ jobs:
         # Match the v143 toolset used by the pinned vcpkg baseline.
         echo "CMAKE_GENERATOR_TOOLSET=v143" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
+    # Warnings are errors on Linux (GCC). macOS (Clang) still has warnings to remove first.
     - name: Configure
-      run: cmake -S . -B build -D CMAKE_BUILD_TYPE=Release -D DEPTHAI_BUILD_EXAMPLES=ON -D DEPTHAI_BUILD_TESTS=ON ${{ env.CMAKE_ARGS }}
+      run: cmake -S . -B build -D CMAKE_BUILD_TYPE=Release -D DEPTHAI_BUILD_EXAMPLES=ON -D DEPTHAI_BUILD_TESTS=ON -D DEPTHAI_WERROR=${{ matrix.os == 'ubuntu-24.04' && 'ON' || 'OFF' }} ${{ env.CMAKE_ARGS }}
 
     - name: Save vcpkg binary cache
       uses: ./.github/actions/vcpkg-cache/save
@@ -317,6 +348,8 @@ jobs:
         family: core
         fallback-families: core-tests
 
+    - uses: ./.github/actions/rust-cache
+
     - name: Install dependencies
       if: matrix.os == 'macos-15'
       run: |
@@ -331,6 +364,7 @@ jobs:
 
     - name: Install dependencies
       if: runner.os == 'Windows'
+      shell: pwsh
       run: |
         choco install opencv --version=4.13.0 --yes
         echo "OpenCV_DIR=C:\tools\opencv\build" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -355,6 +389,7 @@ jobs:
 
     - name: Set path to shared library dll (Windows)
       if: runner.os == 'Windows'
+      shell: pwsh
       run: echo "${{ github.workspace }}/depthai_install/bin/" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
     - name: Build and install
@@ -431,7 +466,7 @@ jobs:
           printf '%s\n' \
             '**C++ tests have not run.**' '' \
             "[Open this workflow run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) and select **Re-run all jobs**." '' \
-            'Alternatively, add the `testable` label to the PR to start the C++, Python, and HIL suites.' >> "$GITHUB_STEP_SUMMARY"
+            "Alternatively, add the \`testable\` label to the PR to start the C++, Python, and HIL suites." >> "$GITHUB_STEP_SUMMARY"
           exit 0
         fi
         if [[ "$RESULTS" == *failure* || "$RESULTS" == *cancelled* || "$RESULTS" == *skipped* ]]; then
@@ -488,15 +523,16 @@ jobs:
         path: sbom-source
 
     - name: Create release assets
+      env:
+        RELEASE_VERSION: ${{ steps.tag.outputs.version }}
       run: |
-        git-archive-all depthai-core-${{ steps.tag.outputs.version }}.tar.gz
-        git-archive-all depthai-core-${{ steps.tag.outputs.version }}.zip
-        zip -r depthai-core-${{ steps.tag.outputs.version }}-win64.zip depthai-core-${{ steps.tag.outputs.version }}-win64
+        git-archive-all "depthai-core-$RELEASE_VERSION.tar.gz"
+        git-archive-all "depthai-core-$RELEASE_VERSION.zip"
+        zip -r "depthai-core-$RELEASE_VERSION-win64.zip" "depthai-core-$RELEASE_VERSION-win64"
         for format in spdx cdx; do
-          cp sbom-source/depthai-core.$format.json depthai-core-${{ steps.tag.outputs.version }}.$format.json
-          cp depthai-core-${{ steps.tag.outputs.version }}-win64/share/depthai/sbom/depthai-core.$format.json depthai-core-${{ steps.tag.outputs.version }}-win64.$format.json
+          cp "sbom-source/depthai-core.$format.json" "depthai-core-$RELEASE_VERSION.$format.json"
+          cp "depthai-core-$RELEASE_VERSION-win64/share/depthai/sbom/depthai-core.$format.json" "depthai-core-$RELEASE_VERSION-win64.$format.json"
         done
-        # zip -r depthai-core-${{ steps.tag.outputs.version }}-win32-no-opencv.zip depthai-core-${{ steps.tag.outputs.version }}-win32-no-opencv
 
     - name: Create draft release and upload assets
       env:

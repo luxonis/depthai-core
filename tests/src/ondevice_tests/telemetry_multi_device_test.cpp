@@ -140,10 +140,10 @@ subprocess::env_map_t makeChildEnv(const std::filesystem::path& tempHome) {
     };
 }
 
-ChildResult collectChildResult(subprocess::Popen& proc, bool wasKilled) {
+ChildResult collectChildResult(subprocess::Popen& proc, int status, bool wasKilled) {
     auto childOutput = proc.communicate();
     return {
-        proc.retcode(),
+        status,
         std::string(childOutput.first.buf.begin(), childOutput.first.buf.end()),
         std::string(childOutput.second.buf.begin(), childOutput.second.buf.end()),
         wasKilled,
@@ -257,7 +257,7 @@ std::vector<ReceivedRequest> runTelemetryScenario() {
         }
     }
 
-    const auto childResult = collectChildResult(proc, childKilled);
+    const auto childResult = collectChildResult(proc, status, childKilled);
     CAPTURE(childResult.status);
     CAPTURE(childResult.wasKilled);
     INFO("Child stdout:\n" << childResult.stdoutText);
@@ -307,7 +307,6 @@ void validateRequests(const std::vector<ReceivedRequest>& requests) {
     REQUIRE_FALSE(depthaiLoadProperties.value("host_os_version", std::string{}).empty());
     REQUIRE(depthaiLoadProperties.value("is_oak_app", false));
     REQUIRE_FALSE(depthaiLoadProperties.value("uses_python", true));
-    // correlation_id is always attached to depthai_load, empty when LUXONIS_TELEMETRY_CORRELATION_ID is not set
     REQUIRE(depthaiLoadProperties.contains("correlation_id"));
     REQUIRE(depthaiLoadProperties["correlation_id"].is_string());
 

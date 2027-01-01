@@ -8,6 +8,18 @@ import pytest
 
 @pytest.mark.parametrize("body", [
     '''
+    queue = dai.MessageQueue(maxSize=4)
+    ids = []
+    calls = []
+    def callback(message):
+        calls.append(message)
+        assert queue.removeCallback(ids[0])
+    ids.append(queue.addCallback(callback))
+    queue.send(dai.Buffer())
+    queue.send(dai.Buffer())
+    assert len(calls) == 1
+    ''',
+    '''
     import threading
     import time
     queue = dai.MessageQueue(maxSize=4)

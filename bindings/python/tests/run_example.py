@@ -43,7 +43,6 @@ def main():
     args = parser.parse_args()
     script = args.script.resolve()
     check_gil()
-    # Match `python path/to/example.py`, including imports of sibling helpers.
     sys.path[0] = str(script.parent)
     sys.argv = [str(script), *args.arguments]
     if args.skip_missing_dependencies:
@@ -57,7 +56,7 @@ def main():
     except ModuleNotFoundError as exc:
         if args.skip_missing_dependencies and (exc.name or "").split(".")[0] in OPTIONAL_MODULES:
             print(f"SKIP: optional Python dependency {exc.name!r} unavailable for {script.name}", flush=True)
-            return 0  # CTest recognizes the skip message, including through test_wrapper.
+            return 0
         raise
     finally:
         check_gil()

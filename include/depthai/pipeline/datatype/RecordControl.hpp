@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 
@@ -47,13 +48,15 @@ class RecordControl : public Buffer {
     /**
      * START that stops the segment when either limit is reached. Below 0 means that limit is off.
      * maxSizeKb stays off.
+     * A maxDuration outside the std::int32_t range of milliseconds is clamped to that range.
      */
-    static std::shared_ptr<RecordControl> start(std::int32_t maxFrames, std::int32_t maxDurationMs);
+    static std::shared_ptr<RecordControl> start(std::int32_t maxFrames, std::chrono::milliseconds maxDuration);
     /**
      * START that stops the segment when any limit is reached. Below 0 means that limit is off.
      * maxSizeKb is 1024-byte units of written frame payload.
+     * A maxDuration outside the std::int32_t range of milliseconds is clamped to that range.
      */
-    static std::shared_ptr<RecordControl> start(std::int32_t maxFrames, std::int32_t maxDurationMs, std::int32_t maxSizeKb);
+    static std::shared_ptr<RecordControl> start(std::int32_t maxFrames, std::chrono::milliseconds maxDuration, std::int32_t maxSizeKb);
     /**
      * STOP the current segment. maxFrames, maxDurationMs, and maxSizeKb are ignored.
      */

@@ -18,37 +18,36 @@
 namespace dai {
 namespace gate {
 
-template <class IntegerType>
-float qToFloat(IntegerType q, int fractional_bits) {
-    return ((float)q) * std::pow(2, -fractional_bits);
-}
-
-void addMoreFeaturesToPreviousFrame(std::map<TrackedPoint, uint32_t>& detectedFeaturesInPreviousFrame,
-                                    const CornerDetector& cornerDetector,
-                                    uint32_t limit,
-                                    uint32_t& featureId,
-                                    std::shared_ptr<spdlog::async_logger> logger,
-                                    int maxNumberOfFeatures,
-                                    float minimumDistanceBetweenFeatures) {
+inline void addMoreFeaturesToPreviousFrame(std::map<TrackedPoint, uint32_t>& detectedFeaturesInPreviousFrame,
+                                           const CornerDetector& cornerDetector,
+                                           uint32_t limit,
+                                           uint32_t& featureId,
+                                           std::shared_ptr<spdlog::async_logger> logger,
+                                           int maxNumberOfFeatures,
+                                           float minimumDistanceBetweenFeatures) {
+    if(maxNumberOfFeatures <= 0) {
+        return;
+    }
+    const size_t featurePoolLimit = 8 * static_cast<size_t>(maxNumberOfFeatures);
     std::map<TrackedPoint, uint32_t> valuesToBeAdded{};
     const FeaturePoint* points = cornerDetector.points();
     for(size_t i = 0; i < cornerDetector.numPoints(); i++) {
-        if(detectedFeaturesInPreviousFrame.size() + valuesToBeAdded.size() > 8 * maxNumberOfFeatures) {
+        if(detectedFeaturesInPreviousFrame.size() + valuesToBeAdded.size() > featurePoolLimit) {
             logger->trace("Too many features detected!");
             logger->trace("maxNumberOfFeatures: {}", maxNumberOfFeatures);
             return;
         }
 
         auto current = points[i];
-        uint32_t harrisScore = current.score & FeaturePoint::HARRIS_SCORE_MASK;  // last 28 bits
+        uint32_t harrisScore = current.score & FeaturePoint::HARRIS_SCORE_MASK;
 
         if(harrisScore > limit) {
             TrackedPoint trackedPoint(current.x, current.y, harrisScore, 0, 0);
 
             if(detectedFeaturesInPreviousFrame.find(trackedPoint) == detectedFeaturesInPreviousFrame.end()) {
                 bool addThisPoint = true;
-                for(const auto& [current, second] : detectedFeaturesInPreviousFrame) {
-                    TrackedPoint other(current.x, current.y, 0, 0, 0);
+                for(const auto& [existing, second] : detectedFeaturesInPreviousFrame) {
+                    TrackedPoint other(existing.x, existing.y, 0, 0, 0);
 
                     if(trackedPoint.distance(other) < minimumDistanceBetweenFeatures) {
                         addThisPoint = false;
@@ -68,20 +67,24 @@ void addMoreFeaturesToPreviousFrame(std::map<TrackedPoint, uint32_t>& detectedFe
     }
 }
 
-void detectFeaturesInCurrentFrame(const CornerDetector& cornerDetector,
-                                  const uint32_t limit,
-                                  uint32_t& featureId,
-                                  const std::shared_ptr<spdlog::async_logger> logger,
-                                  const int maxNumberOfFeatures,
-                                  std::shared_ptr<dai::TrackedFeatures> outFeatures) {
-    outFeatures->trackedFeatures.reserve(maxNumberOfFeatures);
+inline void detectFeaturesInCurrentFrame(const CornerDetector& cornerDetector,
+                                         const uint32_t limit,
+                                         uint32_t& featureId,
+                                         const std::shared_ptr<spdlog::async_logger> logger,
+                                         const int maxNumberOfFeatures,
+                                         std::shared_ptr<dai::TrackedFeatures> outFeatures) {
+    if(maxNumberOfFeatures <= 0) {
+        return;
+    }
+    const size_t maxFeatures = static_cast<size_t>(maxNumberOfFeatures);
+    outFeatures->trackedFeatures.reserve(maxFeatures);
 
     const FeaturePoint* points = cornerDetector.points();
 
     for(size_t i = 0; i < cornerDetector.numPoints(); i++) {
         const auto& current = points[i];
 
-        uint32_t harrisScore = current.score & FeaturePoint::HARRIS_SCORE_MASK;  // last 28 bits
+        uint32_t harrisScore = current.score & FeaturePoint::HARRIS_SCORE_MASK;
 
         if(harrisScore > limit) {
             dai::TrackedFeature feature{
@@ -90,7 +93,7 @@ void detectFeaturesInCurrentFrame(const CornerDetector& cornerDetector,
             outFeatures->trackedFeatures.push_back(feature);
             featureId++;
 
-            if(outFeatures->trackedFeatures.size() >= maxNumberOfFeatures) {
+            if(outFeatures->trackedFeatures.size() >= maxFeatures) {
                 logger->trace("Too many features detected DCM!");
                 return;
             }
@@ -98,21 +101,31 @@ void detectFeaturesInCurrentFrame(const CornerDetector& cornerDetector,
     }
 }
 
-std::map<TrackedPoint, uint32_t> reidentifyUsingDenseOpticalFlow(const std::map<TrackedPoint, uint32_t>& detectedFeaturesInPreviousFrame,
-                                                                 const OpticalFlow& opticalFlow,
-                                                                 const CornerDetector& cornerDetector,
-                                                                 uint32_t width,
-                                                                 uint32_t height,
-                                                                 std::shared_ptr<spdlog::async_logger> logger,
-                                                                 int maxNumberOfFeatures,
-                                                                 int confidenceThreshold) {
+inline std::map<TrackedPoint, uint32_t> reidentifyUsingDenseOpticalFlow(const std::map<TrackedPoint, uint32_t>& detectedFeaturesInPreviousFrame,
+                                                                        const OpticalFlow& opticalFlow,
+                                                                        uint32_t width,
+                                                                        uint32_t height,
+                                                                        std::shared_ptr<spdlog::async_logger> logger,
+                                                                        int maxNumberOfFeatures,
+                                                                        int confidenceThreshold) {
+    (void)logger;
     std::map<TrackedPoint, uint32_t> reidintifiedFeaturesInCurrentFrame;
+    if(width == 0 || height == 0 || maxNumberOfFeatures <= 0) {
+        return reidintifiedFeaturesInCurrentFrame;
+    }
 
     const int16_t* pFwdMvMap = opticalFlow.forwardMotionVectors();
     const int16_t* pBwdMvMap = opticalFlow.backwardMotionVectors();
     const uint8_t* pConfMap = opticalFlow.confidenceMap();
+    if(pFwdMvMap == nullptr || pBwdMvMap == nullptr || pConfMap == nullptr) {
+        return reidintifiedFeaturesInCurrentFrame;
+    }
 
-    for(auto [current, second] : detectedFeaturesInPreviousFrame) {
+    const size_t maxFeatures = static_cast<size_t>(maxNumberOfFeatures);
+    for(const auto& [current, second] : detectedFeaturesInPreviousFrame) {
+        if(current.x >= width || current.y >= height) {
+            continue;
+        }
         uint32_t positionConfidence = current.y * width + current.x;
         uint32_t positionX = positionConfidence * 2;
         uint32_t positionY = positionX + 1;
@@ -130,7 +143,7 @@ std::map<TrackedPoint, uint32_t> reidentifyUsingDenseOpticalFlow(const std::map<
         int16_t yMoveBwdShift = yMoveBwd >> 4;
 
         if(confidence >= confidenceThreshold) {
-            if((std::abs(xMoveFwdShift + xMoveBwdShift) <= 5) and (std::abs(yMoveFwdShift + yMoveBwdShift) <= 5)) {
+            if((std::abs(xMoveFwdShift + xMoveBwdShift) <= 5) && (std::abs(yMoveFwdShift + yMoveBwdShift) <= 5)) {
                 TrackedPoint trackedPoint;
 
                 int x = current.x;
@@ -145,15 +158,15 @@ std::map<TrackedPoint, uint32_t> reidentifyUsingDenseOpticalFlow(const std::map<
                 x = std::max(x, 0);
                 y = std::max(y, 0);
 
-                trackedPoint.x = x;
-                trackedPoint.y = y;
+                trackedPoint.x = static_cast<uint16_t>(x);
+                trackedPoint.y = static_cast<uint16_t>(y);
                 trackedPoint.age = current.age + 1;
                 trackedPoint.score = current.score;
                 trackedPoint.confidence = confidence;
 
                 reidintifiedFeaturesInCurrentFrame[trackedPoint] = second;
 
-                if(reidintifiedFeaturesInCurrentFrame.size() >= maxNumberOfFeatures) {
+                if(reidintifiedFeaturesInCurrentFrame.size() >= maxFeatures) {
                     return reidintifiedFeaturesInCurrentFrame;
                 }
             }
@@ -163,34 +176,28 @@ std::map<TrackedPoint, uint32_t> reidentifyUsingDenseOpticalFlow(const std::map<
     return reidintifiedFeaturesInCurrentFrame;
 }
 
-std::vector<DescriptorSearchPosition> convertFpxToDcmFeaturePositions(std::vector<dai::TrackedFeature>& trackedFeatures,
-                                                                      bool lpfOn,
-                                                                      uint16_t height,
-                                                                      uint16_t width) {
+inline std::vector<DescriptorSearchPosition> convertFpxToDcmFeaturePositions(const std::vector<dai::TrackedFeature>& trackedFeatures, bool lpfOn) {
     const size_t numPositions = std::min<size_t>(trackedFeatures.size(), DescriptorCalculator::MAX_POINTS);
     std::vector<DescriptorSearchPosition> dcmSearchPositions(numPositions);
 
-    uint16_t offset = 18u;
-    if(lpfOn) {
-        offset = 20u;
-    }
-    uint16_t unit = 1u;
+    const float windowCenterOffset = lpfOn ? 20.0f : 18.0f;
 
     for(size_t i = 0; i < numPositions; i++) {
-        dcmSearchPositions[i].x = std::min(static_cast<uint16_t>(trackedFeatures[i].position.x) + offset, height - unit);
-        dcmSearchPositions[i].y = std::min(static_cast<uint16_t>(trackedFeatures[i].position.y) + offset, width - unit);
+        dcmSearchPositions[i].x = static_cast<uint16_t>(std::max(0.0f, trackedFeatures[i].position.x - windowCenterOffset));
+        dcmSearchPositions[i].y = static_cast<uint16_t>(std::max(0.0f, trackedFeatures[i].position.y - windowCenterOffset));
     }
 
     return dcmSearchPositions;
 }
 
-void calculateOrbDescriptors(std::shared_ptr<dai::ImgFrame> inImageCurrentFrame,
-                             DescriptorCalculator& descriptorCalculator,
-                             std::shared_ptr<dai::TrackedFeatures> outFeatures) {
-    std::vector<DescriptorSearchPosition> positionsInCurrentFrame = convertFpxToDcmFeaturePositions(outFeatures->trackedFeatures,
-                                                                                                    descriptorCalculator.descriptorLowPassFilter(),
-                                                                                                    static_cast<uint16_t>(inImageCurrentFrame->getHeight()),
-                                                                                                    static_cast<uint16_t>(inImageCurrentFrame->getWidth()));
+inline void calculateOrbDescriptors(std::shared_ptr<dai::ImgFrame> inImageCurrentFrame,
+                                    DescriptorCalculator& descriptorCalculator,
+                                    std::shared_ptr<dai::TrackedFeatures> outFeatures) {
+    std::vector<DescriptorSearchPosition> positionsInCurrentFrame =
+        convertFpxToDcmFeaturePositions(outFeatures->trackedFeatures, descriptorCalculator.descriptorLowPassFilter());
+    if(positionsInCurrentFrame.empty()) {
+        return;
+    }
 
     descriptorCalculator.setNumPoints(positionsInCurrentFrame.size());
     descriptorCalculator.Config();
@@ -208,10 +215,16 @@ void calculateOrbDescriptors(std::shared_ptr<dai::ImgFrame> inImageCurrentFrame,
     }
 }
 
-void extractFeatures(std::map<TrackedPoint, uint32_t>& detectedFeatures, std::shared_ptr<dai::TrackedFeatures> outFeatures) {
-    outFeatures->trackedFeatures.reserve(detectedFeatures.size());
+inline void extractFeatures(const std::map<TrackedPoint, uint32_t>& detectedFeatures,
+                            std::shared_ptr<dai::TrackedFeatures> outFeatures,
+                            size_t maxNumberOfFeatures) {
+    const size_t count = std::min(detectedFeatures.size(), maxNumberOfFeatures);
+    outFeatures->trackedFeatures.reserve(count);
 
-    for(auto& [trackedPoint, featureId] : detectedFeatures) {
+    for(const auto& [trackedPoint, featureId] : detectedFeatures) {
+        if(outFeatures->trackedFeatures.size() >= count) {
+            break;
+        }
         dai::TrackedFeature feature{{static_cast<float>(trackedPoint.x), static_cast<float>(trackedPoint.y)},
                                     featureId,
                                     trackedPoint.age,
@@ -222,7 +235,7 @@ void extractFeatures(std::map<TrackedPoint, uint32_t>& detectedFeatures, std::sh
     }
 }
 
-void printConfig(const dai::FeatureTrackerConfig& latestConfig, std::shared_ptr<spdlog::async_logger> logger) {
+inline void printConfig(const dai::FeatureTrackerConfig& latestConfig, std::shared_ptr<spdlog::async_logger> logger) {
     logger->debug("InitialConfig for motionEstimator enable: {}", static_cast<int>(latestConfig.motionEstimator.enable));
     logger->debug("InitialConfig for cornerDetector type: {}", static_cast<int>(latestConfig.cornerDetector.type));
     logger->debug("InitialConfig for cornerDetector numMaxFeatures: {}", latestConfig.cornerDetector.numMaxFeatures);

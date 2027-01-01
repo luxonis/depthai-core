@@ -7,7 +7,7 @@
 #include <optional>
 
 #include "depthai/capabilities/ImgFrameCapability.hpp"
-#include "depthai/device/Device.hpp"  // For platform enum
+#include "depthai/device/Device.hpp"
 #include "depthai/nn_archive/NNArchiveEntry.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "depthai/nn_archive/v1/Head.hpp"

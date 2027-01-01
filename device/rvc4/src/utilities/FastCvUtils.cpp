@@ -9,11 +9,7 @@ std::atomic<bool> fcvInitialized = false;
 void fcvInit(fcvOperationMode operMode) {
     bool prevInitialized = fcvInitialized.exchange(true);
     if(!prevInitialized) {
-#ifndef FORCE_FASTCV_ON_SPECIFIC_CORE
         int setOperMode = fcvSetOperationMode(operMode);  // Calling fcvSetOperationMode before SNPEBuilder::build() makes build() SIGSEGV
-#else
-        ForceExecutionOnSpecificCore();
-#endif
     }
 }
 

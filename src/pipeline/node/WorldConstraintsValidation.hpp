@@ -13,23 +13,23 @@ namespace dai {
 namespace node {
 namespace detail {
 
-struct ObservationCamera {  // Intrinsics of the marker images as observed (after crop, resize, undistortion)
+struct ObservationCamera {
     std::vector<std::vector<float>> intrinsics;
     std::vector<float> distortion;
     CameraModel distortionModel = CameraModel::Perspective;
 };
 
-struct ConstraintResidual {  // measured is empty when the observations cannot reconstruct it
+struct ConstraintResidual {
     std::string what;
     double configured = 0.0;
     std::optional<double> measured;
-    bool fits() const;  // Finite and within 15 percent or 1 cm of the configured value
+    bool fits() const;
 };
 
-bool epipolarErrorContradictsConstraints(double currentPx, double newPx);  // True if an error is invalid, or newPx > 0.5 px and > 2 * currentPx
+bool epipolarErrorContradictsConstraints(double currentPx, double newPx);
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-std::vector<ConstraintResidual> worldConstraintResiduals(const WorldConstraints& constraints,  // One result per measurement, also for ones not reconstructable
+std::vector<ConstraintResidual> worldConstraintResiduals(const WorldConstraints& constraints,
                                                          const std::deque<MarkerObservationSet>& observationSets,
                                                          const CalibrationHandler& calibration,
                                                          CameraBoardSocket base,

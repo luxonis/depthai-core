@@ -14,7 +14,7 @@
 #include "depthai/device/Version.hpp"
 #ifndef DEPTHAI_DEVICE_MANAGER_ONLY
     #include "depthai/pipeline/Pipeline.hpp"
-#endif  // DEPTHAI_DEVICE_MANAGER_ONLY
+#endif
 #include "depthai-bootloader-shared/Config.hpp"
 #include "depthai-bootloader-shared/Memory.hpp"
 #include "depthai-bootloader-shared/Section.hpp"

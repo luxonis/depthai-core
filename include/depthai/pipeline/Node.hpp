@@ -343,11 +343,11 @@ class Node : public std::enable_shared_from_this<Node> {
     };
 
     struct InputDescription {
-        std::string name = DEFAULT_NAME;                     // Name of the input
-        std::string group = DEFAULT_GROUP;                   // Group of the input
-        bool blocking{DEFAULT_BLOCKING};                     // Whether to block when input queue is full
-        int queueSize{DEFAULT_QUEUE_SIZE};                   // Size of the queue
-        std::vector<DatatypeHierarchy> types DEFAULT_TYPES;  // Possible datatypes that can be received
+        std::string name = DEFAULT_NAME;
+        std::string group = DEFAULT_GROUP;
+        bool blocking{DEFAULT_BLOCKING};
+        int queueSize{DEFAULT_QUEUE_SIZE};
+        std::vector<DatatypeHierarchy> types DEFAULT_TYPES;
         bool waitForMessage{DEFAULT_WAIT_FOR_MESSAGE};
     };
 

@@ -12,13 +12,13 @@
 
 namespace dai {
 namespace impl {
-struct MaskRemapCache {  // One per linked key; owned by the processing thread, reused between rounds
+struct MaskRemapCache {
     std::array<std::vector<std::uint8_t>, 2> transformations;
     std::array<std::size_t, 4> dimensions{};
     std::vector<std::size_t> sourceIndices;
 };
 
-std::shared_ptr<ImgDetections> filterDetectionRound(const std::vector<std::shared_ptr<ImgDetections>>& messages,  // Inputs in key order; throws runtime_error
+std::shared_ptr<ImgDetections> filterDetectionRound(const std::vector<std::shared_ptr<ImgDetections>>& messages,
                                                     const ImgDetectionsFilterConfig& config,
                                                     const std::optional<ImgTransformation>& reference,
                                                     const std::vector<std::shared_ptr<ImgFrame>>& sourceMasks = {},

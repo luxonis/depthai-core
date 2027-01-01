@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 #include "beta/utilities/MLSD/MLSDUtils.hpp"
+#include "imgproc/Features.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -19,7 +20,7 @@ namespace {
 constexpr float NMS_THRESHOLD = 0.05f;  // Exclusive threshold, hard-coded by the source detect_and_compute
 constexpr int NMS_KERNEL_SIZE = 5;
 constexpr float SOFTMAX_TEMPERATURE = 1.0f;
-constexpr std::size_t UNFOLD_CELL = 8;  // Channel r * 8 + c maps to offset (r, c) of an 8x8 cell
+constexpr std::size_t UNFOLD_CELL = 8;
 
 struct BilinearTap {  // float64 weights: the source's int32 neighbor minus position promotes to float64 in numpy
     std::int32_t xi0, xi1, yi0, yi1;
@@ -89,26 +90,6 @@ inline T nanPropagatingMax(T acc, T value) {
         return value;
     }
     return std::max(acc, value);
-}
-
-template <typename T>  // First occurrence of the maximum; a NaN is maximal (the first NaN wins)
-std::size_t numpyArgmax(const T* values, std::size_t count, std::size_t stride) {
-    std::size_t best = 0;
-    T maxValue = values[0];
-    if(std::isnan(maxValue)) {
-        return 0;
-    }
-    for(std::size_t i = 1; i < count; i++) {
-        const T value = values[i * stride];
-        if(!(value <= maxValue)) {
-            maxValue = value;
-            best = i;
-            if(std::isnan(maxValue)) {
-                break;
-            }
-        }
-    }
-    return best;
 }
 
 }  // namespace
@@ -287,7 +268,7 @@ std::optional<XFeatResult> detectAndCompute(const XFeatTensor& feats,
 MatchedPoints matchResults(const XFeatResult& reference, const XFeatResult& target, double minCossim) {
     const std::size_t referenceCount = reference.keypoints.size();
     const std::size_t targetCount = target.keypoints.size();
-    DAI_CHECK_V(referenceCount > 0 && targetCount > 0,  // Like the source, where np.argmax fails on an empty similarity axis
+    DAI_CHECK_V(referenceCount > 0 && targetCount > 0,
                 "XFeat: cannot match results with no keypoints, got {} reference keypoints and {} target keypoints.",
                 referenceCount,
                 targetCount);
@@ -295,46 +276,19 @@ MatchedPoints matchResults(const XFeatResult& reference, const XFeatResult& targ
                 "XFeat: cannot match results with different descriptor sizes, got {} and {}.",
                 reference.descriptorSize,
                 target.descriptorSize);
-    const std::size_t descriptorSize = reference.descriptorSize;
-
-    std::vector<double> cossim(referenceCount * targetCount);
-    for(std::size_t i = 0; i < referenceCount; i++) {
-        const double* referenceDescriptor = reference.descriptors.data() + i * descriptorSize;
-        for(std::size_t j = 0; j < targetCount; j++) {
-            const double* targetDescriptor = target.descriptors.data() + j * descriptorSize;
-            double dot = 0.0;
-            for(std::size_t c = 0; c < descriptorSize; c++) {
-                dot += referenceDescriptor[c] * targetDescriptor[c];
-            }
-            cossim[i * targetCount + j] = dot;
-        }
-    }
-
-    std::vector<std::size_t> match12(referenceCount);
-    for(std::size_t i = 0; i < referenceCount; i++) {
-        match12[i] = numpyArgmax(cossim.data() + i * targetCount, targetCount, 1);
-    }
-    std::vector<std::size_t> match21(targetCount);
-    for(std::size_t j = 0; j < targetCount; j++) {
-        match21[j] = numpyArgmax(cossim.data() + j, referenceCount, targetCount);
-    }
+    const auto best =
+        dai::imgproc::matchByDotProduct(reference.descriptors.data(), referenceCount, target.descriptors.data(), targetCount, reference.descriptorSize);
 
     MatchedPoints matchedPoints;
     for(std::size_t i = 0; i < referenceCount; i++) {
-        if(match21[match12[i]] != i) {
+        if(best.bestReference[best.bestTarget[i]] != i) {
             continue;
         }
-        if(minCossim > 0) {
-            double maxCossim = cossim[i * targetCount];
-            for(std::size_t j = 1; j < targetCount; j++) {
-                maxCossim = nanPropagatingMax(maxCossim, cossim[i * targetCount + j]);
-            }
-            if(!(maxCossim > minCossim)) {
-                continue;
-            }
+        if(minCossim > 0 && !(best.bestValue[i] > minCossim)) {
+            continue;
         }
         matchedPoints.referencePoints.push_back(reference.keypoints[i]);
-        matchedPoints.targetPoints.push_back(target.keypoints[match12[i]]);
+        matchedPoints.targetPoints.push_back(target.keypoints[best.bestTarget[i]]);
     }
     return matchedPoints;
 }

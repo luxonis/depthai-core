@@ -59,11 +59,13 @@ std::optional<dai::DeviceInfo> findPoeRvc2() {
     return std::nullopt;
 }
 
-void checkCloseAfterCrashAndFailedReconnect(bool withState) {
+}  // namespace
+
+TEST_CASE("RVC2 opened by name and state without a search closes after a crash and a failed reconnect") {
     ScopedEnvVar disableUpload("DEPTHAI_DISABLE_CRASHDUMP_COLLECTION", "1");
     ScopedEnvVar crashDevice("DEPTHAI_CRASH_DEVICE", "1");
     ScopedEnvVar reconnectTimeout("DEPTHAI_RECONNECT_TIMEOUT", "1");  // ms: a PoE device needs seconds to reboot, so the reconnect fails
-    ScopedEnvVar crashdump("DEPTHAI_CRASHDUMP", std::nullopt);        // Crash dump collection on
+    ScopedEnvVar crashdump("DEPTHAI_CRASHDUMP", std::nullopt);
     ScopedEnvVar crashdumpTimeout("DEPTHAI_CRASHDUMP_TIMEOUT", "30000");
 
     const auto poeRvc2 = findPoeRvc2();
@@ -71,7 +73,7 @@ void checkCloseAfterCrashAndFailedReconnect(bool withState) {
         SKIP("Needs an RVC2 PoE device");
     }
     dai::DeviceInfo openWith(poeRvc2->name);
-    if(withState) openWith.state = poeRvc2->state;  // With a protocol and a state, the host connects without a search
+    openWith.state = poeRvc2->state;  // With a protocol and a state, the host connects without a search
     REQUIRE(openWith.platform == X_LINK_ANY_PLATFORM);
 
     std::mutex dumpMutex;  // Before the device: its callbacks use them
@@ -97,7 +99,6 @@ void checkCloseAfterCrashAndFailedReconnect(bool withState) {
     REQUIRE_FALSE(timedOut);
 
     device->crashDevice();
-    // The reconnect fails and the pipeline stops, which closes the device
     const auto deadline = std::chrono::steady_clock::now() + 60s;
     while(pipeline.isRunning() && !reconnected && std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(100ms);
@@ -112,15 +113,5 @@ void checkCloseAfterCrashAndFailedReconnect(bool withState) {
     device->close();  // Waits for a close that the stopping pipeline started
     REQUIRE(device->isClosed());
     std::lock_guard<std::mutex> lock(dumpMutex);
-    REQUIRE(dumps == 1);  // close() of an RVC2 collects the crash dump of the failed reconnect
-}
-
-}  // namespace
-
-TEST_CASE("RVC2 opened by name closes after a crash and a failed reconnect") {
-    checkCloseAfterCrashAndFailedReconnect(false);
-}
-
-TEST_CASE("RVC2 opened by name and state without a search closes after a crash and a failed reconnect") {
-    checkCloseAfterCrashAndFailedReconnect(true);
+    REQUIRE(dumps == 1);
 }

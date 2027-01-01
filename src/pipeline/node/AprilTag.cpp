@@ -14,11 +14,9 @@
 
 #ifdef DEPTHAI_HAS_APRIL_TAG
 
-    #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-        #include <opencv2/imgproc.hpp>
-    #endif
-
     #include "depthai/pipeline/datatype/AprilTags.hpp"
+    #include "imgproc/Color.hpp"
+    #include "imgproc/Image.hpp"
     #include "pipeline/datatype/ImgFrame.hpp"
 
 extern "C" {
@@ -163,7 +161,7 @@ void setDetectorConfig(apriltag_detector_t* td, apriltag_family_t*& tf, AprilTag
     td->decode_sharpening = static_cast<double>(config.decodeSharpening);
 
     td->qtp.min_cluster_pixels = config.quadThresholds.minClusterPixels;
-    td->qtp.critical_rad = static_cast<float>((static_cast<double>(config.quadThresholds.criticalDegree) * (M_PI / 180.0)));  // Convert degrees to radians
+    td->qtp.critical_rad = static_cast<float>((static_cast<double>(config.quadThresholds.criticalDegree) * (M_PI / 180.0)));
     td->qtp.cos_critical_rad = cos(td->qtp.critical_rad);
     td->qtp.max_line_fit_mse = config.quadThresholds.maxLineFitMse;
     td->qtp.deglitch = static_cast<int>(config.quadThresholds.deglitch);
@@ -256,8 +254,10 @@ void AprilTag::run() {
             imgbuf = pixels.data() + offset;
         } else {
     #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-            cvimgPtr = std::make_unique<cv::Mat>();
-            cv::cvtColor(utility::getCvFrameView(*inFrame), *cvimgPtr, cv::COLOR_BGR2GRAY);
+            const cv::Mat bgr = utility::getCvFrameView(*inFrame);
+            cvimgPtr = std::make_unique<cv::Mat>(bgr.rows, bgr.cols, CV_MAKETYPE(bgr.depth(), 1));
+            imgproc::Image unaligned;
+            imgproc::bgrToGray(imgproc::alignedView(utility::constView(bgr), unaligned), utility::mutableView(*cvimgPtr));
             width = cvimgPtr->cols;
             height = cvimgPtr->rows;
             stride = cvimgPtr->cols;

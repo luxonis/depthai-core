@@ -33,4 +33,4 @@ void printStartupNotifications(const std::string& depthaiVersion,
 }  // namespace utility
 }  // namespace dai
 
-#endif  // DEPTHAI_ENABLE_CURL
+#endif

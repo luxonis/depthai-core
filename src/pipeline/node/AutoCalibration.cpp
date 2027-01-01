@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <mutex>
 #include <pipeline/ThreadedNodeImpl.hpp>
 #include <pipeline/datatype/MessageGroup.hpp>
@@ -140,7 +139,7 @@ void AutoCalibration::logConfig() const {
     logger->info("Max Images/Recalib:     {}", initialConfig->maxImagesPerRecalibration);
     logger->info("Validation Set Size:    {}", initialConfig->validationSetSize);
     logger->info("Flash Calibration:      {}", initialConfig->flashCalibration ? "Yes" : "No");
-#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4  // On the device, DynamicCalibration logs its own constraints
+#ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     if(const auto constraints = dynamicCalibration->getWorldConstraints()) {
         logger->info("Marker Constraints:     {} markers, {} marker distances, {} socket distances ({})",
                      utility::referencedMarkerIds(*constraints).size(),
@@ -377,7 +376,7 @@ void AutoCalibration::loadData(unsigned int numImages) {
     coverageQueue.tryGetAll<dai::CoverageData>();
     for(unsigned int i = 0; i < numImages; i++) {
         dynamicCalibrationCommandQueue.send(DCC::loadImage());
-        coverageQueue.get<dai::CoverageData>();  // wait until the data are loaded
+        coverageQueue.get<dai::CoverageData>();
     }
     gateControlQueue.send(dai::GateControl::closeGate());
     discardQueuedFrames();
@@ -431,7 +430,7 @@ std::optional<WorldConstraints> AutoCalibration::getWorldConstraints() const {
 }
 
 std::shared_ptr<dai::CalibrationHandler> AutoCalibration::getNewCalibration(unsigned int maxNumIteration, Report& report) {
-    auto startTime = std::chrono::steady_clock::now();                   // Start timer
+    auto startTime = std::chrono::steady_clock::now();
     dynamicCalibrationQueue.tryGetAll<dai::DynamicCalibrationResult>();  // Drain: validation consumes only coverage, so stale results can stay queued
     coverageQueue.tryGetAll<dai::CoverageData>();
     gateControlQueue.send(dai::GateControl::openGate(-1, gateFps()));
@@ -452,23 +451,24 @@ std::shared_ptr<dai::CalibrationHandler> AutoCalibration::getNewCalibration(unsi
                           dynCalibrationResult->info,
                           coverage ? coverage->coverageAcquired : 0.0f,
                           coverage ? coverage->dataAcquired : 0.0f);
-            if(dynCalibrationResult->calibrationData) {
-                if(dynCalibrationResult->calibrationData.value().dataConfidence > initialConfig->dataConfidenceThreshold) {
+            const auto& calibrationData = dynCalibrationResult->calibrationData;
+            if(calibrationData) {
+                if(calibrationData->dataConfidence > initialConfig->dataConfidenceThreshold) {
                     gateControlQueue.send(dai::GateControl::closeGate());
                     discardQueuedFrames();
                     dynamicCalibrationCommandQueue.send(DCC::resetData());
                     report.numIterationPerRecalibration = i + 1;
                     report.numImagesLoadedForSuccessfulRecalibration = numLoadedImages + 1;
-                    report.dataQualityAfterRecalibration = dynCalibrationResult->calibrationData.value().dataConfidence;
+                    report.dataQualityAfterRecalibration = calibrationData->dataConfidence;
                     report.recalibrationPassed = true;
-                    report.pairwiseRotationDifference = dynCalibrationResult->calibrationData.value().calibrationDifference.pairwiseRotationDifference;
+                    report.pairwiseRotationDifference = calibrationData->calibrationDifference.pairwiseRotationDifference;
                     auto endTime = std::chrono::steady_clock::now();
                     std::chrono::duration<double> elapsed = endTime - startTime;
                     report.elapsedRecalibrationSeconds = elapsed.count();
                     report.coveragesAcquired.push_back({coverage->coverageAcquired, coverage->dataAcquired});
                     recordAggregateRecalibration(true, report.elapsedRecalibrationSeconds);
                     recordAggregateRotationDifference(report.pairwiseRotationDifference);
-                    return std::make_shared<dai::CalibrationHandler>(dynCalibrationResult->calibrationData.value().newCalibration);
+                    return std::make_shared<dai::CalibrationHandler>(calibrationData->newCalibration);
                 }
                 dynamicCalibrationCommandQueue.send(DCC::resetData());
                 break;
@@ -500,7 +500,7 @@ bool AutoCalibration::updateCalibrationProcess(std::shared_ptr<dai::CalibrationH
 
     unsigned int numIterations = 0;
     while(numIterations < initialConfig->maxIterations && mainLoop()) {
-        auto startTime = std::chrono::steady_clock::now();  // Start timer
+        auto startTime = std::chrono::steady_clock::now();
         logger->info("=== AutoCalibration: update iteration {}/{} (validationSetSize={}) ---",
                      numIterations + 1,
                      initialConfig->maxIterations,
@@ -517,7 +517,7 @@ bool AutoCalibration::updateCalibrationProcess(std::shared_ptr<dai::CalibrationH
                 report.calibrationUpdated = true;
                 auto endTime = std::chrono::steady_clock::now();
                 std::chrono::duration<double> elapsed = endTime - startTime;
-                report.elapsedSeconds = elapsed.count();  // Set duration
+                report.elapsedSeconds = elapsed.count();
                 logReport(report, numIterations + 1);
                 return true;
             }
@@ -538,7 +538,7 @@ bool AutoCalibration::updateCalibrationProcess(std::shared_ptr<dai::CalibrationH
                     report.calibrationUpdated = true;
                     auto endTime = std::chrono::steady_clock::now();
                     std::chrono::duration<double> elapsed = endTime - startTime;
-                    report.elapsedSeconds = elapsed.count();  // Set duration
+                    report.elapsedSeconds = elapsed.count();
                     logReport(report, numIterations + 1);
                     return true;
                 }
@@ -551,7 +551,7 @@ bool AutoCalibration::updateCalibrationProcess(std::shared_ptr<dai::CalibrationH
         }
         auto endTime = std::chrono::steady_clock::now();
         std::chrono::duration<double> elapsed = endTime - startTime;
-        report.elapsedSeconds = elapsed.count();  // Set duration
+        report.elapsedSeconds = elapsed.count();
         logReport(report, numIterations + 1);
         ++numIterations;
     }

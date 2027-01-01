@@ -15,8 +15,6 @@
 
 set(_DEPTHAI_VISUALIZER_LICENSE_FILES "index/LICENSE" "index/THIRD_PARTY_NOTICES.md")
 
-# Extracts the license files from `tarball` into `work_dir` and writes the combined
-# license to `out_file`.
 function(DepthaiVisualizerCombineLicense tarball work_dir out_file)
     if(NOT EXISTS "${tarball}")
         message(FATAL_ERROR "depthai-visualizer archive does not exist: ${tarball}")
@@ -56,8 +54,6 @@ function(DepthaiVisualizerCombineLicense tarball work_dir out_file)
     file(WRITE "${out_file}" "${combined}")
 endfunction()
 
-# Combines the licenses from `tarball` and checks them against `expected`.
-# With DEPTHAI_UPDATE_VISUALIZER_LICENSE=ON, `expected` is overwritten instead.
 function(DepthaiVisualizerLicense tarball expected)
     get_filename_component(stem "${tarball}" NAME)
     string(REGEX REPLACE "\\.tar(\\.[a-z0-9]+)?$" "" stem "${stem}")

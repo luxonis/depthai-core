@@ -27,9 +27,9 @@ namespace {
 
 using DetectionUtils::clip01;
 
-inline float truncateToInt32(float value) {                 // NaN and out-of-range saturate to the int32 minimum, as numpy on x86 (cvttss2si)
-    constexpr float INT32_MIN_F = -2147483648.0f;           // int32 minimum, exactly representable.
-    constexpr float INT32_MAX_TRUNCATABLE = 2147483520.0f;  // Largest float32 below 2^31.
+inline float truncateToInt32(float value) {  // NaN and out-of-range saturate to the int32 minimum, as numpy on x86 (cvttss2si)
+    constexpr float INT32_MIN_F = -2147483648.0f;
+    constexpr float INT32_MAX_TRUNCATABLE = 2147483520.0f;
     if(!(value >= INT32_MIN_F && value <= INT32_MAX_TRUNCATABLE)) {
         return INT32_MIN_F;
     }
@@ -41,7 +41,7 @@ inline float truncateToInt32(float value) {                 // NaN and out-of-ra
 std::vector<std::array<float, 4>> generateAnchors(std::uint32_t inputWidth, std::uint32_t inputHeight) {
     DAI_CHECK(inputWidth > 0 && inputHeight > 0, "Input size must be greater than 0.");
 
-    const std::vector<std::vector<std::int64_t>> minSizes{{10, 16, 24}, {32, 48}, {64, 96}, {128, 192, 256}};  // Fixed by the YuNet anchor contract
+    const std::vector<std::vector<std::int64_t>> minSizes{{10, 16, 24}, {32, 48}, {64, 96}, {128, 192, 256}};
     const std::vector<std::int64_t> strides{8, 16, 32, 64};
 
     const std::int64_t w = static_cast<std::int64_t>(inputWidth);
@@ -106,10 +106,10 @@ YuNetDetections computeYuNetDetections(const std::vector<float>& loc,
     const float scaleX = static_cast<float>(inputWidth);
     const float scaleY = static_cast<float>(inputHeight);
 
-    std::vector<std::array<float, 4>> topLeftBboxes;              // Normalized top-left (x, y, width, height).
-    std::vector<std::array<double, 4>> nmsBboxes;                 // The same boxes widened to double for the NMS.
-    std::vector<float> scores;                                    // Pruned candidate scores.
-    std::vector<std::array<float, 2 * NUM_KEYPOINTS>> keypoints;  // Normalized keypoint coordinates.
+    std::vector<std::array<float, 4>> topLeftBboxes;
+    std::vector<std::array<double, 4>> nmsBboxes;
+    std::vector<float> scores;
+    std::vector<std::array<float, 2 * NUM_KEYPOINTS>> keypoints;
     for(std::size_t n = 0; n < numCandidates; n++) {
         const float clsScore = conf[n * CONF_VALUES_PER_ANCHOR + 1];
         const float iouScore = clip01(iou[n * IOU_VALUES_PER_ANCHOR]);
@@ -130,7 +130,7 @@ YuNetDetections computeYuNetDetections(const std::vector<float>& loc,
         nmsBboxes.push_back({static_cast<double>(box[0]), static_cast<double>(box[1]), static_cast<double>(box[2]), static_cast<double>(box[3])});
         scores.push_back(score);
 
-        std::array<float, 2 * NUM_KEYPOINTS> keypointRow{};  // Truncated to int32 like the source format_detections' astype(np.int32)
+        std::array<float, 2 * NUM_KEYPOINTS> keypointRow{};
         for(std::size_t i = 0; i < NUM_KEYPOINTS; i++) {
             const float keypointX = (anchor[0] + locRow[4 + 2 * i] * VAR0 * anchor[2]) * scaleX;
             const float keypointY = (anchor[1] + locRow[5 + 2 * i] * VAR0 * anchor[3]) * scaleY;

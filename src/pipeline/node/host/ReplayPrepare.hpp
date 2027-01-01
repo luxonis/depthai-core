@@ -23,7 +23,7 @@ class ScopedInterruptCheck {  // A binding cancels long host work on its own thr
     std::function<void()> previous;
 };
 
-void checkInterrupt();  // Long loops call it between steps
+void checkInterrupt();
 
 }  // namespace node
 }  // namespace dai

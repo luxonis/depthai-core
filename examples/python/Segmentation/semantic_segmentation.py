@@ -77,7 +77,6 @@ with dai.Pipeline(device) as pipeline:
 
         key = cv2.waitKey(1) & 0xFF
         if key == ord('q'):
-            pipeline.stop()
             break
         elif key == ord('l'):
             current = config.getConfidenceThreshold()

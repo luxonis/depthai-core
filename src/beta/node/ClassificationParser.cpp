@@ -94,7 +94,7 @@ void ClassificationParser::setConfig(const dai::nn_archive::v1::Head& head) {
     DAI_CHECK_V(head.parser == NAME, "The provided head is not a ClassificationParser head, got '{}'.", head.parser);
 
     const std::size_t numOutputs = head.outputs.has_value() ? head.outputs->size() : 0;
-    DAI_CHECK_V(numOutputs == 1, "Only one output layer supported for ClassificationParser, got {} layers.", numOutputs);
+    DAI_CHECK_V(head.outputs.has_value() && numOutputs == 1, "Only one output layer supported for ClassificationParser, got {} layers.", numOutputs);
     setOutputLayerName(head.outputs->front());
 
     if(head.metadata.classes.has_value()) {
@@ -176,8 +176,9 @@ void ClassificationParser::run() {
         scores = utilities::ClassificationUtils::computeClassificationScores(std::move(scores), properties.isSoftmax);
 
         auto message = utilities::ClassificationUtils::createClassificationMessage(properties.classes, scores);
-        if(nnData->transformation.has_value()) {
-            message->setTransformation(*nnData->transformation);
+        const auto& transformation = nnData->transformation;
+        if(transformation.has_value()) {
+            message->setTransformation(*transformation);
         }
         message->setBufferMetadataFrom(nnData);
 

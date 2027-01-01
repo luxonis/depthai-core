@@ -14,12 +14,10 @@ class SpatialLocationCalculator : public node::SpatialLocationCalculator {
 
     constexpr static const char* NAME = node::SpatialLocationCalculator::NAME;
     SpatialLocationCalculator() : SpatialLocationCalculator(std::make_unique<SpatialLocationCalculator::Properties>()) {}
-    SpatialLocationCalculator(std::unique_ptr<Properties> props)
-        : node::SpatialLocationCalculator(std::move(props)), roiConfig(std::make_shared<SpatialLocationCalculatorConfig>(properties.roiConfig)) {}
+    SpatialLocationCalculator(std::unique_ptr<Properties> props) : node::SpatialLocationCalculator(std::move(props)) {}
     bool runOnHost() const override {
         return true;
     }
-    std::shared_ptr<SpatialLocationCalculatorConfig> roiConfig;
 };
 }  // namespace gate
 }  // namespace dai

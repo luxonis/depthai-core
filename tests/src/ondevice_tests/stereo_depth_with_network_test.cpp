@@ -39,7 +39,6 @@ constexpr int DISPARITY = 8;
 constexpr float EXPECTED_DEPTH_MM = FOCAL * BASELINE_CM * 10 / DISPARITY;
 constexpr int FRAME_PAIRS = 20;
 
-/** Identity rectification and a 75 mm baseline, local to the pipeline (never EEPROM). */
 dai::CalibrationHandler calibration() {
     dai::CalibrationHandler result;
     const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
@@ -55,7 +54,6 @@ dai::CalibrationHandler calibration() {
     return result;
 }
 
-/** A deterministic textured plane at one disparity, rendered into the left and right camera. */
 std::array<std::vector<std::uint8_t>, 2> stereoImages() {
     std::array<std::vector<std::uint8_t>, 2> images;
     for(auto& image : images) image.resize(WIDTH * HEIGHT);
@@ -72,7 +70,6 @@ std::array<std::vector<std::uint8_t>, 2> stereoImages() {
     return images;
 }
 
-/** Host input with explicit camera geometry and the row padding that RVC4 stereo reads. */
 std::shared_ptr<dai::ImgFrame> frame(dai::CameraBoardSocket socket, const std::vector<std::uint8_t>& pixels, int sequence, bool padRows) {
     auto result = std::make_shared<dai::ImgFrame>();
     result->setType(dai::ImgFrame::Type::GRAY8);
@@ -94,7 +91,6 @@ std::shared_ptr<dai::ImgFrame> frame(dai::CameraBoardSocket socket, const std::v
     return result;
 }
 
-/** The share of pixels within 5 % of the plane's depth. */
 double planeShare(const dai::ImgFrame& depth) {
     REQUIRE(depth.getType() == dai::ImgFrame::Type::RAW16);
     const auto& bytes = depth.getData();

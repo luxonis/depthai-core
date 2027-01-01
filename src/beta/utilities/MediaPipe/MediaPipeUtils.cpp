@@ -191,11 +191,11 @@ PalmDetections computeMediaPipePalmDetections(const std::vector<float>& bboxes,
         const double rectHeight = decoded[3];
         const double rectXCenter = decoded[0] + rectWidth / 2.0;
         const double rectYCenter = decoded[1] + rectHeight / 2.0;
-        const double x0 = decoded[4];  // wrist center
+        const double x0 = decoded[4];
         const double y0 = decoded[5];
-        const double x1 = decoded[8];  // middle finger
+        const double x1 = decoded[8];
         const double y1 = decoded[9];
-        const double targetAngle = PI * 0.5;  // 90 = pi/2
+        const double targetAngle = PI * 0.5;
         const double rotation = normalizeRadians(targetAngle - std::atan2(-(y1 - y0), x1 - x0));
 
         const double xCenterA = rectXCenter * scale;

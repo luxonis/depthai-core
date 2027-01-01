@@ -34,8 +34,6 @@ void XLinkIn::run() {
 
     streamId_t streamId = XLinkOpenStream(0, properties.streamName.c_str(), 1);
     if(streamId == INVALID_STREAM_ID) {
-        // if(logger) logger->error("Cannot open stream (Maximum is {} streams)",
-        // X_LINK_MAX_STREAMS);
         // TODO(themarpe) - handle logging and error reporting
         return;
     }

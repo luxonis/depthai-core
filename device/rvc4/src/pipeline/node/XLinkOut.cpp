@@ -19,7 +19,6 @@
 namespace dai {
 namespace gate {
 
-const bool PRINT_DEBUG = false;
 const std::chrono::milliseconds DELAY_AFTER_XLINK_CONNECTION{50};
 
 XLinkError_t XLinkOut::writeData(streamId_t streamId, const uint8_t* data, size_t size) const {
@@ -121,7 +120,7 @@ XLinkError_t XLinkOut::transmitMessage(streamId_t& streamId,
         XLinkError_t status = writeData(streamId, metadata);
         for(auto& pair : msgGroupPtr->group) {
             if(status != X_LINK_SUCCESS) break;
-            status = transmitMessage(streamId, pair.second, currentStreamSize, streamName);  // Recursive for group parts
+            status = transmitMessage(streamId, pair.second, currentStreamSize, streamName);
         }
         return status;
     }
@@ -192,12 +191,7 @@ void XLinkOut::run() {
         if(status == X_LINK_SUCCESS) {
             packetCounter++;
             tPrevPacket = steady_clock::now();
-
-            if(PRINT_DEBUG) {
-                printf("PlgXLinkOut | Sent packet, PoBuf size: %d, stream name: %s\n", (int)message->data->getSize(), streamName.c_str());
-            }
         } else {
-            if(PRINT_DEBUG) printf("PlgXLinkOut | write error, status: %d\n", status);
             std::this_thread::sleep_for(10ms);
         }
 

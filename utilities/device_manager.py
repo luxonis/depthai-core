@@ -1,22 +1,15 @@
 #!/usr/bin/env python3
 
-USE_OPENCV = False
-
 from datetime import timedelta
-import depthai as dai
-import tempfile
-import PySimpleGUI as sg
-import sys
-from typing import Dict
-import platform
+import ipaddress
 import os
-import numpy
+import platform
+import sys
+import tempfile
+from typing import Dict
 
-if USE_OPENCV:
-    pass
-else:
-    import io
-    from PIL import Image
+import depthai as dai
+import PySimpleGUI as sg
 
 SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
 
@@ -51,14 +44,14 @@ def Popup(msg, window):
 def check_ip(window, s: str, req = True):
     if s == "":
         return not req
-    spl = s.split(".")
-    if len(spl) != 4:
+    if not isinstance(s, str):
         Popup("Wrong IP format.\nValue should be similar to 255.255.255.255", window=window)
         return False
-    for num in spl:
-        if 255 < int(num):
-            Popup("Wrong IP format.\nValues can not be above 255!", window=window)
-            return False
+    try:
+        ipaddress.IPv4Address(s)
+    except ValueError:
+        Popup("Wrong IP format.\nValue should be similar to 255.255.255.255", window=window)
+        return False
     return True
 
 def check_mac(window, s):
@@ -180,15 +173,10 @@ class SearchDevice:
         self.search_devices()
 
     def search_devices(self):
-        self.infos = dai.XLinkConnection.getAllConnectedDevices()
-        if not self.infos:
-            pass
-        else:
-            rows = []
-            for info in self.infos:
-                if "GATE" in info.state.name: continue # Skip RVC4 devices
-                rows.append([info.getDeviceId(), info.name, deviceStateTxt(info.state)])
-            self.window['table'].update(values=rows)
+        all_infos = dai.XLinkConnection.getAllConnectedDevices() or []
+        self.infos = [info for info in all_infos if "GATE" not in info.state.name]
+        rows = [[info.getDeviceId(), info.name, deviceStateTxt(info.state)] for info in self.infos]
+        self.window['table'].update(values=rows)
 
     def wait(self) -> dai.DeviceInfo:
         while True:
@@ -200,7 +188,7 @@ class SearchDevice:
                 self.search_devices()
             elif len(event) == 3 and event[0] == "table" and event[1] == "+CLICKED+":
                 deviceIndex = event[2][0]
-                if deviceIndex is not None:
+                if deviceIndex is not None and 0 <= deviceIndex < len(self.infos):
                     deviceSelected = self.infos[deviceIndex]
                     self.window.close()
                     return deviceSelected
@@ -283,6 +271,10 @@ def factoryReset(device: dai.DeviceInfo, type: dai.DeviceBootloader.Type):
         finally:
             if tmpBlFw is not None:
                 tmpBlFw.close()
+                try:
+                    os.unlink(tmpBlFw.name)
+                except OSError:
+                    pass
 
         msg = "Factory reset was successful." if success else f"Factory reset failed. Error: {msg}"
         pr.finish(msg)
@@ -470,7 +462,7 @@ class DeviceManager:
             icon=PLATFORM_ICON_PATH,
             layout=layout,
             size=(645, 380),
-            finalize=True # So we can do First search for devices
+            finalize=True
             )
 
         self.bl: dai.DeviceBootloader = None
@@ -506,14 +498,15 @@ class DeviceManager:
                         self.getConfigs()
                         self.unlockConfig()
                 else:
-                    self.window.Element('progress').update("No device selected.")
+                    self.closeDevice()
+                    self.resetGui()
             elif event == "Search":
-                self.getDevices() # Re-search devices for dropdown
+                self.getDevices()
                 selDev = SearchDevice(window=self.window)
                 di = selDev.wait()
                 if di is not None:
                     self.resetGui()
-                    self.addDeviceInfo(di)  # Add device info to devices, if it's not there yet
+                    self.addDeviceInfo(di)
                     self.window.Element('devices').update(di.getDeviceId())
                     _, self.values = self.window.read(1)
                     self.bl = connectToDevice(di)
@@ -529,8 +522,8 @@ class DeviceManager:
                     di = dai.DeviceInfo(ip)
                     di.state = dai.XLinkDeviceState.X_LINK_BOOTLOADER
                     di.protocol = dai.XLinkProtocol.X_LINK_TCP_IP
-                    self.devices[ip] = di # Add to devices dict
-                    self.window.Element('devices').update(ip) # Show to user
+                    self.devices[ip] = di
+                    self.window.Element('devices').update(ip)
                     _, self.values = self.window.read(1)
                     self.bl = connectToDevice(di)
                     if self.bl is None: continue
@@ -646,7 +639,7 @@ class DeviceManager:
         device = self.device
         try:
             conf = self.bl.readConfig()
-        except:
+        except Exception:
             conf = dai.DeviceBootloader.Config()
 
         try:
@@ -778,7 +771,7 @@ class DeviceManager:
         self.bl = None
 
     def getDevices(self):
-        self.closeDevice()  # If we are searching for new devices, first disconnect from the current one
+        self.closeDevice()
         try:
             listedDevices = []
             self.devices.clear()
@@ -789,7 +782,7 @@ class DeviceManager:
                 for deviceInfo in deviceInfos:
                     deviceTxt = deviceInfo.getDeviceId()
                     print(deviceInfo.state.name)
-                    if "GATE" in deviceInfo.state.name: continue # Skip RVC4 devices
+                    if "GATE" in deviceInfo.state.name: continue
                     listedDevices.append(deviceTxt)
                     self.devices[deviceTxt] = deviceInfo
 
@@ -801,14 +794,21 @@ class DeviceManager:
     def flashConfig(self):
         values = self.values
 
-        conf = dai.DeviceBootloader.Config()  # Read-modify-write, not a new config; clearConfig starts from scratch
         try:
             conf = self.bl.readConfig()
-        except:
-            pass
+        except Exception as ex:
+            PrintException()
+            confirm_msg = (
+                f"Failed to read existing configuration: {ex}\n"
+                "This is normal on a new, factory-reset, or cleared device.\n"
+                "Flash a fresh configuration from scratch?"
+            )
+            if not AreYouSure(text=confirm_msg).wait():
+                return None
+            conf = dai.DeviceBootloader.Config()
 
         try:
-            if self.isPoE:
+            if self.isPoE():
                 if self.values['staticBut']:
                     if check_ip(self.window, values['ip']) and check_ip(self.window, values['mask']) and check_ip(self.window, values['gateway'], req=False):
                         conf.setStaticIPv4(values['ip'], values['mask'], values['gateway'])
@@ -864,5 +864,6 @@ class DeviceManager:
             Popup(f'{ex}', window=self.window)
 
 
-app = DeviceManager()
-app.run()
+if __name__ == "__main__":
+    app = DeviceManager()
+    app.run()

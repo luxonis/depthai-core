@@ -9,21 +9,16 @@
 
 include_guard(GLOBAL)
 
-### VARIABLES
 set(_DEPTHAI_MODELS_KB_BASE_URL "https://artifacts.luxonis.com/api/v1/repositories")
 
-# Repositories
 set(_DEPTHAI_MODELS_KB_REPO_SNAPSHOT "luxonis-rvc4-snapshot-local")
 set(_DEPTHAI_MODELS_KB_REPO_RELEASE "luxonis-rvc4-release-local")
 
-# Errors and retry count
 set(_DEPTHAI_MODELS_KB_TIMEOUT_S 300)
 set(_DEPTHAI_MODELS_KB_INACTIVITY_TIMEOUT_S 60)
 set(_DEPTHAI_MODELS_KB_RETRY_NUM 5)
-### END VARIABLES
 
 
-# Prints an explanation for a file(DOWNLOAD) status code.
 function(_DepthaiModelsKbPrintError status)
     if(status EQUAL 22)
         message(STATUS "HTTP error. Check the path, and the token if the repository is not public.")
@@ -48,8 +43,6 @@ function(_DepthaiModelsKbToken out_var)
 endfunction()
 
 
-# Downloads one URL to output. Removes the output file if the download fails,
-# so that a broken body is never mistaken for a cached artifact.
 function(_DepthaiModelsKbFetch url output token status_var)
     set(_header_args "")
     if(NOT "${token}" STREQUAL "")
@@ -110,7 +103,6 @@ function(DepthaiModelsKbDownload)
         message(FATAL_ERROR "Cannot download depthai models. Maturity level not recognized (${_maturity})")
     endif()
 
-    # Build the directory URL. An empty VERSION adds no directory level.
     set(_directory_url "${_DEPTHAI_MODELS_KB_BASE_URL}/${_repo}/download/${ARG_PATH_PREFIX}")
     if(NOT "${ARG_VERSION}" STREQUAL "")
         set(_directory_url "${_directory_url}/${ARG_VERSION}")
@@ -122,7 +114,6 @@ function(DepthaiModelsKbDownload)
 
     string(TOLOWER "${ARG_SHA256}" _expected)
 
-    # A cached file with the expected checksum needs no network access.
     if(EXISTS "${_output}" AND NOT "${_expected}" STREQUAL "")
         file(SHA256 "${_output}" _cached_checksum)
         string(TOLOWER "${_cached_checksum}" _cached_checksum)
@@ -135,7 +126,6 @@ function(DepthaiModelsKbDownload)
         message(STATUS "Cached model does not match the expected checksum, downloading again: ${ARG_NAME}")
     endif()
 
-    # Public repositories need no token. A token is sent only when one is set.
     _DepthaiModelsKbToken(_token)
 
     message(STATUS "Downloading and checking ${ARG_NAME}")

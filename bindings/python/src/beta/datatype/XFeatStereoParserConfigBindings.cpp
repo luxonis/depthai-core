@@ -1,6 +1,5 @@
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/XFeatStereoParserConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_beta_xfeatstereoparserconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;

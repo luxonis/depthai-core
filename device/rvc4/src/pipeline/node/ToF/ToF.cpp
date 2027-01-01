@@ -3,8 +3,6 @@
 #include <chrono>
 #include <cstring>
 #include <memory>
-#include <opencv2/calib3d.hpp>
-#include <opencv2/imgproc.hpp>
 #include <optional>
 #include <vector>
 
@@ -18,17 +16,40 @@
 #include "depthai/utility/OffsetMemory.hpp"
 #include "depthai/utility/VectorMemory.hpp"
 #include "depthai/utility/matrixOps.hpp"
+#include "imgproc/Calib.hpp"
+#include "imgproc/Depth.hpp"
+#include "imgproc/FrameViews.hpp"
+#include "imgproc/Remap.hpp"
 #include "pipeline/MultiDeviceCalibrationStore.hpp"
 #include "pipeline/NodeTiming.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/node/Camera/Camera.hpp"
 #include "utilities/ErrorMacros.hpp"
+#include "utilities/ImageRemap.hpp"
 #include "utilities/OSUtils.hpp"
 
 using namespace std::chrono;
 
 namespace dai {
 namespace gate {
+
+namespace {
+
+imgproc::GatherMap undistortGatherMap(const dai::ImgTransformation& transform, int width, int height) {
+    const auto K = transform.getIntrinsicMatrix();
+    imgproc::UndistortParams params;
+    for(int row = 0; row < 3; ++row) {
+        for(int col = 0; col < 3; ++col) {
+            params.camera(row, col) = K[row][col];
+            params.newCamera.push_back(K[row][col]);
+        }
+    }
+    const auto distortion = transform.getDistortionCoefficients();
+    params.distortion.assign(distortion.begin(), distortion.end());
+    return rectificationGatherMap(params, {width, height}, {width, height});
+}
+
+}  // namespace
 
 void ToFBase::run() {
     auto& logger = pimpl->logger;
@@ -48,8 +69,7 @@ void ToFBase::run() {
     bool wantIntensity = false;
     std::optional<tofVD55H1::Float16ToUint8Lut> confidenceLut;
     std::optional<tofVD55H1::Float16ToUint8Lut> intensityLut;
-    cv::Mat undistortMapX;
-    cv::Mat undistortMapY;
+    imgproc::GatherMap undistortMap;
     dai::ImgTransformation localTransform;  // Frames carry outputTransform, rebased to the multi-device origin; localTransform is device-local
     dai::ImgTransformation outputTransform;
     std::shared_ptr<Camera> sourceCamera;
@@ -93,17 +113,7 @@ void ToFBase::run() {
                 if(wantConfidence) confidenceLut.emplace(tofVD55H1::makeFloat16ToUint8Log1pLut(30.91f, 20.0f));
                 if(wantIntensity) intensityLut.emplace(tofVD55H1::makeFloat16ToUint8Log1pLut(51.95f, 0.5f));
                 if(properties.enableUndistortion) {
-                    const auto K = localTransform.getIntrinsicMatrix();
-                    cv::Mat cameraMatrix(3, 3, CV_32F);
-                    std::memcpy(cameraMatrix.data, K.data(), sizeof(K));
-                    cv::initUndistortRectifyMap(cameraMatrix,
-                                                cv::Mat(localTransform.getDistortionCoefficients()),
-                                                cv::noArray(),
-                                                cameraMatrix,
-                                                cv::Size(vd55h1->getDepthHeight(), vd55h1->getDepthWidth()),
-                                                CV_32FC1,
-                                                undistortMapX,
-                                                undistortMapY);
+                    undistortMap = undistortGatherMap(localTransform, static_cast<int>(vd55h1->getDepthHeight()), static_cast<int>(vd55h1->getDepthWidth()));
                     localTransform.setDistortionCoefficients({});
                 }
                 initialized = true;
@@ -154,12 +164,13 @@ void ToFBase::run() {
             const size_t depthSizeB = vd55h1->getDepthSizeBytes();
             const size_t u8PlaneSizeB = static_cast<size_t>(outW) * outH;
             auto undistortOutput = [&](const std::shared_ptr<ImgFrame>& frame) {
-                if(undistortMapX.empty()) return;
-                const int cvType = frame->getType() == ImgFrame::Type::RAW16 ? CV_16UC1 : CV_8UC1;
-                const cv::Mat image(outH, outW, cvType, frame->getData().data());
+                if(undistortMap.empty()) return;
+                const auto image = imgproc::planeView(static_cast<const ImgFrame&>(*frame), 0);
+                const auto imageBytes = image.rowBytes() * outH;
                 auto remappedMemory = std::make_shared<VectorMemory>(std::vector<uint8_t>(frame->getData().size()));
-                cv::Mat remapped(outH, outW, cvType, remappedMemory->getData().data());
-                cv::remap(image, remapped, undistortMapX, undistortMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, 0);
+                const auto remapped = imgproc::ImageView::wrap(
+                    remappedMemory->getData().data(), imageBytes, image.width(), image.height(), static_cast<std::int64_t>(image.rowBytes()), image.elem(), 1);
+                imgproc::gather(undistortMap.view(), image, remapped);
                 frame->data = std::move(remappedMemory);
             };
             auto makeOutputFrame = [&](size_t size, ImgFrame::Type type) {
@@ -184,12 +195,21 @@ void ToFBase::run() {
                 amplitudeScratch.resize(u8PlaneSizeB);
                 amplitudeData = amplitudeScratch.data();
             }
+            const auto ippPlane = [&](const void* data, imgproc::Elem elem) {
+                const auto rowBytes = static_cast<std::int64_t>(ippW) * static_cast<std::int64_t>(imgproc::elemSize(elem));
+                return imgproc::ConstImageView::wrap(data, static_cast<size_t>(rowBytes) * ippH, ippW, ippH, rowBytes, elem, 1);
+            };
+            const auto outPlane = [&](void* data, imgproc::Elem elem) {
+                const auto rowBytes = static_cast<std::int64_t>(outW) * static_cast<std::int64_t>(imgproc::elemSize(elem));
+                return imgproc::ImageView::wrap(data, static_cast<size_t>(rowBytes) * outH, outW, outH, rowBytes, elem, 1);
+            };
             if(amplitudeData) {
-                tofVD55H1::transposeFloat32ToUint8(reinterpret_cast<const float*>(vd55h1->getAmplitudePtr()), amplitudeData, ippW, ippH, amplitudeLut);
+                imgproc::transposeHalfTable(
+                    ippPlane(vd55h1->getAmplitudePtr(), imgproc::Elem::F32), outPlane(amplitudeData, imgproc::Elem::U8), amplitudeLut.data());
             }
             auto sendU8PlaneF16 = [&](auto& out, const void* src, const auto& lut) {
                 auto frame = makeOutputFrame(u8PlaneSizeB, ImgFrame::Type::RAW8);
-                tofVD55H1::transposeFloat16ToUint8(src, frame->getData().data(), ippW, ippH, lut);
+                imgproc::transposeHalfTable(ippPlane(src, imgproc::Elem::U16), outPlane(frame->getData().data(), imgproc::Elem::U8), lut.data());
                 undistortOutput(frame);
                 out.send(frame);
             };

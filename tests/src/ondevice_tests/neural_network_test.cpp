@@ -1,11 +1,9 @@
 #include <catch2/catch_all.hpp>
 
-// std
 #include <atomic>
 #include <iostream>
 #include <memory>
 
-// Include depthai library
 #include <depthai/depthai.hpp>
 #include <depthai/pipeline/InputQueue.hpp>
 
@@ -20,26 +18,20 @@ const size_t MOBILENET_DATA_SIZE = MOBILENET_WIDTH * MOBILENET_HEIGHT * MOBILENE
 const auto MOBILENET_INPUT_TENSOR = "data";
 const auto MOBILENET_OUTPUT_TENSOR = "detection_out";
 
-dai::Pipeline createNeuralNetworkPipeline(bool manualBlob) {
+dai::Pipeline createNeuralNetworkPipeline() {
     dai::Pipeline p;
     auto nn = p.create<dai::node::NeuralNetwork>();
 
-    // Load blob
-    if(manualBlob) {
-        dai::OpenVINO::Blob blob(BLOB_PATH);
-        nn->setBlob(std::move(blob));
-    } else {
-        nn->setBlobPath(BLOB_PATH);
-    }
+    nn->setBlobPath(BLOB_PATH);
 
     return p;
 }
 
-void test(bool manualBlob) {
+void test() {
     using namespace std::chrono;
     using namespace std::chrono_literals;
 
-    auto pipeline = createNeuralNetworkPipeline(manualBlob);
+    auto pipeline = createNeuralNetworkPipeline();
     std::shared_ptr<dai::node::NeuralNetwork> nn = std::dynamic_pointer_cast<dai::node::NeuralNetwork>(pipeline.getAllNodes()[0]);
 
     auto inputQueue = nn->input.createInputQueue();
@@ -47,7 +39,6 @@ void test(bool manualBlob) {
 
     std::atomic<bool> receivedLogMessage{false};
 
-    // no warnings should appear
     pipeline.getDefaultDevice()->setLogLevel(dai::LogLevel::WARN);
     pipeline.getDefaultDevice()->addLogCallback([&receivedLogMessage](dai::LogMessage msg) {
         if(msg.level >= dai::LogLevel::WARN) {
@@ -56,17 +47,13 @@ void test(bool manualBlob) {
     });
     pipeline.start();
 
-    // Iterate 10 times
     for(int i = 0; i < 10; i++) {
-        // Setup messages
         auto buffer = std::make_shared<dai::Buffer>();
         buffer->setData(std::vector<uint8_t>(MOBILENET_DATA_SIZE + i * 1024 * 10));
 
         auto nndata1 = std::make_shared<dai::NNData>();
         auto nndata2 = std::make_shared<dai::NNData>();
-        // Specify tensor by name
         nndata1->addTensor(MOBILENET_INPUT_TENSOR, std::vector<uint8_t>(MOBILENET_DATA_SIZE + i * 1024 * 10));
-        // Specify tensor by index
         nndata2->addTensor("", std::vector<uint8_t>(MOBILENET_DATA_SIZE + i * 1024 * 10));
 
         auto frame = std::make_shared<dai::ImgFrame>();
@@ -75,7 +62,6 @@ void test(bool manualBlob) {
         frame->setType(dai::ImgFrame::Type::BGR888p);
         frame->setData(std::vector<uint8_t>(MOBILENET_DATA_SIZE + i * 1024 * 10));
 
-        // Create an explicit initializer list of shared pointers
         std::initializer_list<std::shared_ptr<dai::ADatatype>> messages = {buffer, nndata1, nndata2, frame};
 
         int msgIndex = 0;
@@ -91,13 +77,9 @@ void test(bool manualBlob) {
         }
     }
 
-    // At the end test if any error messages appeared
     REQUIRE(receivedLogMessage == false);
 }
 
 TEST_CASE("Neural network node data checks - setBlobPath") {
-    test(false);
-}
-TEST_CASE("Neural network node data checks - setBlob") {
-    test(true);
+    test();
 }

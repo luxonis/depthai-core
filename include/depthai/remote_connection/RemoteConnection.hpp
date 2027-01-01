@@ -104,7 +104,7 @@ class RemoteConnection {
     void registerBinaryService(const std::string& serviceName, std::function<std::vector<uint8_t>(const std::vector<uint8_t>&)> callback);
 
    private:
-    Pimpl<RemoteConnectionImpl> impl;  ///< PIMPL idiom for implementation hiding.
+    Pimpl<RemoteConnectionImpl> impl;
 };
 
 }  // namespace dai

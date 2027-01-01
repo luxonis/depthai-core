@@ -52,7 +52,6 @@ TEST_CASE("AprilTag accepts complete packed and padded first planes", "[AprilTag
     auto frame = makeFrame(type, padded);
     const auto data = frame->getData();
     const std::vector<uint8_t> original(data.begin(), data.end());
-    // NV12 needs only its Y plane here; no chroma plane is consumed by the detector.
     checkFrame(frame, true);
     REQUIRE(std::equal(original.begin(), original.end(), frame->getData().begin()));
 }

@@ -19,7 +19,7 @@ class CrashDumpManager {
     CrashDumpManager(CrashDumpManager&& other) noexcept;
     CrashDumpManager& operator=(CrashDumpManager&& other) noexcept;
 
-    std::unique_ptr<CrashDump> collectCrashDump(bool clear = true);  // clear: delete the dump on the device; the payload is empty when there is no dump
+    std::unique_ptr<CrashDump> collectCrashDump(bool clear = true);
 
     bool hasCrashDump();
 

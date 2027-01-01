@@ -17,7 +17,6 @@ TEST_CASE("Test reconnecting to the pipeline multiple times") {
         REQUIRE(cameraOutput != nullptr);
         auto outputQueue = cameraOutput->createOutputQueue();
         p.start();
-        // Wait for the first image
         bool hasTimedOut = false;
         auto img = outputQueue->get<dai::ImgFrame>(std::chrono::duration<double>(15), hasTimedOut);
         REQUIRE(!hasTimedOut);
@@ -90,7 +89,6 @@ TEST_CASE("Initially stopped synchronized cameras feeding StereoDepth do not cra
         start->setStartStreaming();
         control->send(start);
         if(i == 0 && staggeredStart) {
-            // One ready receiver must not start the synchronized sensor pair.
             std::this_thread::sleep_for(1s);
             requireNoFrames("Before the second START command");
         }

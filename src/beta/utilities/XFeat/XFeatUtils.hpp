@@ -21,7 +21,7 @@ namespace XFeatUtils {
 
 struct XFeatTensor {
     std::vector<float> values;
-    std::vector<std::size_t> dims;  // NCHW order
+    std::vector<std::size_t> dims;
 };
 
 struct XFeatTensors {
@@ -31,9 +31,9 @@ struct XFeatTensors {
 };
 
 struct XFeatResult {
-    std::vector<std::array<float, 2>> keypoints;  // (x, y) in original image pixels, descending score order
+    std::vector<std::array<float, 2>> keypoints;
     std::vector<float> scores;
-    std::vector<double> descriptors;  // L2-normalized, row-major (keypoints.size() x descriptorSize); float64 like the source
+    std::vector<double> descriptors;
     std::size_t descriptorSize = 0;
 };
 
@@ -44,7 +44,7 @@ struct MatchedPoints {
 
 XFeatTensors extractXFeatTensors(dai::NNData& nnData, const std::string& featsName, const std::string& keypointsName, const std::string& heatmapsName);
 
-std::optional<XFeatResult> detectAndCompute(const XFeatTensor& feats,  // Port of the source detect_and_compute; nullopt when no candidate is above 0.05
+std::optional<XFeatResult> detectAndCompute(const XFeatTensor& feats,
                                             const XFeatTensor& keypoints,
                                             const XFeatTensor& heatmaps,
                                             double resizeRateW,
@@ -53,9 +53,9 @@ std::optional<XFeatResult> detectAndCompute(const XFeatTensor& feats,  // Port o
                                             std::uint32_t inputHeight,
                                             int topK);
 
-MatchedPoints matchResults(const XFeatResult& reference, const XFeatResult& target, double minCossim = -1.0);  // _match_mkpts port; minCossim <= 0: no filter
+MatchedPoints matchResults(const XFeatResult& reference, const XFeatResult& target, double minCossim = -1.0);
 
-std::shared_ptr<dai::TrackedFeatures> createTrackedFeaturesMessage(const MatchedPoints& matchedPoints);  // Match i: id i, reference age 0, then target age 1
+std::shared_ptr<dai::TrackedFeatures> createTrackedFeaturesMessage(const MatchedPoints& matchedPoints);
 
 std::optional<std::pair<std::uint32_t, std::uint32_t>> readSizeParam(const nlohmann::json& extraParams, const char* key);
 

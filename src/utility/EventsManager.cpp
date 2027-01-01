@@ -7,7 +7,6 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
-#include <iostream>
 #include <optional>
 #include <random>
 #include <sstream>
@@ -79,7 +78,7 @@ bool isCacheEntry(const std::filesystem::directory_entry& entry, const std::stri
 std::string toPathComponent(const std::string& text) {
     std::string component;
     for(const unsigned char c : text) {
-        if((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {  // %XX for the rest: valid on every OS
+        if((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
             component += static_cast<char>(c);
         } else {
             component += fmt::format("%{:02X}", c);
@@ -481,15 +480,15 @@ bool EventsManager::fetchConfigurationLimits(const bool retryOnFail) {
             if(logResponse) {
                 logger::info("ApiUsage response: \n{}", apiUsage->DebugString());
             }
-            maxFileSizeBytes = apiUsage->files().max_file_size_bytes();           //
-            remainingStorageBytes = apiUsage->files().remaining_storage_bytes();  //
+            maxFileSizeBytes = apiUsage->files().max_file_size_bytes();
+            remainingStorageBytes = apiUsage->files().remaining_storage_bytes();
             bytesPerHour = apiUsage->files().bytes_per_hour_rate();
             uploadsPerHour = apiUsage->files().uploads_per_hour_rate();
-            maxGroupsPerBatch = apiUsage->files().groups_per_allocation();         //
-            maxFilesPerGroup = apiUsage->files().files_per_group_in_allocation();  //
+            maxGroupsPerBatch = apiUsage->files().groups_per_allocation();
+            maxFilesPerGroup = apiUsage->files().files_per_group_in_allocation();
             eventsPerHour = apiUsage->events().events_per_hour_rate();
             snapsPerHour = apiUsage->events().snaps_per_hour_rate();
-            eventsPerRequest = apiUsage->events().events_per_request();  //
+            eventsPerRequest = apiUsage->events().events_per_request();
 
             return true;
         }
@@ -548,16 +547,17 @@ void EventsManager::uploadFileBatch(std::deque<std::shared_ptr<SnapData>> inputS
             eventBufferCondition.wait_for(lock, duration, [this]() { return stopUploadThread.load(); });
             if(retryAttempt >= uploadRetryPolicy.maxAttempts) {
                 for(size_t index = 0; index < inputSnapBatch.size(); ++index) {
-                    if(inputSnapBatch.at(index)->eventData->onFailure.has_value() && inputSnapBatch.at(index)->eventData->onFailure.value() != nullptr) {
+                    const auto& onFailure = inputSnapBatch.at(index)->eventData->onFailure;
+                    if(onFailure.has_value() && onFailure.value() != nullptr) {
                         auto event = inputSnapBatch.at(index)->eventData->event;
                         std::string serializedPayload;
                         event->SerializeToString(&serializedPayload);
-                        inputSnapBatch.at(index)->eventData->onFailure.value()(SendSnapCallbackResult{event->name(),
-                                                                                                      event->created_at(),
-                                                                                                      inputSnapBatch.at(index)->eventData->localID,
-                                                                                                      std::nullopt,
-                                                                                                      serializedPayload,
-                                                                                                      SendSnapCallbackStatus::FILE_BATCH_PREPARATION_FAILED});
+                        onFailure.value()(SendSnapCallbackResult{event->name(),
+                                                                 event->created_at(),
+                                                                 inputSnapBatch.at(index)->eventData->localID,
+                                                                 std::nullopt,
+                                                                 serializedPayload,
+                                                                 SendSnapCallbackStatus::FILE_BATCH_PREPARATION_FAILED});
                     }
                 }
                 if(cacheIfCannotSend) {
@@ -584,16 +584,17 @@ void EventsManager::uploadFileBatch(std::deque<std::shared_ptr<SnapData>> inputS
                                                       ->FindValueByNumber(static_cast<int>(prepareGroupResult.rejected().reason()))
                                                       ->name();
                     logger::error("A group has been rejected because of {}", rejectionReason);
-                    if(snapData->eventData->onFailure.has_value() && snapData->eventData->onFailure.value() != nullptr) {
+                    const auto& onFailure = snapData->eventData->onFailure;
+                    if(onFailure.has_value() && onFailure.value() != nullptr) {
                         auto event = snapData->eventData->event;
                         std::string serializedPayload;
                         event->SerializeToString(&serializedPayload);
-                        snapData->eventData->onFailure.value()(SendSnapCallbackResult{event->name(),
-                                                                                      event->created_at(),
-                                                                                      snapData->eventData->localID,
-                                                                                      std::nullopt,
-                                                                                      serializedPayload,
-                                                                                      SendSnapCallbackStatus::GROUP_CONTAINS_REJECTED_FILES});
+                        onFailure.value()(SendSnapCallbackResult{event->name(),
+                                                                 event->created_at(),
+                                                                 snapData->eventData->localID,
+                                                                 std::nullopt,
+                                                                 serializedPayload,
+                                                                 SendSnapCallbackStatus::GROUP_CONTAINS_REJECTED_FILES});
                     }
                     continue;
                 }
@@ -631,16 +632,17 @@ bool EventsManager::uploadGroup(std::shared_ptr<SnapData> snapData, dai::proto::
                     return uploadFile(std::move(fileData), std::move(uploadUrl));
                 }));
         } else {
-            if(snapData->eventData->onFailure.has_value() && snapData->eventData->onFailure.value() != nullptr) {
+            const auto& onFailure = snapData->eventData->onFailure;
+            if(onFailure.has_value() && onFailure.value() != nullptr) {
                 auto event = snapData->eventData->event;
                 std::string serializedPayload;
                 event->SerializeToString(&serializedPayload);
-                snapData->eventData->onFailure.value()(SendSnapCallbackResult{event->name(),
-                                                                              event->created_at(),
-                                                                              snapData->eventData->localID,
-                                                                              std::nullopt,
-                                                                              serializedPayload,
-                                                                              SendSnapCallbackStatus::GROUP_CONTAINS_REJECTED_FILES});
+                onFailure.value()(SendSnapCallbackResult{event->name(),
+                                                         event->created_at(),
+                                                         snapData->eventData->localID,
+                                                         std::nullopt,
+                                                         serializedPayload,
+                                                         SendSnapCallbackStatus::GROUP_CONTAINS_REJECTED_FILES});
             }
             return false;
         }
@@ -648,16 +650,17 @@ bool EventsManager::uploadGroup(std::shared_ptr<SnapData> snapData, dai::proto::
     for(auto& uploadResult : fileUploadResults) {
         if(!uploadResult.valid() || !uploadResult.get()) {
             logger::info("Failed to upload all of the files in the given group");
-            if(snapData->eventData->onFailure.has_value() && snapData->eventData->onFailure.value() != nullptr) {
+            const auto& onFailure = snapData->eventData->onFailure;
+            if(onFailure.has_value() && onFailure.value() != nullptr) {
                 auto event = snapData->eventData->event;
                 std::string serializedPayload;
                 event->SerializeToString(&serializedPayload);
-                snapData->eventData->onFailure.value()(SendSnapCallbackResult{event->name(),
-                                                                              event->created_at(),
-                                                                              snapData->eventData->localID,
-                                                                              std::nullopt,
-                                                                              serializedPayload,
-                                                                              SendSnapCallbackStatus::FILE_UPLOAD_FAILED});
+                onFailure.value()(SendSnapCallbackResult{event->name(),
+                                                         event->created_at(),
+                                                         snapData->eventData->localID,
+                                                         std::nullopt,
+                                                         serializedPayload,
+                                                         SendSnapCallbackStatus::FILE_UPLOAD_FAILED});
             }
             return false;
         }
@@ -745,18 +748,19 @@ void EventsManager::uploadEventBatch() {
         std::lock_guard<std::mutex> lock(eventBufferMutex);
         if(eventBuffer.size() >= EVENT_BUFFER_MAX_SIZE) {
             for(size_t index = 0; index < eventBuffer.size(); ++index) {
-                if(!eventBuffer.at(index)->onFailure.has_value() || eventBuffer.at(index)->onFailure.value() == nullptr) {
+                const auto& onFailure = eventBuffer.at(index)->onFailure;
+                if(!onFailure.has_value() || onFailure.value() == nullptr) {
                     continue;
                 }
                 auto event = eventBuffer.at(index)->event;
                 std::string serializedPayload;
                 event->SerializeToString(&serializedPayload);
-                eventBuffer.at(index)->onFailure.value()(SendSnapCallbackResult{event->name(),
-                                                                                event->created_at(),
-                                                                                eventBuffer.at(index)->localID,
-                                                                                std::nullopt,
-                                                                                serializedPayload,
-                                                                                SendSnapCallbackStatus::SEND_EVENT_FAILED});
+                onFailure.value()(SendSnapCallbackResult{event->name(),
+                                                         event->created_at(),
+                                                         eventBuffer.at(index)->localID,
+                                                         std::nullopt,
+                                                         serializedPayload,
+                                                         SendSnapCallbackStatus::SEND_EVENT_FAILED});
             }
             if(cacheIfCannotSend) {
                 cacheEvents();
@@ -774,25 +778,27 @@ void EventsManager::uploadEventBatch() {
         }
         std::lock_guard<std::mutex> lock(eventBufferMutex);
         for(int index = 0; index < eventBatch->events_size(); ++index) {
-            bool hasSuccessCallback = eventBuffer.at(index)->onSuccess.has_value() && eventBuffer.at(index)->onSuccess.value() != nullptr;
-            bool hasFailureCallback = eventBuffer.at(index)->onFailure.has_value() && eventBuffer.at(index)->onFailure.value() != nullptr;
+            const auto& onSuccess = eventBuffer.at(index)->onSuccess;
+            const auto& onFailure = eventBuffer.at(index)->onFailure;
+            bool hasSuccessCallback = onSuccess.has_value() && onSuccess.value() != nullptr;
+            bool hasFailureCallback = onFailure.has_value() && onFailure.value() != nullptr;
             auto event = eventBuffer.at(index)->event;
             std::string serializedPayload;
             event->SerializeToString(&serializedPayload);
             if(eventBatchUploadResults->events(index).result_case() == proto::event::EventResult::kAccepted && hasSuccessCallback) {
-                eventBuffer.at(index)->onSuccess.value()(SendSnapCallbackResult{event->name(),
-                                                                                event->created_at(),
-                                                                                eventBuffer.at(index)->localID,
-                                                                                eventBatchUploadResults->events(index).accepted().id(),
-                                                                                serializedPayload,
-                                                                                SendSnapCallbackStatus::SUCCESS});
+                onSuccess.value()(SendSnapCallbackResult{event->name(),
+                                                         event->created_at(),
+                                                         eventBuffer.at(index)->localID,
+                                                         eventBatchUploadResults->events(index).accepted().id(),
+                                                         serializedPayload,
+                                                         SendSnapCallbackStatus::SUCCESS});
             } else if(eventBatchUploadResults->events(index).result_case() == proto::event::EventResult::kRejected && hasFailureCallback) {
-                eventBuffer.at(index)->onFailure.value()(SendSnapCallbackResult{event->name(),
-                                                                                event->created_at(),
-                                                                                eventBuffer.at(index)->localID,
-                                                                                std::nullopt,
-                                                                                serializedPayload,
-                                                                                SendSnapCallbackStatus::EVENT_REJECTED});
+                onFailure.value()(SendSnapCallbackResult{event->name(),
+                                                         event->created_at(),
+                                                         eventBuffer.at(index)->localID,
+                                                         std::nullopt,
+                                                         serializedPayload,
+                                                         SendSnapCallbackStatus::EVENT_REJECTED});
             }
         }
         eventBuffer.erase(eventBuffer.begin(), eventBuffer.begin() + eventBatch->events_size());

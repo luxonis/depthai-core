@@ -1,6 +1,5 @@
 #include <iostream>
 
-// include depthai library
 #include <depthai/depthai.hpp>
 
 int main(){

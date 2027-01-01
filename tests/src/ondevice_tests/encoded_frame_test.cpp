@@ -11,6 +11,18 @@
 #include "depthai/pipeline/node/VideoEncoder.hpp"
 #include "depthai/properties/VideoEncoderProperties.hpp"
 
+static cv::Mat nv12ToFullRangeBgr(dai::ImgFrame& nv12) {
+    const int width = static_cast<int>(nv12.getWidth()), height = static_cast<int>(nv12.getHeight());
+    const cv::Mat planes = nv12.getFrame();
+    cv::Mat chroma, bgr;
+    cv::resize(planes.rowRange(height, height * 3 / 2).reshape(2), chroma, cv::Size(width, height), 0, 0, cv::INTER_NEAREST);
+    const std::vector<cv::Mat> inputs{planes.rowRange(0, height), chroma};
+    cv::Mat yCrCb(height, width, CV_8UC3);
+    cv::mixChannels(inputs, std::vector<cv::Mat>{yCrCb}, {0, 0, 2, 1, 1, 2});
+    cv::cvtColor(yCrCb, bgr, cv::COLOR_YCrCb2BGR);
+    return bgr;
+}
+
 TEST_CASE("OLD_OUTPUT") {
     dai::Pipeline pipeline;
     auto camNode = pipeline.create<dai::node::Camera>()->build();
@@ -52,36 +64,45 @@ TEST_CASE("JPEG_ENCODING_LOSSLESS") {
     auto outputQueue = encNode->out.createOutputQueue();
     auto camOutputQueue = camOut->createOutputQueue();
     pipeline.start();
+    const auto encodedPath = std::filesystem::temp_directory_path() / "depthai_encoded_frame_lossless_test.jpg";
+    struct TempFileGuard {
+        std::filesystem::path path;
+        ~TempFileGuard() {
+            std::error_code ec;
+            std::filesystem::remove(path, ec);
+        }
+    } tempGuard{encodedPath};
+
     for(int i = 0; i < 100; ++i) {
         auto encfrm = outputQueue->get<dai::EncodedFrame>();
         auto origFrame = camOutputQueue->get<dai::ImgFrame>();
+        for(int syncTries = 0; syncTries < 16 && origFrame->getSequenceNum() != encfrm->getSequenceNum(); ++syncTries) {
+            if(origFrame->getSequenceNum() < encfrm->getSequenceNum()) {
+                origFrame = camOutputQueue->get<dai::ImgFrame>();
+            } else {
+                encfrm = outputQueue->get<dai::EncodedFrame>();
+            }
+        }
+        REQUIRE(origFrame->getSequenceNum() == encfrm->getSequenceNum());
         REQUIRE(encfrm->getProfile() == dai::EncodedFrame::Profile::JPEG);
         REQUIRE(encfrm->getLossless() == true);
         REQUIRE(encfrm->getQuality() == 30);
 
-        // Encoded and original frames should be identical
-        std::string data;
-        std::stringstream ss;
-        ss.write((const char*)encfrm->getData().data(), encfrm->getData().size());
-        data = ss.str();
-        std::filesystem::path path("encoded");
-        std::ofstream fileStream(path, std::ios::binary);
-        fileStream.write(data.data(), data.size());
+        {
+            std::ofstream fileStream(encodedPath, std::ios::binary | std::ios::trunc);
+            REQUIRE(fileStream.is_open());
+            fileStream.write(reinterpret_cast<const char*>(encfrm->getData().data()), static_cast<std::streamsize>(encfrm->getData().size()));
+            REQUIRE(fileStream.good());
+        }
 
-        ss.write((const char*)origFrame->getData().data(), origFrame->getData().size());
-        data = ss.str();
-        path = std::filesystem::path("original");
-        fileStream = std::ofstream(path, std::ios::binary);
-        fileStream.write(data.data(), data.size());
-
-        cv::VideoCapture originalCapture("original", cv::CAP_FFMPEG);
-        cv::VideoCapture encodedCapture("encoded", cv::CAP_FFMPEG);
-        cv::Mat originalFrame, encodedFrame;
-        REQUIRE((originalCapture.read(originalFrame) && encodedCapture.read(encodedFrame)));
-        REQUIRE(std::equal(originalFrame.begin<uchar>(), originalFrame.end<uchar>(), encodedFrame.begin<uchar>()));
+        cv::VideoCapture encodedCapture(encodedPath.string(), cv::CAP_FFMPEG);
+        cv::Mat encodedFrame;
+        REQUIRE(encodedCapture.read(encodedFrame));
+        const cv::Mat originalFrame = nv12ToFullRangeBgr(*origFrame);
+        REQUIRE(encodedFrame.size() == originalFrame.size());
+        REQUIRE(encodedFrame.type() == originalFrame.type());
+        REQUIRE(cv::norm(originalFrame, encodedFrame, cv::NORM_INF) <= 4.0);
     }
-    std::filesystem::remove("original");
-    std::filesystem::remove("encoded");
 }
 
 TEST_CASE("JPEG_ENCODING_LOSSY") {

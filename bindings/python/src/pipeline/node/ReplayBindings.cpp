@@ -1,6 +1,3 @@
-#include <pybind11/stl.h>
-#include <pybind11/stl/filesystem.h>
-
 #include "Common.hpp"
 #include "depthai/pipeline/node/host/Replay.hpp"
 

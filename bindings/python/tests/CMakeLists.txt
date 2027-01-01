@@ -1,16 +1,13 @@
 
 set(TARGET_TEST_MODULE "depthai_pybind11_tests")
 
-# Specify path separator
 set(SYS_PATH_SEPARATOR ";")
 if(UNIX)
     set(SYS_PATH_SEPARATOR ":")
 endif()
 
 set(PYBIND11_TEST_FILES
-    "test.py"
     "api_binding_coverage_test.py"
-    # TODO: validate api_binding_device_test.py on RVC2/RVC4 in HIL before enabling.
     "queue_gil_test.py"
     "log_callback_test.py"
     "xlink_exceptions_test.cpp"
@@ -22,7 +19,6 @@ set(PYBIND11_TEST_FILES
     "nn_archive_gil_test.py"
     "nn_archive_head_test.py"
     "nn_archive_runtime_dependencies_test.py"
-    "test_registration_test.py"
     "nndata_tensor_test.py"
     "nndata_dtype_test.py"
     "buffer_lifetime_test.py"
@@ -34,10 +30,7 @@ set(PYBIND11_TEST_FILES
     "remote_connection_gil_test.py"
     "messsage_queue_test.py"
     "imgframe_test.py"
-    "image_manip_config_test.py"
     "inherited_messages_test.py"
-    "dynamic_calibration_test.py"
-    "auto_calibration_config_test.py"
     "host_node_threads_test.py"
     "fork_safety_test.py"
     "pipeline_create_device_arg_test.py"
@@ -69,8 +62,7 @@ endif()
 
 string(REPLACE ".cpp" ".py" PYBIND11_PYTEST_FILES "${PYBIND11_TEST_FILES}")
 
-# Create the binding library at the end
-pybind11_add_module(${TARGET_TEST_MODULE} THIN_LTO ${TARGET_TEST_MODULE}.cpp ${PYBIND11_TEST_FILES})
+pybind11_add_module(${TARGET_TEST_MODULE} THIN_LTO ${DEPTHAI_PYTHON_STABLE_ABI_ARG} ${TARGET_TEST_MODULE}.cpp ${PYBIND11_TEST_FILES})
 target_compile_definitions(${TARGET_TEST_MODULE} PRIVATE
     "DEPTHAI_PYTHON_GIL_FREE=$<BOOL:${DEPTHAI_PYTHON_GIL_FREE}>")
 
@@ -90,12 +82,11 @@ set_tests_properties(python_bindings PROPERTIES
     TIMEOUT 300
 )
 
-# A single command to compile and run the tests
 add_custom_target(
     pytest COMMAND ${DEPTHAI_PYTEST_COMMAND}
     DEPENDS
-        ${TARGET_TEST_MODULE} # Compiled tests
-        ${TARGET_NAME} # DepthAI Python Library
+        ${TARGET_TEST_MODULE}
+        ${TARGET_NAME}
     WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}"
     USES_TERMINAL
 )

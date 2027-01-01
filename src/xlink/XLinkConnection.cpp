@@ -2,26 +2,21 @@
 
 #include <XLink/XLink.h>
 
-#include <array>
 #include <cassert>
 #include <chrono>
 #include <cstring>
 #include <fstream>
-#include <iostream>
 #include <thread>
 #include <vector>
 
 #include "depthai/utility/Initialization.hpp"
 #include "utility/Environment.hpp"
 #include "utility/Platform.hpp"
-#include "utility/spdlog-fmt.hpp"
 #include "xlink/XLinkTimeouts.hpp"
 extern "C" {
 #include <XLink/XLinkLog.h>
 }
 
-#include "spdlog/details/os.h"
-#include "spdlog/fmt/chrono.h"
 #include "spdlog/spdlog.h"
 #include "utility/Logging.hpp"
 
@@ -206,7 +201,8 @@ std::vector<DeviceInfo> XLinkConnection::getAllConnectedDevices(XLinkDeviceState
     std::vector<DeviceInfo> devices;
     std::vector<DeviceInfo> devicesFiltered;
     unsigned int numdev = 0;
-    std::array<deviceDesc_t, 64> deviceDescAll = {};
+    constexpr std::size_t MAX_ANSWERS = 1024;
+    std::vector<deviceDesc_t> deviceDescAll(MAX_ANSWERS);
     deviceDesc_t suitableDevice = {};
     suitableDevice.protocol = getDefaultProtocol();
     suitableDevice.platform = getDefaultPlatform();
@@ -243,7 +239,7 @@ std::vector<DeviceInfo> XLinkConnection::getAllConnectedDevices(XLinkDeviceState
         }
     }
 
-    if(!devicesFiltered.empty() && allDevicesInEnvVarsFound) {  // If a device from the list is found, return it without further searching
+    if(!devicesFiltered.empty() && allDevicesInEnvVarsFound) {
         return devicesFiltered;
     }
 
@@ -408,7 +404,7 @@ XLinkConnection::XLinkConnection(const DeviceInfo& deviceDesc, XLinkDeviceState_
     initDevice(deviceDesc, expectedState);
 }
 
-bool XLinkConnection::isClosed() const {  // The result can be outdated at once: closed can change after the lock is released
+bool XLinkConnection::isClosed() const {
     std::lock_guard<std::mutex> lock(closedMtx);
     return closed;
 }

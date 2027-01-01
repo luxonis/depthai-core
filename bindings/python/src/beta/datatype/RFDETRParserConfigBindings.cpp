@@ -1,6 +1,5 @@
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/RFDETRParserConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_beta_rfdetrparserconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;

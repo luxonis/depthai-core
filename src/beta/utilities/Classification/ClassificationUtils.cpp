@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "fp16/fp16.h"
+#include "imgproc/Tensor.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -88,7 +89,7 @@ std::vector<SequenceWord> splitOnWhitespace(const std::string& text) {
     return words;
 }
 
-float sliceMean(const std::vector<float>& scores, std::size_t begin, std::size_t end) {  // An empty slice yields NaN, as np.mean
+float sliceMean(const std::vector<float>& scores, std::size_t begin, std::size_t end) {
     begin = std::min(begin, scores.size());
     end = std::min(end, scores.size());
     if(begin >= end) {
@@ -364,17 +365,25 @@ ShapedTensorData getShapedTensorData(const dai::NNData& nnData, const std::strin
                 values[i] = static_cast<float>(reinterpret_cast<const std::int8_t*>(base)[it->offset + sourceIndex(i)]);
             }
             break;
-        case TensorInfo::DataType::U16F:
+        case TensorInfo::DataType::U16F: {
+            const std::size_t firstIndex = it->offset / sizeof(std::uint16_t);
             for(std::size_t i = 0; i < elementCount; ++i) {
-                values[i] = static_cast<float>(reinterpret_cast<const std::uint16_t*>(base)[it->offset / sizeof(std::uint16_t) + sourceIndex(i)]);
+                values[i] = static_cast<float>(reinterpret_cast<const std::uint16_t*>(base)[firstIndex + sourceIndex(i)]);
             }
             break;
-        case TensorInfo::DataType::INT:
+        }
+        case TensorInfo::DataType::INT: {
+            const std::size_t firstIndex = it->offset / sizeof(std::int32_t);
             for(std::size_t i = 0; i < elementCount; ++i) {
-                values[i] = static_cast<float>(reinterpret_cast<const std::int32_t*>(base)[it->offset / sizeof(std::int32_t) + sourceIndex(i)]);
+                values[i] = static_cast<float>(reinterpret_cast<const std::int32_t*>(base)[firstIndex + sourceIndex(i)]);
             }
             break;
+        }
         case TensorInfo::DataType::FP16:
+            if(sourceStrides.empty()) {
+                imgproc::halfToFloat(reinterpret_cast<const std::uint16_t*>(base) + it->offset / sizeof(std::uint16_t), values.data(), elementCount);
+                break;
+            }
             for(std::size_t i = 0; i < elementCount; ++i) {
                 values[i] = fp16_ieee_to_fp32_value(reinterpret_cast<const std::uint16_t*>(base)[it->offset / sizeof(std::uint16_t) + sourceIndex(i)]);
             }

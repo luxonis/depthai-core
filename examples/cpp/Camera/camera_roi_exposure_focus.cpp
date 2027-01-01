@@ -70,8 +70,6 @@ int main() {
 
     while(pipeline.isRunning() && !quitEvent) {
         auto imgHd = streamQ->get<dai::ImgFrame>();
-        if(imgHd == nullptr) continue;
-
         transformation = imgHd->transformation;
 
         cv::Mat frame = imgHd->getCvFrame();

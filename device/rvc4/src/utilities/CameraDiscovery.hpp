@@ -22,8 +22,8 @@ struct CameraDescription {
         std::string lens;
         // TODO flash-led, eeprom...
     } v4lpath;
-    std::vector<int> sensorModes;  // the driver's sensor mode of each camera.configs entry, discovery leaves some modes out
-    int flashSensorMode{-1};       // the driver's sensor mode of the Seek Eagle's flash capture, left out of camera.configs
+    std::vector<int> sensorModes;
+    int flashSensorMode{-1};
 };
 
 class CameraDiscovery {
@@ -47,12 +47,12 @@ class CameraDiscovery {
     std::vector<dai::CameraFeatures> getConnectedCameraFeatures() const;
     std::unordered_map<dai::CameraBoardSocket, std::string> getConnectedCameraSensorNames() const;
 
-    dai::CameraBoardSocket getCameraByName(std::string) const;                                      // AUTO if not available
-    int getCameraId(std::string name) const;                                                        // -1 if not available
-    int getCameraId(dai::CameraBoardSocket socket) const;                                           // -1 if not available
-    int getCameraId(std::string name, dai::CameraBoardSocket socket) const;                         // -1 if not available; matches name or socket
-    dai::CameraFeatures getCameraFeatures(std::string name, dai::CameraBoardSocket socket) const;   // socket = AUTO if not available; matches name or socket
-    CameraDescription getCameraDescription(std::string name, dai::CameraBoardSocket socket) const;  // id = -1 if not available; matches name or socket
+    dai::CameraBoardSocket getCameraByName(std::string) const;
+    int getCameraId(std::string name) const;
+    int getCameraId(dai::CameraBoardSocket socket) const;
+    int getCameraId(std::string name, dai::CameraBoardSocket socket) const;
+    dai::CameraFeatures getCameraFeatures(std::string name, dai::CameraBoardSocket socket) const;
+    CameraDescription getCameraDescription(std::string name, dai::CameraBoardSocket socket) const;
     std::vector<std::pair<uint32_t, uint32_t>> getAvailableISPScalers(dai::CameraBoardSocket socket) const;
     void forceCameraDiscovery();
 

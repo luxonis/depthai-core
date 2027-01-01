@@ -11,7 +11,6 @@
 #include "depthai/depthai.hpp"
 
 namespace {
-// Calibrated color/mono sockets of the first device, and that device's info to reopen it
 std::pair<dai::DeviceInfo, std::vector<dai::CameraBoardSocket>> findCalibratedCameras() {
     dai::Device device;
     auto deviceInfo = device.getDeviceInfo();
@@ -41,7 +40,7 @@ std::map<std::pair<dai::CameraBoardSocket, bool>, dai::ImgTransformation> captur
     };
     while(!rebooted() && std::chrono::steady_clock::now() - start < std::chrono::seconds(30)) std::this_thread::sleep_for(std::chrono::milliseconds(100));
     dai::Pipeline pipeline(std::make_shared<dai::Device>(config, deviceInfo));
-    std::map<std::pair<dai::CameraBoardSocket, bool>, std::shared_ptr<dai::MessageQueue>> queues;  // Key: socket, ISP output
+    std::map<std::pair<dai::CameraBoardSocket, bool>, std::shared_ptr<dai::MessageQueue>> queues;
     for(const auto socket : sockets) {
         auto camera = pipeline.create<dai::node::Camera>()->build(socket);
         camera->setImageOrientation(orientation);
@@ -101,17 +100,19 @@ TEST_CASE("Camera intrinsics follow setImageOrientation", "[camera][orientation]
     }
 }
 
-// The camera is calibrated in the orientation the firmware delivers, BoardConfig orientation included, so only a
-// setImageOrientation request flips the intrinsics.
-TEST_CASE("BoardConfig orientation keeps the calibrated intrinsics", "[camera][orientation]") {
+// The calibration does not know a BoardConfig orientation, so the intrinsics depend on the sensor readout alone.
+TEST_CASE("Camera intrinsics follow a BoardConfig orientation", "[camera][orientation]") {
+    using Orientation = dai::CameraImageOrientation;
     const auto [deviceInfo, sockets] = findCalibratedCameras();
     if(sockets.empty()) SKIP("No calibrated camera");
 
-    const auto calibrated = capture(deviceInfo, sockets, dai::CameraImageOrientation::AUTO);
     dai::Device::Config config;
-    for(const auto socket : sockets) config.board.camera[socket].orientation = dai::CameraImageOrientation::ROTATE_180_DEG;
-    for(const auto& [key, transformation] : capture(deviceInfo, sockets, dai::CameraImageOrientation::AUTO, config)) {
-        CAPTURE(static_cast<int>(key.first), key.second);
-        checkIntrinsics(transformation, calibrated.at(key));
+    for(const auto socket : sockets) config.board.camera[socket].orientation = Orientation::ROTATE_180_DEG;
+    const auto [requested, readout] =
+        GENERATE(table<Orientation, Orientation>({{Orientation::AUTO, Orientation::ROTATE_180_DEG}, {Orientation::NORMAL, Orientation::NORMAL}}));
+    const auto expected = capture(deviceInfo, sockets, readout);
+    for(const auto& [key, transformation] : capture(deviceInfo, sockets, requested, config)) {
+        CAPTURE(static_cast<int>(requested), static_cast<int>(key.first), key.second);
+        checkIntrinsics(transformation, expected.at(key));
     }
 }

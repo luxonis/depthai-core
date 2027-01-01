@@ -1,12 +1,5 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/StereoDepthConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_stereodepthconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -269,7 +262,6 @@ void bind_stereodepthconfig(pybind11::module& m, void* pCallstack) {
         .def_readwrite("p2Config", &StereoDepthConfig::CostAggregation::p2Config, DOC(dai, StereoDepthConfig, CostAggregation, p2Config));
 
     stereoDepthConfig.def(py::init<>())
-        .def(py::init<>())
         .def_readwrite("filtersBackend", &dai::StereoDepthConfig::filtersBackend, DOC(dai, StereoDepthConfig, filtersBackend))
         .def_readwrite("algorithmControl", &StereoDepthConfig::algorithmControl, DOC(dai, StereoDepthConfig, algorithmControl))
         .def_readwrite("postProcessing", &StereoDepthConfig::postProcessing, DOC(dai, StereoDepthConfig, postProcessing))

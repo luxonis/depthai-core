@@ -1,6 +1,5 @@
 import depthai as dai
 import argparse
-import time
 from pathlib import Path
 import cv2
 
@@ -32,5 +31,4 @@ with dai.Pipeline() as pipeline:
         cv2.imshow("video", outFrameCv)
         if cv2.waitKey(1) == ord('q'):
             print("Stopping pipeline")
-            pipeline.stop()
             break

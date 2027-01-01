@@ -135,9 +135,9 @@ def _elf_needed(data: bytes) -> list[str]:
             p_type, _, p_offset, p_vaddr, _, p_filesz = struct.unpack_from(endian + "IIQQQQ", data, offset)
         else:
             p_type, p_offset, p_vaddr, _, p_filesz = struct.unpack_from(endian + "IIIII", data, offset)
-        if p_type == 1:  # PT_LOAD
+        if p_type == 1:
             loads.append((p_vaddr, p_offset, p_filesz))
-        elif p_type == 2:  # PT_DYNAMIC
+        elif p_type == 2:
             dynamic = (p_offset, p_filesz)
     if dynamic is None:
         return []
@@ -148,11 +148,11 @@ def _elf_needed(data: bytes) -> list[str]:
     strtab_address: int | None = None
     for offset in range(dynamic[0], dynamic[0] + dynamic[1] - entry_size + 1, entry_size):
         tag, value = struct.unpack_from(entry_format, data, offset)
-        if tag == 0:  # DT_NULL
+        if tag == 0:
             break
-        if tag == 1:  # DT_NEEDED
+        if tag == 1:
             needed_offsets.append(value)
-        elif tag == 5:  # DT_STRTAB
+        elif tag == 5:
             strtab_address = value
     if strtab_address is None:
         return []
@@ -301,7 +301,7 @@ def build_inventory(
         if ref not in reachable:
             reachable.add(ref)
             stack.extend(depends.get(ref, ()))
-    depends["root"].update(ref for ref in vcpkg_refs.values() if ref not in reachable)  # Unreached ones are linked too
+    depends["root"].update(ref for ref in vcpkg_refs.values() if ref not in reachable)
 
     private_module = (payload.get("profile") or {}).get("private_module") or {}
     roots: dict[str, Path] = {REPO_ROOT_NAME: repo_root}
@@ -339,7 +339,7 @@ def build_inventory(
         source = "git-submodule" if (roots[root_name] / path / ".git").exists() else "vendored"
         ref = add_source(root_name, path, package["package"], license_of(package), package.get("supplier"), source,
                          {path: package.get("source_url")})
-        if package.get("version"):  # the vendor version; the git commit stays a property
+        if package.get("version"):
             components[-1]["version"] = package["version"]
         if package.get("note"):
             components[-1]["properties"]["depthai:note"] = package["note"]

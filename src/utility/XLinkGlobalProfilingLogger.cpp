@@ -3,7 +3,6 @@
 #include <XLink/XLink.h>
 
 #include "Logging.hpp"
-#include "depthai/utility/Initialization.hpp"
 
 using namespace std;
 using namespace std::chrono;
@@ -42,19 +41,12 @@ void XLinkGlobalProfilingLogger::enable(bool en) {
         });
     }
 }
-void XLinkGlobalProfilingLogger::setRate(float rate) {
-    this->rate = rate;
-}
-
-float XLinkGlobalProfilingLogger::getRate() {
-    return rate;
-}
 XLinkGlobalProfilingLogger::~XLinkGlobalProfilingLogger() {
     enable(false);
 }
 
 XLinkGlobalProfilingLogger& XLinkGlobalProfilingLogger::getInstance() {
-    static XLinkGlobalProfilingLogger instance;  // Guaranteed to be destroyed, instantiated on first use.
+    static XLinkGlobalProfilingLogger instance;
     return instance;
 }
 

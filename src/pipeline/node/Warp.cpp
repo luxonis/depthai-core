@@ -38,7 +38,7 @@ void Warp::setWarpMesh(const float* meshData, int numMeshPoints, int width, int 
 
     for(int i = 0; i < height; i++) {
         for(int j = 0; j < width; j++) {
-            size_t inputMeshIndex = (i * width + j) * 2;  // 2 float values per point
+            size_t inputMeshIndex = (i * width + j) * 2;
 
             size_t outputMeshOffset = (meshStride * i) + (j * sizeof(float) * 2);
             auto& point = reinterpret_cast<std::pair<float, float>&>(asset.getData().data()[outputMeshOffset]);

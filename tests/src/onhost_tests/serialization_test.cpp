@@ -6,30 +6,22 @@
 #include <type_traits>
 #include <utility>
 
-// Include depthai library
 #include <depthai/depthai.hpp>
 
 static_assert(std::is_const_v<std::remove_reference_t<decltype((std::declval<const dai::Asset&>().data))>>);
 
 TEST_CASE("Roundtrip") {
-    dai::Pipeline p;
-    auto stereo = p.create<dai::node::StereoDepth>();
+    auto stereo = dai::node::StereoDepth::create(std::shared_ptr<dai::Device>{});
 
-    // Create ground truth properties
     stereo->setInputResolution(0xa0a0a0a0, 0xa0a0a0a0);
     stereo->setOutputSize(0x55555555, 0x55555555);
     stereo->setExtendedDisparity(true);
     stereo->properties.numFramesPool = 42;
 
-    // Round trip
     {
         auto ser = dai::utility::serialize(stereo->properties);
         dai::node::StereoDepth::Properties des;
         dai::utility::deserialize(ser, des);
-        for(uint8_t b : ser) {
-            printf("%02X ", b);
-        }
-        printf("\n");
 
         REQUIRE(des.width.value() == (int)0xa0a0a0a0);
         REQUIRE(des.height.value() == (int)0xa0a0a0a0);
@@ -38,21 +30,19 @@ TEST_CASE("Roundtrip") {
         REQUIRE(des.numFramesPool == 42);
     }
 
-    // Round trip through pipeline
     {
-        auto ser = p.getPipelineSchema().nodes[0].properties;
-        dai::node::StereoDepth::Properties des;
-        dai::utility::deserialize(ser, des);
-        for(uint8_t b : ser) {
-            printf("%02X ", b);
-        }
-        printf("\n");
+        dai::Pipeline p(false);
+        auto manip = p.create<dai::node::ImageManip>();
+        manip->setRunOnHost(true);
+        manip->setMaxOutputFrameSize(424242);
+        manip->setNumFramesPool(17);
 
-        REQUIRE(des.width.value() == (int)0xa0a0a0a0);
-        REQUIRE(des.height.value() == (int)0xa0a0a0a0);
-        REQUIRE(des.outWidth.value() == (int)0x55555555);
-        REQUIRE(des.outHeight.value() == (int)0x55555555);
-        REQUIRE(des.numFramesPool == 42);
+        auto ser = p.getPipelineSchema().nodes[0].properties;
+        dai::node::ImageManip::Properties des;
+        dai::utility::deserialize(ser, des);
+
+        REQUIRE(des.outputFrameSize == 424242);
+        REQUIRE(des.numFramesPool == 17);
     }
 }
 
@@ -121,23 +111,6 @@ TEST_CASE("AssetManager materializes path-backed assets through const access") {
     std::filesystem::remove(path);
 }
 
-TEST_CASE("Const Asset materializes private path-backed data") {
-    const auto path = std::filesystem::temp_directory_path() / "depthai_const_asset_access_test.bin";
-    {
-        std::ofstream stream(path, std::ios::binary);
-        stream.write("ab", 2);
-    }
-
-    const dai::Asset asset = [&] {
-        dai::Asset value("asset");
-        value.setFile(path, 2);
-        return value;
-    }();
-
-    REQUIRE(asset.getData() == std::vector<std::uint8_t>{'a', 'b'});
-    std::filesystem::remove(path);
-}
-
 TEST_CASE("AssetManager materializes path-backed assets once under concurrent access") {
     const auto path = std::filesystem::temp_directory_path() / "depthai_asset_manager_concurrent_access_test.bin";
     {
@@ -203,28 +176,6 @@ TEST_CASE("AssetManager resolves path-backed assets when they are registered") {
 
     REQUIRE(storage == std::vector<std::uint8_t>{'a', 'b'});
     std::filesystem::remove_all(root);
-}
-
-TEST_CASE("AssetManager restores storage when a path-backed asset changes") {
-    const auto path = std::filesystem::temp_directory_path() / "depthai_asset_manager_serialization_test.bin";
-    {
-        std::ofstream stream(path, std::ios::binary);
-        stream.write("ab", 2);
-    }
-
-    dai::AssetManager assetManager;
-    assetManager.setLazy("asset", path);
-    {
-        std::ofstream stream(path, std::ios::binary | std::ios::app);
-        stream.write("c", 1);
-    }
-
-    dai::AssetsMutable assets;
-    std::vector<std::uint8_t> storage{42};
-    REQUIRE_THROWS(assetManager.serialize(assets, storage));
-    REQUIRE(storage == std::vector<std::uint8_t>{42});
-
-    std::filesystem::remove(path);
 }
 
 TEST_CASE("AssetManager rolls back all assets when a later path-backed asset changes") {

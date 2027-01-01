@@ -112,7 +112,6 @@ class ReplayVideo : public DeviceNodeCRTP<DeviceNode, ReplayVideo, ReplayVideoPr
 
    private:
     void releaseAfterStop();
-    void invalidatePrepare();
 
     std::unique_ptr<ReplayRuntime> runtime;
     bool prepared = false;
@@ -183,7 +182,6 @@ class ReplayMetadataOnly : public DeviceNodeCRTP<DeviceNode, ReplayMetadataOnly,
 
    private:
     void releaseAfterStop();
-    void invalidatePrepare();
 
     std::unique_ptr<ReplayRuntime> runtime;
     bool prepared = false;

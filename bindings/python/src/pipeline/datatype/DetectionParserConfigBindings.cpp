@@ -1,8 +1,5 @@
-#include <memory>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/DetectionParserConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_detectionparserconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;

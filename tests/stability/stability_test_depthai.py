@@ -35,10 +35,8 @@ REPORT_TIMEOUT = datetime.timedelta(minutes=1)
 # A stream with no benchmark report for this many timeouts in a row fails the run: its node died. The streams are
 # waited on in turn, so this also fails the run after this many timeouts in a row across streams: the pipeline stalled
 MAX_CONSECUTIVE_REPORT_TIMEOUTS = 3
-# RVC2: this many memory samples in a row without a new SystemInformation message fail the run
 MAX_CONSECUTIVE_EMPTY_MEMORY_SAMPLES = 3
 
-# Hours of boot cycles before the soak; platforms that are not listed go straight to the soak
 BOOT_CYCLE_HOURS_DEFAULT = {dai.Platform.RVC2: 2.0}
 BOOT_FIRST_MESSAGE_TIMEOUT = datetime.timedelta(seconds=5)
 DEVICE_REOPEN_TIMEOUT_SECONDS = 60.0
@@ -308,7 +306,6 @@ def configure_feature_tracker(featureTracker):
 def configure_trackers(spatialDetectionNetwork, featureTracker, objectTracker):
     configure_feature_tracker(featureTracker)
 
-    # Spatial Detection Network Settings
     spatialDetectionNetwork.setConfidenceThreshold(0.6)
     spatialDetectionNetwork.input.setBlocking(False)
     spatialDetectionNetwork.setBoundingBoxScaleFactor(0.5)
@@ -322,7 +319,6 @@ def configure_trackers(spatialDetectionNetwork, featureTracker, objectTracker):
 
 def build_soak_pipeline_rvc4(p: dai.Pipeline, fps: int) -> Dict[str, dai.MessageQueue]:
     """The RVC4 pipeline: neural-assisted stereo, full-resolution encoders, trackers and the IMU."""
-    # Define sources and outputs
     camRgb = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
     monoLeft = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)
     monoRight = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_C)
@@ -340,32 +336,27 @@ def build_soak_pipeline_rvc4(p: dai.Pipeline, fps: int) -> Dict[str, dai.Message
     encoderH264 = p.create(dai.node.VideoEncoder)
     encoderH264.build(fullResCameraOutput, profile=dai.VideoEncoderProperties.Profile.H264_MAIN)
 
-    # Stereo settings
     neuralAssistedStereo.stereoDepth.setExtendedDisparity(True)
     neuralAssistedStereo.stereoDepth.setLeftRightCheck(True)
 
     configure_trackers(spatialDetectionNetwork, featureTracker, objectTracker)
 
-    # Linking
     fullResCameraOutput.link(manip.inputImage)
     manip.out.link(featureTracker.inputImage)
 
     monoLeftOut = monoLeft.requestFullResolutionOutput(fps=fps)
     monoRightOut = monoRight.requestFullResolutionOutput(fps=fps)
 
-    # Benchmark nodes
     benchmarkReportQueues: Dict[str, dai.MessageQueue] = {}
     benchmarkReportQueues["spatial"] = add_benchmark(p, spatialDetectionNetwork.passthroughDepth, fps * 5)
     benchmarkReportQueues["H264"] = add_benchmark(p, encoderH264.out, fps * 5)
     benchmarkReportQueues["MJPEG"] = add_benchmark(p, encoderMjpeg.out, fps * 5)
 
-    # Neural assisted stereo
     neuralAssistedStereo.build(monoLeftOut, monoRightOut, neuralModel=dai.DeviceModelZoo.NEURAL_DEPTH_NANO)
     benchmarkReportQueues["N.A.Stereo"] = add_benchmark(p, neuralAssistedStereo.depth, fps * 5)
     benchmarkReportQueues["Feat.Tracker"] = add_benchmark(p, featureTracker.outputFeatures, fps * 5)
     benchmarkReportQueues["Obj.Tracker"] = add_benchmark(p, objectTracker.out, fps * 5)
 
-    # IMU
     imu = p.create(dai.node.IMU)
     imu.enableIMUSensor(dai.IMUSensor.ACCELEROMETER_RAW, 480)
     imu.enableIMUSensor(dai.IMUSensor.GYROSCOPE_RAW, 400)
@@ -390,7 +381,6 @@ def build_soak_pipeline_rvc2(p: dai.Pipeline, device: dai.Device, fps: int, imuS
     camRgb = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_A)
     monoLeft = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_B)
     monoRight = p.create(dai.node.Camera).build(dai.CameraBoardSocket.CAM_C)
-    # Bound the color stream to 1080p, aligned for H.264 (a 1 MP wide color sensor gives 1280x800)
     rgbSize = (min(1920, camRgb.getMaxWidth()) // 32 * 32, min(1080, camRgb.getMaxHeight()) // 2 * 2)
     rgbOutput = camRgb.requestOutput(rgbSize, dai.ImgFrame.Type.NV12, dai.ImgResizeMode.CROP, fps)
     monoLeftOut = monoLeft.requestOutput((640, 400), dai.ImgFrame.Type.GRAY8, dai.ImgResizeMode.CROP, fps)
@@ -426,7 +416,6 @@ def build_soak_pipeline_rvc2(p: dai.Pipeline, device: dai.Device, fps: int, imuS
     benchmarkReportQueues["Feat.Tracker"] = add_benchmark(p, featureTracker.outputFeatures, fps * 5, attachLatencies=False)
     benchmarkReportQueues["Obj.Tracker"] = add_benchmark(p, objectTracker.out, fps * 5, attachLatencies=False)
 
-    # IMU: every report goes to the host, where its rate, timestamps and latency are checked
     imu = p.create(dai.node.IMU)
     imu.enableIMUSensor([dai.IMUSensor.ACCELEROMETER_RAW, dai.IMUSensor.GYROSCOPE_RAW], imuRateHz)
     imu.setBatchReportThreshold(SOAK_IMU_BATCH_REPORTS)
@@ -493,13 +482,11 @@ def boot_cycle_phase(deviceId: str, imuName: str, seconds: float) -> int:
             if not isinstance(imuData, dai.IMUData) or not imuData.packets:
                 errors = logs.take()
                 raise StabilityFailure(f"Boot {boot}: no IMU data within {BOOT_FIRST_MESSAGE_TIMEOUT.total_seconds():.0f} s of pipeline start. Device errors: {errors}")
-            # The cameras must keep running next to the IMU; their first frames are due by the same deadline as the IMU data
             for name, queue in cameraQueues.items():
                 remaining = firstMessageDeadline - time.monotonic()
                 if remaining <= 0 or queue.get(timeout=datetime.timedelta(seconds=remaining)) is None:
                     raise StabilityFailure(f"Boot {boot}: no frame from {name} within {BOOT_FIRST_MESSAGE_TIMEOUT.total_seconds():.0f} s of pipeline start. Device errors: {logs.take()}")
             firstCameras = time.monotonic() - tStart
-            # An IMU error fails the boot even when IMU data arrives
             check_device_errors(logs.take(), f"Boot {boot}")
         finally:
             # Also after a failed check: the pipeline stops (and closes the device) before the device object goes
@@ -549,7 +536,7 @@ def soak_phase(device: dai.Device, platform: dai.Platform, fps: int, deadline: O
         baselineMemoryUsage: Optional[Dict[str, int]] = None
         consecutiveTimeouts = {name: 0 for name in benchmarkReportQueues}
         lastReportTime = {name: time.monotonic() for name in benchmarkReportQueues}
-        silentStreams = []  # The streams that timed out since the last report from any stream
+        silentStreams = []
         loopStart = time.monotonic()
         lastLogTime = loopStart - LOG_INTERVAL_SECONDS
         if imuStats is not None:
@@ -560,7 +547,6 @@ def soak_phase(device: dai.Device, platform: dai.Platform, fps: int, deadline: O
                 try:
                     report = queue.get(timeout=REPORT_TIMEOUT)
                 except dai.MessageQueue.QueueException:
-                    # The pipeline closes its queues when its device is gone
                     raise device_lost_failure(f"while waiting for the {name} benchmark report (the pipeline stopped)", logs.take()) from None
                 if report is None:
                     consecutiveTimeouts[name] += 1
@@ -570,7 +556,7 @@ def soak_phase(device: dai.Device, platform: dai.Platform, fps: int, deadline: O
                     # The device can be gone before the pipeline stops: depthai first waits for the crash dump
                     if device.isClosed():
                         raise device_lost_failure(f"while waiting for the {name} benchmark report", logs.take())
-                    print(f"{memory.sample()[1]}. Current time: {now_string()}", flush=True)  # Is the device idle or busy while a stream is silent?
+                    print(f"{memory.sample()[1]}. Current time: {now_string()}", flush=True)
                     if consecutiveTimeouts[name] >= MAX_CONSECUTIVE_REPORT_TIMEOUTS:
                         raise StabilityFailure(f"No {name} benchmark report for {silentSeconds:.0f} s. Device errors: {logs.take()}")
                     if len(silentStreams) >= MAX_CONSECUTIVE_REPORT_TIMEOUTS:
@@ -604,7 +590,7 @@ def soak_phase(device: dai.Device, platform: dai.Platform, fps: int, deadline: O
                     print(f"{name} FPS: {report.fps:.2f}, {latencySummary}. Current time: {now_string()}")
                 if report.fps < (fps / 10):
                     raise StabilityFailure(f"FPS dropped below {fps / 10} (FPS is {report.fps}) for {name} benchmark report")
-                queue.tryGetAll()  # Clear the queue
+                queue.tryGetAll()
 
             check_device_errors(logs.take(), "soak")
 
@@ -685,7 +671,6 @@ if __name__ == "__main__":
         print(f"STABILITY TEST STOPPED: interrupted after {datetime.timedelta(seconds=time.monotonic() - started)}", flush=True)
         sys.exit(130)
     except BaseException as e:
-        # The traceback first: the last line of the log is the verdict
         traceback.print_exc()
         print(f"STABILITY TEST FAILED: {type(e).__name__}: {e}", flush=True)
         sys.exit(1)

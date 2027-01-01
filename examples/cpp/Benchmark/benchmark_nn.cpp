@@ -23,7 +23,12 @@ int main() {
 
     auto modelPath = getModelFromZoo(modelDescription);
     dai::NNArchive modelArchive(modelPath);
-    auto inputSize = modelArchive.getInputSize().value();
+    auto maybeInputSize = modelArchive.getInputSize();
+    if(!maybeInputSize) {
+        std::cerr << "The model has no input size" << std::endl;
+        return 1;
+    }
+    auto inputSize = *maybeInputSize;
 
     dai::ImgFrame::Type frameType;
     if(device->getPlatform() == dai::Platform::RVC2) {
