@@ -72,7 +72,7 @@ void bind_neuralnetwork(pybind11::module& m, void* pCallstack) {
         .def("setOtherModelFormat",
              py::overload_cast<const std::filesystem::path&>(&dai::node::NeuralNetwork::setOtherModelFormat),
              py::arg("path"),
-             DOC(dai, node, NeuralNetwork, setOtherModelFormat));
+             DOC(dai, node, NeuralNetwork, setOtherModelFormat, 2));
 
     neuralNetwork.def_readonly("input", &NeuralNetwork::input, DOC(dai, node, NeuralNetwork, input))
         .def_readonly("out", &NeuralNetwork::out, DOC(dai, node, NeuralNetwork, out))
