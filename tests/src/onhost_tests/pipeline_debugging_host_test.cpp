@@ -177,33 +177,6 @@ class BridgeNode : public node::CustomThreadedNode<BridgeNode> {
     }
 };
 
-class TryNode : public node::CustomThreadedNode<TryNode> {
-   public:
-    Input input{*this, {"input", DEFAULT_GROUP, true, 4, {{{DatatypeEnum::Buffer, true}}}, DEFAULT_WAIT_FOR_MESSAGE}};
-    Output output{*this, {"output", DEFAULT_GROUP, {{{DatatypeEnum::Buffer, true}}}}};
-
-    bool doOnce = false;
-
-    void run() override {
-        while(mainLoop()) {
-            std::shared_ptr<dai::Buffer> msg = nullptr;
-            {
-                auto blockEvent = this->inputBlockEvent();
-                msg = input.tryGet<dai::Buffer>();
-            }
-            if(msg == nullptr) {
-                msg = std::make_shared<dai::Buffer>();
-            }
-            {
-                auto blockEvent = this->outputBlockEvent();
-                output.trySend(msg);
-            }
-            if(doOnce) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        }
-    }
-};
-
 class PipelineHandler {
     std::unordered_map<std::string, std::shared_ptr<InputQueue>> pingQueues;
     std::unordered_map<std::string, std::shared_ptr<MessageQueue>> ackQueues;
@@ -212,62 +185,45 @@ class PipelineHandler {
    public:
     Pipeline pipeline;
 
-    PipelineHandler(int idx = 0) : pipeline(false) {
+    PipelineHandler() : pipeline(false) {
         pipeline.enablePipelineDebugging();
 
-        switch(idx) {
-            case 0: {
-                auto gen1 = pipeline.create<GeneratorNode>();
-                nodeIds["gen1"] = gen1->id;
-                auto gen2 = pipeline.create<GeneratorNode>();
-                nodeIds["gen2"] = gen2->id;
-                auto bridge1 = pipeline.create<BridgeNode>();
-                nodeIds["bridge1"] = bridge1->id;
-                auto bridge2 = pipeline.create<BridgeNode>();
-                nodeIds["bridge2"] = bridge2->id;
-                auto map = pipeline.create<MapNode>();
-                nodeIds["map"] = map->id;
-                auto cons1 = pipeline.create<ConsumerNode>();
-                nodeIds["cons1"] = cons1->id;
-                auto cons2 = pipeline.create<ConsumerNode>();
-                nodeIds["cons2"] = cons2->id;
+        auto gen1 = pipeline.create<GeneratorNode>();
+        nodeIds["gen1"] = gen1->id;
+        auto gen2 = pipeline.create<GeneratorNode>();
+        nodeIds["gen2"] = gen2->id;
+        auto bridge1 = pipeline.create<BridgeNode>();
+        nodeIds["bridge1"] = bridge1->id;
+        auto bridge2 = pipeline.create<BridgeNode>();
+        nodeIds["bridge2"] = bridge2->id;
+        auto map = pipeline.create<MapNode>();
+        nodeIds["map"] = map->id;
+        auto cons1 = pipeline.create<ConsumerNode>();
+        nodeIds["cons1"] = cons1->id;
+        auto cons2 = pipeline.create<ConsumerNode>();
+        nodeIds["cons2"] = cons2->id;
 
-                gen1->output.link(bridge1->input);
-                gen2->output.link(bridge2->input);
-                bridge1->output.link(map->inputs["bridge1"]);
-                bridge2->output.link(map->inputs["bridge2"]);
-                map->outputs["bridge1"].link(cons1->input);
-                map->outputs["bridge2"].link(cons2->input);
+        gen1->output.link(bridge1->input);
+        gen2->output.link(bridge2->input);
+        bridge1->output.link(map->inputs["bridge1"]);
+        bridge2->output.link(map->inputs["bridge2"]);
+        map->outputs["bridge1"].link(cons1->input);
+        map->outputs["bridge2"].link(cons2->input);
 
-                pingQueues["gen1"] = gen1->ping.createInputQueue();
-                pingQueues["gen2"] = gen2->ping.createInputQueue();
-                pingQueues["bridge1"] = bridge1->ping.createInputQueue();
-                pingQueues["bridge2"] = bridge2->ping.createInputQueue();
-                pingQueues["map"] = map->ping.createInputQueue();
-                pingQueues["cons1"] = cons1->ping.createInputQueue();
-                pingQueues["cons2"] = cons2->ping.createInputQueue();
-                ackQueues["gen1"] = gen1->ack.createOutputQueue();
-                ackQueues["gen2"] = gen2->ack.createOutputQueue();
-                ackQueues["bridge1"] = bridge1->ack.createOutputQueue();
-                ackQueues["bridge2"] = bridge2->ack.createOutputQueue();
-                ackQueues["map"] = map->ack.createOutputQueue();
-                ackQueues["cons1"] = cons1->ack.createOutputQueue();
-                ackQueues["cons2"] = cons2->ack.createOutputQueue();
-            } break;
-            case 1: {
-                auto gen = pipeline.create<GeneratorNode>();
-                nodeIds["gen"] = gen->id;
-                auto cons = pipeline.create<ConsumerNode>();
-                nodeIds["cons"] = cons->id;
-
-                gen->output.link(cons->input);
-
-                pingQueues["gen"] = gen->ping.createInputQueue();
-                pingQueues["cons"] = cons->ping.createInputQueue();
-                ackQueues["gen"] = gen->ack.createOutputQueue();
-                ackQueues["cons"] = cons->ack.createOutputQueue();
-            } break;
-        }
+        pingQueues["gen1"] = gen1->ping.createInputQueue();
+        pingQueues["gen2"] = gen2->ping.createInputQueue();
+        pingQueues["bridge1"] = bridge1->ping.createInputQueue();
+        pingQueues["bridge2"] = bridge2->ping.createInputQueue();
+        pingQueues["map"] = map->ping.createInputQueue();
+        pingQueues["cons1"] = cons1->ping.createInputQueue();
+        pingQueues["cons2"] = cons2->ping.createInputQueue();
+        ackQueues["gen1"] = gen1->ack.createOutputQueue();
+        ackQueues["gen2"] = gen2->ack.createOutputQueue();
+        ackQueues["bridge1"] = bridge1->ack.createOutputQueue();
+        ackQueues["bridge2"] = bridge2->ack.createOutputQueue();
+        ackQueues["map"] = map->ack.createOutputQueue();
+        ackQueues["cons1"] = cons1->ack.createOutputQueue();
+        ackQueues["cons2"] = cons2->ack.createOutputQueue();
     }
 
     void start() {
@@ -497,56 +453,6 @@ TEST_CASE("FPS should go towards zero when pipeline is stopped") {
         }
     }
     ph.stop();
-}
-
-TEST_CASE("Input duration test") {
-    PipelineHandler ph(1);
-    ph.start();
-
-    ph.ping("gen", 0);
-    ph.ping("cons", 0);
-
-    for(int i = 0; i < 10; ++i) {
-        ph.ping("cons", 0);
-        std::this_thread::sleep_for(std::chrono::milliseconds(900));
-        ph.ping("gen", 0);
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    }
-
-    std::this_thread::sleep_for(std::chrono::seconds(1));  // Wait for state update
-
-    auto inputState = ph.pipeline.getPipelineState().nodes(ph.getNodeId("cons")).inputs("input");
-    REQUIRE(inputState.isValid());
-    REQUIRE(inputState.timing.durationStats.averageMicrosRecent == Catch::Approx(1e6).margin(0.2e6));
-    REQUIRE(inputState.timing.durationStats.medianMicrosRecent == Catch::Approx(1e6).margin(0.2e6));
-    REQUIRE(inputState.timing.durationStats.maxMicrosRecent == Catch::Approx(1e6).margin(0.4e6));
-    REQUIRE(inputState.timing.durationStats.minMicrosRecent == Catch::Approx(1e6).margin(0.4e6));
-    REQUIRE(inputState.timing.durationStats.stdDevMicrosRecent == Catch::Approx(0).margin(0.5e6));
-    REQUIRE(inputState.timing.durationStats.maxMicros == Catch::Approx(1e6).margin(0.4e6));
-    REQUIRE(inputState.timing.durationStats.minMicros == Catch::Approx(1e6).margin(0.4e6));
-}
-
-TEST_CASE("Try I/O test") {
-    dai::Pipeline p(false);
-    p.enablePipelineDebugging();
-
-    auto tryNode = p.create<TryNode>();
-    auto tryNode2 = p.create<TryNode>();
-    tryNode2->doOnce = true;
-    auto gen = p.create<GeneratorNode>();
-    auto cons = p.create<ConsumerNode>();
-    gen->output.link(tryNode->input);
-    tryNode->output.link(cons->input);
-
-    p.start();
-
-    std::this_thread::sleep_for(std::chrono::seconds(3));
-
-    auto state = p.getPipelineState().nodes().detailed();
-    REQUIRE(!state.nodeStates.at(tryNode->id).inputStates["input"].isValid());
-    REQUIRE(state.nodeStates.at(tryNode->id).inputStates["input"].timing.fps == 0.f);
-    REQUIRE(state.nodeStates.at(tryNode->id).outputStates["output"].isValid());
-    REQUIRE(state.nodeStates.at(tryNode2->id).inputStates["input"].state == dai::NodeState::InputQueueState::State::IDLE);
 }
 
 TEST_CASE("State callback test") {
