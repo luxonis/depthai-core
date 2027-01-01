@@ -1,11 +1,6 @@
-#include <pybind11/eval.h>
-
 #include "Common.hpp"
-#include "NodeBindings.hpp"
 #include "depthai/pipeline/ThreadedHostNode.hpp"
 #include "depthai/rtabmap/RTABMapVIO.hpp"
-
-extern py::handle daiNodeModule;
 
 void bind_rtabmapvionode(pybind11::module& m, void* pCallstack) {
     using namespace dai;

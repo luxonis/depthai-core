@@ -1,5 +1,3 @@
-#include <pybind11/stl.h>
-
 #include "depthai/beta/node/PPTextDetectionParser.hpp"
 #include "pipeline/node/Common.hpp"
 

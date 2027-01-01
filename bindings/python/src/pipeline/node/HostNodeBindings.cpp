@@ -1,5 +1,4 @@
 #include <pybind11/eval.h>
-#include <pyerrors.h>
 
 #include <cstdio>
 #include <string>
@@ -11,7 +10,6 @@
 #include "depthai/pipeline/node/host/HostNode.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 
-extern py::handle daiNodeModule;
 extern py::object messageQueueException;  // Needed to be able to catch in C++ after it's raised on the Python side
 
 using namespace dai;

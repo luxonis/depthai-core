@@ -1,5 +1,4 @@
 #include "Common.hpp"
-#include "depthai/pipeline/Node.hpp"
 #include "depthai/pipeline/node/ToF.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
 

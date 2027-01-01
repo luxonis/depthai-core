@@ -1,15 +1,9 @@
-#include <pybind11/stl/filesystem.h>
-
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/DynamicCalibrationNode.hpp"
 
 void bind_dynamic_calibration(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     using namespace dai::node;
-    namespace py = pybind11;
 
     py::class_<DynamicCalibrationProperties> DynamicCalibrationProperties(m, "DynamicCalibrationProperties", DOC(dai, DynamicCalibrationProperties));
     py::class_<DynamicCalibrationThreadPolicy> dynamicCalibrationThreadPolicy(m, "DynamicCalibrationThreadPolicy", DOC(dai, DynamicCalibrationThreadPolicy));

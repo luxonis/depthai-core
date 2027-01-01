@@ -5,10 +5,7 @@
 #include <vector>
 
 #include "Common.hpp"
-#include "NodeBindings.hpp"
 #include "depthai/capabilities/ImgFrameCapability.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/NeuralNetwork.hpp"
 
 PYBIND11_MAKE_OPAQUE(std::vector<dai::NeuralNetworkProperties::UDOPackage>);

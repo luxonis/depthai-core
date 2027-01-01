@@ -1,7 +1,5 @@
 #include "CapabilityRangeBindings.hpp"
 
-#include <pybind11/stl.h>
-
 #include "depthai/capabilities/CapabilityRange.hpp"
 
 void CapabilityRangeBindings::bind(pybind11::module& m, void* pCallstack) {

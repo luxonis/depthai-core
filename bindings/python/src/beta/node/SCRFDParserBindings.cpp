@@ -1,5 +1,3 @@
-#include <pybind11/stl.h>
-
 #include "depthai/beta/node/SCRFDParser.hpp"
 #include "pipeline/node/Common.hpp"
 

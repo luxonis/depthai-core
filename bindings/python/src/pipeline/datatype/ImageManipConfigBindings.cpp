@@ -1,13 +1,6 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/common/Point2f.hpp"
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_imagemanipconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;

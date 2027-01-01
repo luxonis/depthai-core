@@ -1,6 +1,4 @@
 
-#include <pybind11/eval.h>
-
 #include "Common.hpp"
 #include "depthai/pipeline/node/Rectification.hpp"
 

@@ -1,6 +1,5 @@
 #include "Common.hpp"
 #include "depthai/pipeline/DeviceNodeGroup.hpp"
-#include "depthai/pipeline/Node.hpp"
 #include "depthai/pipeline/node/SpatialDetectionNetwork.hpp"
 
 void bind_spatialdetectionnetwork(pybind11::module& m, void* pCallstack) {
