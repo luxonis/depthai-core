@@ -544,14 +544,15 @@ dai_set_test_labels(stream_message_parser_test onhost ci)
 dai_add_test(datatype_enum_test src/onhost_tests/pipeline/datatype/datatype_enum_test.cpp)
 dai_set_test_labels(datatype_enum_test onhost ci)
 
-dai_add_test(bootloader_version_test src/onhost_tests/bootloader_version_test.cpp)
-dai_set_test_labels(bootloader_version_test onhost ci)
-
-dai_add_test(bootloader_config_test src/onhost_tests/bootloader_config_test.cpp)
-dai_set_test_labels(bootloader_config_test onhost ci)
-
 dai_add_test(crash_dump_serialization_test src/onhost_tests/crash_dump_serialization_test.cpp)
 dai_set_test_labels(crash_dump_serialization_test onhost ci)
+
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    foreach(name bootloader_config_law_test version_law_test)
+        dai_add_test(${name} src/onhost_tests/laws/device/${name}.cpp)
+        dai_set_test_labels(${name} onhost ci)
+    endforeach()
+endif()
 
 dai_add_test(external_frame_sync_role_test src/onhost_tests/external_frame_sync_role_test.cpp)
 dai_set_test_labels(external_frame_sync_role_test onhost ci)
@@ -666,9 +667,10 @@ if(MSVC)
 endif()
 
 if(DEPTHAI_ENABLE_EVENTS_MANAGER)
-    dai_add_test(events_manager_test src/onhost_tests/utility/events_manager_test.cpp)
-    target_link_libraries(events_manager_test PRIVATE httplib::httplib messages)
-    dai_set_test_labels(events_manager_test onhost ci)
+    dai_add_test(events_manager_law_test src/onhost_tests/laws/device/events_manager_law_test.cpp)
+    target_link_libraries(events_manager_law_test PRIVATE httplib::httplib messages)
+    dai_set_test_labels(events_manager_law_test onhost ci)
+    set_property(TEST events_manager_law_test APPEND PROPERTY ENVIRONMENT "DEPTHAI_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/law_cache/events_manager_law_test")
 endif()
 
 dai_add_test(pipeline_debugging_host_test src/onhost_tests/pipeline_debugging_host_test.cpp)
