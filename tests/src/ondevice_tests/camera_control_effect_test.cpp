@@ -32,6 +32,9 @@ struct Exposure {
     double light() const {
         return static_cast<double>(time) * sensitivity;
     }
+    bool operator==(const Exposure& other) const {
+        return time == other.time && sensitivity == other.sensitivity;
+    }
 };
 
 Exposure exposureOf(const dai::ImgFrame& frame) {
@@ -55,7 +58,7 @@ struct Eye {
     dai::Pipeline& pipeline;
     std::shared_ptr<dai::node::Camera> camera = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_A);
     std::shared_ptr<dai::MessageQueue> pictures =
-        camera->requestOutput({640, 400}, dai::ImgFrame::Type::NV12, dai::ImgResizeMode::CROP, 30)->createOutputQueue(2, false);
+        camera->requestOutput({640, 400}, dai::ImgFrame::Type::NV12, dai::ImgResizeMode::CROP, 30)->createOutputQueue(60, false);
     std::shared_ptr<dai::InputQueue> controls = camera->inputControl.createInputQueue();
     const bool isRvc2 = pipeline.getDefaultDevice()->getPlatform() == dai::Platform::RVC2;
 
@@ -72,19 +75,24 @@ struct Eye {
     void send(const Set& set) {
         auto control = std::make_shared<Control>();
         set(*control);
+        pictures->tryGetAll();
         controls->send(control);
     }
     template <typename Condition>
-    bool becomes(const Set& set, Condition condition, int limit = 240) {
-        send(set);
+    bool shows(Condition condition, int limit = 240) {
         for(int i = 0; i < limit; ++i) {
             if(condition(*picture())) return true;
         }
         return false;
     }
     template <typename Condition>
-    bool holds(Condition condition) {
-        for(int i = 0; i < 10; ++i) {
+    bool becomes(const Set& set, Condition condition) {
+        send(set);
+        return shows(condition);
+    }
+    template <typename Condition>
+    bool holds(Condition condition, int count = 10) {
+        for(int i = 0; i < count; ++i) {
             if(!condition(*picture())) return false;
         }
         return true;
@@ -117,17 +125,25 @@ struct Eye {
 };
 
 void firstControl(Eye& eye, bool autofocus) {
-    CHECK(has(*eye.picture(), {7000, 300}));
-    CHECK(eye.becomes([](Control&) {},
-                      [&](dai::ImgFrame& frame) {
-                          return std::abs(frame.getColorTemperature() - 6000) <= 60 && lookOf(frame).colour < 0.5 && (!autofocus || isAt(frame, 0.643F));
-                      }));
-    eye.send([](Control& c) { c.setSaturation(0); });
+    const auto isExposed = [](const dai::ImgFrame& frame) { return has(frame, {7000, 300}); };
+    const auto isWhite = [](const dai::ImgFrame& frame) { return std::abs(frame.getColorTemperature() - 6000) <= 60; };
+    const auto isGray = [](dai::ImgFrame& frame) { return lookOf(frame).colour < 0.5; };
+    const auto isFocused = [=](const dai::ImgFrame& frame) { return !autofocus || isAt(frame, 0.643F); };
+    const auto first = eye.picture();
+    CAPTURE(first->getSequenceNum(), exposureOf(*first).time, exposureOf(*first).sensitivity, first->getColorTemperature(), lookOf(*first).colour);
+    CHECK(isExposed(*first));
+    CHECK((isWhite(*first) || (eye.isRvc2 && eye.shows(isWhite, 5))));
+    CHECK((isGray(*first) || (eye.isRvc2 && eye.shows(isGray, 15))));
+    CHECK(eye.shows(isFocused));
+    CHECK(eye.holds([&](dai::ImgFrame& frame) { return isExposed(frame) && isWhite(frame) && isGray(frame) && isFocused(frame); }, 20));
+    eye.send([=](Control& c) {
+        c.setSaturation(0);
+        if(autofocus) c.setManualFocus(100);
+    });
 }
 
 void focus(Eye& eye) {
-    eye.skip(20);
-    CHECK(isAt(*eye.picture(), 0.643F));
+    CHECK(eye.picture()->getLensPosition() == 100);
     eye.send([](Control& c) { c.setAutoFocusMode(Control::AutoFocusMode::CONTINUOUS_VIDEO); });
     eye.skip(15);
     for(const float position : {0.5F, 0.8F, 1.0F, 0.733F, 0.444F, 0.2101F, 0.0F}) {
@@ -152,15 +168,20 @@ void manualExposure(Eye& eye) {
     }
     std::vector<Exposure> sent{last};
     for(int i = 1; i <= 5; ++i) sent.push_back({2000 * i, 200 * i});
+    auto number = eye.picture()->getSequenceNum();
     std::for_each(sent.begin() + 1, sent.end(), [&](const auto& one) { eye.send(manual(one)); });
     auto now = sent.begin();
     for(int i = 0; i < 90 && now != sent.end() - 1; ++i) {
         const auto frame = eye.picture();
-        CAPTURE(now - sent.begin(), exposureOf(*frame).time, exposureOf(*frame).sensitivity);
-        now = std::find_if(now, sent.end(), [&](const auto& one) { return has(*frame, one); });
-        REQUIRE(now != sent.end());
+        const auto next = std::find_if(now, sent.end(), [&](const auto& one) { return has(*frame, one); });
+        CAPTURE(number, frame->getSequenceNum(), now - sent.begin(), next - sent.begin(), exposureOf(*frame).time, exposureOf(*frame).sensitivity);
+        REQUIRE(next != sent.end());
+        if(eye.isRvc2) REQUIRE(next - now <= frame->getSequenceNum() - number);
+        now = next;
+        number = frame->getSequenceNum();
     }
     CHECK(now == sent.end() - 1);
+    CHECK(eye.holds([&](const dai::ImgFrame& frame) { return has(frame, sent.back()); }));
 }
 
 void lightOfTheSensor(Eye& eye, const Exposure& usual) {
@@ -215,14 +236,14 @@ void effects(Eye& eye) {
                       [&](dai::ImgFrame& frame) { return std::abs(lookOf(frame).light - usual.light) < 0.05 * usual.light; }));
 }
 
-void whiteBalance(Eye& eye) {
+void whiteBalance(Eye& eye, bool enoughLight) {
     double last = -255;
     for(const int kelvin : {2700, 4500, 7000}) {
         CAPTURE(kelvin, last);
         REQUIRE(eye.becomes([=](Control& c) { c.setManualWhiteBalance(kelvin); },
                             [=](const dai::ImgFrame& frame) { return std::abs(frame.getColorTemperature() - kelvin) <= kelvin / 100; }));
         const double warmth = eye.look().warmth;
-        CHECK(warmth > last + 1);
+        if(enoughLight) CHECK(warmth > last + 1);
         last = warmth;
     }
 }
@@ -265,7 +286,7 @@ void limits(Eye& eye) {
     }
     if(!eye.isRvc2) {
         const auto isWithin = [](const dai::ImgFrame& frame) { return exposureOf(frame).sensitivity <= 202; };
-        if(eye.becomes([](Control&) {}, [&](const dai::ImgFrame& frame) { return !isWithin(frame); }, 60)) {
+        if(eye.shows([&](const dai::ImgFrame& frame) { return !isWithin(frame); }, 60)) {
             CHECK(eye.becomes([](Control& c) { c.setAutoExposureMaxISO(200); }, isWithin));
             CHECK(eye.holds(isWithin));
         } else {
@@ -302,15 +323,16 @@ void exposureRegionAndLock(Eye& eye) {
     CHECK(eye.becomes(meter(dark), [&](const dai::ImgFrame& one) { return exposureOf(one).light() > 1.3 * onBright; }));
     eye.steadyExposure(1.25);
     eye.send([](Control& c) { c.setAutoExposureLock(true); });
-    const double locked = eye.steadyExposure(1).light();
-    CAPTURE(locked);
-    CHECK_FALSE(eye.becomes(meter(bright), [&](const dai::ImgFrame& one) { return exposureOf(one).light() != locked; }, 100));
+    const auto locked = eye.steadyExposure(1);
+    CAPTURE(locked.time, locked.sensitivity);
+    eye.send(meter(bright));
+    CHECK(eye.holds([&](const dai::ImgFrame& one) { return exposureOf(one) == locked; }, 100));
     CHECK(eye.becomes(
         [&](Control& c) {
             c.setAutoExposureLock(false);
             meter(bright)(c);
         },
-        [&](const dai::ImgFrame& one) { return exposureOf(one).light() < 0.8 * locked; }));
+        [&](const dai::ImgFrame& one) { return exposureOf(one).light() < 0.8 * locked.light(); }));
 }
 }  // namespace
 
@@ -324,11 +346,10 @@ TEST_CASE("Camera controls change the pictures as their names say") {
     if(color == cameras.end()) SKIP("The test needs a color camera on CAM_A");
     Eye eye{pipeline};
     auto& first = eye.camera->initialControl;
-    first.setManualExposure(7000, 300).setManualWhiteBalance(6000).setSaturation(-10);
+    first.setManualExposure(7000, 300).setManualWhiteBalance(6000).setSaturation(-10).setAutoFocusMode(Control::AutoFocusMode::OFF);
     if(color->hasAutofocus) first.setManualFocusRaw(0.643F);
     pipeline.start();
     firstControl(eye, color->hasAutofocus);
-    if(color->hasAutofocus) focus(eye);
     manualExposure(eye);
 
     eye.send([](Control& c) { c.setAutoExposureEnable(); });
@@ -344,12 +365,13 @@ TEST_CASE("Camera controls change the pictures as their names say") {
         REQUIRE(eye.exposes(usual));
         looks(eye, eye.isRvc2 || light > 90);
         if(eye.isRvc2) effects(eye);
-        whiteBalance(eye);
     }
+    whiteBalance(eye, enoughLight);
 
     if(eye.isRvc2) mains(eye, Control::AntiBandingMode::MAINS_60_HZ, 1e6 / 120);
     mains(eye, Control::AntiBandingMode::MAINS_50_HZ, 1e6 / 100);
     if(enoughLight) compensation(eye);
     limits(eye);
     exposureRegionAndLock(eye);
+    if(color->hasAutofocus) focus(eye);
 }
