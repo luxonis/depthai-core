@@ -34,7 +34,18 @@ namespace dai {
 
 DEPTHAI_SERIALIZE_DEFINE(ImgFrameCapability)
 DEPTHAI_SERIALIZE_EXT_DEFINE(CameraSensorConfig)
-DEPTHAI_SERIALIZE_DEFINE(CameraFeatures)
+void to_json(nlohmann::json& j, const CameraFeatures& t) {
+    utility::serialization::toJson<CameraFeatures::NOP__MEMBERS>(j, t, std::make_index_sequence<CameraFeatures::NOP__MEMBERS::Count>{});
+}
+void from_json(const nlohmann::json& j, CameraFeatures& t) {
+    nlohmann::json features = j;
+    features.emplace("hasHardwareFrameSync", CameraFeatures{}.hasHardwareFrameSync);  // Older firmware does not send it
+    utility::serialization::fromJson<CameraFeatures::NOP__MEMBERS>(features, t, std::make_index_sequence<CameraFeatures::NOP__MEMBERS::Count>{});
+}
+std::string CameraFeatures::str() const {
+    nlohmann::json j = *this;
+    return ::dai::utility::jsonDisplay(j);
+}
 DEPTHAI_SERIALIZE_DEFINE(DistortionRefinement)
 DEPTHAI_SERIALIZE_DEFINE(CameraInfo)
 DEPTHAI_SERIALIZE_EXT_DEFINE(ChipTemperature)

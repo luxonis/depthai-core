@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <iostream>
 #include <mutex>
 #include <optional>
@@ -8,6 +9,8 @@
 #include "luxonis_sidechannel_data.h"
 #include "utilities/ErrorMacros.hpp"
 #include "camera/CameraSingleton.hpp"
+
+using lux_sc_sensor_get_fsync_slave_supported_fn = int32_t (*)(const uint32_t depthai_socket);  // 1 supported, 0 not, -1 no sensor
 
 class LuxonisSidechannel {
    public:
@@ -22,6 +25,7 @@ class LuxonisSidechannel {
         lux_sc_sensor_get_error_gpio_cb_t sensor_get_error_gpio;
         lux_sc_sensor_err_cb_add_t sensor_err_cb_add;
         lux_sc_sensor_err_cb_rm_t sensor_err_cb_rm;
+        lux_sc_sensor_get_fsync_slave_supported_fn sensor_get_fsync_slave_supported;
     };
 
     operations ops{};

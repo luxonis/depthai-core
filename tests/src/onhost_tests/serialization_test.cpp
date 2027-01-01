@@ -46,6 +46,22 @@ TEST_CASE("Roundtrip") {
     }
 }
 
+TEST_CASE("CameraFeatures from firmware without hasHardwareFrameSync keep the default") {
+    dai::CameraFeatures features;
+    features.sensorName = "IMX462";
+    features.hasHardwareFrameSync = false;
+    nlohmann::json json = features;
+    REQUIRE_FALSE(json.get<dai::CameraFeatures>().hasHardwareFrameSync);
+
+    json.erase("hasHardwareFrameSync");
+    const auto parsed = json.get<dai::CameraFeatures>();
+    REQUIRE(parsed.sensorName == "IMX462");
+    REQUIRE(parsed.hasHardwareFrameSync);
+
+    json.erase("sensorName");
+    REQUIRE_THROWS(json.get<dai::CameraFeatures>());
+}
+
 TEST_CASE("AssetManager uses the current size of memory-backed assets") {
     dai::AssetManager assetManager;
     auto asset = assetManager.set("asset", std::vector<std::uint8_t>{1, 2});

@@ -254,6 +254,10 @@ std::vector<CameraDescription> CameraDiscovery::forceEnumerateCameras() {
         desc.camera.name = cameraName;
         desc.camera.hasAutofocus = (camera.autoFocus == 1);
         desc.camera.hasAutofocusIC = desc.camera.hasAutofocus;  // legacy support always same as hasAutofocus
+        const auto fsyncSlaveSupported = LuxonisSidechannel::getInstance().ops.sensor_get_fsync_slave_supported;
+        if(fsyncSlaveSupported != nullptr) {
+            desc.camera.hasHardwareFrameSync = fsyncSlaveSupported(static_cast<uint32_t>(desc.camera.socket)) != 0;
+        }
 
         dai::CameraSensorType type = dai::CameraSensorType::COLOR;
 
