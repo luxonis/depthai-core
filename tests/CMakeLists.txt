@@ -728,6 +728,8 @@ dai_add_test(camera_control_test src/onhost_tests/pipeline/datatype/camera_contr
 dai_set_test_labels(camera_control_test onhost ci)
 dai_add_test(camera_control_device_test src/ondevice_tests/camera_control_device_test.cpp)
 dai_set_test_labels(camera_control_device_test ondevice rvc2_all rvc4 ci)
+dai_add_test(camera_control_effect_test src/ondevice_tests/camera_control_effect_test.cpp)
+dai_set_test_labels(camera_control_effect_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci noreplayci)
 
 dai_add_test(apriltag_config_device_test src/ondevice_tests/apriltag_config_device_test.cpp)
 dai_set_test_labels(apriltag_config_device_test ondevice rvc2_all rvc4 ci)
@@ -1298,9 +1300,6 @@ dai_set_test_labels(benchmark_test ondevice rvc2_all rvc4 rvc4rgb ci noreplayci)
 
 dai_add_test(system_logger_test src/ondevice_tests/pipeline/node/system_logger_test.cpp)
 dai_set_test_labels(system_logger_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)
-
-dai_add_test(manual_focus_test src/ondevice_tests/manual_focus_test.cpp)
-dai_set_test_labels(manual_focus_test rvc2_all rvc4 rvc4ffc rvc4rgb ci noreplayci)
 
 dai_add_test(imu_test src/ondevice_tests/pipeline/node/imu_test.cpp)
 dai_set_test_labels(imu_test ondevice rvc4 rvc4rgb ci noreplayci) # Many RVC2 devices do not have an IMU which supports the whole test suite; replayed IMU data skips the runtime calibration
