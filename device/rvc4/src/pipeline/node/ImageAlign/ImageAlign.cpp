@@ -54,7 +54,7 @@ bool isIdentityIntrinsics(const std::array<std::array<float, 3>, 3>& matrix, flo
 }
 
 bool hasValidIntrinsics(const std::array<std::array<float, 3>, 3>& matrix) {
-    return !isIdentityIntrinsics(matrix) && std::isfinite(matrix[0][0]) && std::isfinite(matrix[1][1]) && matrix[0][0] > 0.0f && matrix[1][1] > 0.0f
+    return !isIdentityIntrinsics(matrix) && std::isfinite(matrix[0][0]) && std::isfinite(matrix[1][1]) && matrix[0][0] != 0.0f && matrix[1][1] != 0.0f
            && std::isfinite(matrix[2][2]) && matrix[2][2] != 0.0f;
 }
 
@@ -527,7 +527,7 @@ void ImageAlign::run() {
                                        cpuShifted.view(),
                                        cpuFirstMap.view().offsets.row<int32_t>(0),
                                        cpuDepthLut,
-                                       depthToAlignExtrinsics[0][3] > 0,
+                                       depthToAlignExtrinsics[0][3] * depthSourceIntrinsics[0][0] > 0,
                                        rectifiedRayZ.data(),
                                        detail::ImageAlignCpuParallelFor{2});
         };
