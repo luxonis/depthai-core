@@ -34,6 +34,7 @@
 #include "device/DeviceReplayCache.hpp"
 #include "device/DeviceRpcClient.hpp"
 #include "device/StereoPairUtils.hpp"
+#include "pipeline/AsyncStopScope.hpp"
 #include "pipeline/Pipeline.hpp"
 #include "pipeline/PipelineImpl.hpp"
 #include "properties/GlobalProperties.hpp"
@@ -1272,6 +1273,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
                         for(const auto& msg : messages) {
                             pimpl->logCallbacks.forEach([&](const std::function<void(LogMessage)>& callback) {
                                 try {
+                                    const AsyncStopScope asyncStop;
                                     callback(msg);
                                 } catch(const std::exception& ex) {
                                     pimpl->logger.warn("Log callback exception caught: {}", ex.what());

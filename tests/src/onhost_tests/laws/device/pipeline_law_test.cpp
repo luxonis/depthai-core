@@ -264,6 +264,44 @@ TEST_CASE("the end of the pipeline on the device ends the pipeline on the host")
     p.wait();
 }
 
+TEST_CASE("stop() in a device log callback stops the pipeline") {
+    FakeCamera camera;
+    const auto device = std::make_shared<dai::Device>(camera.info());
+    dai::Pipeline p(device);
+    p.create<Script>()->setScript("pass");
+    std::atomic<bool> stopped{false};
+    device->addLogCallback([&](const dai::LogMessage&) {
+        if(!stopped.exchange(true)) p.stop();
+    });
+    p.start();
+    camera.sendLogs({dai::LogMessage{}});
+    REQUIRE(soon([&] { return !p.isRunning(); }));
+    p.wait();
+    CHECK(stopped);
+    CHECK(device->isClosed());
+}
+
+TEST_CASE("stop() in a device state callback stops the pipeline") {
+    std::array<FakeCamera, 2> cameras;
+    std::array<std::shared_ptr<dai::Device>, 2> devices;
+    dai::Pipeline p(false);
+    for(int d = 0; d < 2; ++d) {
+        devices[d] = std::make_shared<dai::Device>(cameras[d].info());
+        devices[d]->setMaxReconnectionAttempts(0);
+        p.create<Script>(devices[d])->setScript("pass");
+    }
+    std::atomic<bool> stopped{false};
+    p.setDeviceStateCallback([&](const std::shared_ptr<dai::Device>&, dai::DeviceState) {
+        if(!stopped.exchange(true)) p.stop();
+    });
+    p.start();
+    cameras[1].drop();
+    REQUIRE(soon([&] { return !p.isRunning(); }));
+    p.wait();
+    CHECK(stopped);
+    CHECK(devices[0]->isClosed());
+}
+
 TEST_CASE("a pipeline that needs more than the device has does not start", "[.]") {
     FakeCamera camera(X_LINK_MYRIAD_X);
     dai::Pipeline p(std::make_shared<dai::Device>(camera.info()));

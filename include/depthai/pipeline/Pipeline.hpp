@@ -430,9 +430,11 @@ class Pipeline {
      * stays true on non-node threads until the devices close) and call Node::stopPipeline() rather than
      * Pipeline::stop() to request a stop.
      *
-     * Called from a host node thread or a queue callback, stop() signals teardown asynchronously and returns at once.
-     * Call wait() from an external thread to wait for all host node threads, including XLink bridges and any
-     * asynchronous stop, to finish.
+     * Called from a host node thread, a queue callback, a device state or device log callback, or inside start() or
+     * stop() of any pipeline (for example from onStart() or onStop()), stop() signals teardown asynchronously and
+     * returns at once. When the last owning Pipeline is destroyed on a host node thread of this pipeline or in one of
+     * these places, the destructor also only starts the stop. Call wait() from an external thread to wait for all host
+     * node threads, including XLink bridges and any asynchronous stop, to finish.
      */
     void stop();
     void processTasks(bool waitForTasks = false, double timeoutSeconds = -1.0);

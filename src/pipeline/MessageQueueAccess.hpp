@@ -16,8 +16,6 @@ struct MessageQueueAccess {
     static bool sendWithoutCallbacks(MessageQueue& queue, const std::shared_ptr<ADatatype>& msg, std::chrono::milliseconds timeout) {
         return queue.sendWithoutCallbacks(msg, timeout);
     }
-
-    static inline thread_local int callbackDepth = 0;
 };
 
 }  // namespace dai

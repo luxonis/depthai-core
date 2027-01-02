@@ -15,6 +15,7 @@
 #include "depthai/pipeline/node/StereoDepth.hpp"
 #include "depthai/pipeline/node/internal/XLinkInHost.hpp"
 #include "depthai/pipeline/node/internal/XLinkOutHost.hpp"
+#include "pipeline/AsyncStopScope.hpp"
 #include "pipeline/PipelineImpl.hpp"
 #include "spdlog/fmt/fmt.h"
 #include "utility/DistortionRefinementUtils.hpp"
@@ -644,6 +645,7 @@ void PipelineImpl::onDeviceStateChanged(DeviceBase* device, DeviceState state) {
     }
     if(callback) {
         try {
+            const AsyncStopScope asyncStop;
             callback(devicePtr, state);
         } catch(const std::exception& ex) {
             Logging::getInstance().logger.error("Device state callback threw: {}", ex.what());

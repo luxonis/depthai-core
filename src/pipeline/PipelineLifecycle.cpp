@@ -20,6 +20,7 @@
 #endif
 #include "depthai/pipeline/node/internal/XLinkInHost.hpp"
 #include "depthai/pipeline/node/internal/XLinkOutHost.hpp"
+#include "pipeline/AsyncStopScope.hpp"
 #include "pipeline/MessageQueueAccess.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "utility/Environment.hpp"
@@ -127,6 +128,7 @@ bool PipelineImpl::isRunning() const {
 }
 
 void PipelineImpl::start() {
+    const AsyncStopScope asyncStop;
     {
         std::unique_lock<std::mutex> lock(lifecycleMtx);
         lifecycleCv.wait(lock, [this]() {
@@ -540,7 +542,7 @@ void PipelineImpl::wait() {
 
 void PipelineImpl::requestStop() {
     std::lock_guard<std::mutex> lock(lifecycleMtx);
-    if(lifecycleState == LifecycleState::STARTING_HOST) {
+    if(lifecycleState == LifecycleState::STARTING_DEVICES || lifecycleState == LifecycleState::STARTING_HOST) {
         stopRequestedDuringStart = true;
         lifecycleCv.notify_all();
         return;
@@ -562,6 +564,9 @@ void PipelineImpl::runAsyncStop() {
         executeStop();
     } catch(const std::exception& ex) {
         Logging::getInstance().logger.error("Failed to stop pipeline: {}", ex.what());
+    }
+    for(const auto& node : getAllNodes()) {
+        if(node->runOnHost()) node->wait();
     }
 }
 
@@ -631,7 +636,7 @@ void PipelineImpl::flushInputQueues() {
 }
 
 void PipelineImpl::stop() {
-    if(ThreadedNode::Impl::current() != nullptr || MessageQueueAccess::callbackDepth > 0) {
+    if(ThreadedNode::Impl::current() != nullptr || AsyncStopScope::active()) {
         requestStop();
         return;
     }
@@ -654,6 +659,7 @@ void PipelineImpl::stop() {
 }
 
 void PipelineImpl::executeStop() {
+    const AsyncStopScope asyncStop;
     struct FinishStop {
         PipelineImpl& self;
         ~FinishStop() {
@@ -743,12 +749,17 @@ void PipelineImpl::executeStop() {
 }
 
 void PipelineImpl::shutdown() {
+    if(onHostNodeThread() || AsyncStopScope::active()) {
+        requestStop();
+        return;
+    }
     stop();
     wait();
 }
 
 PipelineImpl::~PipelineImpl() {
-    shutdown();
+    stop();
+    wait();
     finishHolisticRecordAndReplay();
 }
 

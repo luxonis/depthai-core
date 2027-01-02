@@ -297,6 +297,100 @@ class CrossPipelineStopNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, 
         stopSignaled->waitFor(std::chrono::seconds(5));
     }
 };
+
+class HoldUntilReleasedNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, HoldUntilReleasedNode> {
+   public:
+    constexpr static const char* NAME = "HoldUntilReleasedNode";
+    std::shared_ptr<Signal> release = std::make_shared<Signal>();
+    void run() override {
+        release->waitFor(std::chrono::seconds(10));
+    }
+};
+
+class LastOwnerNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, LastOwnerNode> {
+   public:
+    constexpr static const char* NAME = "LastOwnerNode";
+    std::shared_ptr<std::optional<dai::Pipeline>> owner = std::make_shared<std::optional<dai::Pipeline>>();
+    std::shared_ptr<Signal> handed = std::make_shared<Signal>();
+    std::shared_ptr<Signal> dropped = std::make_shared<Signal>();
+    std::shared_ptr<Signal> destroyed = std::make_shared<Signal>();
+
+    ~LastOwnerNode() override {
+        destroyed->set();
+    }
+
+    void run() override {
+        handed->waitFor(std::chrono::seconds(5));
+        owner->reset();
+        dropped->set();
+        while(mainLoop()) {
+            std::this_thread::yield();
+        }
+    }
+};
+
+class StopInBuildNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, StopInBuildNode> {
+   public:
+    constexpr static const char* NAME = "StopInBuildNode";
+    void buildStage1() override {
+        getParentPipeline().stop();
+    }
+    void run() override {
+        while(mainLoop()) {
+            std::this_thread::yield();
+        }
+    }
+};
+
+class StopInOnStartNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, StopInOnStartNode> {
+   public:
+    constexpr static const char* NAME = "StopInOnStartNode";
+    void onStart() override {
+        getParentPipeline().stop();
+    }
+    void run() override {
+        while(mainLoop()) {
+            std::this_thread::yield();
+        }
+    }
+};
+
+class StopInOnStopNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, StopInOnStopNode> {
+   public:
+    constexpr static const char* NAME = "StopInOnStopNode";
+    void onStop() override {
+        getParentPipeline().stop();
+    }
+    void run() override {
+        while(mainLoop()) {
+            std::this_thread::yield();
+        }
+    }
+};
+
+class DropOwnerInOnStopNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, DropOwnerInOnStopNode> {
+   public:
+    constexpr static const char* NAME = "DropOwnerInOnStopNode";
+    std::shared_ptr<std::optional<dai::Pipeline>> owner = std::make_shared<std::optional<dai::Pipeline>>();
+    std::shared_ptr<Signal> handed = std::make_shared<Signal>();
+    std::shared_ptr<Signal> destroyed = std::make_shared<Signal>();
+
+    ~DropOwnerInOnStopNode() override {
+        destroyed->set();
+    }
+
+    void onStop() override {
+        owner->reset();
+    }
+
+    void run() override {
+        handed->waitFor(std::chrono::seconds(5));
+        stopPipeline();
+        while(mainLoop()) {
+            std::this_thread::yield();
+        }
+    }
+};
 }  // namespace
 
 TEST_CASE("stopPipeline() from a node thread: run() returns once the stop has completed") {
@@ -545,4 +639,67 @@ TEST_CASE("Restarting a pipeline after stop() processes newly added tasks") {
     REQUIRE(ran == 1);
     p.stop();
     p.wait();
+}
+
+TEST_CASE("Dropping the last owning Pipeline on its own host node thread returns and the pipeline stops") {
+    std::shared_ptr<Signal> release;
+    std::shared_ptr<Signal> handed;
+    std::shared_ptr<Signal> dropped;
+    std::shared_ptr<Signal> destroyed;
+    {
+        dai::Pipeline p(false);
+        release = p.create<HoldUntilReleasedNode>()->release;
+        auto node = p.create<LastOwnerNode>();
+        handed = node->handed;
+        dropped = node->dropped;
+        destroyed = node->destroyed;
+        node->owner->emplace(p);
+        node.reset();
+        p.start();
+    }
+    handed->set();
+    REQUIRE(dropped->waitFor(std::chrono::seconds(2)));
+    release->set();
+    REQUIRE(destroyed->waitFor(std::chrono::seconds(5)));
+}
+
+TEST_CASE("stop() on the thread of start() during the build stops the pipeline after start()") {
+    dai::Pipeline p(false);
+    p.create<StopInBuildNode>();
+    p.start();
+    p.wait();
+    REQUIRE_FALSE(p.isRunning());
+}
+
+TEST_CASE("stop() from onStart() stops the pipeline after start()") {
+    dai::Pipeline p(false);
+    p.create<StopInOnStartNode>();
+    p.start();
+    p.wait();
+    REQUIRE_FALSE(p.isRunning());
+}
+
+TEST_CASE("stop() from onStop() returns") {
+    dai::Pipeline p(false);
+    p.create<StopInOnStopNode>();
+    p.start();
+    p.stop();
+    p.wait();
+    REQUIRE_FALSE(p.isRunning());
+}
+
+TEST_CASE("Dropping the last owning Pipeline in onStop() returns and the pipeline stops") {
+    std::shared_ptr<Signal> handed;
+    std::shared_ptr<Signal> destroyed;
+    {
+        dai::Pipeline p(false);
+        auto node = p.create<DropOwnerInOnStopNode>();
+        handed = node->handed;
+        destroyed = node->destroyed;
+        node->owner->emplace(p);
+        node.reset();
+        p.start();
+    }
+    handed->set();
+    REQUIRE(destroyed->waitFor(std::chrono::seconds(5)));
 }
