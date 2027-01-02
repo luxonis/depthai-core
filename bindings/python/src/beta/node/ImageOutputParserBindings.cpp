@@ -7,10 +7,7 @@ void bind_beta_imageoutputparser(pybind11::module& m, void* pCallstack) {
 
     auto imageOutputParser = ADD_BETA_NODE_DERIVED(ImageOutputParser, dai::DeviceNode);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     imageOutputParser.def_readonly("input", &ImageOutputParser::input, DOC(dai, beta, node, ImageOutputParser, input))
         .def_readonly("out", &ImageOutputParser::out, DOC(dai, beta, node, ImageOutputParser, out))
@@ -34,6 +31,6 @@ void bind_beta_imageoutputparser(pybind11::module& m, void* pCallstack) {
         .def("getOutputLayerName", &ImageOutputParser::getOutputLayerName, DOC(dai, beta, node, ImageOutputParser, getOutputLayerName))
         .def("setBGROutput", &ImageOutputParser::setBGROutput, py::arg("outputIsBGR") = true, DOC(dai, beta, node, ImageOutputParser, setBGROutput))
         .def("getBGROutput", &ImageOutputParser::getBGROutput, DOC(dai, beta, node, ImageOutputParser, getBGROutput))
-        .def("setRunOnHost", &ImageOutputParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, ImageOutputParser, setRunOnHost))
-        .def("runOnHost", &ImageOutputParser::runOnHost, DOC(dai, beta, node, ImageOutputParser, runOnHost));
+        .def("setRunOnHost", &ImageOutputParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &ImageOutputParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 }

@@ -12,10 +12,7 @@ void CalibrationHandlerBindings::bind(pybind11::module& m, void* pCallstack) {
     py::class_<CalibrationHandler> calibrationHandler(m, "CalibrationHandler", DOC(dai, CalibrationHandler));
     py::class_<CBACalibrationHandler> cbaCalibrationHandler(m, "CBACalibrationHandler", DOC(dai, CBACalibrationHandler));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     calibrationHandler.def(py::init<>(), DOC(dai, CalibrationHandler, CalibrationHandler))
         .def(py::init<std::filesystem::path, std::optional<bool>>(),

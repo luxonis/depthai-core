@@ -7,10 +7,7 @@ void bind_tofconfig(pybind11::module& m, void* pCallstack) {
     py::class_<ToFConfig, Py<ToFConfig>, Buffer, py::smart_holder> toFConfig(m, "ToFConfig", DOC(dai, ToFConfig));
     py::enum_<ToFConfig::Profile> toFConfigProfile(toFConfig, "Profile", DOC(dai, ToFConfig, Profile));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     toFConfigProfile.value("LOW_RANGE", ToFConfig::Profile::LOW_RANGE)
         .value("MID_RANGE", ToFConfig::Profile::MID_RANGE)

@@ -10,10 +10,7 @@ void bind_dynamic_calibration(pybind11::module& m, void* pCallstack) {
 
     auto dynamicCalibration = ADD_NODE(DynamicCalibration);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     dynamicCalibrationThreadPolicy.def(py::init<>())
         .def_readwrite("schedulerThreads", &DynamicCalibrationThreadPolicy::schedulerThreads, DOC(dai, DynamicCalibrationThreadPolicy, schedulerThreads))

@@ -490,10 +490,9 @@ std::vector<float> CalibrationHandler::getDistortionCoefficients(CameraBoardSock
     validateIntrinsicsMatrix(cameraId);
 
     if(eepromData.cameraData.at(cameraId).cameraType == CameraModel::Fisheye) {
-        std::vector<float> ret(4);
-        for(int i = 0; i < 4; i++) {
-            ret[i] = eepromData.cameraData.at(cameraId).distortionCoeff[i];
-        }
+        const auto& distortionCoeff = eepromData.cameraData.at(cameraId).distortionCoeff;
+        std::vector<float> ret(4, 0.0f);
+        std::copy_n(distortionCoeff.begin(), std::min(ret.size(), distortionCoeff.size()), ret.begin());
         return ret;
     }
 

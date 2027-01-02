@@ -7,10 +7,7 @@ void bind_beta_pptextdetectionparserconfig(pybind11::module& m, void* pCallstack
     py::class_<beta::PPTextDetectionParserConfig, Py<beta::PPTextDetectionParserConfig>, Buffer, py::smart_holder> config(
         betaModule, "PPTextDetectionParserConfig", DOC(dai, beta, PPTextDetectionParserConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     config.def(py::init<>())
         .def("__repr__", &beta::PPTextDetectionParserConfig::str)

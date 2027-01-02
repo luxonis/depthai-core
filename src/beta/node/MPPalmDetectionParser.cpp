@@ -9,12 +9,12 @@
 #include <utility>
 #include <vector>
 
-#include "beta/node/ResolveNNArchive.hpp"
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "beta/utilities/Detection/DetectionUtils.hpp"
 #include "beta/utilities/MediaPipe/MediaPipeUtils.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -32,7 +32,7 @@ MPPalmDetectionParser::Properties& MPPalmDetectionParser::getProperties() {
 }
 
 std::shared_ptr<MPPalmDetectionParser> MPPalmDetectionParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<MPPalmDetectionParser>(shared_from_this());
@@ -53,23 +53,7 @@ void MPPalmDetectionParser::setNNArchiveHead(const dai::nn_archive::v1::Head& he
 }
 
 void MPPalmDetectionParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int palmDetectionHeads = 0;
-    auto palmDetectionHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            palmDetectionHeads++;
-            palmDetectionHead = head;
-        }
-    }
-
-    DAI_CHECK_V(palmDetectionHeads > 0, "NNArchive does not contain an MPPalmDetectionParser head.");
-    DAI_CHECK_V(palmDetectionHeads == 1, "NNArchive contains {} MPPalmDetectionParser heads. Please build with a specific head.", palmDetectionHeads);
-
-    setConfig(palmDetectionHead);
+    setConfig(dai::utilities::findSingleHead(config, NAME, "an"));
 }
 
 void MPPalmDetectionParser::setConfig(const dai::nn_archive::v1::Head& head) {
@@ -147,14 +131,6 @@ void MPPalmDetectionParser::setLabelNames(const std::vector<std::string>& labelN
 
 std::vector<std::string> MPPalmDetectionParser::getLabelNames() const {
     return properties.labelNames;
-}
-
-void MPPalmDetectionParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool MPPalmDetectionParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
 }
 
 void MPPalmDetectionParser::run() {

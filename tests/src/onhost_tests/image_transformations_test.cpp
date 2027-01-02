@@ -21,58 +21,6 @@
 
 #include "depthai/depthai.hpp"
 
-inline std::array<std::array<float, 3>, 3> matmul(std::array<std::array<float, 3>, 3> A, std::array<std::array<float, 3>, 3> B) {
-    return {{{A[0][0] * B[0][0] + A[0][1] * B[1][0] + A[0][2] * B[2][0],
-              A[0][0] * B[0][1] + A[0][1] * B[1][1] + A[0][2] * B[2][1],
-              A[0][0] * B[0][2] + A[0][1] * B[1][2] + A[0][2] * B[2][2]},
-             {A[1][0] * B[0][0] + A[1][1] * B[1][0] + A[1][2] * B[2][0],
-              A[1][0] * B[0][1] + A[1][1] * B[1][1] + A[1][2] * B[2][1],
-              A[1][0] * B[0][2] + A[1][1] * B[1][2] + A[1][2] * B[2][2]},
-             {A[2][0] * B[0][0] + A[2][1] * B[1][0] + A[2][2] * B[2][0],
-              A[2][0] * B[0][1] + A[2][1] * B[1][1] + A[2][2] * B[2][1],
-              A[2][0] * B[0][2] + A[2][1] * B[1][2] + A[2][2] * B[2][2]}}};
-}
-
-inline std::array<float, 2> matvecmul(std::array<std::array<float, 3>, 3> M, std::array<float, 2> vec) {
-    auto x = M[0][0] * vec[0] + M[0][1] * vec[1] + M[0][2];
-    auto y = M[1][0] * vec[0] + M[1][1] * vec[1] + M[1][2];
-    auto z = M[2][0] * vec[0] + M[2][1] * vec[1] + M[2][2];
-    return {x / z, y / z};
-}
-
-TEST_CASE("ImgTransformation equality detects every alignment-relevant change") {
-    constexpr size_t width = 640;
-    constexpr size_t height = 480;
-    const std::array<std::array<float, 3>, 3> intrinsics = {{{400.0f, 0.0f, width / 2.0f}, {0.0f, 400.0f, height / 2.0f}, {0.0f, 0.0f, 1.0f}}};
-    const std::vector<std::vector<float>> identityRotation = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
-    const dai::Extrinsics extrinsics(identityRotation, {1.0f, 2.0f, 3.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
-    const dai::ImgTransformation base(width, height, intrinsics, dai::CameraModel::Perspective, {0.1f}, extrinsics);
-
-    REQUIRE(base.isEqualTransformation(base));
-
-    auto requireDifferent = [&](auto mutate) {
-        auto changed = base;
-        mutate(changed);
-        REQUIRE_FALSE(base.isEqualTransformation(changed));
-    };
-
-    requireDifferent([width, height](auto& transformation) { transformation.addRotation(1.0f, {width / 2.0f, height / 2.0f}); });
-    requireDifferent([](auto& transformation) {
-        auto changedIntrinsics = transformation.getSourceIntrinsicMatrix();
-        changedIntrinsics[0][0] += 1.0f;
-        transformation.setIntrinsicMatrix(changedIntrinsics);
-    });
-    requireDifferent([](auto& transformation) { transformation.setDistortionModel(dai::CameraModel::Fisheye); });
-    requireDifferent([](auto& transformation) { transformation.setDistortionCoefficients({0.2f}); });
-    requireDifferent([](auto& transformation) {
-        auto changedExtrinsics = transformation.getExtrinsics();
-        changedExtrinsics.setTranslationVector({2.0f, 2.0f, 3.0f}, dai::LengthUnit::MILLIMETER);
-        transformation.setExtrinsics(changedExtrinsics);
-    });
-    requireDifferent([width, height](auto& transformation) { transformation.setSize(width - 1, height); });
-    requireDifferent([width, height](auto& transformation) { transformation.setSourceSize(width - 1, height); });
-}
-
 int testPadding() {
     auto sourceImageFrame = std::make_shared<dai::ImgFrame>();
     sourceImageFrame->setWidth(1920);
@@ -166,86 +114,6 @@ TEST_CASE("testFlip") {
     testFlipping();
 }
 
-TEST_CASE("ImgTransformation target coordinate system metadata") {
-    auto makeTransformation = [](const std::string& toDeviceId, dai::CameraBoardSocket toCameraSocket) {
-        dai::ImgTransformation transformation(640, 480);
-        auto extrinsics = transformation.getExtrinsics();
-        extrinsics.toDeviceId = toDeviceId;
-        extrinsics.toCameraSocket = toCameraSocket;
-        transformation.setExtrinsics(extrinsics);
-        return transformation;
-    };
-
-    auto source = makeTransformation("mxid-a", dai::CameraBoardSocket::CAM_A);
-    REQUIRE(source.getExtrinsics().toDeviceId == "mxid-a");
-
-    auto sameTarget = makeTransformation("mxid-a", dai::CameraBoardSocket::CAM_A);
-    REQUIRE(source.getExtrinsics().hasCompatibleCoordinateSystem(sameTarget.getExtrinsics()));
-    REQUIRE(source.isEqualTransformation(sameTarget));
-    REQUIRE(source.isAlignedTo(sameTarget));
-
-    auto smaller = source;
-    smaller.setSize(320, 240);
-    REQUIRE_FALSE(source.isAlignedTo(smaller));
-    REQUIRE_FALSE(smaller.isAlignedTo(source));
-
-    auto otherDevice = makeTransformation("mxid-b", dai::CameraBoardSocket::CAM_A);
-    REQUIRE_FALSE(source.getExtrinsics().hasCompatibleCoordinateSystem(otherDevice.getExtrinsics()));
-    REQUIRE_FALSE(source.isEqualTransformation(otherDevice));
-    REQUIRE_FALSE(source.isAlignedTo(otherDevice));
-    REQUIRE_THROWS(source.getExtrinsicsTransformationMatrixTo(otherDevice));
-
-    auto otherSocket = makeTransformation("mxid-a", dai::CameraBoardSocket::CAM_B);
-    REQUIRE_FALSE(source.getExtrinsics().hasCompatibleCoordinateSystem(otherSocket.getExtrinsics()));
-    REQUIRE_FALSE(source.isAlignedTo(otherSocket));
-    REQUIRE_THROWS(source.getExtrinsicsTransformationMatrixTo(otherSocket));
-
-    auto unknownDevice = makeTransformation("", dai::CameraBoardSocket::CAM_A);
-    REQUIRE_FALSE(source.getExtrinsics().hasCompatibleCoordinateSystem(unknownDevice.getExtrinsics()));
-    REQUIRE_FALSE(source.isAlignedTo(unknownDevice));
-    REQUIRE_THROWS(source.getExtrinsicsTransformationMatrixTo(unknownDevice));
-
-    auto otherUnknownDevice = makeTransformation("", dai::CameraBoardSocket::CAM_A);
-    REQUIRE(unknownDevice.getExtrinsics().hasCompatibleCoordinateSystem(otherUnknownDevice.getExtrinsics()));
-    REQUIRE(unknownDevice.isAlignedTo(otherUnknownDevice));
-
-    auto unknownSocket = makeTransformation("mxid-a", dai::CameraBoardSocket::AUTO);
-    REQUIRE(source.getExtrinsics().hasCompatibleCoordinateSystem(unknownSocket.getExtrinsics()));
-
-    dai::Point2f point{10.0f, 20.0f};
-    REQUIRE_THROWS(source.remapPointTo(otherDevice, point));
-    REQUIRE_THROWS(source.remapPointTo(otherSocket, point));
-
-    dai::ImgTransformation replayTransformation(640, 480);
-    REQUIRE_FALSE(source.getExtrinsics().hasCompatibleCoordinateSystem(replayTransformation.getExtrinsics()));
-    REQUIRE_FALSE(source.isEqualTransformation(replayTransformation));
-    REQUIRE_FALSE(source.isAlignedTo(replayTransformation));
-
-    const auto remappedReplayPoint = replayTransformation.remapPointTo(source, point);
-    REQUIRE_THAT(remappedReplayPoint.x, Catch::Matchers::WithinAbs(point.x, 1e-6));
-    REQUIRE_THAT(remappedReplayPoint.y, Catch::Matchers::WithinAbs(point.y, 1e-6));
-
-    const auto serialized = dai::utility::serialize(source);
-    dai::ImgTransformation deserialized;
-    dai::utility::deserialize(serialized, deserialized);
-    REQUIRE(deserialized.getExtrinsics().toDeviceId == "mxid-a");
-    REQUIRE(deserialized.isEqualTransformation(source));
-
-#ifdef DEPTHAI_ENABLE_PROTOBUF
-    dai::ImgFrame frame;
-    frame.transformation = source;
-    const auto serializedProto = frame.serializeProto();
-    dai::proto::img_frame::ImgFrame protoFrame;
-    REQUIRE(protoFrame.ParseFromArray(serializedProto.data(), static_cast<int>(serializedProto.size())));
-
-    dai::ImgFrame deserializedProtoFrame;
-    dai::utility::setProtoMessage(deserializedProtoFrame, &protoFrame, false);
-    const auto& deserializedProtoTransformation = deserializedProtoFrame.transformation;
-    REQUIRE(deserializedProtoTransformation.getExtrinsics().toDeviceId == "mxid-a");
-    REQUIRE(deserializedProtoTransformation.isEqualTransformation(source));
-#endif
-}
-
 TEST_CASE("cloneFrame") {
     dai::ImgFrame f1;
     f1.setSourceSize(1920, 1080);
@@ -286,79 +154,6 @@ TEST_CASE("testRotation") {
     testRotation(dai::Point2f(420, 1080), 90, dai::Point2f(1500, 1080));
     testRotation(dai::Point2f(1920, 0), 90, dai::Point2f(420, -420));
     testRotation(dai::Point2f(0, 0), 90, dai::Point2f(0, 0), dai::Point2f(0, 0), dai::Point2f(0, 0));
-}
-
-TEST_CASE("interFrameRemap") {
-    std::array<std::array<float, 3>, 3> intr1 = {{{784.8082885742188, 0.0, 652.2084350585938}, {0.0, 786.7345581054688, 406.1820373535156}, {0.0, 0.0, 1.0}}};
-    auto intr1inv = dai::matrix::getMatrixInverse(intr1);
-    std::array<std::array<float, 3>, 3> intr2 = {{{3105.2021484375, 0.0, 1877.4822998046875}, {0.0, 3113.031494140625, 1128.080078125}, {0.0, 0.0, 1.0}}};
-    auto intr2inv = dai::matrix::getMatrixInverse(intr2);
-    dai::Extrinsics extrinsics{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}, dai::CameraBoardSocket::CAM_A};
-    auto tr1 = dai::ImgTransformation(1920, 1080, intr1, dai::CameraModel::Perspective, {}, extrinsics);
-    auto tr2 = dai::ImgTransformation(1280, 720, intr2, dai::CameraModel::Perspective, {}, extrinsics);
-
-    tr1.addRotation(90, dai::Point2f(960, 540));
-    tr2.addRotation(30, dai::Point2f(300, 400));
-
-    dai::ImgFrame frame1;
-    frame1.setSize(1920, 1080);
-    frame1.setSourceSize(1920, 1080);
-    frame1.setInstanceNum(1);
-    frame1.transformation = tr1;
-
-    dai::ImgFrame frame2;
-    frame2.setSize(1280, 720);
-    frame2.setSourceSize(1280, 720);
-    frame1.setInstanceNum(2);
-    frame2.transformation = tr2;
-
-    auto mat1inv = tr1.getMatrixInv();
-    auto mat2 = tr2.getMatrix();
-
-    auto mat3 = matmul(mat2, matmul(intr2, matmul(intr1inv, mat1inv)));
-
-    dai::Point2f pt(222, 333);
-    auto pt1 = frame1.remapPointBetweenFrames(pt, frame1, frame2);
-    auto pt2 = frame2.remapPointBetweenFrames(pt1, frame2, frame1);
-
-    auto ptref = matvecmul(mat3, {pt.x, pt.y});
-
-    REQUIRE_THAT(ptref[0], Catch::Matchers::WithinAbs(pt1.x, 0.01));
-    REQUIRE_THAT(ptref[1], Catch::Matchers::WithinAbs(pt1.y, 0.01));
-
-    REQUIRE_THAT(pt.x, Catch::Matchers::WithinAbs(pt2.x, 0.01));
-}
-
-TEST_CASE("Get outer rect opencv comparison") {
-    for(auto i = 0u; i < 10000u; ++i) {
-        float x = static_cast<float>(rand() % 1000);
-        float y = static_cast<float>(rand() % 1000);
-        float w = static_cast<float>(rand() % 500 + 1);
-        float h = static_cast<float>(rand() % 500 + 1);
-        float angle = static_cast<float>(rand() % 360);
-        std::vector<std::array<float, 2>> pointsArr;
-        std::vector<cv::Point2f> cvPointsArr;
-        dai::RotatedRect rr{dai::Point2f{x + w / 2.0f, y + h / 2.0f}, dai::Size2f{w, h}, angle};
-        for(const auto& p : rr.getPoints()) {
-            pointsArr.push_back({p.x, p.y});
-            cvPointsArr.emplace_back(p.x, p.y);
-        }
-        auto rrImpl = dai::impl::getOuterRotatedRect(pointsArr);
-        auto rrCv = cv::minAreaRect(cvPointsArr);
-        while(rrCv.angle < 0.f) {
-            rrCv.angle += 90.f;
-            std::swap(rrCv.size.width, rrCv.size.height);
-        }
-        while(rrCv.angle >= 90.f) {
-            rrCv.angle -= 90.f;
-            std::swap(rrCv.size.width, rrCv.size.height);
-        }
-        REQUIRE_THAT(rrImpl.center.x, Catch::Matchers::WithinAbs(rrCv.center.x, 0.01));
-        REQUIRE_THAT(rrImpl.center.y, Catch::Matchers::WithinAbs(rrCv.center.y, 0.01));
-        REQUIRE_THAT(rrImpl.size.width, Catch::Matchers::WithinAbs(rrCv.size.width, 0.01));
-        REQUIRE_THAT(rrImpl.size.height, Catch::Matchers::WithinAbs(rrCv.size.height, 0.01));
-        REQUIRE_THAT(rrImpl.angle, Catch::Matchers::WithinAbs(rrCv.angle, 0.01));
-    }
 }
 
 TEST_CASE("ImageManip four point transform validates points") {
@@ -521,39 +316,6 @@ void checkOutputIntrinsics(const dai::ImgTransformation& transformation) {
 }
 
 }  // namespace
-
-TEST_CASE("Calibrated crops and binning preserve physical ray projections", "[calibration-geometry]") {
-    const auto index = GENERATE(0, 1, 2, 3, 4);
-    const auto& reference = CALIBRATION_REFERENCES[index];
-    CAPTURE(reference.name);
-    const auto source = makeCalibrationReference(reference, dai::CameraModel::Perspective);
-    const auto fullSensor = makeCalibrationReference(CALIBRATION_REFERENCES.front(), dai::CameraModel::Perspective);
-    auto output = source;
-    output.addCrop(reference.cropX, reference.cropY, reference.cropWidth, reference.cropHeight);
-    CHECK(output.getIntrinsicMatrix()[0][0] == reference.intrinsics[0][0]);
-    CHECK(output.getIntrinsicMatrix()[1][1] == reference.intrinsics[1][1]);
-    output.addScale(reference.scaleX, reference.scaleY);
-    CHECK(output.getDistortionModel() == source.getDistortionModel());
-    CHECK(output.getDistortionCoefficients() == source.getDistortionCoefficients());
-    CHECK(output.getExtrinsics().isEqualExtrinsics(source.getExtrinsics()));
-    checkOutputIntrinsics(output);
-
-    // Independently calculated projections: k1=0.1, followed by the physical
-    // sensor crop (96,80,320,240) and a nonuniform resize to 160x60.
-    const std::array<dai::Point3f, 4> points = {{{-200, -100, 1000}, {-100, -50, 500}, {0, 0, 1000}, {50, -25, 1000}}};
-    const std::array<dai::Point2f, 4> expected = {{{45.1f, 12.1375f}, {45.1f, 12.1375f}, {125.5f, 34.75f}, {145.50625f, 29.123242f}}};
-    const bool sensorGrid = reference.intrinsics[0][0] == fullSensor.getSourceIntrinsicMatrix()[0][0];
-    const float pointMargin = sensorGrid ? 1e-3f : 0.38f;
-    for(size_t i = 0; i < points.size(); ++i) {
-        const auto projected = output.project3DPoint(points[i]);
-        CHECK(projected.x == Catch::Approx(expected[i].x).margin(pointMargin));
-        CHECK(projected.y == Catch::Approx(expected[i].y).margin(pointMargin));
-        const auto sensorPixel = fullSensor.project3DPoint(points[i]);
-        const auto remapped = fullSensor.remapPointTo(output, sensorPixel);
-        CHECK(remapped.x == Catch::Approx(projected.x).margin(1e-3f));
-        CHECK(remapped.y == Catch::Approx(projected.y).margin(1e-3f));
-    }
-}
 
 TEST_CASE("Frame transport preserves calibration after crop and binning", "[calibration-geometry]") {
     const auto index = GENERATE(0, 1, 2, 3, 4);

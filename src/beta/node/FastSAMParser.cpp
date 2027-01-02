@@ -9,11 +9,11 @@
 #include <utility>
 #include <vector>
 
-#include "beta/node/ResolveNNArchive.hpp"
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "beta/utilities/FastSAM/FastSAMUtils.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -31,7 +31,7 @@ FastSAMParser::Properties& FastSAMParser::getProperties() {
 }
 
 std::shared_ptr<FastSAMParser> FastSAMParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<FastSAMParser>(shared_from_this());
@@ -52,23 +52,7 @@ void FastSAMParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void FastSAMParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int fastsamHeads = 0;
-    auto fastsamHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            fastsamHeads++;
-            fastsamHead = head;
-        }
-    }
-
-    DAI_CHECK_V(fastsamHeads > 0, "NNArchive does not contain a FastSAMParser head.");
-    DAI_CHECK_V(fastsamHeads == 1, "NNArchive contains {} FastSAMParser heads. Please build with a specific head.", fastsamHeads);
-
-    setConfig(fastsamHead);
+    setConfig(dai::utilities::findSingleHead(config, NAME, "a"));
 }
 
 void FastSAMParser::setConfig(const dai::nn_archive::v1::Head& head) {
@@ -247,14 +231,6 @@ std::string FastSAMParser::getProtosOutput() const {
     return properties.protosOutput;
 }
 
-void FastSAMParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool FastSAMParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void FastSAMParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
@@ -267,22 +243,7 @@ void FastSAMParser::run() {
         std::shared_ptr<dai::NNData> nnData;
         {
             auto blockEvent = this->inputBlockEvent();
-            std::shared_ptr<FastSAMParserConfig> candidate;
-            if(inputConfigSync) {
-                candidate = inputConfig.get<FastSAMParserConfig>();
-            } else {
-                auto candidates = inputConfig.tryGetAll<FastSAMParserConfig>();
-                if(!candidates.empty()) {
-                    candidate = candidates.back();
-                }
-            }
-            if(candidate) {
-                if(candidate->validate()) {
-                    config = *candidate;
-                } else {
-                    logger->warn("FastSAMParser received an invalid configuration; retaining the previous configuration.");
-                }
-            }
+            dai::utilities::updateRuntimeConfig(inputConfig, inputConfigSync, config, *logger, NAME);
 
             nnData = input.get<dai::NNData>();
             if(!nnData) {

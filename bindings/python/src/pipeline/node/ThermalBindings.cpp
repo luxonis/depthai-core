@@ -9,10 +9,7 @@ void bind_thermal(pybind11::module& m, void* pCallstack) {
     py::class_<ThermalProperties> ThermalProperties(m, "ThermalProperties", DOC(dai, ThermalProperties));
     auto thermal = ADD_NODE(Thermal);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     ThermalProperties.def_readwrite("initialConfig", &ThermalProperties::initialConfig, DOC(dai, ThermalProperties, initialConfig))
         .def_readwrite("numFramesPool", &ThermalProperties::numFramesPool, DOC(dai, ThermalProperties, numFramesPool))

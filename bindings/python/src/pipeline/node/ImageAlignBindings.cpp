@@ -8,10 +8,7 @@ void bind_imagealign(pybind11::module& m, void* pCallstack) {
     py::class_<ImageAlignProperties> imageAlignProperties(m, "ImageAlignProperties", DOC(dai, ImageAlignProperties));
     auto imageAlign = ADD_NODE(ImageAlign);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     auto backend = m.attr("ImageManipProperties").attr("Backend");
     imageAlignProperties.attr("Backend") = backend;

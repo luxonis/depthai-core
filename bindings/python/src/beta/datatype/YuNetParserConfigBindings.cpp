@@ -7,10 +7,7 @@ void bind_beta_yunetparserconfig(pybind11::module& m, void* pCallstack) {
     py::class_<beta::YuNetParserConfig, Py<beta::YuNetParserConfig>, Buffer, py::smart_holder> config(
         betaModule, "YuNetParserConfig", DOC(dai, beta, YuNetParserConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     config.def(py::init<>())
         .def("__repr__", &beta::YuNetParserConfig::str)

@@ -22,8 +22,5 @@ void bind_beta_multidevicecalibrationcontrol(pybind11::module& m, void* pCallsta
         .def_static("stop", &Control::stop)
         .def_static("reset", &Control::reset);
 
-    auto* callstack = static_cast<Callstack*>(pCallstack);
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 }

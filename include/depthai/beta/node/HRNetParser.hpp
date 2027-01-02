@@ -141,25 +141,11 @@ class HRNetParser : public DeviceNodeCRTP<BetaNode, HRNetParser, HRNetParserProp
      */
     std::vector<Edge> getEdges() const;
 
-    /**
-     * Select whether the node runs on the host or device.
-     */
-    void setRunOnHost(bool runOnHost) override;
-
-    /**
-     * Returns true when this node runs on the host.
-     *
-     * Host-only pipelines always run the node on the host.
-     */
-    bool runOnHost() const override;
-
     void run() override;
 
    private:
     void setConfig(const dai::NNArchiveVersionedConfig& config);
     void setConfig(const dai::nn_archive::v1::Head& head);
-
-    bool runOnHostVar = false;
 };
 
 }  // namespace node

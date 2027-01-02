@@ -9,10 +9,7 @@ void bind_beta_xfeatstereoparser(pybind11::module& m, void* pCallstack) {
     py::class_<beta::XFeatStereoParserProperties> properties(betaModule, "XFeatStereoParserProperties");
     auto xfeatStereoParser = ADD_BETA_NODE_DERIVED(XFeatStereoParser, dai::DeviceNode);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     properties.def_readwrite("initialConfig", &beta::XFeatStereoParserProperties::initialConfig)
         .def_readwrite("outputLayerFeats", &beta::XFeatStereoParserProperties::outputLayerFeats)
@@ -68,8 +65,8 @@ void bind_beta_xfeatstereoparser(pybind11::module& m, void* pCallstack) {
         .def("getInputSize", &XFeatStereoParser::getInputSize, DOC(dai, beta, node, XFeatStereoParser, getInputSize))
         .def("setMaxKeypoints", &XFeatStereoParser::setMaxKeypoints, py::arg("maxKeypoints"), DOC(dai, beta, node, XFeatStereoParser, setMaxKeypoints))
         .def("getMaxKeypoints", &XFeatStereoParser::getMaxKeypoints, DOC(dai, beta, node, XFeatStereoParser, getMaxKeypoints))
-        .def("setRunOnHost", &XFeatStereoParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, XFeatStereoParser, setRunOnHost))
-        .def("runOnHost", &XFeatStereoParser::runOnHost, DOC(dai, beta, node, XFeatStereoParser, runOnHost));
+        .def("setRunOnHost", &XFeatStereoParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &XFeatStereoParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     xfeatStereoParser.attr("Properties") = properties;
 }

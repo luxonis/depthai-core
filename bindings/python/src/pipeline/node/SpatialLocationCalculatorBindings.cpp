@@ -9,10 +9,7 @@ void bind_spatiallocationcalculator(pybind11::module& m, void* pCallstack) {
         m, "SpatialLocationCalculatorProperties", DOC(dai, SpatialLocationCalculatorProperties));
     auto spatialLocationCalculator = ADD_NODE(SpatialLocationCalculator);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     spatialLocationCalculatorProperties.def_readwrite("roiConfig", &SpatialLocationCalculatorProperties::roiConfig);
 

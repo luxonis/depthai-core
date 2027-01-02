@@ -14,10 +14,7 @@ void bind_detectionnetwork(pybind11::module& m, void* pCallstack) {
     auto detectionNetwork = ADD_NODE_DERIVED(DetectionNetwork, DeviceNodeGroup);
     detectionNetwork.attr("Model") = daiNodeModule.attr("NeuralNetwork").attr("Model");
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     detectionNetwork
 #define DETECTION_NETWORK_BUILD_ARGS Node::Output &input, NNArchive &nnArchive

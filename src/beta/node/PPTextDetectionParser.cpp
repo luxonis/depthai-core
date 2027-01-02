@@ -8,12 +8,12 @@
 #include <utility>
 #include <vector>
 
-#include "beta/node/ResolveNNArchive.hpp"
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "beta/utilities/Detection/DetectionUtils.hpp"
 #include "beta/utilities/PPText/PPTextUtils.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -31,7 +31,7 @@ PPTextDetectionParser::Properties& PPTextDetectionParser::getProperties() {
 }
 
 std::shared_ptr<PPTextDetectionParser> PPTextDetectionParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<PPTextDetectionParser>(shared_from_this());
@@ -52,23 +52,7 @@ void PPTextDetectionParser::setNNArchiveHead(const dai::nn_archive::v1::Head& he
 }
 
 void PPTextDetectionParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int textDetectionHeads = 0;
-    auto textDetectionHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            textDetectionHeads++;
-            textDetectionHead = head;
-        }
-    }
-
-    DAI_CHECK_V(textDetectionHeads > 0, "NNArchive does not contain a PPTextDetectionParser head.");
-    DAI_CHECK_V(textDetectionHeads == 1, "NNArchive contains {} PPTextDetectionParser heads. Please build with a specific head.", textDetectionHeads);
-
-    setConfig(textDetectionHead);
+    setConfig(dai::utilities::findSingleHead(config, NAME, "a"));
 }
 
 void PPTextDetectionParser::setConfig(const dai::nn_archive::v1::Head& head) {
@@ -119,14 +103,6 @@ void PPTextDetectionParser::setMaxDetections(int maxDetections) {
 
 int PPTextDetectionParser::getMaxDetections() const {
     return initialConfig->getMaxDetections();
-}
-
-void PPTextDetectionParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool PPTextDetectionParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
 }
 
 void PPTextDetectionParser::run() {

@@ -7,10 +7,7 @@ void bind_beta_mapoutputparserconfig(pybind11::module& m, void* pCallstack) {
     py::class_<beta::MapOutputParserConfig, Py<beta::MapOutputParserConfig>, Buffer, py::smart_holder> config(
         betaModule, "MapOutputParserConfig", DOC(dai, beta, MapOutputParserConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     config.def(py::init<>())
         .def("__repr__", &beta::MapOutputParserConfig::str)

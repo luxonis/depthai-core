@@ -24,10 +24,7 @@ void bind_neuralnetwork(pybind11::module& m, void* pCallstack) {
         .def(py::init<const NNArchive&>(), py::arg("nnArchive"))
         .def(py::init<const std::string&>(), py::arg("model_id"));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     modelSource.value("BLOB", NeuralNetworkProperties::ModelSource::BLOB).value("CUSTOM_MODEL", NeuralNetworkProperties::ModelSource::CUSTOM_MODEL);
 

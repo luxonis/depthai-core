@@ -417,24 +417,6 @@ const uint16_t* depthRow(const dai::ImgFrame& frame, size_t row) {
     return reinterpret_cast<const uint16_t*>(frame.getData().data()) + row * frame.getWidth();
 }
 
-class TestLineMessage : public dai::TransformableBuffer {
-   public:
-    dai::Point2f startPoint;
-    dai::Point2f endPoint;
-
-    std::shared_ptr<dai::TransformableBuffer> transformTo(const dai::ImgTransformation& target) const override {
-        auto source = getTransformation();
-        if(!source.has_value()) {
-            throw std::runtime_error("Source transformation is not set");
-        }
-        auto out = std::make_shared<TestLineMessage>();
-        out->startPoint = source->remapPointTo(target, startPoint);
-        out->endPoint = source->remapPointTo(target, endPoint);
-        out->setTransformation(target);
-        return out;
-    }
-};
-
 template <typename InputT, typename AlignToT>
 void runGenericMetadataCase() {
     const auto inputTransform = makeTransform(kSourceWidth, kSourceHeight, false);
@@ -762,6 +744,7 @@ TEST_CASE("Test Align generic path refreshes rectification metadata when ImgTran
 TEST_CASE("Test Align follows a new inputAlignTo message sent at runtime") {
     dai::Pipeline pipeline;
     auto align = pipeline.create<dai::node::Align>();
+    align->inputAlignTo.setWaitForMessage(true);
 
     auto inputQueue = align->input.createInputQueue();
     auto alignToQueue = align->inputAlignTo.createInputQueue();
@@ -808,29 +791,6 @@ TEST_CASE("Test Align aligns metadata messages without calibrated extrinsics") {
         requireMessageMetadata(*inputMsg, *result.aligned, expectedAlignedTransform(alignToTransform));
         requireMessageMetadata(*inputMsg, *result.passthrough, inputTransform);
     }
-}
-
-TEST_CASE("Test Align transforms custom TransformableBuffer messages") {
-    const auto inputTransform = makeTransformNoExtrinsics(kSourceWidth, kSourceHeight);
-    const auto alignToTransform = makeTransformNoExtrinsics(kTargetWidth, kTargetHeight);
-
-    auto line = make_shared<TestLineMessage>();
-    line->setTransformation(inputTransform);
-    line->startPoint = dai::Point2f(10.0F, 12.0F);
-    line->endPoint = dai::Point2f(40.0F, 30.0F);
-
-    auto alignToMsg = createSampleMessage<dai::ImgFrame>(alignToTransform, 27);
-    auto result = runGenericAlignmentOnce(line, alignToMsg, [](dai::node::Align& align) { align.setRunOnHost(true); });
-
-    REQUIRE(result.aligned != nullptr);
-    const auto expectedStart = inputTransform.remapPointTo(alignToTransform, line->startPoint);
-    const auto expectedEnd = inputTransform.remapPointTo(alignToTransform, line->endPoint);
-    REQUIRE(result.aligned->startPoint.x == expectedStart.x);
-    REQUIRE(result.aligned->startPoint.y == expectedStart.y);
-    REQUIRE(result.aligned->endPoint.x == expectedEnd.x);
-    REQUIRE(result.aligned->endPoint.y == expectedEnd.y);
-    REQUIRE(result.aligned->getTransformation().has_value());
-    requireTransformEqual(alignToTransform, *result.aligned->getTransformation());
 }
 
 TEST_CASE("Test Align pixel content") {

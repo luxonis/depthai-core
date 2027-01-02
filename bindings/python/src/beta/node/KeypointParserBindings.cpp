@@ -7,10 +7,7 @@ void bind_beta_keypointparser(pybind11::module& m, void* pCallstack) {
 
     auto keypointParser = ADD_BETA_NODE_DERIVED(KeypointParser, dai::DeviceNode);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     keypointParser.def_readonly("input", &KeypointParser::input, DOC(dai, beta, node, KeypointParser, input))
         .def_readonly("out", &KeypointParser::out, DOC(dai, beta, node, KeypointParser, out))
@@ -39,6 +36,6 @@ void bind_beta_keypointparser(pybind11::module& m, void* pCallstack) {
         .def("getLabelNames", &KeypointParser::getLabelNames, DOC(dai, beta, node, KeypointParser, getLabelNames))
         .def("setEdges", &KeypointParser::setEdges, py::arg("edges"), DOC(dai, beta, node, KeypointParser, setEdges))
         .def("getEdges", &KeypointParser::getEdges, DOC(dai, beta, node, KeypointParser, getEdges))
-        .def("setRunOnHost", &KeypointParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, KeypointParser, setRunOnHost))
-        .def("runOnHost", &KeypointParser::runOnHost, DOC(dai, beta, node, KeypointParser, runOnHost));
+        .def("setRunOnHost", &KeypointParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &KeypointParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 }

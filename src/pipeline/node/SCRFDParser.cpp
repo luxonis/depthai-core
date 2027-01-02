@@ -1,32 +1,27 @@
-#include "depthai/beta/node/SCRFDParser.hpp"
+#include "depthai/pipeline/node/SCRFDParser.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
-#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "beta/node/ResolveNNArchive.hpp"
-#include "beta/utilities/Classification/ClassificationUtils.hpp"
-#include "beta/utilities/Detection/DetectionUtils.hpp"
-#include "beta/utilities/SCRFD/SCRFDUtils.hpp"
-#include "depthai/common/Point3f.hpp"
+#include "depthai/device/Device.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
+#include "pipeline/utilities/SCRFD/SCRFDUtils.hpp"
+#include "pipeline/utilities/TensorReader.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
-namespace beta {
-
 namespace node {
 
 SCRFDParser::SCRFDParser(std::unique_ptr<Properties> props)
-    : DeviceNodeCRTP<BetaNode, SCRFDParser, SCRFDParserProperties>(std::move(props)),
+    : DeviceNodeCRTP<DeviceNode, SCRFDParser, SCRFDParserProperties>(std::move(props)),
       initialConfig(std::make_shared<SCRFDParserConfig>(properties.initialConfig)) {}
 
 SCRFDParser::Properties& SCRFDParser::getProperties() {
@@ -35,7 +30,7 @@ SCRFDParser::Properties& SCRFDParser::getProperties() {
 }
 
 std::shared_ptr<SCRFDParser> SCRFDParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<SCRFDParser>(shared_from_this());
@@ -56,24 +51,9 @@ void SCRFDParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void SCRFDParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
+    setConfig(utilities::findSingleHead(config, NAME, "an"));
+
     const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int scrfdHeads = 0;
-    auto scrfdHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            scrfdHeads++;
-            scrfdHead = head;
-        }
-    }
-
-    DAI_CHECK_V(scrfdHeads > 0, "NNArchive does not contain an SCRFDParser head.");
-    DAI_CHECK_V(scrfdHeads == 1, "NNArchive contains {} SCRFDParser heads. Please build with a specific head.", scrfdHeads);
-
-    setConfig(scrfdHead);
-
     DAI_CHECK_V(configV1.model.inputs.size() == 1, "Only one input supported for SCRFDParser, got {} inputs.", configV1.model.inputs.size());
     const auto& modelInput = configV1.model.inputs.front();
     const std::string layout = modelInput.layout.value_or("");
@@ -213,7 +193,7 @@ void SCRFDParser::setRunOnHost(bool runOnHost) {
 }
 
 bool SCRFDParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
+    return getDevice() == nullptr || getDevice()->getPlatform() == Platform::RVC2 || runOnHostVar;
 }
 
 void SCRFDParser::run() {
@@ -225,12 +205,7 @@ void SCRFDParser::run() {
     const bool inputConfigSync = inputConfig.getWaitForMessage();
 
     std::vector<std::string> resolvedOutputLayerNames = properties.outputLayerNames;
-
-    bool anchorsCached = false;
-    std::pair<std::uint32_t, std::uint32_t> cachedInputSize{0, 0};
-    std::vector<std::int64_t> cachedStrides;
-    std::int64_t cachedNumAnchors = 0;
-    std::vector<std::vector<std::array<float, 2>>> anchors;
+    std::vector<utilities::SCRFDUtils::Candidate> candidates;
 
     while(mainLoop()) {
         auto tAbsoluteBeginning = std::chrono::steady_clock::now();
@@ -241,9 +216,9 @@ void SCRFDParser::run() {
             if(inputConfigSync) {
                 candidate = inputConfig.get<SCRFDParserConfig>();
             } else {
-                auto candidates = inputConfig.tryGetAll<SCRFDParserConfig>();
-                if(!candidates.empty()) {
-                    candidate = candidates.back();
+                auto queued = inputConfig.tryGetAll<SCRFDParserConfig>();
+                if(!queued.empty()) {
+                    candidate = queued.back();
                 }
             }
             if(candidate) {
@@ -261,22 +236,12 @@ void SCRFDParser::run() {
         }
         auto tGotInput = std::chrono::steady_clock::now();
 
-        const SCRFDParserConfig config = activeConfig;
-
-        const auto currentInputSize = properties.inputSize;
-        const auto currentStrides = properties.featStrideFpn;
-        const std::int64_t currentNumAnchors = properties.numAnchors;
-
         if(resolvedOutputLayerNames.empty()) {
             resolvedOutputLayerNames = nnData->getAllLayerNames();
         }
-        std::vector<std::vector<float>> scoresPerStride;
-        std::vector<std::vector<float>> bboxesPerStride;
-        std::vector<std::vector<float>> kpsPerStride;
-        scoresPerStride.reserve(currentStrides.size());
-        bboxesPerStride.reserve(currentStrides.size());
-        kpsPerStride.reserve(currentStrides.size());
-        for(const std::int64_t stride : currentStrides) {
+        DAI_CHECK(!properties.featStrideFpn.empty(), "SCRFD decoding requires at least one feature stride.");
+        candidates.clear();
+        for(const std::int64_t stride : properties.featStrideFpn) {
             const std::string scoreLayerName = "score_" + std::to_string(stride);
             const std::string bboxLayerName = "bbox_" + std::to_string(stride);
             const std::string kpsLayerName = "kps_" + std::to_string(stride);
@@ -286,71 +251,46 @@ void SCRFDParser::run() {
                             layerName);
             }
 
-            auto scoreTensor = utilities::ClassificationUtils::getFlattenedTensorData(*nnData, scoreLayerName);
-            auto bboxTensor = utilities::ClassificationUtils::getFlattenedTensorData(*nnData, bboxLayerName);
-            auto kpsTensor = utilities::ClassificationUtils::getFlattenedTensorData(*nnData, kpsLayerName);
-            DAI_CHECK_V(bboxTensor.size() == scoreTensor.size() * utilities::SCRFDUtils::BBOX_VALUES_PER_ANCHOR,
+            const utilities::TensorReader scores(*nnData, scoreLayerName);
+            const utilities::TensorReader bboxes(*nnData, bboxLayerName);
+            const utilities::TensorReader kps(*nnData, kpsLayerName);
+            DAI_CHECK_V(bboxes.size() == scores.size() * utilities::SCRFDUtils::BBOX_VALUES_PER_ANCHOR,
                         "SCRFDParser: cannot reshape the {} tensor of size {} into shape ({}, {}).",
                         bboxLayerName,
-                        bboxTensor.size(),
-                        scoreTensor.size(),
+                        bboxes.size(),
+                        scores.size(),
                         utilities::SCRFDUtils::BBOX_VALUES_PER_ANCHOR);
-            DAI_CHECK_V(kpsTensor.size() == scoreTensor.size() * utilities::SCRFDUtils::KPS_VALUES_PER_ANCHOR,
+            DAI_CHECK_V(kps.size() == scores.size() * utilities::SCRFDUtils::KPS_VALUES_PER_ANCHOR,
                         "SCRFDParser: cannot reshape the {} tensor of size {} into shape ({}, {}).",
                         kpsLayerName,
-                        kpsTensor.size(),
-                        scoreTensor.size(),
+                        kps.size(),
+                        scores.size(),
                         utilities::SCRFDUtils::KPS_VALUES_PER_ANCHOR);
-
-            scoresPerStride.push_back(std::move(scoreTensor));
-            bboxesPerStride.push_back(std::move(bboxTensor));
-            kpsPerStride.push_back(std::move(kpsTensor));
+            DAI_CHECK_V(stride > 0, "Feature stride must be positive, got {}.", stride);
+            const std::size_t anchors = utilities::SCRFDUtils::anchorCount(stride, properties);
+            DAI_CHECK_V(
+                anchors == scores.size(),
+                "SCRFD stride {}: got {} scores but {} anchor centers; the tensor size must match the anchor grid derived from the input size ({}, {}), "
+                "the stride and the number of anchors.",
+                stride,
+                scores.size(),
+                anchors,
+                properties.inputSize.first,
+                properties.inputSize.second);
+            scores.elements().visit([&](const auto& typedScores) {
+                utilities::SCRFDUtils::appendCandidates(typedScores, bboxes, kps, anchors, stride, properties, activeConfig.confidenceThreshold, candidates);
+            });
         }
 
-        if(!anchorsCached || cachedInputSize != currentInputSize || cachedStrides != currentStrides || cachedNumAnchors != currentNumAnchors) {
-            anchors.clear();
-            anchors.reserve(currentStrides.size());
-            for(const std::int64_t stride : currentStrides) {
-                anchors.push_back(utilities::SCRFDUtils::computeAnchorCenters(stride, currentInputSize.first, currentInputSize.second, currentNumAnchors));
-            }
-            cachedInputSize = currentInputSize;
-            cachedStrides = currentStrides;
-            cachedNumAnchors = currentNumAnchors;
-            anchorsCached = true;
+        auto message = std::make_shared<dai::ImgDetections>();
+        std::pair<size_t, size_t> frameSize{0, 0};
+        const auto& transformation = nnData->transformation;
+        if(transformation.has_value()) {
+            frameSize = transformation->getSize();
+            message->setTransformation(*transformation);
         }
-        const auto detections = utilities::SCRFDUtils::computeScrfdDetections(bboxesPerStride,
-                                                                              scoresPerStride,
-                                                                              kpsPerStride,
-                                                                              currentStrides,
-                                                                              currentInputSize.first,
-                                                                              currentInputSize.second,
-                                                                              config.confidenceThreshold,
-                                                                              config.iouThreshold,
-                                                                              config.maxDetections,
-                                                                              anchors);
-
-        const std::vector<std::uint32_t> labels(detections.bboxes.size(), 0);
-        std::vector<std::string> mappedLabelNames;
-        if(!properties.labelNames.empty()) {
-            mappedLabelNames.assign(detections.bboxes.size(), properties.labelNames.front());
-        }
-        std::vector<std::vector<Keypoint>> keypoints;
-        keypoints.reserve(detections.keypoints.size());
-        for(const auto& detectionKeypoints : detections.keypoints) {
-            std::vector<Keypoint> detectionKeypointList;
-            detectionKeypointList.reserve(detectionKeypoints.size());
-            for(const auto& coordinates : detectionKeypoints) {
-                Keypoint keypoint;
-                keypoint.imageCoordinates = Point3f(coordinates[0], coordinates[1], 0.0f);
-                keypoint.confidence = -1.0f;
-                detectionKeypointList.push_back(std::move(keypoint));
-            }
-            keypoints.push_back(std::move(detectionKeypointList));
-        }
-        auto message = utilities::DetectionUtils::createDetectionMessage(detections.bboxes, detections.scores, {}, labels, mappedLabelNames, keypoints);
-        if(nnData->transformation.has_value()) {
-            utilities::DetectionUtils::setTransformationAndBounds(*message, *nnData->transformation);
-        }
+        message->detections = utilities::SCRFDUtils::selectDetections(
+            candidates, properties, activeConfig, static_cast<unsigned int>(frameSize.first), static_cast<unsigned int>(frameSize.second));
         message->setBufferMetadataFrom(nnData);
 
         logger->debug("SCRFDParser created message with {} detections", message->detections.size());
@@ -365,5 +305,4 @@ void SCRFDParser::run() {
 }
 
 }  // namespace node
-}  // namespace beta
 }  // namespace dai

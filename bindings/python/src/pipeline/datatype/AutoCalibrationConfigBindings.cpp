@@ -13,10 +13,7 @@ void bind_auto_calibration_config(pybind11::module& m, void* pCallstack) {
         .value("CONTINUOUS", AutoCalibrationConfig::Mode::CONTINUOUS)
         .export_values();
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     dynCalibConfig.def(py::init<>())
         .def(py::init<AutoCalibrationConfig::Mode, int, double, double, unsigned int, unsigned int, int, bool>(),

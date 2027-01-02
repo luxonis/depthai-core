@@ -215,6 +215,7 @@
   "dai::StreamMessageParser::parseMessage(std::vector<uint8_t>)": "Internal XLink packet reassembly; transfers ownership of serialized transport bytes. Python receives parsed messages through queues and does not expose StreamMessageParser.",
   "dai::SyncConfig::getDatatype()const": "Already exposed through the inherited ADatatype.getDatatype binding with virtual dispatch; the checker does not resolve inheritance.",
   "dai::SyncConfig::serialize(std::vector<std::uint8_t>&,DatatypeEnum&)const": "Internal transport serialization hook; intentionally C++ only.",
+  "dai::beta::BetaNode::runOnHost()const": "Already exposed through the inherited Node.runOnHost binding and on each derived beta parser; BetaNode is not bound separately and the checker does not resolve inheritance.",
   "dai::beta::LocalCalibrationOrigin": "Internal host/firmware local-origin validation contract for multi-device calibration; Python gets the same check through Pipeline.setMultiDeviceCalibration.",
   "dai::beta::LocalCalibrationOrigin::available": "Internal host/firmware local-origin validation contract for multi-device calibration; Python gets the same check through Pipeline.setMultiDeviceCalibration.",
   "dai::beta::LocalCalibrationOrigin::hasSocket": "Internal host/firmware local-origin validation contract for multi-device calibration; Python gets the same check through Pipeline.setMultiDeviceCalibration.",
@@ -387,5 +388,11 @@
   "dai::utility::EventsManager::EventsManager(constchar*,bool)": "Only for C++ text literals; a Python str uses the std::string constructor.",
   "dai::SharedMemory::SharedMemory(SharedMemory&&)": "C++ RAII move constructor for internal SharedMemory backing; SharedMemory is not exposed to Python.",
   "dai::RecordControl::start(std::int32_t,std::chrono::milliseconds)": "Python keeps the int milliseconds form (maxDurationMs). pybind11 converts a Python float to a std::chrono duration in seconds, so a chrono binding would make maxDurationMs=0.5 mean seconds while an int means milliseconds.",
-  "dai::RecordControl::start(std::int32_t,std::chrono::milliseconds,std::int32_t)": "Python keeps the int milliseconds form (maxDurationMs). pybind11 converts a Python float to a std::chrono duration in seconds, so a chrono binding would make maxDurationMs=0.5 mean seconds while an int means milliseconds."
+  "dai::RecordControl::start(std::int32_t,std::chrono::milliseconds,std::int32_t)": "Python keeps the int milliseconds form (maxDurationMs). pybind11 converts a Python float to a std::chrono duration in seconds, so a chrono binding would make maxDurationMs=0.5 mean seconds while an int means milliseconds.",
+  "dai::SCRFDParserConfig::getDatatype()const": "Already exposed through the inherited ADatatype.getDatatype binding with virtual dispatch; the checker does not resolve inheritance.",
+  "dai::SCRFDParserConfig::serialize(std::vector<std::uint8_t>&,DatatypeEnum&)const": "Internal transport serialization hook; intentionally C++ only.",
+  "dai::node::SCRFDParser::NAME": "C++ node registration identifier; Python exposes the inherited Node.getName().",
+  "dai::node::SCRFDParser::SCRFDParser()": "Python node construction uses Pipeline.create through ADD_NODE.",
+  "dai::node::SCRFDParser::SCRFDParser(std::unique_ptr<Properties>)": "Serialized-properties constructor for the C++ device runtime; Python nodes use Pipeline.create.",
+  "dai::node::SCRFDParser::run()": "Internal host execution loop called by the runtime; intentionally C++ only."
 }

@@ -6,10 +6,10 @@
 #include <utility>
 #include <vector>
 
-#include "beta/node/ResolveNNArchive.hpp"
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -27,7 +27,7 @@ ClassificationSequenceParser::Properties& ClassificationSequenceParser::getPrope
 }
 
 std::shared_ptr<ClassificationSequenceParser> ClassificationSequenceParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<ClassificationSequenceParser>(shared_from_this());
@@ -48,25 +48,7 @@ void ClassificationSequenceParser::setNNArchiveHead(const dai::nn_archive::v1::H
 }
 
 void ClassificationSequenceParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int classificationSequenceHeads = 0;
-    auto classificationSequenceHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            classificationSequenceHeads++;
-            classificationSequenceHead = head;
-        }
-    }
-
-    DAI_CHECK_V(classificationSequenceHeads > 0, "NNArchive does not contain a ClassificationSequenceParser head.");
-    DAI_CHECK_V(classificationSequenceHeads == 1,
-                "NNArchive contains {} ClassificationSequenceParser heads. Please build with a specific head.",
-                classificationSequenceHeads);
-
-    setConfig(classificationSequenceHead);
+    setConfig(dai::utilities::findSingleHead(config, NAME, "a"));
 }
 
 void ClassificationSequenceParser::setConfig(const dai::nn_archive::v1::Head& head) {
@@ -160,14 +142,6 @@ bool ClassificationSequenceParser::getConcatenateClasses() const {
     return initialConfig->getConcatenateClasses();
 }
 
-void ClassificationSequenceParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool ClassificationSequenceParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void ClassificationSequenceParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
@@ -182,22 +156,7 @@ void ClassificationSequenceParser::run() {
         std::shared_ptr<dai::NNData> nnData;
         {
             auto blockEvent = this->inputBlockEvent();
-            std::shared_ptr<ClassificationSequenceParserConfig> candidate;
-            if(inputConfigSync) {
-                candidate = inputConfig.get<ClassificationSequenceParserConfig>();
-            } else {
-                auto candidates = inputConfig.tryGetAll<ClassificationSequenceParserConfig>();
-                if(!candidates.empty()) {
-                    candidate = candidates.back();
-                }
-            }
-            if(candidate) {
-                if(candidate->validate()) {
-                    config = *candidate;
-                } else {
-                    logger->warn("ClassificationSequenceParser received an invalid configuration; retaining the previous configuration.");
-                }
-            }
+            dai::utilities::updateRuntimeConfig(inputConfig, inputConfigSync, config, *logger, NAME);
 
             nnData = input.get<dai::NNData>();
             if(!nnData) {

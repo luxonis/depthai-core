@@ -5,9 +5,9 @@
 #include <optional>
 #include <string>
 
-#include "beta/node/ResolveNNArchive.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -16,7 +16,7 @@ namespace beta {
 namespace node {
 
 std::shared_ptr<EmbeddingsParser> EmbeddingsParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<EmbeddingsParser>(shared_from_this());
@@ -37,23 +37,7 @@ void EmbeddingsParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void EmbeddingsParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int embeddingsHeads = 0;
-    auto embeddingsHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            embeddingsHeads++;
-            embeddingsHead = head;
-        }
-    }
-
-    DAI_CHECK_V(embeddingsHeads > 0, "NNArchive does not contain an EmbeddingsParser head.");
-    DAI_CHECK_V(embeddingsHeads == 1, "NNArchive contains {} EmbeddingsParser heads. Please build with a specific head.", embeddingsHeads);
-
-    setConfig(embeddingsHead);
+    setConfig(dai::utilities::findSingleHead(config, NAME, "an"));
 }
 
 void EmbeddingsParser::setConfig(const dai::nn_archive::v1::Head& head) {
@@ -70,14 +54,6 @@ void EmbeddingsParser::setOutputLayerName(const std::string& outputLayerName) {
 
 std::string EmbeddingsParser::getOutputLayerName() const {
     return properties.outputLayerName;
-}
-
-void EmbeddingsParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool EmbeddingsParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
 }
 
 void EmbeddingsParser::run() {

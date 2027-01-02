@@ -127,10 +127,7 @@ void CommonBindings::bind(pybind11::module& m, void* pCallstack) {
     py::class_<SpatialKeypoint> spatialKeypoint(m, "SpatialKeypoint", DOC(dai, SpatialKeypoint));
     py::class_<SpatialKeypointsList> spatialKeypointsList(m, "SpatialKeypointsList", DOC(dai, SpatialKeypointsList));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
     m.attr("ConnectionInterface") = connectionInterface;
 
     keypoint.def(py::init<>())

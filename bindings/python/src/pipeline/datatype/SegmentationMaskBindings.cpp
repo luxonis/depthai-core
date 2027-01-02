@@ -33,10 +33,7 @@ void bind_segmentationmask(pybind11::module& m, void* pCallstack) {
     py::class_<SegmentationMask, Py<SegmentationMask>, Buffer, ProtoSerializable, Transformable, py::smart_holder> segmentationMask(
         m, "SegmentationMask", DOC(dai, SegmentationMask));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     segmentationMask.def(py::init<>())
         .def(py::init<const std::vector<std::uint8_t>&, size_t, size_t>(),

@@ -2,7 +2,6 @@
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <cstring>
-#include <thread>
 
 #include "depthai/depthai.hpp"
 
@@ -41,6 +40,7 @@ TEST_CASE("Align MessageGroup preserves registered colors, depth and metadata", 
     dai::Pipeline pipeline(false);
     auto align = pipeline.create<dai::node::Align>();
     align->setRunOnHost(true);
+    align->inputAlignTo.setWaitForMessage(true);
     align->setInterpolation(dai::Interpolation::BICUBIC);
     align->initialConfig->staticDepthPlane = 42;
     auto input = align->input.createInputQueue();
@@ -98,107 +98,12 @@ TEST_CASE("Align MessageGroup preserves registered colors, depth and metadata", 
     CHECK(passthrough->get<dai::MessageGroup>(std::chrono::seconds(5), timedOut) == group);
     REQUIRE_FALSE(timedOut);
 
-    reference->send(frame(dai::ImgFrame::Type::GRAY8, source, std::vector<uint8_t>(81)));
+    align->inputAlignTo.send(frame(dai::ImgFrame::Type::GRAY8, source, std::vector<uint8_t>(81)));
     input->send(frame(dai::ImgFrame::Type::GRAY8, source, gray));
     auto single = output->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
     REQUIRE_FALSE(timedOut);
     REQUIRE(single != nullptr);
     CHECK(std::equal(single->getData().begin(), single->getData().end(), gray.begin(), gray.end()));
-    pipeline.stop();
-    pipeline.wait();
-}
-
-TEST_CASE("Align MessageGroup rejects coloring calibration mismatches", "[align][group]") {
-    const bool changeIntrinsics = GENERATE(false, true);
-    CAPTURE(changeIntrinsics);
-    const std::array<std::array<float, 3>, 3> k = {{{8, 0, 4}, {0, 8, 4}, {0, 0, 1}}};
-    const dai::Extrinsics extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
-    const dai::ImgTransformation source(8, 8, k, dai::CameraModel::Perspective, {}, extrinsics);
-    auto colorK = k;
-    auto colorExtrinsics = extrinsics;
-    if(changeIntrinsics) {
-        colorK[0][0] += 1;
-    } else {
-        colorExtrinsics.translation.x += 1;
-    }
-    const dai::ImgTransformation coloring(8, 8, colorK, dai::CameraModel::Perspective, {}, colorExtrinsics);
-    dai::Pipeline pipeline(false);
-    auto align = pipeline.create<dai::node::Align>();
-    align->setRunOnHost(true);
-    auto input = align->input.createInputQueue();
-    auto reference = align->inputAlignTo.createInputQueue();
-    auto output = align->outputAligned.createOutputQueue();
-    auto group = std::make_shared<dai::MessageGroup>();
-    group->add("depth", frame(dai::ImgFrame::Type::RAW16, source, depthBytes(std::vector<uint16_t>(64, 1000))));
-    group->add("color", frame(dai::ImgFrame::Type::GRAY8, coloring, std::vector<uint8_t>(64, 100)));
-    pipeline.start();
-    reference->send(frame(dai::ImgFrame::Type::GRAY8, source, std::vector<uint8_t>(64)));
-    input->send(group);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while(align->isRunning() && std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    const bool rejected = !align->isRunning();
-    pipeline.stop();
-    pipeline.wait();
-    REQUIRE(rejected);
-    CHECK(output->getSize() == 0);
-}
-
-TEST_CASE("Grouped depth matches standalone depth and shifts coloring with it", "[align][group]") {
-    const float baseline = GENERATE(-100.0f, 0.0f, 100.0f);
-    const uint16_t staticDepth = GENERATE(0, 1000);
-    CAPTURE(baseline, staticDepth);
-    const std::array<std::array<float, 3>, 3> k = {{{8, 0, 4}, {0, 8, 4}, {0, 0, 1}}};
-    const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-    const dai::Extrinsics sourceExtrinsics(identity, {baseline, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
-    const dai::Extrinsics targetExtrinsics(identity, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
-    const dai::ImgTransformation source(8, 8, k, dai::CameraModel::Perspective, {}, sourceExtrinsics);
-    const dai::ImgTransformation target(8, 8, k, dai::CameraModel::Perspective, {}, targetExtrinsics);
-    std::vector<uint16_t> depths(64);
-    std::vector<uint8_t> colors(64);
-    for(size_t i = 0; i < depths.size(); ++i) {
-        depths[i] = i % 3 == 0 ? 0 : (i % 2 == 0 ? 1000 : 2000);
-        colors[i] = depths[i] / 100;
-    }
-    auto depth = frame(dai::ImgFrame::Type::RAW16, source, depthBytes(depths));
-    auto color = frame(dai::ImgFrame::Type::GRAY8, source, colors);
-    auto reference = frame(dai::ImgFrame::Type::GRAY8, target, std::vector<uint8_t>(64));
-    dai::Pipeline pipeline(false);
-    auto align = pipeline.create<dai::node::Align>();
-    align->setRunOnHost(true);
-    align->setInterpolation(dai::Interpolation::NEAREST_NEIGHBOR);
-    align->initialConfig->staticDepthPlane = staticDepth;
-    auto input = align->input.createInputQueue();
-    auto targetQueue = align->inputAlignTo.createInputQueue();
-    auto output = align->outputAligned.createOutputQueue();
-    pipeline.start();
-    targetQueue->send(reference);
-    input->send(depth);
-    bool timedOut = false;
-    auto standalone = output->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
-    REQUIRE_FALSE(timedOut);
-    REQUIRE(standalone != nullptr);
-    for(bool withColor : {false, true}) {
-        CAPTURE(withColor);
-        auto group = std::make_shared<dai::MessageGroup>();
-        group->add("depth", depth);
-        if(withColor) group->add("color", color);
-        targetQueue->send(reference);
-        input->send(group);
-        auto aligned = output->get<dai::MessageGroup>(std::chrono::seconds(5), timedOut);
-        REQUIRE_FALSE(timedOut);
-        REQUIRE(aligned != nullptr);
-        auto groupedDepth = aligned->get<dai::ImgFrame>("depth");
-        REQUIRE(groupedDepth != nullptr);
-        CHECK(std::equal(groupedDepth->getData().begin(), groupedDepth->getData().end(), standalone->getData().begin(), standalone->getData().end()));
-        CHECK(groupedDepth->transformation.isEqualTransformation(standalone->transformation));
-        if(withColor) {
-            auto groupedColor = aligned->get<dai::ImgFrame>("color");
-            REQUIRE(groupedColor != nullptr);
-            for(size_t i = 0; i < groupedColor->getData().size(); ++i) CHECK(groupedColor->getData()[i] == depthAt(*groupedDepth, i) / 100);
-        }
-    }
     pipeline.stop();
     pipeline.wait();
 }

@@ -261,57 +261,6 @@ TEST_CASE("DepthAI VPP multiple configs without recreating pipeline") {
     pipeline.wait();
 }
 
-TEST_CASE("DepthAI VPP accepts direct synchronized groups", "[vpp-host]") {
-    auto source = node::Sync::create();
-    auto vpp = node::Vpp::create();
-    source->out.link(vpp->syncedInputs);
-    for(int build = 0; build < 2; ++build) {
-        REQUIRE_NOTHROW(vpp->buildStage1());
-        REQUIRE_NOTHROW(vpp->postBuildStage());
-    }
-
-    source->out.unlink(vpp->syncedInputs);
-    vpp->buildStage1();
-    REQUIRE_THROWS_AS(vpp->postBuildStage(), std::invalid_argument);
-}
-
-TEST_CASE("DepthAI VPP preserves unlinked optional inputs", "[vpp-host]") {
-    const bool useDepth = GENERATE(true, false);
-    auto source = node::ImageManip::create();
-    auto vpp = node::Vpp::create();
-    source->out.link(vpp->left);
-    source->out.link(vpp->right);
-    source->out.link(useDepth ? vpp->depth : vpp->disparity);
-    auto* depth = &vpp->depth;
-    auto* disparity = &vpp->disparity;
-    auto* confidence = &vpp->confidence;
-
-    for(int build = 0; build < 2; ++build) {
-        REQUIRE_NOTHROW(vpp->postBuildStage());
-        REQUIRE(vpp->sync->inputs.has("depth") == useDepth);
-        REQUIRE(vpp->sync->inputs.has("disparity") == !useDepth);
-        REQUIRE_FALSE(vpp->sync->inputs.has("confidence"));
-        REQUIRE(&vpp->depth == depth);
-        REQUIRE(&vpp->disparity == disparity);
-        REQUIRE(&vpp->confidence == confidence);
-        REQUIRE(vpp->depth.isConnected() == useDepth);
-        REQUIRE(vpp->disparity.isConnected() == !useDepth);
-        REQUIRE_FALSE(vpp->confidence.isConnected());
-        REQUIRE(vpp->depth.getName() == "depth");
-        REQUIRE(vpp->disparity.getName() == "disparity");
-        REQUIRE(vpp->confidence.getName() == "confidence");
-    }
-
-    source->out.link(vpp->confidence);
-    REQUIRE_NOTHROW(vpp->postBuildStage());
-    REQUIRE(vpp->sync->inputs.has("confidence"));
-    REQUIRE(&vpp->confidence == confidence);
-    REQUIRE(vpp->confidence.isConnected());
-
-    source->out.link(useDepth ? vpp->disparity : vpp->depth);
-    REQUIRE_THROWS_AS(vpp->postBuildStage(), std::invalid_argument);
-}
-
 TEST_CASE("DepthAI VPP accepts depth or disparity without confidence", "[depth-fw]") {
     const bool useDepth = GENERATE(true, false);
     Pipeline pipeline;

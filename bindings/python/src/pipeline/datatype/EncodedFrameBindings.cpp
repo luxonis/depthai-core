@@ -8,10 +8,7 @@ void bind_encodedframe(pybind11::module& m, void* pCallstack) {
     py::enum_<EncodedFrame::Profile> encodedFrameProfile(encodedFrame, "Profile");
     py::enum_<EncodedFrame::FrameType> encodedFrameType(encodedFrame, "FrameType", DOC(dai, EncodedFrame, FrameType));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     encodedFrameProfile.value("JPEG", EncodedFrame::Profile::JPEG).value("AVC", EncodedFrame::Profile::AVC).value("HEVC", EncodedFrame::Profile::HEVC);
 

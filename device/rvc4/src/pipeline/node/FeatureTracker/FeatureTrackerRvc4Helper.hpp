@@ -35,7 +35,7 @@ inline void addMoreFeaturesToPreviousFrame(std::map<TrackedPoint, uint32_t>& det
         if(detectedFeaturesInPreviousFrame.size() + valuesToBeAdded.size() > featurePoolLimit) {
             logger->trace("Too many features detected!");
             logger->trace("maxNumberOfFeatures: {}", maxNumberOfFeatures);
-            return;
+            break;
         }
 
         auto current = points[i];

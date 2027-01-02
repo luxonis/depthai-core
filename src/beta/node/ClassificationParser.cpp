@@ -6,10 +6,10 @@
 #include <utility>
 #include <vector>
 
-#include "beta/node/ResolveNNArchive.hpp"
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -18,7 +18,7 @@ namespace beta {
 namespace node {
 
 std::shared_ptr<ClassificationParser> ClassificationParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<ClassificationParser>(shared_from_this());
@@ -39,23 +39,7 @@ void ClassificationParser::setNNArchiveHead(const dai::nn_archive::v1::Head& hea
 }
 
 void ClassificationParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int classificationHeads = 0;
-    auto classificationHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            classificationHeads++;
-            classificationHead = head;
-        }
-    }
-
-    DAI_CHECK_V(classificationHeads > 0, "NNArchive does not contain a ClassificationParser head.");
-    DAI_CHECK_V(classificationHeads == 1, "NNArchive contains {} ClassificationParser heads. Please build with a specific head.", classificationHeads);
-
-    setConfig(classificationHead);
+    setConfig(dai::utilities::findSingleHead(config, NAME, "a"));
 }
 
 void ClassificationParser::setConfig(const dai::nn_archive::v1::Head& head) {
@@ -99,14 +83,6 @@ void ClassificationParser::setSoftmax(bool isSoftmax) {
 
 bool ClassificationParser::getSoftmax() const {
     return properties.isSoftmax;
-}
-
-void ClassificationParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool ClassificationParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
 }
 
 void ClassificationParser::run() {

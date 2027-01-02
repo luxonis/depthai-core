@@ -10,10 +10,7 @@ void bind_rectification(pybind11::module& m, void* pCallstack) {
 
     auto rectification = ADD_NODE(Rectification);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     RectificationProperties.def(py::init<>());
     auto backend = m.attr("ImageManipProperties").attr("Backend");

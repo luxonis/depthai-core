@@ -6,10 +6,10 @@
 #include <string>
 #include <utility>
 
-#include "beta/node/ResolveNNArchive.hpp"
 #include "beta/utilities/XFeat/XFeatUtils.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -33,7 +33,7 @@ void XFeatMonoParser::buildStage1() {
 }
 
 std::shared_ptr<XFeatMonoParser> XFeatMonoParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<XFeatMonoParser>(shared_from_this());
@@ -54,25 +54,12 @@ void XFeatMonoParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void XFeatMonoParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int xfeatHeads = 0;
-    auto xfeatHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            xfeatHeads++;
-            xfeatHead = head;
-        }
-    }
-
-    DAI_CHECK_V(xfeatHeads > 0, "NNArchive does not contain an XFeatMonoParser head.");
-    DAI_CHECK_V(xfeatHeads == 1, "NNArchive contains {} XFeatMonoParser heads. Please build with a specific head.", xfeatHeads);
+    const auto& xfeatHead = dai::utilities::findSingleHead(config, NAME, "an");
 
     setConfig(xfeatHead);
 
     if(!utilities::XFeatUtils::readSizeParam(xfeatHead.metadata.extraParams, "input_size").has_value()) {
+        const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
         const auto modelInputSize = utilities::XFeatUtils::getModelInputSize(configV1.model.inputs, NAME);
         setInputSize(modelInputSize.first, modelInputSize.second);
     }
@@ -162,14 +149,6 @@ void XFeatMonoParser::setTrigger() {
     trigger = true;
 }
 
-void XFeatMonoParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool XFeatMonoParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void XFeatMonoParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
@@ -192,22 +171,7 @@ void XFeatMonoParser::run() {
         std::shared_ptr<dai::NNData> nnData;
         {
             auto blockEvent = this->inputBlockEvent();
-            std::shared_ptr<XFeatMonoParserConfig> candidate;
-            if(inputConfigSync) {
-                candidate = inputConfig.get<XFeatMonoParserConfig>();
-            } else {
-                auto candidates = inputConfig.tryGetAll<XFeatMonoParserConfig>();
-                if(!candidates.empty()) {
-                    candidate = candidates.back();
-                }
-            }
-            if(candidate) {
-                if(candidate->validate()) {
-                    config = *candidate;
-                } else {
-                    logger->warn("XFeatMonoParser received an invalid configuration; retaining the previous configuration.");
-                }
-            }
+            dai::utilities::updateRuntimeConfig(inputConfig, inputConfigSync, config, *logger, NAME);
 
             nnData = input.get<dai::NNData>();
             if(!nnData) {

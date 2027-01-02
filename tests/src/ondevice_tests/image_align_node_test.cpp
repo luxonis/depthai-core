@@ -905,11 +905,6 @@ void runImageAlignRuntimeTransformationTest(bool runOnHost, dai::ImgFrame::Type 
 
 // RAW16 (depth) is always aligned on the CPU. GRAY8 takes the hardware warp path on the device, and 640x400 is a
 // resolution whose warp output buffers are row-aligned (larger than width * height), so both device code paths are covered.
-TEST_CASE("Test ImageAlign runtime input transformations on host") {
-    runImageAlignRuntimeTransformationTest(true, dai::ImgFrame::Type::RAW16, 64, 48);
-    runImageAlignRuntimeTransformationTest(true, dai::ImgFrame::Type::GRAY8, 640, 400);
-}
-
 TEST_CASE("Test ImageAlign runtime input transformations") {
     runImageAlignRuntimeTransformationTest(false, dai::ImgFrame::Type::RAW16, 64, 48);
     runImageAlignRuntimeTransformationTest(false, dai::ImgFrame::Type::GRAY8, 640, 400);

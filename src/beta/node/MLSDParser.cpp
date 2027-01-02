@@ -10,11 +10,11 @@
 #include <utility>
 #include <vector>
 
-#include "beta/node/ResolveNNArchive.hpp"
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "beta/utilities/MLSD/MLSDUtils.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -32,7 +32,7 @@ MLSDParser::Properties& MLSDParser::getProperties() {
 }
 
 std::shared_ptr<MLSDParser> MLSDParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<MLSDParser>(shared_from_this());
@@ -53,24 +53,9 @@ void MLSDParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void MLSDParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
+    setConfig(dai::utilities::findSingleHead(config, NAME, "an"));
+
     const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int mlsdHeads = 0;
-    auto mlsdHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            mlsdHeads++;
-            mlsdHead = head;
-        }
-    }
-
-    DAI_CHECK_V(mlsdHeads > 0, "NNArchive does not contain an MLSDParser head.");
-    DAI_CHECK_V(mlsdHeads == 1, "NNArchive contains {} MLSDParser heads. Please build with a specific head.", mlsdHeads);
-
-    setConfig(mlsdHead);
-
     DAI_CHECK_V(configV1.model.inputs.size() == 1, "Only one input supported for MLSDParser, got {} inputs.", configV1.model.inputs.size());
     const auto& modelInput = configV1.model.inputs.front();
     const std::string layout = modelInput.layout.value_or("");
@@ -167,14 +152,6 @@ std::pair<std::uint32_t, std::uint32_t> MLSDParser::getInputSize() const {
     return properties.inputSize;
 }
 
-void MLSDParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool MLSDParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void MLSDParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
@@ -192,22 +169,7 @@ void MLSDParser::run() {
         std::shared_ptr<dai::NNData> nnData;
         {
             auto blockEvent = this->inputBlockEvent();
-            std::shared_ptr<MLSDParserConfig> candidate;
-            if(inputConfigSync) {
-                candidate = inputConfig.get<MLSDParserConfig>();
-            } else {
-                auto candidates = inputConfig.tryGetAll<MLSDParserConfig>();
-                if(!candidates.empty()) {
-                    candidate = candidates.back();
-                }
-            }
-            if(candidate) {
-                if(candidate->validate()) {
-                    config = *candidate;
-                } else {
-                    logger->warn("MLSDParser received an invalid configuration; retaining the previous configuration.");
-                }
-            }
+            dai::utilities::updateRuntimeConfig(inputConfig, inputConfigSync, config, *logger, NAME);
 
             nnData = input.get<dai::NNData>();
             if(!nnData) {

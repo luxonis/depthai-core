@@ -9,7 +9,6 @@
 #include <utility>
 #include <vector>
 
-#include "beta/node/ResolveNNArchive.hpp"
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
@@ -17,6 +16,7 @@
 #include "imgproc/FrameViews.hpp"
 #include "imgproc/Tensor.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -76,7 +76,7 @@ std::shared_ptr<dai::ImgFrame> createImageMessage(const dai::NNData& nnData,
 }  // namespace
 
 std::shared_ptr<ImageOutputParser> ImageOutputParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<ImageOutputParser>(shared_from_this());
@@ -97,23 +97,7 @@ void ImageOutputParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) 
 }
 
 void ImageOutputParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int imageOutputHeads = 0;
-    auto imageOutputHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            imageOutputHeads++;
-            imageOutputHead = head;
-        }
-    }
-
-    DAI_CHECK_V(imageOutputHeads > 0, "NNArchive does not contain an ImageOutputParser head.");
-    DAI_CHECK_V(imageOutputHeads == 1, "NNArchive contains {} ImageOutputParser heads. Please build with a specific head.", imageOutputHeads);
-
-    setConfig(imageOutputHead);
+    setConfig(dai::utilities::findSingleHead(config, NAME, "an"));
 }
 
 void ImageOutputParser::setConfig(const dai::nn_archive::v1::Head& head) {
@@ -146,14 +130,6 @@ void ImageOutputParser::setBGROutput(bool outputIsBGR) {
 
 bool ImageOutputParser::getBGROutput() const {
     return properties.outputIsBGR;
-}
-
-void ImageOutputParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool ImageOutputParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
 }
 
 void ImageOutputParser::run() {

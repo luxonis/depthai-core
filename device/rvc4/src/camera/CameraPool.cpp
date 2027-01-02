@@ -25,11 +25,7 @@ using namespace android;
 using CameraMetadata = android::hardware::camera::common::V1_0::helper::CameraMetadata;
 using VendorTagDescriptor = android::hardware::camera::common::V1_0::helper::VendorTagDescriptor;
 
-#ifdef ENALBE_DEBUG
-    #define DEBUG(...) fprintf(stderr, ##__VA_ARGS__)
-#else
-    #define DEBUG(...)
-#endif
+#define DEBUG(...)
 
 #define MEMORY_PATH "/dev/dma_heap/qcom,system"
 int gbm_fd_ = -1;

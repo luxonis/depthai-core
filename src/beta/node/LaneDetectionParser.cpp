@@ -9,11 +9,11 @@
 #include <utility>
 #include <vector>
 
-#include "beta/node/ResolveNNArchive.hpp"
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "beta/utilities/LaneDetection/LaneDetectionUtils.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -22,7 +22,7 @@ namespace beta {
 namespace node {
 
 std::shared_ptr<LaneDetectionParser> LaneDetectionParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<LaneDetectionParser>(shared_from_this());
@@ -43,24 +43,9 @@ void LaneDetectionParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head
 }
 
 void LaneDetectionParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
+    setConfig(dai::utilities::findSingleHead(config, NAME, "a"));
+
     const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int laneDetectionHeads = 0;
-    auto laneDetectionHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            laneDetectionHeads++;
-            laneDetectionHead = head;
-        }
-    }
-
-    DAI_CHECK_V(laneDetectionHeads > 0, "NNArchive does not contain a LaneDetectionParser head.");
-    DAI_CHECK_V(laneDetectionHeads == 1, "NNArchive contains {} LaneDetectionParser heads. Please build with a specific head.", laneDetectionHeads);
-
-    setConfig(laneDetectionHead);
-
     DAI_CHECK_V(configV1.model.inputs.size() == 1, "Only one input supported for LaneDetectionParser, got {} inputs.", configV1.model.inputs.size());
     const auto& modelInput = configV1.model.inputs.front();
     const std::string layout = modelInput.layout.value_or("");
@@ -150,14 +135,6 @@ void LaneDetectionParser::setInputSize(std::uint32_t width, std::uint32_t height
 
 std::optional<std::pair<std::uint32_t, std::uint32_t>> LaneDetectionParser::getInputSize() const {
     return properties.inputSize;
-}
-
-void LaneDetectionParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool LaneDetectionParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
 }
 
 void LaneDetectionParser::run() {

@@ -45,11 +45,7 @@ using VendorTagDescriptor = android::hardware::camera::common::V1_0::helper::Ven
 
 extern dai::EepromData getCalibration();
 
-#ifdef ENALBE_DEBUG
-    #define DEBUG(...) fprintf(stderr, ##__VA_ARGS__)
-#else
-    #define DEBUG(...)
-#endif
+#define DEBUG(...)
 
 namespace {
 

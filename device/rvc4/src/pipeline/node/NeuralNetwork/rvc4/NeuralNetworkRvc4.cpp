@@ -14,7 +14,6 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
-#include <thread>
 #include <unordered_map>
 #include <variant>
 #include <vector>
@@ -37,6 +36,7 @@
 #include "imgproc/Tensor.hpp"
 #include "pipeline/NodeTiming.hpp"
 #include "spdlog/fmt/ostr.h"
+#include "utilities/WorkerScope.hpp"
 #include "utilities/fmtUtils.hpp"
 
 namespace {
@@ -1412,42 +1412,17 @@ void NeuralNetwork::SNPEBackendRun() {
         taskQueue.clear();
     }
 
-    std::vector<std::thread> runningThreads;
-    runningThreads.reserve(static_cast<size_t>(numThreads));
-    auto joinAll = [&]() {
-        for(auto& thread : runningThreads) {
-            if(thread.joinable()) {
-                thread.join();
-            }
-        }
-    };
+    WorkerScope workers([this]() { this->stop(); },
+                        [this](const std::exception& e) {
+                            logger->error("Node threw exception {}", e.what());
+                            this->stopPipeline();
+                        },
+                        [this](const dai::MessageQueue::QueueException& e) { logger->info("Queue closed - {}", e.what()); });
 
-    auto runAndCatchExceptions = [this](int threadId) {
-        try {
-            this->threadedRun(threadId);
-        } catch(const dai::MessageQueue::QueueException& e) {
-            logger->info("Queue closed - {}", e.what());
-            this->stop();
-        } catch(const std::exception& e) {
-            logger->error("Node threw exception {}", e.what());
-            this->stop();
-            this->stopPipeline();
-        }
-    };
-
-    try {
-        for(int i = 0; i < numThreads; i++) {
-            runningThreads.emplace_back(runAndCatchExceptions, i);
-        }
-    } catch(const std::exception& ex) {
-        logger->error("Failed to start SNPE inference threads: {}", ex.what());
-        this->stop();
-        this->stopPipeline();
-        joinAll();
-        throw;
+    for(int i = 0; i < numThreads; i++) {
+        workers.spawn([this, i]() { this->threadedRun(i); });
     }
-
-    joinAll();
+    workers.join();
 }
 
 }  // namespace gate

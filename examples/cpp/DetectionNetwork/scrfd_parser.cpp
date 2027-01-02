@@ -8,8 +8,6 @@
 #include <string>
 #include <vector>
 
-#include "depthai/beta/datatypes.hpp"
-#include "depthai/beta/nodes.hpp"
 #include "depthai/depthai.hpp"
 
 int main() {
@@ -22,7 +20,7 @@ int main() {
 
     auto cameraNode = pipeline.create<dai::node::Camera>()->build();
     auto neuralNetwork = pipeline.create<dai::node::NeuralNetwork>()->build(cameraNode, modelArchive);
-    auto parserNode = pipeline.create<dai::beta::node::SCRFDParser>()->build(neuralNetwork->out, modelArchive);
+    auto parserNode = pipeline.create<dai::node::SCRFDParser>()->build(neuralNetwork->out, modelArchive);
 
     auto frameQueue = neuralNetwork->passthrough.createOutputQueue();
     auto outputQueue = parserNode->out.createOutputQueue();
