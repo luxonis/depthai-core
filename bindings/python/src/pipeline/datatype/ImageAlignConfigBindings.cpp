@@ -6,10 +6,7 @@ void bind_imagealignconfig(pybind11::module& m, void* pCallstack) {
 
     py::class_<ImageAlignConfig, Py<ImageAlignConfig>, Buffer, py::smart_holder> imageAlignConfig(m, "ImageAlignConfig", DOC(dai, ImageAlignConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     imageAlignConfig.def(py::init<>())
         .def("__repr__", &ImageAlignConfig::str)

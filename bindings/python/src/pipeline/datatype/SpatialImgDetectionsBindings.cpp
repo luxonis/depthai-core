@@ -9,10 +9,7 @@ void bind_spatialimgdetections(pybind11::module& m, void* pCallstack) {
     py::class_<SpatialImgDetections, Py<SpatialImgDetections>, Buffer, ProtoSerializable, Transformable, py::smart_holder> spatialImgDetections(
         m, "SpatialImgDetections", DOC(dai, SpatialImgDetections));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     spatialImgDetection.def(py::init<>())
         .def(py::init<const RotatedRect&, Point3f, float, std::uint32_t>(),

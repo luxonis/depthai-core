@@ -8,10 +8,7 @@ void bind_align(pybind11::module& m, void* pCallstack) {
     py::class_<AlignProperties> alignProperties(m, "AlignProperties", DOC(dai, AlignProperties));
     auto align = ADD_NODE(Align);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     alignProperties.def_readwrite("initialConfig", &AlignProperties::initialConfig, DOC(dai, AlignProperties, initialConfig))
         .def_readwrite("numFramesPool", &AlignProperties::numFramesPool, DOC(dai, AlignProperties, numFramesPool))

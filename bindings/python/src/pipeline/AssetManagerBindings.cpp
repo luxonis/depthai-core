@@ -8,10 +8,7 @@ void AssetManagerBindings::bind(pybind11::module& m, void* pCallstack) {
     py::class_<Asset, std::shared_ptr<Asset>> asset(m, "Asset", DOC(dai, Asset));
     py::class_<AssetManager> assetManager(m, "AssetManager", DOC(dai, AssetManager));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     asset.def(py::init<>()).def(py::init<std::string>()).def("getData", [](Asset& self) { return self.getData(); }, DOC(dai, Asset, getData));
 

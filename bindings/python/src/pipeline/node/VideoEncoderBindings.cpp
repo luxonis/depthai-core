@@ -11,10 +11,7 @@ void bind_videoencoder(pybind11::module& m, void* pCallstack) {
         videoEncoderProperties, "RateControlMode", DOC(dai, VideoEncoderProperties, RateControlMode));
     auto videoEncoder = ADD_NODE(VideoEncoder);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     videoEncoderPropertiesProfile.value("H264_BASELINE", VideoEncoderProperties::Profile::H264_BASELINE)
         .value("H264_HIGH", VideoEncoderProperties::Profile::H264_HIGH)

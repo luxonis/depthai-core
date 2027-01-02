@@ -6,10 +6,7 @@ void bind_mapdata(pybind11::module& m, void* pCallstack) {
 
     py::class_<MapData, Py<MapData>, Buffer, py::smart_holder> mapData(m, "MapData", DOC(dai, MapData));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     mapData.def(py::init<>())
         .def("__repr__", &MapData::str)

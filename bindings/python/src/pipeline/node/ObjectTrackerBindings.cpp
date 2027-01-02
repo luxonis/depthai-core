@@ -11,10 +11,7 @@ void bind_objecttracker(pybind11::module& m, void* pCallstack) {
         m, "ObjectTrackerProperties", DOC(dai, ObjectTrackerProperties));
     auto objectTracker = ADD_NODE(ObjectTracker);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     trackerType.value("SHORT_TERM_KCF", TrackerType::SHORT_TERM_KCF, DOC(dai, TrackerType, SHORT_TERM_KCF))
         .value("SHORT_TERM_IMAGELESS", TrackerType::SHORT_TERM_IMAGELESS, DOC(dai, TrackerType, SHORT_TERM_IMAGELESS))

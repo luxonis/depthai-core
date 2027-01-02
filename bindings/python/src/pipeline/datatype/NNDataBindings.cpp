@@ -15,10 +15,7 @@ void bind_nndata(pybind11::module& m, void* pCallstack) {
     py::enum_<TensorInfo::StorageOrder> tensorInfoStorageOrder(tensorInfo, "StorageOrder");
     py::class_<NNData, Py<NNData>, Buffer, ProtoSerializable, py::smart_holder> nnData(m, "NNData", DOC(dai, NNData));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     tensorInfo.def(py::init<>())
         .def("validateStorageOrder", &dai::TensorInfo::validateStorageOrder, DOC(dai, TensorInfo, validateStorageOrder))

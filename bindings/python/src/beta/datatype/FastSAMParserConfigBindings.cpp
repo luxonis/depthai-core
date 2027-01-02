@@ -9,10 +9,7 @@ void bind_beta_fastsamparserconfig(pybind11::module& m, void* pCallstack) {
         betaModule, "FastSAMParserConfig", DOC(dai, beta, FastSAMParserConfig));
     py::enum_<beta::FastSAMParserConfig::Prompt> prompt(config, "Prompt", DOC(dai, beta, FastSAMParserConfig, Prompt));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     prompt.value("EVERYTHING", beta::FastSAMParserConfig::Prompt::EVERYTHING, DOC(dai, beta, FastSAMParserConfig, Prompt, EVERYTHING))
         .value("POINT", beta::FastSAMParserConfig::Prompt::POINT, DOC(dai, beta, FastSAMParserConfig, Prompt, POINT))

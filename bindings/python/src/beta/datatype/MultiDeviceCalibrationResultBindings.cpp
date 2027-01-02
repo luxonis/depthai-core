@@ -15,8 +15,5 @@ void bind_beta_multidevicecalibrationresult(pybind11::module& m, void* pCallstac
         .def_readwrite("sampsonError", &Result::sampsonError)
         .def_readwrite("info", &Result::info);
 
-    auto* callstack = static_cast<Callstack*>(pCallstack);
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 }

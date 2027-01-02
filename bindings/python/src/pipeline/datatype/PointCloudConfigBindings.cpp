@@ -11,10 +11,7 @@ void bind_pointcloudconfig(pybind11::module& m, void* pCallstack) {
         .value("CAMERA_SOCKET", PointCloudConfig::CoordinateSystemType::CAMERA_SOCKET)
         .value("HOUSING", PointCloudConfig::CoordinateSystemType::HOUSING);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     config.def(py::init<>())
         .def("__repr__", &PointCloudConfig::str)

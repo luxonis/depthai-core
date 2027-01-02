@@ -11,10 +11,7 @@ void bind_tracklets(pybind11::module& m, void* pCallstack) {
     py::enum_<Tracklet::TrackingStatus> trackletTrackingStatus(tracklet, "TrackingStatus", DOC(dai, Tracklet, TrackingStatus));
     py::class_<Tracklets, Py<Tracklets>, Buffer, Transformable, py::smart_holder> tracklets(m, "Tracklets", DOC(dai, Tracklets));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     tracklet.def(py::init<>())
         .def("transform",

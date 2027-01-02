@@ -46,10 +46,7 @@ void CrashDumpBindings::bind(pybind11::module& m, void* pCallstack) {
 
     py::class_<CrashDumpRVC4, CrashDump, std::shared_ptr<CrashDumpRVC4>> crashDumpRVC4(m, "CrashDumpRVC4", DOC(dai, CrashDumpRVC4));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     crashDump.def("getPlatform", &CrashDump::getPlatform, DOC(dai, CrashDump, getPlatform))
         .def("getCrashDumpVersion", &CrashDump::getCrashDumpVersion, DOC(dai, CrashDump, getCrashDumpVersion))

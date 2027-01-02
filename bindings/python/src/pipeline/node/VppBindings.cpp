@@ -8,10 +8,7 @@ void bind_vpp(pybind11::module& m, void* pCallstack) {
     py::class_<VppProperties> vppProperties(m, "VppProperties", DOC(dai, VppProperties));
     auto vpp = ADD_NODE(Vpp);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     vppProperties.def_readwrite("initialConfig", &VppProperties::initialConfig, DOC(dai, VppProperties, initialConfig))
         .def_readwrite("numFramesPool", &VppProperties::numFramesPool, DOC(dai, VppProperties, numFramesPool));

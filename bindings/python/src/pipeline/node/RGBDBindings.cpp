@@ -9,10 +9,7 @@ void bind_rgbd(pybind11::module& m, void* pCallstack) {
 
     auto rgbdNode = ADD_NODE_DERIVED(RGBD, ThreadedHostNode);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     rgbdNode.def("setDepthUnit", &dai::node::RGBD::setDepthUnit, py::arg("depthUnit"), DOC(dai, node, RGBD, setDepthUnit))
         .def_property_readonly("inColor", [](RGBD& node) { return &node.inColor; })

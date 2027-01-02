@@ -190,10 +190,7 @@ void LogBindings::bind(pybind11::module& m, void* pCallstack) {
     py::enum_<LogLevel> logLevel(m, "LogLevel");
     py::class_<LogMessage> logMessage(m, "LogMessage", DOC(dai, LogMessage));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     logLevel.value("TRACE", LogLevel::TRACE)
         .value("DEBUG", LogLevel::DEBUG)

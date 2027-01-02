@@ -8,10 +8,7 @@ void bind_detectionparser(pybind11::module& m, void* pCallstack) {
     py::class_<DetectionParserProperties> detectionParserProperties(m, "DetectionParserProperties", DOC(dai, DetectionParserProperties));
     auto detectionParser = ADD_NODE(DetectionParser);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     detectionParserProperties.def(py::init<>());
 

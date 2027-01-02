@@ -343,10 +343,7 @@ void NodeBindings::bind(pybind11::module& m, void* pCallstack) {
 
     py::class_<DeviceNodeGroup, DeviceNode, py::smart_holder> pyDeviceNodeGroup(m, "DeviceNodeGroup", DOC(dai, DeviceNodeGroup));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     nodeDatatypeHierarchy.def(py::init<DatatypeEnum, bool>())
         .def_readwrite("datatype", &Node::DatatypeHierarchy::datatype)

@@ -9,10 +9,7 @@ void bind_benchmark(pybind11::module& m, void* pCallstack) {
     auto benchmarkOut = ADD_NODE(BenchmarkOut);
     auto benchmarkIn = ADD_NODE(BenchmarkIn);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     benchmarkOut.def_readonly("out", &BenchmarkOut::out, DOC(dai, node, BenchmarkOut, out))
         .def_readonly("input", &BenchmarkOut::input, DOC(dai, node, BenchmarkOut, input))

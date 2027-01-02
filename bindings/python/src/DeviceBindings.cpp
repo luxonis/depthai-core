@@ -129,10 +129,7 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
 
     auto eepromError = py::register_exception<EepromError>(m, "EepromError", PyExc_RuntimeError);  // pybind11 cannot bind exception classes with fields
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
     replaySourceLocation.value("HOST", ReplaySourceLocation::HOST, DOC(dai, ReplaySourceLocation, HOST))
         .value("DEVICE", ReplaySourceLocation::DEVICE, DOC(dai, ReplaySourceLocation, DEVICE));
     replayDecodeMode.value("STREAM", ReplayDecodeMode::STREAM, DOC(dai, ReplayDecodeMode, STREAM))

@@ -18,10 +18,7 @@ void bind_imudata(pybind11::module& m, void* pCallstack) {
     py::class_<IMUPacket> imuPacket(m, "IMUPacket", DOC(dai, IMUPacket));
     py::class_<IMUData, Py<IMUData>, Buffer, ProtoSerializable, py::smart_holder> imuData(m, "IMUData", DOC(dai, IMUData));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     imuReport.def(py::init<>())
         .def_readwrite("tsSystem", &dai::IMUReport::tsSystem, DOC(dai, IMUReport, tsSystem))

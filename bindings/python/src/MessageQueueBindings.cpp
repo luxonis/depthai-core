@@ -66,10 +66,7 @@ void MessageQueueBindings::bind(pybind11::module& m, void* pCallstack) {
     py::register_exception<dai::MessageQueue::QueueException>(messageQueue, QUEUE_EXCEPTION_NAME);
     messageQueueException = messageQueue.attr(QUEUE_EXCEPTION_NAME);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     auto addCallbackLambda = [](MessageQueue& q, py::function cb) -> int {
         pybind11::module inspectModule = pybind11::module::import("inspect");

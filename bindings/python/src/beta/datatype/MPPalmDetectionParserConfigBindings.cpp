@@ -7,10 +7,7 @@ void bind_beta_mppalmdetectionparserconfig(pybind11::module& m, void* pCallstack
     py::class_<beta::MPPalmDetectionParserConfig, Py<beta::MPPalmDetectionParserConfig>, Buffer, py::smart_holder> config(
         betaModule, "MPPalmDetectionParserConfig", DOC(dai, beta, MPPalmDetectionParserConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     config.def(py::init<>())
         .def("__repr__", &beta::MPPalmDetectionParserConfig::str)

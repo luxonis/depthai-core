@@ -9,10 +9,7 @@ void bind_auto_calibration(pybind11::module& m, void* pCallstack) {
 
     auto dynamicCalibrationWorker = ADD_NODE(AutoCalibration);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
     AutoCalibrationProperties.def(py::init<>());
 
     AutoCalibrationProperties.def_readwrite(

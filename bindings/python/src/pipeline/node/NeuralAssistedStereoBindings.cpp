@@ -7,10 +7,7 @@ void bind_neuralassistedstereo(pybind11::module& m, void* pCallstack) {
 
     auto node = ADD_NODE(NeuralAssistedStereo);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     node.def_property_readonly(

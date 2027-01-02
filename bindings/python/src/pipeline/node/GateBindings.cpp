@@ -8,10 +8,7 @@ void bind_gate(pybind11::module& m, void* pCallstack) {
     py::class_<GateProperties> gateProperties(m, "GateProperties", DOC(dai, GateProperties));
     auto gate = ADD_NODE(Gate);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
     gateProperties.def(py::init<>());
 
     gateProperties.def_readwrite("initialConfig", &dai::GateProperties::initialConfig, DOC(dai, GateProperties, initialConfig));

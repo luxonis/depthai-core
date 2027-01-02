@@ -8,10 +8,7 @@ void bind_pointcloud(pybind11::module& m, void* pCallstack) {
     py::class_<PointCloudProperties> properties(m, "PointCloudProperties", DOC(dai, PointCloudProperties));
     auto node = ADD_NODE(PointCloud);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     py::enum_<PointCloudProperties::ComputeMethod>(properties, "ComputeMethod", DOC(dai, PointCloudProperties, ComputeMethod))
         .value("CPU", PointCloudProperties::ComputeMethod::CPU)

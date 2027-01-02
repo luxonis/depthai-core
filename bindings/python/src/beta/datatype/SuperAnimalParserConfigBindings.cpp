@@ -7,10 +7,7 @@ void bind_beta_superanimalparserconfig(pybind11::module& m, void* pCallstack) {
     py::class_<beta::SuperAnimalParserConfig, Py<beta::SuperAnimalParserConfig>, Buffer, py::smart_holder> config(
         betaModule, "SuperAnimalParserConfig", DOC(dai, beta, SuperAnimalParserConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     config.def(py::init<>())
         .def("__repr__", &beta::SuperAnimalParserConfig::str)

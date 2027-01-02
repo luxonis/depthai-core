@@ -14,8 +14,5 @@ void bind_auto_calibration_result(pybind11::module& m, void* pCallstack) {
         .def_readwrite("passed", &AutoCalibrationResult::passed)
         .def_readwrite("calibration", &AutoCalibrationResult::calibration);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 }

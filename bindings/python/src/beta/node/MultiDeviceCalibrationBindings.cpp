@@ -8,10 +8,7 @@ void bind_beta_multi_device_calibration(pybind11::module& m, void* pCallstack) {
 
     auto node = ADD_BETA_NODE_DERIVED(MultiDeviceCalibration, dai::node::ThreadedHostNode);
 
-    auto* callstack = static_cast<Callstack*>(pCallstack);
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     node.def_property_readonly(
             "sync", [](MultiDeviceCalibration& self) -> dai::node::Sync& { return *self.sync; }, py::return_value_policy::reference_internal)

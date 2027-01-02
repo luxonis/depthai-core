@@ -7,10 +7,7 @@ void bind_transformdata(pybind11::module& m, void* pCallstack) {
     py::class_<Transform> transform(m, "Transform", DOC(dai, Transform));
     py::class_<TransformData, Py<TransformData>, Buffer, py::smart_holder> transformData(m, "TransformData", DOC(dai, TransformData));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     transform.def(py::init<>()).def_readwrite("matrix", &Transform::matrix, DOC(dai, Transform, matrix));
 

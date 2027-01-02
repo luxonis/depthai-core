@@ -32,10 +32,7 @@ void bind_stereodepthconfig(pybind11::module& m, void* pCallstack) {
     py::enum_<StereoDepthConfig::CensusTransform::KernelSize> censusTransformKernelSize(
         censusTransform, "KernelSize", DOC(dai, StereoDepthConfig, CensusTransform, KernelSize));
     py::enum_<StereoDepthConfig::PostProcessing::Filter> filterEnum(postProcessing, "Filter", DOC(dai, StereoDepthConfig, PostProcessing, Filter));
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     depthAlign.value("AUTO", StereoDepthConfig::AlgorithmControl::DepthAlign::AUTO)
         .value("RECTIFIED_RIGHT",

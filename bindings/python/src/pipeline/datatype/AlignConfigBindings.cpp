@@ -6,10 +6,7 @@ void bind_alignconfig(pybind11::module& m, void* pCallstack) {
 
     py::class_<AlignConfig, Py<AlignConfig>, Buffer, py::smart_holder> alignConfig(m, "AlignConfig", DOC(dai, AlignConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     alignConfig.def(py::init<>())
         .def("__repr__", &AlignConfig::str)

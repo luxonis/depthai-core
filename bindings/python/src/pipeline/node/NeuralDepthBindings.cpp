@@ -9,10 +9,7 @@ void bind_neuraldepth(pybind11::module& m, void* pCallstack) {
 
     auto node = ADD_NODE(NeuralDepth);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
     properties.def(py::init<>());
 
     properties.def_readwrite("initialConfig", &dai::NeuralDepthProperties::initialConfig, DOC(dai, NeuralDepthProperties, initialConfig));

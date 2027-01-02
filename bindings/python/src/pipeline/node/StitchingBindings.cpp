@@ -12,10 +12,7 @@ void bind_stitching(pybind11::module& m, void* pCallstack) {
     py::class_<StitchingProperties::Plane> stitchingPlane(stitchingNode, "Plane", DOC(dai, StitchingProperties, Plane));
     py::class_<StitchingProperties::VirtualCamera> stitchingVirtualCamera(stitchingNode, "VirtualCamera", DOC(dai, StitchingProperties, VirtualCamera));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     stitchingMode.value("PANORAMA", StitchingProperties::Mode::PANORAMA).value("PLANAR_PROJECTION", StitchingProperties::Mode::PLANAR_PROJECTION);
 

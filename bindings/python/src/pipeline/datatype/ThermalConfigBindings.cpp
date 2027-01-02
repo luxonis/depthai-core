@@ -25,10 +25,7 @@ void bind_thermalconfig(pybind11::module& m, void* pCallstack) {
         m, "ThermalHistEqPlateauRedistributionMode", DOC(dai, ThermalConfig, ThermalHistEqPlateauRedistributionMode));
     py::enum_<ThermalConfig::ThermalFSCAction> thermalFSCAction(m, "ThermalFSCAction", DOC(dai, ThermalConfig, ThermalFSCAction));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     thermalAmbientParams.def(py::init<>())
         .def_readwrite("distance", &ThermalConfig::ThermalAmbientParams::distance, DOC(dai, ThermalConfig, ThermalAmbientParams, distance))

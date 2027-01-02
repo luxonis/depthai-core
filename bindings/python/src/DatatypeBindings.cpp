@@ -171,10 +171,7 @@ void DatatypeBindings::bind(pybind11::module& m, void* pCallstack) {
 
     py::enum_<DatatypeEnum> datatypeEnum(m, "DatatypeEnum", DOC(dai, DatatypeEnum));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     m.def("isDatatypeSubclassOf", &isDatatypeSubclassOf);
 
