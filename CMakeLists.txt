@@ -332,6 +332,7 @@ set(TARGET_CORE_SOURCES
     src/device/CrashDumpManager.cpp
     src/device/Device.cpp
     src/device/DeviceBase.cpp
+    src/device/DeviceRpcClient.cpp
     src/device/HealthCheck.cpp
     src/device/CalibrationHandler.cpp
     src/pipeline/Pipeline.cpp
@@ -716,6 +717,7 @@ if(DEPTHAI_UNITY_BUILD)
         src/beta/utilities/YuNet/YuNetUtils.cpp
         src/device/CalibrationHandler.cpp
         src/device/DeviceBase.cpp
+        src/device/DeviceRpcClient.cpp
         src/opencv/HolisticRecordReplay.cpp
         src/pipeline/Pipeline.cpp
         src/pipeline/node/Align.cpp
