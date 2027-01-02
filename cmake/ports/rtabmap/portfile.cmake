@@ -15,6 +15,7 @@ vcpkg_from_github(
         ceres_typo.patch
         orb-octree-source.patch
 )
+file(REMOVE "${SOURCE_PATH}/cmake_modules/FindEigen3.cmake")
 
 vcpkg_check_features(OUT_FEATURE_OPTIONS FEATURE_OPTIONS
     FEATURES
@@ -32,6 +33,7 @@ vcpkg_cmake_configure(
     DISABLE_PARALLEL_CONFIGURE
     OPTIONS
         ${FEATURE_OPTIONS}
+        -DCMAKE_CXX_STANDARD=17
         -DBUILD_TOOLS=OFF
         -DBUILD_APP=OFF
         -DBUILD_AS_BUNDLE=OFF

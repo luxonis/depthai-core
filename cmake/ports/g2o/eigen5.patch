@@ -1,0 +1,47 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -359,6 +359,9 @@
+ find_package(Eigen3 REQUIRED)
+ if (TARGET Eigen3::Eigen)
+   set(G2O_EIGEN3_EIGEN_TARGET Eigen3::Eigen)
++  if (NOT DEFINED EIGEN3_VERSION AND DEFINED Eigen3_VERSION)
++    set(EIGEN3_VERSION ${Eigen3_VERSION})
++  endif()
+ else()
+   include_directories(${EIGEN3_INCLUDE_DIR})
+ endif ()
+diff --git a/g2o/solvers/eigen/linear_solver_eigen.h b/g2o/solvers/eigen/linear_solver_eigen.h
+--- a/g2o/solvers/eigen/linear_solver_eigen.h
++++ b/g2o/solvers/eigen/linear_solver_eigen.h
+@@ -27,6 +27,8 @@
+ #ifndef G2O_LINEAR_SOLVER_EIGEN_H
+ #define G2O_LINEAR_SOLVER_EIGEN_H
+ 
++#include <cassert>
++
+ #include <Eigen/Sparse>
+ #include <Eigen/SparseCholesky>
+ 
+diff --git a/g2o/types/slam2d/se2.h b/g2o/types/slam2d/se2.h
+--- a/g2o/types/slam2d/se2.h
++++ b/g2o/types/slam2d/se2.h
+@@ -27,6 +27,7 @@
+ #ifndef G2O_SE2_H_
+ #define G2O_SE2_H_
+ 
++#include <cassert>
+ #include "g2o/stuff/misc.h"
+ #include "g2o_types_slam2d_api.h"
+ #include <Eigen/Core>
+diff --git a/g2o/types/slam3d/se3quat.h b/g2o/types/slam3d/se3quat.h
+--- a/g2o/types/slam3d/se3quat.h
++++ b/g2o/types/slam3d/se3quat.h
+@@ -27,6 +27,7 @@
+ #ifndef G2O_SE3QUAT_H_
+ #define G2O_SE3QUAT_H_
+ 
++#include <cassert>
+ #include "se3_ops.h"
+ #include "g2o/stuff/misc.h"
+ 

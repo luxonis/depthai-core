@@ -1,0 +1,29 @@
+diff --git a/include/nop/base/enum.h b/include/nop/base/enum.h
+--- a/include/nop/base/enum.h
++++ b/include/nop/base/enum.h
+@@ -47,13 +47,19 @@
+   template <typename Writer>
+   static constexpr Status<void> WritePayload(EncodingByte prefix,
+                                              const T& value, Writer* writer) {
+-    return Encoding<IntegerType>::WritePayload(
+-        prefix, reinterpret_cast<const IntegerType&>(value), writer);
++    const IntegerType temp = static_cast<IntegerType>(value);
++    return Encoding<IntegerType>::WritePayload(prefix, temp, writer);
+   }
+ 
+   template <typename Reader>
+   static constexpr Status<void> ReadPayload(EncodingByte prefix, T* value,
+                                             Reader* reader) {
+-    return Encoding<IntegerType>::ReadPayload(
+-        prefix, reinterpret_cast<IntegerType*>(value), reader);
++    IntegerType temp{};
++    auto status =
++        Encoding<IntegerType>::ReadPayload(prefix, &temp, reader);
++    if (!status)
++      return status;
++
++    *value = static_cast<T>(temp);
++    return {};
+   }
+ 
+  private:
