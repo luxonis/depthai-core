@@ -170,15 +170,16 @@ TEST_CASE("the gate gives the crash dump of the session when it is new enough an
 
 TEST_CASE("the gate downloads crash dumps larger than 100 MB") {
     FakeGate gate;
-    constexpr size_t size = 105ULL * 1024 * 1024;
+    constexpr size_t size = size_t{105} * 1024 * 1024;
     gate.largeCrashSize = size;
     dai::Device device(gate.camera.info());
     auto d = device.getCrashDump();
     REQUIRE(d != nullptr);
-    const auto& dump = *dynamic_cast<dai::CrashDumpRVC4*>(d.get());
-    CHECK(dump.filename == "large_crash.tar.gz");
-    REQUIRE(dump.data.size() == size);
-    CHECK(dump.data.front() == 0xA5);
-    CHECK(dump.data[size / 2] == 0x5A);
-    CHECK(dump.data.back() == 0x3C);
+    const auto* dump = dynamic_cast<const dai::CrashDumpRVC4*>(d.get());
+    REQUIRE(dump != nullptr);
+    CHECK(dump->filename == "large_crash.tar.gz");
+    REQUIRE(dump->data.size() == size);
+    CHECK(dump->data.front() == 0xA5);
+    CHECK(dump->data[size / 2] == 0x5A);
+    CHECK(dump->data.back() == 0x3C);
 }

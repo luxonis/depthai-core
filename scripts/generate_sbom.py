@@ -76,6 +76,7 @@ LICENSE_FROM_COPYRIGHT = {
     "websocketpp": ("BSD-3-Clause", "Main library; bundled parts carry their own notices"),
     "liblzma": ("0BSD", "liblzma only; the xz command line tools and scripts have other terms"),
     "libarchive": ("BSD-2-Clause", "Main license; some files are BSD-3-Clause, public domain or CC0-1.0 OR OpenSSL OR Apache-2.0"),
+    "opencv4": ("Apache-2.0", "Built without the nonfree feature"),
 }
 
 FETCHCONTENT = {  # name -> (license, supplier, source-mode scope, enabled by, build-mode condition)

@@ -778,6 +778,9 @@ void EventsManager::uploadEventBatch() {
         }
         std::lock_guard<std::mutex> lock(eventBufferMutex);
         for(int index = 0; index < eventBatch->events_size(); ++index) {
+            if(index >= eventBatchUploadResults->events_size()) {
+                continue;
+            }
             const auto& onSuccess = eventBuffer.at(index)->onSuccess;
             const auto& onFailure = eventBuffer.at(index)->onFailure;
             bool hasSuccessCallback = onSuccess.has_value() && onSuccess.value() != nullptr;

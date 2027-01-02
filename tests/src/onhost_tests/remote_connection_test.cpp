@@ -12,6 +12,7 @@
     #include <sys/socket.h>
     #include <unistd.h>
 
+    #include <array>
     #include <memory>
     #include <vector>
 #endif
@@ -141,10 +142,10 @@ static std::string httpGet(uint16_t port, const std::string& path) {
     const std::string request = "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
     REQUIRE(::send(client.fd, request.data(), request.size(), 0) == static_cast<ssize_t>(request.size()));
     std::string response;
-    char buf[4096];
+    std::array<char, 4096> buf{};
     ssize_t n = 0;
-    while((n = ::recv(client.fd, buf, sizeof(buf), 0)) > 0) {
-        response.append(buf, static_cast<size_t>(n));
+    while((n = ::recv(client.fd, buf.data(), buf.size(), 0)) > 0) {
+        response.append(buf.data(), static_cast<size_t>(n));
     }
     return response;
 }
