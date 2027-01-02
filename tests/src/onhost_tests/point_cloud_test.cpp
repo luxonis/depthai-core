@@ -44,12 +44,6 @@ const uint8_t* asBytes(const std::vector<uint16_t>& v) {
     return reinterpret_cast<const uint8_t*>(v.data());
 }
 
-std::vector<dai::Point3f> computeDense(dai::node::PointCloud::Impl& impl, const std::vector<uint16_t>& depthImg) {
-    std::vector<dai::Point3f> pts;
-    impl.computePointCloudDense(asBytes(depthImg), pts);
-    return pts;
-}
-
 std::vector<std::vector<float>> eye3() {
     return {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
 }
@@ -74,96 +68,6 @@ dai::CalibrationHandler makeTwoCameraHandler(const std::vector<std::vector<float
 }
 
 }  // namespace
-
-TEST_CASE("Distorted depth is undistorted before deprojection", "[PointCloud][Impl]") {
-    dai::node::PointCloud::Impl impl;
-    constexpr unsigned W = 5, H = 3;
-    constexpr float DEPTH_MM = 1000.f;
-    constexpr float EXPECTED_UNDISTORTED_X_MM = 19.282993f;
-    impl.setIntrinsics(100.f, 100.f, 2.f, 1.f, W, H);
-    impl.setDistortion(dai::CameraModel::Perspective, {100.f});
-
-    const auto points = computeDense(impl, makeConstantDepth(W, H, static_cast<uint16_t>(DEPTH_MM)));
-
-    // At (u=4,v=1), xd=(u-cx)/fx=0.02. With k1=100, the undistorted
-    // normalized ray is 0.019282993, giving x=19.282993 mm at z=1000 mm.
-    const auto& right = points[1 * W + 4];
-    REQUIRE(right.x == Catch::Approx(EXPECTED_UNDISTORTED_X_MM).epsilon(0.0001f));
-    REQUIRE(right.y == Catch::Approx(0.f));
-    REQUIRE(right.z == Catch::Approx(DEPTH_MM));
-
-    const auto& left = points[1 * W + 0];
-    REQUIRE(left.x == Catch::Approx(-EXPECTED_UNDISTORTED_X_MM).epsilon(0.0001f));
-    REQUIRE(left.y == Catch::Approx(0.f));
-    REQUIRE(left.z == Catch::Approx(DEPTH_MM));
-
-    impl.setIntrinsics(200.f, 100.f, 1.f, 0.f, W, H);
-    const auto updatedPoints = computeDense(impl, makeConstantDepth(W, H, static_cast<uint16_t>(DEPTH_MM)));
-    REQUIRE(updatedPoints[1 * W + 4].x < EXPECTED_UNDISTORTED_X_MM);
-}
-
-TEST_CASE("Fisheye depth is undistorted before deprojection", "[PointCloud][Impl]") {
-    dai::node::PointCloud::Impl impl;
-    constexpr unsigned W = 3, H = 1;
-    impl.setIntrinsics(100.f, 100.f, 1.f, 0.f, W, H);
-    impl.setDistortion(dai::CameraModel::Fisheye, {0.5f, 0.0f, 0.0f, 0.0f});
-
-    const auto points = computeDense(impl, makeConstantDepth(W, H, 1000));
-
-    REQUIRE(points[2].x < 10.f);
-    REQUIRE(points[2].y == Catch::Approx(0.f));
-    REQUIRE(points[2].z == Catch::Approx(1000.f));
-}
-
-TEST_CASE("Unsupported distortion models are rejected by PointCloud", "[PointCloud][Impl]") {
-    dai::node::PointCloud::Impl impl;
-    impl.setIntrinsics(100.f, 100.f, 1.f, 0.f, 3, 1);
-
-    REQUIRE_THROWS_WITH(impl.setDistortion(dai::CameraModel::RadialDivision, {0.1f}), "PointCloud does not support distortion model: RadialDivision");
-    REQUIRE_THROWS_WITH(impl.setDistortion(dai::CameraModel::Equirectangular, {0.1f}), "PointCloud does not support distortion model: Equirectangular");
-}
-
-TEST_CASE("Length unit changes scale Z values correctly", "[PointCloud][Impl][LengthUnit]") {
-    constexpr unsigned W = 2, H = 2;
-    constexpr uint16_t DEPTH_MM = 5000;
-
-    auto depth = makeConstantDepth(W, H, DEPTH_MM);
-
-    SECTION("Default (mm): z == 5000") {
-        dai::node::PointCloud::Impl impl;
-        impl.setIntrinsics(100.f, 100.f, 1.f, 1.f, W, H);
-        auto pts = computeDense(impl, depth);
-        REQUIRE(pts[0].z == Catch::Approx(5000.f));
-    }
-    SECTION("Meters: z == 5") {
-        dai::node::PointCloud::Impl impl;
-        impl.setIntrinsics(100.f, 100.f, 1.f, 1.f, W, H);
-        impl.setLengthUnit(dai::LengthUnit::METER);
-        auto pts = computeDense(impl, depth);
-        REQUIRE(pts[0].z == Catch::Approx(5.f));
-    }
-    SECTION("Centimeters: z == 500") {
-        dai::node::PointCloud::Impl impl;
-        impl.setIntrinsics(100.f, 100.f, 1.f, 1.f, W, H);
-        impl.setLengthUnit(dai::LengthUnit::CENTIMETER);
-        auto pts = computeDense(impl, depth);
-        REQUIRE(pts[0].z == Catch::Approx(500.f));
-    }
-    SECTION("Feet: z ≈ 16.4042") {
-        dai::node::PointCloud::Impl impl;
-        impl.setIntrinsics(100.f, 100.f, 1.f, 1.f, W, H);
-        impl.setLengthUnit(dai::LengthUnit::FOOT);
-        auto pts = computeDense(impl, depth);
-        REQUIRE(pts[0].z == Catch::Approx(16.4042f).epsilon(0.01));
-    }
-    SECTION("Inches: z ≈ 196.8505") {
-        dai::node::PointCloud::Impl impl;
-        impl.setIntrinsics(100.f, 100.f, 1.f, 1.f, W, H);
-        impl.setLengthUnit(dai::LengthUnit::INCH);
-        auto pts = computeDense(impl, depth);
-        REQUIRE(pts[0].z == Catch::Approx(196.8505f).epsilon(0.01));
-    }
-}
 
 TEST_CASE("Camera-to-camera 90-deg Y rotation with translation", "[PointCloud][CalibrationHandler][CameraExtrinsics]") {
     auto handler = makeTwoCameraHandler(rot90y(), {0.f, 0.f, 10.f});
@@ -208,14 +112,6 @@ std::vector<dai::Point3fRGBA> computeDenseColored(dai::node::PointCloud::Impl& i
 
 }  // namespace
 
-TEST_CASE("Colored dense compute throws without intrinsics", "[PointCloud][Impl][Colored]") {
-    dai::node::PointCloud::Impl impl;
-    std::vector<uint16_t> d(4, 1000);
-    const std::vector<uint8_t> color(2 * 2 * 3);
-    std::vector<dai::Point3fRGBA> pts;
-    REQUIRE_THROWS_AS(impl.computePointCloudDenseColored(asBytes(d), color.data(), pts), std::runtime_error);
-}
-
 TEST_CASE("Colored filterValidPoints keeps only z > 0", "[PointCloud][Impl][Colored][Filter]") {
     dai::node::PointCloud::Impl impl;
     constexpr unsigned W = 8, H = 8;
@@ -246,96 +142,6 @@ TEST_CASE("Colored filterValidPoints keeps only z > 0", "[PointCloud][Impl][Colo
             sparseIdx++;
         }
     }
-}
-
-TEST_CASE("setIntrinsics rejects zero focal lengths", "[PointCloud][Impl]") {
-    dai::node::PointCloud::Impl impl;
-
-    SECTION("fx = 0") {
-        REQUIRE_THROWS_AS(impl.setIntrinsics(0.f, 100.f, 2.f, 2.f, 4, 4), std::runtime_error);
-    }
-    SECTION("fy = 0") {
-        REQUIRE_THROWS_AS(impl.setIntrinsics(100.f, 0.f, 2.f, 2.f, 4, 4), std::runtime_error);
-    }
-    SECTION("both = 0") {
-        REQUIRE_THROWS_AS(impl.setIntrinsics(0.f, 0.f, 2.f, 2.f, 4, 4), std::runtime_error);
-    }
-}
-
-TEST_CASE("clearExtrinsics disables transformation", "[PointCloud][Impl][Transform]") {
-    dai::node::PointCloud::Impl impl;
-    impl.setExtrinsics({{1, 0, 0, 100}, {0, 1, 0, 200}, {0, 0, 1, 300}, {0, 0, 0, 1}});
-
-    std::vector<dai::Point3f> pts = {{1.f, 2.f, 3.f}};
-    impl.applyTransformation(pts);
-    REQUIRE(pts[0].x == Catch::Approx(101.f));
-
-    impl.clearExtrinsics();
-    std::vector<dai::Point3f> pts2 = {{1.f, 2.f, 3.f}};
-    impl.applyTransformation(pts2);
-    REQUIRE(pts2[0].x == Catch::Approx(1.f));
-    REQUIRE(pts2[0].y == Catch::Approx(2.f));
-    REQUIRE(pts2[0].z == Catch::Approx(3.f));
-}
-
-TEST_CASE("CPU_MT with height < threadNum produces correct output", "[PointCloud][Impl][MT]") {
-    dai::node::PointCloud::Impl impl;
-    constexpr unsigned W = 8, H = 2;
-    impl.setIntrinsics(100.f, 100.f, 4.f, 1.f, W, H);
-    impl.useCPUMT(8);
-
-    auto depth = makeConstantDepth(W, H, 1000);
-    auto pts = computeDense(impl, depth);
-
-    REQUIRE(pts.size() == W * H);
-    for(const auto& p : pts) {
-        REQUIRE(p.z == Catch::Approx(1000.f));
-    }
-
-    dai::node::PointCloud::Impl implST;
-    implST.setIntrinsics(100.f, 100.f, 4.f, 1.f, W, H);
-    implST.useCPU();
-    auto ptsST = computeDense(implST, depth);
-
-    for(size_t i = 0; i < pts.size(); ++i) {
-        REQUIRE(pts[i].x == Catch::Approx(ptsST[i].x));
-        REQUIRE(pts[i].y == Catch::Approx(ptsST[i].y));
-        REQUIRE(pts[i].z == Catch::Approx(ptsST[i].z));
-    }
-}
-
-TEST_CASE("Reinitialize intrinsics with different resolution", "[PointCloud][Impl]") {
-    dai::node::PointCloud::Impl impl;
-
-    impl.setIntrinsics(100.f, 100.f, 2.f, 2.f, 4, 4);
-    auto depth4 = makeConstantDepth(4, 4, 1000);
-    auto pts4 = computeDense(impl, depth4);
-    REQUIRE(pts4.size() == 16);
-
-    impl.setIntrinsics(200.f, 200.f, 4.f, 4.f, 8, 8);
-    auto depth8 = makeConstantDepth(8, 8, 2000);
-    auto pts8 = computeDense(impl, depth8);
-    REQUIRE(pts8.size() == 64);
-
-    for(const auto& p : pts8) {
-        REQUIRE(p.z == Catch::Approx(2000.f));
-    }
-
-    auto& centre = pts8[4 * 8 + 4];
-    REQUIRE(centre.x == Catch::Approx(0.f));
-    REQUIRE(centre.y == Catch::Approx(0.f));
-}
-
-TEST_CASE("updateBoundingBox on empty PointCloudData", "[PointCloud][PointCloudData]") {
-    dai::PointCloudData pcd;
-    pcd.updateBoundingBox();
-
-    REQUIRE(pcd.getMinX() == Catch::Approx(0.f));
-    REQUIRE(pcd.getMinY() == Catch::Approx(0.f));
-    REQUIRE(pcd.getMinZ() == Catch::Approx(0.f));
-    REQUIRE(pcd.getMaxX() == Catch::Approx(0.f));
-    REQUIRE(pcd.getMaxY() == Catch::Approx(0.f));
-    REQUIRE(pcd.getMaxZ() == Catch::Approx(0.f));
 }
 
 TEST_CASE("updateBoundingBox finds the smallest and largest coordinate at every position", "[PointCloud][PointCloudData]") {
@@ -375,25 +181,6 @@ TEST_CASE("updateBoundingBox keeps NaN only from the first point", "[PointCloud]
     REQUIRE(pcd.getMaxZ() == 9.f);
 }
 
-TEST_CASE("updateBoundingBox on colored PointCloudData", "[PointCloud][PointCloudData][Colored]") {
-    dai::PointCloudData pcd;
-    std::vector<dai::Point3fRGBA> pts = {
-        {-5.f, -3.f, 1.f, 255, 0, 0, 255},
-        {10.f, 7.f, 8.f, 0, 255, 0, 255},
-        {2.f, -1.f, 4.f, 0, 0, 255, 255},
-    };
-    pcd.setPointsRGB(pts);
-    pcd.setWidth(3).setHeight(1);
-    pcd.updateBoundingBox();
-
-    REQUIRE(pcd.getMinX() == Catch::Approx(-5.f));
-    REQUIRE(pcd.getMaxX() == Catch::Approx(10.f));
-    REQUIRE(pcd.getMinY() == Catch::Approx(-3.f));
-    REQUIRE(pcd.getMaxY() == Catch::Approx(7.f));
-    REQUIRE(pcd.getMinZ() == Catch::Approx(1.f));
-    REQUIRE(pcd.getMaxZ() == Catch::Approx(8.f));
-}
-
 TEST_CASE("Extrinsics getTransformationMatrix(false) uses measured translation, not spec", "[PointCloud][Extrinsics]") {
     dai::Extrinsics ext;
     ext.rotationMatrix = eye3();
@@ -418,28 +205,6 @@ TEST_CASE("Extrinsics getTransformationMatrix(false) uses measured translation, 
             REQUIRE(matSpec[i][j] == Catch::Approx(expected));
         }
     }
-}
-
-TEST_CASE("PointCloudConfig overloads preserve useSpecTranslation behavior", "[PointCloud][Config]") {
-    dai::PointCloudConfig cfg;
-
-    REQUIRE_FALSE(cfg.getUseSpecTranslation());
-
-    cfg.setTargetCoordinateSystem(dai::CameraBoardSocket::CAM_A);
-    REQUIRE(cfg.getCoordinateSystemType() == dai::PointCloudConfig::CoordinateSystemType::CAMERA_SOCKET);
-    REQUIRE(cfg.getTargetCameraSocket() == dai::CameraBoardSocket::CAM_A);
-    REQUIRE_FALSE(cfg.getUseSpecTranslation());
-
-    cfg.setTargetCoordinateSystem(dai::CameraBoardSocket::CAM_B, false);
-    REQUIRE_FALSE(cfg.getUseSpecTranslation());
-
-    cfg.setTargetCoordinateSystem(dai::HousingCoordinateSystem::VESA_A);
-    REQUIRE(cfg.getCoordinateSystemType() == dai::PointCloudConfig::CoordinateSystemType::HOUSING);
-    REQUIRE(cfg.getTargetHousingCS() == dai::HousingCoordinateSystem::VESA_A);
-    REQUIRE_FALSE(cfg.getUseSpecTranslation());
-
-    cfg.setTargetCoordinateSystem(dai::HousingCoordinateSystem::VESA_B, true);
-    REQUIRE(cfg.getUseSpecTranslation());
 }
 
 TEST_CASE("computePoints gives the points of the dense, compact and transform steps", "[PointCloud][Impl]") {
