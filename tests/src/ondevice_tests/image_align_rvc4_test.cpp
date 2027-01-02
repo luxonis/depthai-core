@@ -332,6 +332,54 @@ TEST_CASE("ImageAlign synthetic 3D point projections on device per backend prefe
     for(auto backend : {dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW}) requireProjectedDepthPoints<dai::node::ImageAlign>(false, backend);
 }
 
+TEST_CASE("ImageAlign on device moves the input by the disparity of the initial static depth plane") {
+    constexpr int width = 320, height = 240, shift = 23;
+    constexpr uint16_t plane = 800;
+    const std::array<std::array<float, 3>, 3> k = {{{250, 0, 159.5f}, {0, 250, 119.5f}, {0, 0, 1}}};
+    const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    const dai::ImgTransformation sourceTransform(
+        width, height, k, dai::CameraModel::Perspective, {}, dai::Extrinsics(identity, {75, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER));
+    const dai::ImgTransformation targetTransform(
+        width, height, k, dai::CameraModel::Perspective, {}, dai::Extrinsics(identity, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER));
+    REQUIRE(std::lround(250.0 * 75.0 / plane) == shift);
+    auto source = makeRuntimeTransformationFrame(sourceTransform, dai::CameraBoardSocket::CAM_B, dai::ImgFrame::Type::RAW16, 1);
+    std::vector<uint8_t> pixels(static_cast<size_t>(width * height * 2));
+    const auto depthAt = [](int x, int y) { return static_cast<uint16_t>(1000 + 13 * x + 7 * y); };
+    for(int y = 0; y < height; ++y) {
+        for(int x = 0; x < width; ++x) {
+            const auto offset = static_cast<size_t>(2 * (y * width + x));
+            pixels[offset] = static_cast<uint8_t>(depthAt(x, y));
+            pixels[offset + 1] = static_cast<uint8_t>(depthAt(x, y) >> 8);
+        }
+    }
+    source->setData(std::move(pixels));
+
+    dai::Pipeline pipeline;
+    auto align = pipeline.create<dai::node::ImageAlign>();
+    align->initialConfig->staticDepthPlane = plane;
+    auto sources = align->input.createInputQueue();
+    auto targets = align->inputAlignTo.createInputQueue();
+    auto outputs = align->outputAligned.createOutputQueue();
+    pipeline.start();
+    targets->send(makeRuntimeTransformationFrame(targetTransform, dai::CameraBoardSocket::CAM_A, dai::ImgFrame::Type::GRAY8, 1));
+    sources->send(source);
+    const auto output = outputs->get<dai::ImgFrame>();
+    REQUIRE(output != nullptr);
+    pipeline.stop();
+
+    const auto data = output->getData();
+    const size_t stride = output->getStride();
+    REQUIRE(data.size() >= stride * height);
+    for(int y = 0; y < height; ++y) {
+        for(int x = shift; x < width; ++x) {
+            const size_t offset = y * stride + static_cast<size_t>(2 * x);
+            const uint16_t actual = data[offset] | (static_cast<uint16_t>(data[offset + 1]) << 8);
+            CAPTURE(x, y);
+            REQUIRE(actual == depthAt(x - shift, y));
+        }
+    }
+}
+
 TEST_CASE("Align rebuilds depth maps after a non-frame message changes the transformation on device") {
     requireAlignRebuildsAfterNonFrameMessage(false);
 }

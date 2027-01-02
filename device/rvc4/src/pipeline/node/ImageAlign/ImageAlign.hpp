@@ -22,7 +22,9 @@ class ImageAlign : public ::dai::node::ImageAlign {
 
     constexpr static const char* NAME = node::ImageAlign::NAME;
     ImageAlign() : ImageAlign(std::make_unique<dai::node::ImageAlign::Properties>()) {}
-    ImageAlign(std::unique_ptr<Properties> props) : dai::node::ImageAlign(std::move(props)) {}
+    ImageAlign(std::unique_ptr<Properties> props) : dai::node::ImageAlign(std::move(props)) {
+        initialConfig = std::make_shared<ImageAlignConfig>(properties.initialConfig);
+    }
     bool runOnHost() const override {
         return true;
     }
