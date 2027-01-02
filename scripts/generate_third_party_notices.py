@@ -72,6 +72,11 @@ VENDORED_COMPONENTS_WITH_INLINE_NOTICES = (
 
 VCPKG_NOTICE_FILES = {
     "libarchive": {"files": ("COPYING", "archive_blake2.h"), "keep": "COPYING"},
+    "pkgconf": {
+        "files": ("COPYING", "getopt_long.c", "getopt_long.h", "main.c", "pkg.m4"),
+        "keep": "COPYING",
+    },
+    "rtabmap-res-tool": {"files": ("LICENSE", "main.cpp"), "keep": "LICENSE"},
 }
 
 OPTION_CACHE_KEYS = (
