@@ -12,10 +12,7 @@ void bind_monocamera(pybind11::module& m, void* pCallstack) {
         monoCameraProperties, "SensorResolution", DOC(dai, MonoCameraProperties, SensorResolution));
     auto monoCamera = ADD_NODE(MonoCamera);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     monoCameraPropertiesSensorResolution.value("THE_720_P", MonoCameraProperties::SensorResolution::THE_720_P)
         .value("THE_800_P", MonoCameraProperties::SensorResolution::THE_800_P)

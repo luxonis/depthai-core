@@ -8,10 +8,7 @@ void bind_rtabmapvionode(pybind11::module& m, void* pCallstack) {
 
     auto rtabmapVIONode = ADD_NODE_DERIVED(RTABMapVIO, ThreadedHostNode);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     rtabmapVIONode.def_property_readonly("rect", [](RTABMapVIO& node) { return &node.rect; })
         .def_property_readonly("depth", [](RTABMapVIO& node) { return &node.depth; })

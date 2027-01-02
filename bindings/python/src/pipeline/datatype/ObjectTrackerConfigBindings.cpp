@@ -6,10 +6,7 @@ void bind_objecttrackerconfig(pybind11::module& m, void* pCallstack) {
 
     py::class_<ObjectTrackerConfig, Py<ObjectTrackerConfig>, Buffer, py::smart_holder> config(m, "ObjectTrackerConfig", DOC(dai, ObjectTrackerConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     config.def(py::init<>())
         .def_readwrite("trackletIdsToRemove", &dai::ObjectTrackerConfig::trackletIdsToRemove, DOC(dai, ObjectTrackerConfig, trackletIdsToRemove))

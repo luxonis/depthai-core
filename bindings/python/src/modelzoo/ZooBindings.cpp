@@ -11,10 +11,7 @@ void ZooBindings::bind(pybind11::module& m, void* pCallstack) {
     py::class_<SlugComponents> slugComponents(m, "SlugComponents", DOC(dai, SlugComponents));
     py::implicitly_convertible<std::string, NNModelDescription>();
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     m.def("getModelFromZoo",
           getModelFromZoo,

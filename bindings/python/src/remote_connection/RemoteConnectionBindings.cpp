@@ -6,10 +6,7 @@
 void RemoteConnectionBindings::bind(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 #ifdef DEPTHAI_ENABLE_REMOTE_CONNECTION
     py::class_<RemoteConnection>(m, "RemoteConnection", py::release_gil_before_calling_cpp_dtor())
         .def(py::init<const std::string&, uint16_t, bool, uint16_t>(),

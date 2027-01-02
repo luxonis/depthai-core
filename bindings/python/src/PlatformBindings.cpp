@@ -7,10 +7,7 @@ void PlatformBindings::bind(pybind11::module& m, void* pCallstack) {
 
     py::enum_<Platform> platform(m, "Platform", DOC(dai, Platform));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     platform.value("RVC2", Platform::RVC2, DOC(dai, Platform, RVC2))
         .value("RVC3", Platform::RVC3, DOC(dai, Platform, RVC3))

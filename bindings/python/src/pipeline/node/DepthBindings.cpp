@@ -25,10 +25,7 @@ void bind_depth(pybind11::module& m, void* pCallstack) {
             config);
     };
 
-    Callstack* callstack = (Callstack*)pCallstack;  // Nested binders first: Depth::Algorithm must be registered before a method uses it as a default
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);  // Nested binders first: Depth::Algorithm must be registered before a method uses it as a default
 
     py::enum_<Depth::Algorithm> depthAlgorithm(node, "Algorithm", DOC(dai, node, Depth, Algorithm));
     depthAlgorithm.value("AUTO", Depth::Algorithm::AUTO)

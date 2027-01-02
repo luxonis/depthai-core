@@ -7,10 +7,7 @@ void bind_beta_scrfdparserconfig(pybind11::module& m, void* pCallstack) {
     py::class_<beta::SCRFDParserConfig, Py<beta::SCRFDParserConfig>, Buffer, py::smart_holder> config(
         betaModule, "SCRFDParserConfig", DOC(dai, beta, SCRFDParserConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     config.def(py::init<>())
         .def("__repr__", &beta::SCRFDParserConfig::str)

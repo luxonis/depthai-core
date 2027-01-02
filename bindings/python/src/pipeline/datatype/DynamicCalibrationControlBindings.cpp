@@ -128,8 +128,5 @@ void bind_dynamic_calibration_control(py::module& m, void* pCallstack) {
            py::arg("mode") = dai::DynamicCalibrationControl::PerformanceMode::DEFAULT,
            "Create a DynamicCalibrationControl with a SetPerformanceMode command.");
     // clang-format on
-    auto* callstack = static_cast<Callstack*>(pCallstack);
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 }

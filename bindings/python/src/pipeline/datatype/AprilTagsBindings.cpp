@@ -7,10 +7,7 @@ void bind_apriltags(pybind11::module& m, void* pCallstack) {
     py::class_<AprilTag> aprilTag(m, "AprilTag", DOC(dai, AprilTag));
     py::class_<AprilTags, Py<AprilTags>, Buffer, Transformable, py::smart_holder> aprilTags(m, "AprilTags", DOC(dai, AprilTags));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     aprilTag.def(py::init<>())
         .def_readwrite("id", &AprilTag::id, DOC(dai, AprilTag, id))

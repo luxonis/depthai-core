@@ -9,10 +9,7 @@ void bind_imagemanip(pybind11::module& m, void* pCallstack) {
     auto imageManip = ADD_NODE(ImageManip);
     py::enum_<ImageManipProperties::Backend> backend(imageManipProperties, "Backend");
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     py::enum_<ImageManipProperties::PerformanceMode> perfMode(imageManipProperties, "PerformanceMode");
     perfMode.value("BALANCED", ImageManipProperties::PerformanceMode::BALANCED)

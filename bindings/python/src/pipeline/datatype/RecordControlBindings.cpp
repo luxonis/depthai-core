@@ -8,10 +8,7 @@ void bind_record_control(pybind11::module& m, void* pCallstack) {
     py::class_<RecordControl, Py<RecordControl>, Buffer, py::smart_holder> recordControl(m, "RecordControl", DOC(dai, RecordControl));
     py::enum_<RecordControl::Command> command(recordControl, "Command", DOC(dai, RecordControl, Command));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     command.value("START", RecordControl::Command::START, DOC(dai, RecordControl, Command, START))
         .value("STOP", RecordControl::Command::STOP, DOC(dai, RecordControl, Command, STOP));

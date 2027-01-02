@@ -8,10 +8,7 @@ void bind_message_group(pybind11::module& m, void* pCallstack) {
 
     py::class_<MessageGroup, Py<MessageGroup>, Buffer, py::smart_holder> messageGroup(m, "MessageGroup", DOC(dai, MessageGroup));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     messageGroup.def(py::init<>())
         .def("__repr__", &MessageGroup::str)

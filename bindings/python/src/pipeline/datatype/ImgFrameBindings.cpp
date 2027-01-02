@@ -17,10 +17,7 @@ void bind_imgframe(pybind11::module& m, void* pCallstack) {
     py::class_<ImgFrame::Specs> imgFrameSpecs(imgFrame, "Specs", DOC(dai, ImgFrame, Specs));
     py::class_<ImgTransformation> imgTransformation(m, "ImgTransformation", DOC(dai, ImgTransformation));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     imgFrameType.value("YUV422i", ImgFrame::Type::YUV422i)
         .value("YUV444p", ImgFrame::Type::YUV444p)

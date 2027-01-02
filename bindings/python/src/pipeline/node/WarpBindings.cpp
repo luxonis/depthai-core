@@ -8,10 +8,7 @@ void bind_warp(pybind11::module& m, void* pCallstack) {
     py::class_<Warp::Properties> warpProperties(m, "WarpProperties", DOC(dai, WarpProperties));
     auto warp = ADD_NODE(Warp);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     warpProperties.def(py::init<>())
         .def_readwrite("interpolation", &WarpProperties::interpolation, DOC(dai, WarpProperties, interpolation))

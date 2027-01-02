@@ -17,10 +17,7 @@ void bind_featuretrackerconfig(pybind11::module& m, void* pCallstack) {
     py::class_<FeatureTrackerConfig::FeatureMaintainer> featureMaintainer(
         featureTrackerConfig, "FeatureMaintainer", DOC(dai, FeatureTrackerConfig, FeatureMaintainer));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     cornerDetectorType.value("HARRIS", FeatureTrackerConfig::CornerDetector::Type::HARRIS)
         .value("SHI_THOMASI", FeatureTrackerConfig::CornerDetector::Type::SHI_THOMASI);

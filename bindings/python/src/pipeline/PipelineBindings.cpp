@@ -184,10 +184,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
     py::module_::import("atexit").attr("register")(py::cpp_function(&stopStartedPipelines));
     py::enum_<Pipeline::AutoCalibrationMode> pipelineAutoCalibrationMode(pipeline, "AutoCalibrationMode");
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     pipelineAutoCalibrationMode.value("OFF", Pipeline::AutoCalibrationMode::OFF)
         .value("ON_START", Pipeline::AutoCalibrationMode::ON_START)

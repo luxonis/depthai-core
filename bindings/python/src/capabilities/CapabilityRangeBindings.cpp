@@ -21,8 +21,5 @@ void CapabilityRangeBindings::bind(pybind11::module& m, void* pCallstack) {
 
 #undef ADD_TYPE
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 }

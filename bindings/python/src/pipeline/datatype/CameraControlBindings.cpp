@@ -19,10 +19,7 @@ void bind_cameracontrol(pybind11::module& m, void* pCallstack) {
     py::enum_<CameraControl::EffectMode> cameraControlEffectMode(cameraControl, "EffectMode", DOC(dai, CameraControl, EffectMode));
     py::enum_<CameraControl::FrameSyncMode> cameraControlFrameSyncMode(cameraControl, "FrameSyncMode", DOC(dai, CameraControl, FrameSyncMode));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     manualExposure.def(py::init<>())
         .def_readwrite("exposureTimeUs", &CameraControl::ManualExposureParams::exposureTimeUs, DOC(dai, CameraControl, ManualExposureParams, exposureTimeUs))

@@ -9,10 +9,7 @@ void bind_vppconfig(pybind11::module& m, void* pCallstack) {
     py::enum_<VppConfig::PatchColoringType> patchColoringType(vppConfig, "PatchColoringType", DOC(dai, VppConfig, PatchColoringType));
     py::class_<VppConfig::InjectionParameters> injectionParameters(vppConfig, "InjectionParameters", DOC(dai, VppConfig, InjectionParameters));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     patchColoringType.value("RANDOM", VppConfig::PatchColoringType::RANDOM, "Random patch coloring")
         .value("MAXDIST", VppConfig::PatchColoringType::MAXDIST, "Color with most distant color")

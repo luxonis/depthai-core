@@ -8,10 +8,7 @@ void bind_imagemanipconfig(pybind11::module& m, void* pCallstack) {
     py::class_<ImageManipConfig, Py<ImageManipConfig>, Buffer, py::smart_holder> imageManipConfig(m, "ImageManipConfig", DOC(dai, ImageManipConfig));
     py::enum_<ImageManipConfig::ResizeMode> resizeMode(imageManipConfig, "ResizeMode");
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     resizeMode.value("NONE", ImageManipConfig::ResizeMode::NONE)
         .value("LETTERBOX", ImageManipConfig::ResizeMode::LETTERBOX)

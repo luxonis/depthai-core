@@ -7,10 +7,7 @@ void bind_beta_xfeatmonoparserconfig(pybind11::module& m, void* pCallstack) {
     py::class_<beta::XFeatMonoParserConfig, Py<beta::XFeatMonoParserConfig>, Buffer, py::smart_holder> config(
         betaModule, "XFeatMonoParserConfig", DOC(dai, beta, XFeatMonoParserConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     config.def(py::init<>())
         .def("__repr__", &beta::XFeatMonoParserConfig::str)

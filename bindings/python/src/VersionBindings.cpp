@@ -8,10 +8,7 @@ void VersionBindings::bind(pybind11::module& m, void* pCallstack) {
     py::class_<Version> version(m, "Version", DOC(dai, Version));
     py::enum_<Version::PreReleaseType> preReleaseType(version, "PreReleaseType", DOC(dai, Version, PreReleaseType));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     preReleaseType.value("ALPHA", Version::PreReleaseType::ALPHA)
         .value("BETA", Version::PreReleaseType::BETA)

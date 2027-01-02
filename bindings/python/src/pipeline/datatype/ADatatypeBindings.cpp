@@ -13,10 +13,7 @@ void bind_adatatype(pybind11::module& m, void* pCallstack) {
 
     py::class_<ADatatype, PyADataType, py::smart_holder> adatatype(m, "ADatatype", DOC(dai, ADatatype));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     adatatype.def(py::init<>(), DOC(dai, ADatatype, ADatatype)).def("getDatatype", &dai::ADatatype::getDatatype, DOC(dai, ADatatype, getDatatype));
 }

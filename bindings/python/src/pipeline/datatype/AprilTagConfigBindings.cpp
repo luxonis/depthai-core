@@ -8,10 +8,7 @@ void bind_apriltagconfig(pybind11::module& m, void* pCallstack) {
     py::enum_<AprilTagConfig::Family> aprilTagFamily(aprilTagConfig, "Family", DOC(dai, AprilTagConfig, Family));
     py::class_<AprilTagConfig::QuadThresholds> quadThresholds(aprilTagConfig, "QuadThresholds", DOC(dai, AprilTagConfig, QuadThresholds));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     aprilTagFamily.value("TAG_36H11", AprilTagConfig::Family::TAG_36H11)
         .value("TAG_36H10", AprilTagConfig::Family::TAG_36H10)
