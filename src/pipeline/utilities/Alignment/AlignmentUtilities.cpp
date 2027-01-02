@@ -70,6 +70,10 @@ std::array<float, 3> pixelToRay(dai::Point2f px, const dai::ImgTransformation& t
     return ray;
 }
 
+std::array<std::array<float, 3>, 3> pointCameraMatrix(const dai::ImgTransformation& transformation) {
+    return dai::matrix::matMul(transformation.getMatrix(), transformation.getSourceIntrinsicMatrix());
+}
+
 dai::Point2f rayToPixel(const std::array<float, 3>& ray, const dai::ImgTransformation& transformation) {
     auto distortionModel = transformation.getDistortionModel();
     auto distortionCoeffs = transformation.getDistortionCoefficients();

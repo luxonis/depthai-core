@@ -42,7 +42,8 @@ struct Plane {
 };
 
 Matrix half(Matrix matrix) {
-    for(const int i : {0, 2, 4, 5}) matrix[i] /= 2;
+    for(const int i : {0, 4}) matrix[i] /= 2;
+    for(const int i : {2, 5}) matrix[i] = matrix[i] / 2 - 0.25f;
     return matrix;
 }
 

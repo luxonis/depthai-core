@@ -57,6 +57,7 @@ using replay_test::checkArrivals;
 using replay_test::checkMeanY;
 using replay_test::checkNodeGaps;
 using replay_test::clearHostCache;
+using replay_test::closeTo;
 using replay_test::copyFile;
 using replay_test::DecodeMode;
 using replay_test::FrameFill;
@@ -69,7 +70,6 @@ using replay_test::makeDaiFrame;
 using replay_test::makeS1;
 using replay_test::makeTar;
 using replay_test::meanY;
-using replay_test::closeTo;
 using replay_test::pixelsEqual;
 using replay_test::rangeSeq;
 using replay_test::rangeTs;
@@ -498,8 +498,8 @@ TEST_CASE("metadata, loop timestamps, output type, and resize", "[replay][host]"
             const auto intrinsics = frame->transformation.getIntrinsicMatrix();
             CHECK(closeTo(intrinsics[0][0], 160.0, 0.01));
             CHECK(closeTo(intrinsics[1][1], 160.0, 0.01));
-            CHECK(closeTo(intrinsics[0][2], 160.0, 0.01));
-            CHECK(closeTo(intrinsics[1][2], 120.0, 0.01));
+            CHECK(closeTo(intrinsics[0][2], 159.75, 0.01));
+            CHECK(closeTo(intrinsics[1][2], 119.75, 0.01));
         }
     }
     {

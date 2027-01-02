@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "depthai/depthai.hpp"
+#include "depthai/utility/ImageManipImpl.hpp"
 
 namespace {
 void runRotatedCoverageTest(bool runOnHost, bool distorted = false) {
@@ -316,8 +317,11 @@ void runTurnedSourceTest(bool runOnHost) {
             }
         }
         cv::Mat turned;
-        cv::warpPerspective(
-            plain, turned, dai::matrix::matrix3x3ToCvMat(turnedTransformation.getMatrix()), plain.size(), isDepth ? cv::INTER_NEAREST : cv::INTER_LINEAR);
+        cv::warpPerspective(plain,
+                            turned,
+                            dai::matrix::matrix3x3ToCvMat(dai::impl::atPixelCenters(turnedTransformation.getMatrix())),
+                            plain.size(),
+                            isDepth ? cv::INTER_NEAREST : cv::INTER_LINEAR);
 
         dai::Pipeline pipeline(!runOnHost);
         auto align = pipeline.create<dai::node::Align>();
@@ -427,7 +431,8 @@ void runTurnedDistortedSourceTest(bool runOnHost) {
     };
     const auto shown = [&](const dai::ImgTransformation& transformation, const cv::Point2f& plainPixel) {
         std::vector<cv::Point2f> turned;
-        cv::perspectiveTransform(std::vector<cv::Point2f>{plainPixel}, turned, dai::matrix::matrix3x3ToCvMat(transformation.getMatrix()));
+        cv::perspectiveTransform(
+            std::vector<cv::Point2f>{plainPixel}, turned, dai::matrix::matrix3x3ToCvMat(dai::impl::atPixelCenters(transformation.getMatrix())));
         return turned[0].x >= 2.0f && turned[0].x <= W - 3.0f && turned[0].y >= 2.0f && turned[0].y <= H - 3.0f;
     };
 
@@ -440,7 +445,7 @@ void runTurnedDistortedSourceTest(bool runOnHost) {
         auto turnedTransformation = plainTransformation;
         if(turn.flip) turnedTransformation.addFlipHorizontal();
         if(turn.angle != 0.0f) turnedTransformation.addRotation(turn.angle, dai::Point2f(W / 2.0f, H / 2.0f, false));
-        const cv::Mat toTurned = dai::matrix::matrix3x3ToCvMat(turnedTransformation.getMatrix());
+        const cv::Mat toTurned = dai::matrix::matrix3x3ToCvMat(dai::impl::atPixelCenters(turnedTransformation.getMatrix()));
 
         for(const bool isDepth : {false, true}) {
             CAPTURE(isDepth);

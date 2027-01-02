@@ -164,8 +164,8 @@ void checkPixels(dai::ImgFrame& frame, const OutputCase& output) {
         CHECK(d == INPUT_D);
         CHECK(k[0][0] == Catch::Approx(INPUT_K[0][0] * output.scaleX).margin(0.01));
         CHECK(k[1][1] == Catch::Approx(INPUT_K[1][1] * output.scaleY).margin(0.01));
-        CHECK(k[0][2] == Catch::Approx(INPUT_K[0][2] * output.scaleX + output.offsetX).margin(0.01));
-        CHECK(k[1][2] == Catch::Approx(INPUT_K[1][2] * output.scaleY + output.offsetY).margin(0.01));
+        CHECK(k[0][2] == Catch::Approx((INPUT_K[0][2] + 0.5f) * output.scaleX - 0.5f + output.offsetX).margin(0.01));
+        CHECK(k[1][2] == Catch::Approx((INPUT_K[1][2] + 0.5f) * output.scaleY - 0.5f + output.offsetY).margin(0.01));
     }
     const auto detected = detectLandmarks(frame.getCvFrame());
     const auto predicted = project(k, d);

@@ -45,9 +45,10 @@ imgproc::UndistortParams undistortParams(const std::array<float, 9>& cameraMatri
     const auto& k = cameraMatrix;
     const auto& n = newCameraMatrix;
     imgproc::UndistortParams params;
-    params.camera = imgproc::Mat3({k[0] / scale, k[1], k[2] / scale, k[3], k[4] / scale, k[5] / scale, k[6], k[7], k[8]});
+    const float shift = 0.5f / scale - 0.5f;
+    params.camera = imgproc::Mat3({k[0] / scale, k[1], k[2] / scale + shift, k[3], k[4] / scale, k[5] / scale + shift, k[6], k[7], k[8]});
     params.distortion.assign(distCoeffs.begin(), distCoeffs.end());
-    params.newCamera = {n[0] / scale, n[1], n[2] / scale, n[3], n[4] / scale, n[5] / scale, n[6], n[7], n[8]};
+    params.newCamera = {n[0] / scale, n[1], n[2] / scale + shift, n[3], n[4] / scale, n[5] / scale + shift, n[6], n[7], n[8]};
     return params;
 }
 

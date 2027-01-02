@@ -34,7 +34,7 @@ void ImageManip::run() {
         [&](const ImageManipConfig& config, const ImgFrame& frame) {
             auto srcFrameSpecs = impl::getSrcFrameSpecs(frame.fb);
             manip.build(config.base, config.outputFrameType, srcFrameSpecs, frame.getType());
-            auto newCameraMatrix = impl::matmul(manip.getMatrix(), frame.transformation.getIntrinsicMatrix());
+            auto newCameraMatrix = impl::matmul(impl::atPixelCenters(manip.getMatrix()), frame.transformation.getIntrinsicMatrix());
             if(refine && config.base.undistort) {
                 manip.setDistortionRefinement(
                     refinements.find(static_cast<CameraBoardSocket>(frame.getInstanceNum()), frame.transformation.getDistortionCoefficients()));

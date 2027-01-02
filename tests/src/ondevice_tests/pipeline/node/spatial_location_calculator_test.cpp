@@ -220,8 +220,8 @@ TEST_CASE("SpatialLocationCalculator synthetic depth data test") {
 
         const float centerX = spec.roi.x + spec.roi.width / 2.0F;
         const float centerY = spec.roi.y + spec.roi.height / 2.0F;
-        const float expectedX = ((centerX - cx) / fx) * static_cast<float>(spec.depth);
-        const float expectedY = ((centerY - cy) / fy) * static_cast<float>(spec.depth);
+        const float expectedX = ((centerX - 0.5F - cx) / fx) * static_cast<float>(spec.depth);
+        const float expectedY = ((centerY - 0.5F - cy) / fy) * static_cast<float>(spec.depth);
         const float expectedZ = static_cast<float>(spec.depth);
 
         CHECK(spatialLoc.spatialCoordinates.x == Approx(expectedX).margin(5.0F));
@@ -313,8 +313,8 @@ TEST_CASE("Spatial keypoints support") {
 
     const float kp0DepthAvg = computeExpectedDepth(kp0x, kp0y);
     auto expectCoord = [&](int px, int py, float depthMm) {
-        const float expectedX = (static_cast<float>(px) - cx) * depthMm / fx;
-        const float expectedY = (static_cast<float>(py) - cy) * depthMm / fy;
+        const float expectedX = (static_cast<float>(px) - 0.5F - cx) * depthMm / fx;
+        const float expectedY = (static_cast<float>(py) - 0.5F - cy) * depthMm / fy;
         return std::array<float, 3>{expectedX, expectedY, depthMm};
     };
 
@@ -399,8 +399,8 @@ TEST_CASE("Spatial detections respect segmentation mask pixels") {
     const float cy = intrinsics[1][2];
     const float centerXpx = static_cast<float>(bboxStartX) + static_cast<float>(bboxWidth) / 2.0F;
     const float centerYpx = static_cast<float>(bboxStartY) + static_cast<float>(bboxHeight) / 2.0F;
-    const float expectedX = (centerXpx - cx) * expectedDepth / fx;
-    const float expectedY = (centerYpx - cy) * expectedDepth / fy;
+    const float expectedX = (centerXpx - 0.5F - cx) * expectedDepth / fx;
+    const float expectedY = (centerYpx - 0.5F - cy) * expectedDepth / fy;
     CHECK(spatialDetection.spatialCoordinates.x == Approx(expectedX).margin(1.0F));
     CHECK(spatialDetection.spatialCoordinates.y == Approx(expectedY).margin(1.0F));
 
@@ -695,7 +695,8 @@ TEST_CASE("Spatial detections remap depth to detection transformations") {
     INFO("RGB transformation matrix: " << formatMatrix(detectionTransformation.getMatrix()));
 
     const auto& spatialDetection = spatialDetections.detections.front();
-    const auto ray = dai::matrix::matVecMul(detectionTransformation.getIntrinsicMatrixInv(), {denormGtBbox.center.x, denormGtBbox.center.y, 1.0F});
+    const auto ray =
+        dai::matrix::matVecMul(detectionTransformation.getIntrinsicMatrixInv(), {denormGtBbox.center.x - 0.5F, denormGtBbox.center.y - 0.5F, 1.0F});
 
     const float expectedDepth = static_cast<float>(nearDepth);
     const float expectedX = ray[0] / ray[2] * expectedDepth;
@@ -812,8 +813,8 @@ TEST_CASE("Spatial keypoints can be disabled") {
     const float cy = intrinsics[1][2];
     const float centerXpx = static_cast<float>(bboxStartX + bboxWidth / 2.0F);
     const float centerYpx = static_cast<float>(bboxStartY + bboxHeight / 2.0F);
-    const float expectedX = (centerXpx - cx) * expectedZ / fx;
-    const float expectedY = (centerYpx - cy) * expectedZ / fy;
+    const float expectedX = (centerXpx - 0.5F - cx) * expectedZ / fx;
+    const float expectedY = (centerYpx - 0.5F - cy) * expectedZ / fy;
     REQUIRE(spatialDetection.spatialCoordinates.x == Approx(expectedX).margin(1.0F));
     REQUIRE(spatialDetection.spatialCoordinates.y == Approx(expectedY).margin(1.0F));
     REQUIRE(spatialDetection.spatialCoordinates.z == Approx(expectedZ).margin(1.0F));
@@ -954,8 +955,8 @@ TEST_CASE("Spatial coordinates of a turned image use its full intrinsic matrix")
     const float angle = angleDeg * static_cast<float>(M_PI) / 180.0F;
     const float plainX = std::cos(angle) * (u - 80.0F) + std::sin(angle) * (v - 60.0F) + 80.0F;
     const float plainY = -std::sin(angle) * (u - 80.0F) + std::cos(angle) * (v - 60.0F) + 60.0F;
-    const float expectedX = (plainX - 80.0F) * depthMm / 100.0F;
-    const float expectedY = (plainY - 60.0F) * depthMm / 100.0F;
+    const float expectedX = (plainX - 0.5F - 80.0F) * depthMm / 100.0F;
+    const float expectedY = (plainY - 0.5F - 60.0F) * depthMm / 100.0F;
 
     dai::SpatialLocationCalculatorConfig config;
     config.setCalculationAlgorithm(dai::SpatialLocationCalculatorAlgorithm::AVERAGE);

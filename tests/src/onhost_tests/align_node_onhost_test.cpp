@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "depthai/depthai.hpp"
+#include "depthai/utility/ImageManipImpl.hpp"
 #include "pipeline/utilities/Alignment/AlignGroup.hpp"
 #include "pipeline/utilities/Alignment/RectifiedBounds.hpp"
 
@@ -398,8 +399,11 @@ void runTurnedSourceTest(bool runOnHost) {
             }
         }
         cv::Mat turned;
-        cv::warpPerspective(
-            plain, turned, dai::matrix::matrix3x3ToCvMat(turnedTransformation.getMatrix()), plain.size(), isDepth ? cv::INTER_NEAREST : cv::INTER_LINEAR);
+        cv::warpPerspective(plain,
+                            turned,
+                            dai::matrix::matrix3x3ToCvMat(dai::impl::atPixelCenters(turnedTransformation.getMatrix())),
+                            plain.size(),
+                            isDepth ? cv::INTER_NEAREST : cv::INTER_LINEAR);
 
         dai::Pipeline pipeline(!runOnHost);
         auto align = pipeline.create<dai::node::Align>();
@@ -509,7 +513,8 @@ void runTurnedDistortedSourceTest(bool runOnHost) {
     };
     const auto shown = [&](const dai::ImgTransformation& transformation, const cv::Point2f& plainPixel) {
         std::vector<cv::Point2f> turned;
-        cv::perspectiveTransform(std::vector<cv::Point2f>{plainPixel}, turned, dai::matrix::matrix3x3ToCvMat(transformation.getMatrix()));
+        cv::perspectiveTransform(
+            std::vector<cv::Point2f>{plainPixel}, turned, dai::matrix::matrix3x3ToCvMat(dai::impl::atPixelCenters(transformation.getMatrix())));
         return turned[0].x >= 2.0f && turned[0].x <= W - 3.0f && turned[0].y >= 2.0f && turned[0].y <= H - 3.0f;
     };
 
@@ -522,7 +527,7 @@ void runTurnedDistortedSourceTest(bool runOnHost) {
         auto turnedTransformation = plainTransformation;
         if(turn.flip) turnedTransformation.addFlipHorizontal();
         if(turn.angle != 0.0f) turnedTransformation.addRotation(turn.angle, dai::Point2f(W / 2.0f, H / 2.0f, false));
-        const cv::Mat toTurned = dai::matrix::matrix3x3ToCvMat(turnedTransformation.getMatrix());
+        const cv::Mat toTurned = dai::matrix::matrix3x3ToCvMat(dai::impl::atPixelCenters(turnedTransformation.getMatrix()));
 
         for(const bool isDepth : {false, true}) {
             CAPTURE(isDepth);
@@ -753,7 +758,7 @@ TEST_CASE("Test ImageAlign gives the same output for a mirrored depth source on 
         const dai::Extrinsics sourceExtrinsics(identity, {baseline, 0.0f, 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
         const dai::ImgTransformation plainTransformation(SIZE, SIZE, k, dai::CameraModel::Perspective, {}, sourceExtrinsics);
         auto mirroredTransformation = plainTransformation;
-        mirroredTransformation.addFlipHorizontal().addTransformation({{{1, 0, -1}, {0, 1, 0}, {0, 0, 1}}});
+        mirroredTransformation.addFlipHorizontal();
 
         std::array<cv::Mat, 2> outputs;
         for(size_t i = 0; i < outputs.size(); ++i) {
@@ -863,7 +868,7 @@ TEST_CASE("Test alignment bounds of a turned source fall back to its footprint")
     const cv::Mat behind = (cv::Mat_<float>(3, 3) << std::cos(angle), 0, std::sin(angle), 0, 1, 0, -std::sin(angle), 0, std::cos(angle));
     const cv::Rect bounds =
         rectifiedBoundsOf({80, 40}, turnedK, {}, identity, {80, 40}, dai::matrix::matrix3x3ToCvMat(k), behind, rectifiedCameraMatrixOf(turnedK));
-    const cv::Rect expected(20, -20, 40, 80);
+    const cv::Rect expected(19, -20, 40, 80);
     CAPTURE(bounds);
     CHECK(std::abs(bounds.x - expected.x) <= 1);
     CHECK(std::abs(bounds.y - expected.y) <= 1);
@@ -902,7 +907,7 @@ bool checkTurnedSourceMaps(unsigned seed) {
     if(coin()) turned.addScale(float(uniform(0.5, 2.0)), float(uniform(0.5, 2.0)));
     if(coin()) turned.addTransformation({{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {float(uniform(-1e-4, 1e-4)), float(uniform(-1e-4, 1e-4)), 1.0f}}});
     const cv::Mat plainK = dai::matrix::matrix3x3ToCvMat(k), turnedK = dai::matrix::matrix3x3ToCvMat(turned.getIntrinsicMatrix());
-    const cv::Mat toTurned = dai::matrix::matrix3x3ToCvMat(turned.getMatrix());
+    const cv::Mat toTurned = dai::matrix::matrix3x3ToCvMat(dai::impl::atPixelCenters(turned.getMatrix()));
     const cv::Mat distortionMat(distortion, true);
     const cv::Mat identity = cv::Mat::eye(3, 3, CV_32F);
     const auto plainToTurned = [&](const std::vector<cv::Point2f>& plain) {

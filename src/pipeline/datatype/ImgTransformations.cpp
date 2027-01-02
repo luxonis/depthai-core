@@ -194,10 +194,10 @@ std::array<std::array<float, 3>, 3> ImgTransformation::getSourceIntrinsicMatrixI
     return sourceIntrinsicMatrixInv;
 }
 std::array<std::array<float, 3>, 3> ImgTransformation::getIntrinsicMatrix() const {
-    return matrix::matMul(transformationMatrix, sourceIntrinsicMatrix);
+    return matrix::matMul(impl::atPixelCenters(transformationMatrix), sourceIntrinsicMatrix);
 }
 std::array<std::array<float, 3>, 3> ImgTransformation::getIntrinsicMatrixInv() const {
-    return matrix::matMul(sourceIntrinsicMatrixInv, transformationMatrixInv);
+    return matrix::matMul(sourceIntrinsicMatrixInv, impl::atPixelCenters(transformationMatrixInv));
 }
 float ImgTransformation::getDFov(bool source) const {
     float fovWidth = source ? srcWidth : width;
@@ -508,7 +508,7 @@ dai::Point2f ImgTransformation::project3DPoint(const dai::Point3f& point3f) cons
     const float x = point3f.x / point3f.z;
     const float y = point3f.y / point3f.z;
     const auto distorted = distortPoint({x, y, 1.0f}, distortionModel, distortionCoefficients);
-    const auto projected = matrix::dehomogenizePoint3(matrix::matVecMul(getIntrinsicMatrix(), distorted));
+    const auto projected = matrix::dehomogenizePoint3(matrix::matVecMul(pointCameraMatrix(*this), distorted));
     return {projected[0], projected[1]};
 }
 

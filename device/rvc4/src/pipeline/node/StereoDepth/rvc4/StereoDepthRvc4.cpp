@@ -1203,7 +1203,13 @@ void StereoDepth::_ThreadPostProcessing() {
                     throw std::runtime_error("Unsupported alignment type");
             }
             if(decimationApplied) {
-                alignTransformation.addScale(1.0f / decimationFactor, 1.0f / decimationFactor);
+                const float scale = 1.0f / decimationFactor;
+                alignTransformation.addScale(scale, scale);
+                using DecimationMode = StereoDepthConfig::PostProcessing::DecimationFilter::DecimationMode;
+                if(stereoConfig->postProcessing.decimationFilter.decimationMode == DecimationMode::PIXEL_SKIPPING) {
+                    const float firstPixel = 0.5f * (1 - scale);
+                    alignTransformation.addTransformation({{{1, 0, firstPixel}, {0, 1, firstPixel}, {0, 0, 1}}});
+                }
                 alignTransformation.setSize(disparityFrame->getWidth(), disparityFrame->getHeight());
             }
 

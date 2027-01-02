@@ -313,6 +313,7 @@ TEST_CASE("Rectification preserves RGB and BGR formats through bypass and remapp
         if(resize) {
             target.row(0) *= alpha ? 31.f / 63.f : 0.5f;
             target.row(1) *= alpha ? 23.f / 47.f : 0.5f;
+            if(!alpha) target.col(2).rowRange(0, 2) -= 0.25f;
         }
         const cv::Size outputSize = resize ? cv::Size(32, 24) : pixels.size();
         cv::Mat mapX, mapY, expected;
@@ -655,8 +656,12 @@ TEST_CASE("Rectification forwards already rectified frames and resumes remapping
         rotationLeft.convertTo(rotationLeft, CV_32F);
         rotationRight.convertTo(rotationRight, CV_32F);
         cv::Mat target = cameraLeft.clone();
-        target.row(0) *= static_cast<float>(outputSize.width) / static_cast<float>(inputSize.width);
-        target.row(1) *= static_cast<float>(outputSize.height) / static_cast<float>(inputSize.height);
+        const float scaleX = static_cast<float>(outputSize.width) / static_cast<float>(inputSize.width);
+        const float scaleY = static_cast<float>(outputSize.height) / static_cast<float>(inputSize.height);
+        target.row(0) *= scaleX;
+        target.row(1) *= scaleY;
+        target.at<float>(0, 2) += 0.5f * (scaleX - 1);
+        target.at<float>(1, 2) += 0.5f * (scaleY - 1);
         auto reference = [&](const cv::Mat& pixels, const cv::Mat& camera, const cv::Mat& rotation) {
             cv::Mat mapX, mapY, expected;
             cv::initUndistortRectifyMap(camera, distortion, rotation, target, outputSize, CV_32FC1, mapX, mapY);

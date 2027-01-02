@@ -1,7 +1,7 @@
 #include "rig.hpp"
 
 namespace {
-constexpr double FIXED_POINT_OF_RESIZE = 0;
+constexpr double FIXED_POINT_OF_RESIZE = -0.5;
 cv::Vec2d project(const Rows& k, const cv::Vec3d& p) {
     return {(static_cast<double>(k[0][0]) * p[0] + static_cast<double>(k[0][1]) * p[1]) / p[2] + k[0][2], static_cast<double>(k[1][1]) * p[1] / p[2] + k[1][2]};
 }
