@@ -11,6 +11,7 @@
 #include <random>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 #include "utility/ImgFrameView.hpp"
@@ -439,7 +440,7 @@ bool EventsManager::fetchConfigurationLimits(const bool retryOnFail) {
             cpr::Url{requestUrl},
             cpr::Header{header},
             cpr::VerifySsl(verifySsl),
-            cpr::DebugCallback{[](cpr::DebugCallback::InfoType type, std::string data, intptr_t) {
+            cpr::DebugCallback{[](cpr::DebugCallback::InfoType type, std::string_view data, intptr_t) {
                 if(type == cpr::DebugCallback::InfoType::TEXT) {
                     logger::debug("libcurl debug: TEXT: {}", data);
                 } else if(type == cpr::DebugCallback::InfoType::HEADER_IN) {

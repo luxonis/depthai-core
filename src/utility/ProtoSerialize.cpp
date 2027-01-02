@@ -32,7 +32,7 @@
                     throw std::runtime_error("Failed to get protobuf descriptor");           \
                 }                                                                            \
                 ProtoSerializable::SchemaPair schemaPair;                                    \
-                schemaPair.schemaName = descriptor->full_name();                             \
+                schemaPair.schemaName = std::string(descriptor->full_name());                \
                 schemaPair.schema = serializeFdSet(descriptor);                              \
                 return schemaPair;                                                           \
             }();                                                                             \
@@ -61,8 +61,7 @@ static std::string serializeFdSet(const google::protobuf::Descriptor* toplevelDe
         next->CopyTo(fdSet.add_file());
         for(int i = 0; i < next->dependency_count(); ++i) {
             const auto& dep = next->dependency(i);
-            if(seenDependencies.find(dep->name()) == seenDependencies.end()) {
-                seenDependencies.insert(dep->name());
+            if(seenDependencies.insert(std::string(dep->name())).second) {
                 toAdd.push(dep);
             }
         }

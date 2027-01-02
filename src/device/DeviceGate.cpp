@@ -36,6 +36,7 @@ const int DEFAULT_PORT{11492};
 const int gateTimeout = 2000;
 const int gateFileTimeout = 60000;  // The gate compresses the crash dump before it answers GET_FILE; an unread response blocks the next requests
 const auto gateSessionEndTimeout = std::chrono::seconds(30);  // Lets the gate stop an unresponsive firmware; without a limit close() hangs
+constexpr size_t maxDownloadSize = 1024ULL * 1024 * 1024;  // cpp-httplib caps responses at 100 MB by default; crash dumps can be larger
 
 enum USBRequestID_t {
     RESPONSE_OK,
@@ -117,6 +118,7 @@ DeviceGate::DeviceGate(const DeviceInfo& deviceInfo) : deviceInfo(deviceInfo) {
 DeviceGate::HTTPImpl::HTTPImpl(DeviceInfo deviceInfo) {
     pimpl->cli = std::make_unique<httplib::Client>(deviceInfo.name, DEFAULT_PORT);
     pimpl->cli->set_read_timeout(60);  // 60 seconds timeout to allow for compressing the crash dumps without async
+    pimpl->cli->set_payload_max_length(maxDownloadSize);
 #ifdef SO_NOSIGPIPE
     pimpl->cli->set_socket_options([](socket_t sock) {  // cpp-httplib sends with flags 0: on macOS a send on a reset connection raises SIGPIPE
         int enable = 1;
@@ -220,7 +222,7 @@ bool DeviceGate::HTTPImpl::createSession(
             }
 
             // TODO(themarpe) - Inefficient
-            httplib::MultipartFormDataItems items = {
+            httplib::UploadFormDataItems items = {
                 {"file", std::string(package.begin(), package.end()), "depthai-device-kb-fwp.tar.xz", "application/octet-stream"},
             };
 

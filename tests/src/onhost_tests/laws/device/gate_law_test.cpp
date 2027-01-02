@@ -33,7 +33,7 @@ struct FakeGate {
             std::lock_guard<std::mutex> lock(mutex);
             add(r);
             if(r.matches[1] != "s" + std::to_string(number)) return a.status = 404, a.set_content("no such session", "text/plain");
-            if(r.matches[2] == "fwp") upload = r.get_file_value("file").content;
+            if(r.matches[2] == "fwp") upload = r.form.get_file("file").content;
             if(r.matches[2] == "start" && !startError.empty()) return a.status = 500, a.set_content(startError + " \r\n", "text/plain");
             if(r.matches[2] == "start") state = "RUNNING";
             if(r.matches[2] == "destroy") state = "DESTROYED";

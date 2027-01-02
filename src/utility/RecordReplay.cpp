@@ -23,7 +23,7 @@ namespace utility {
 void fdSetInternal(google::protobuf::FileDescriptorSet& fd_set, std::unordered_set<std::string>& files, const google::protobuf::FileDescriptor* fd) {
     for(int i = 0; i < fd->dependency_count(); ++i) {
         const auto* dep = fd->dependency(i);
-        auto [_, inserted] = files.insert(dep->name());
+        auto [_, inserted] = files.insert(std::string(dep->name()));
         if(!inserted) continue;
         fdSetInternal(fd_set, files, fd->dependency(i));
     }
