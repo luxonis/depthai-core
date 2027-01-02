@@ -320,3 +320,17 @@ TEST_CASE("depth: an invalid argument throws std::runtime_error with the functio
     REQUIRE_THROWS_WITH(dai::imgproc::decimate(img.view(), img.view(), 0, dai::imgproc::DecimationMode::NonZeroMean),
                         Catch::Matchers::ContainsSubstring("decimate"));
 }
+
+TEST_CASE("depth: the depth of a smaller disparity is never smaller and stops at 65535", "[imgproc][depth]") {
+    std::vector<std::uint16_t> table(dai::imgproc::depthTableSize);
+    for(const float numerator : {60000.0f, 6000.0f, 75.0f}) {
+        INFO("numerator " << numerator);
+        dai::imgproc::disparityTable(numerator, 8, table.data());
+        CHECK(table[0] == 0);
+        for(std::size_t d = 1; d + 1 < table.size(); ++d) {
+            INFO("disparity " << d);
+            REQUIRE(table[d] >= table[d + 1]);
+        }
+        CHECK(table[1] == std::min(65535.0f, numerator * 16 * 8));
+    }
+}

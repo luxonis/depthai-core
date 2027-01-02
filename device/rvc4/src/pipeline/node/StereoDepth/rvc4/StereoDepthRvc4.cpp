@@ -1232,12 +1232,8 @@ void StereoDepth::_ThreadPostProcessing(const WorkerScope& workers) {
                     auto outDepthFrame = AcceleratorMemory::convert(depthFrame->data);
 
                     if(dspConfig.scaleFactor != scaleFactor || (dspConfig.fixedNumerator != fixedNumerator)) {
-                        uint16_t* disp2depthLUT = dspConfig.disp2depthLUT;
                         logger->debug("Generating disparity to depth LUT..");
-                        disp2depthLUT[0] = 0;
-                        for(int i = 1; i < 65536; i++) {
-                            disp2depthLUT[i] = fixedNumerator * 16 * scaleFactor / i;
-                        }
+                        imgproc::disparityTable(fixedNumerator, scaleFactor, dspConfig.disp2depthLUT);
                     }
                     dspConfig.width = disparityFrame->getWidth();
                     dspConfig.height = disparityFrame->getHeight();

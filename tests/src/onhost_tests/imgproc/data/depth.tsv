@@ -56,10 +56,10 @@ depth/combine/18x7	307b8d5adebbed80
 depth/combine/17x7	cbb9b941b5d188d1
 depth/combine/3x7	875f3e4a2f2ba75a
 depth/combine/641x400	a1fec42e837f861d
-depth/disparity_u16/18x7	4f9915ccec84c86d
+depth/disparity_u16/18x7	ef7800ee863fefbd
 depth/disparity_u16/negative	1659f46363b364d3
 depth/disparity_u16/huge	d7e37207541cc39f
-depth/disparity_u16/640x400	2f08c3e3b97cc863
+depth/disparity_u16/640x400	1e1656d7d7297ea7
 depth/disparity_f32/18x7	e5f99ffccf15d341
 depth/disparity_f32/negative	7ea7da1b9d21f9e1
 depth/disparity_f32/huge	1659f46363b364d3
