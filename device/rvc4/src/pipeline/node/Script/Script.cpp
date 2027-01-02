@@ -8,6 +8,7 @@
 
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/node/Script.hpp"
+#include "utilities/OSUtils.hpp"
 
 namespace py = pybind11;
 extern "C" void depthai_bindings_init();
@@ -32,7 +33,7 @@ void Script::buildStage1() {
 
         {
             auto depthaiModule = py::module_::import("depthai");
-            depthaiModule.attr("__device_id__") = std::string("serialtodo");
+            depthaiModule.attr("__device_id__") = getSerialNumber();
             depthaiModule.attr("__version__") = std::string(DEPTHAI_DEVICE_KB_FINAL_VERSION);
             depthaiModule.attr("__device_rvc4_version__") = std::string(DEPTHAI_DEVICE_KB_FINAL_VERSION);
 
