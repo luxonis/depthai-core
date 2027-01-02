@@ -91,7 +91,7 @@ void ImgDetectionsT<DetectionT>::setCvSegmentationMask(cv::Mat mask) {
             dataVec.insert(dataVec.end(), mask.ptr(i), mask.ptr(i) + mask.cols * mask.elemSize());
         }
     } else {
-        dataVec.insert(dataVec.begin(), mask.datastart, mask.dataend);
+        dataVec.insert(dataVec.begin(), mask.data, mask.data + mask.total() * mask.elemSize());
     }
     setData(std::move(dataVec));
     this->segmentationMaskWidth = mask.cols;
