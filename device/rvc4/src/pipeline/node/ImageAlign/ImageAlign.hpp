@@ -61,6 +61,7 @@ class ImageAlign : public ::dai::node::ImageAlign {
     std::shared_ptr<Pool<ImgFrame>> up_plgWarpPool1, up_plgWarpPool2;
 
     imgproc::Image map_x_1, map_y_1;
+    imgproc::Image unshiftedMapX1;
     imgproc::Image map_x_2, map_y_2;
     std::vector<float> rectifiedRayZ;
     std::vector<float> alignedDepthScales;

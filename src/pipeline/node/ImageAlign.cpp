@@ -147,6 +147,7 @@ void ImageAlign::run() {
     int alignHeight;
 
     imgproc::Image map_x_1, map_y_1;
+    imgproc::Image unshiftedMapX1;
     imgproc::Image map_x_2, map_y_2;
     detail::FrameMap frameMap1, frameMap2;
     bool frameMapsDirty = true;
@@ -211,6 +212,7 @@ void ImageAlign::run() {
         targetCamMatrix[1][2] -= bounds.y;
 
         initUndistortMap(M1, depthDistortionCoefficients, R1, targetCamMatrix, rectifiedSize, map_x_1, map_y_1);
+        imgproc::copy(map_x_1.view(), imgproc::ensureImage(unshiftedMapX1, rectifiedSize.width, rectifiedSize.height, imgproc::Elem::F32, 1));
 
         const auto newR = product(R2, productTransposedB(depthToAlignRotation, R1));
         const auto newT = productTransposedB(R2, T);
@@ -387,7 +389,8 @@ void ImageAlign::run() {
         if(currentShiftFactor != 0) {
             depthMapsDirty = true;
             frameMapsDirty = true;
-            shiftMesh(map_x_1, -currentShiftFactor);
+            imgproc::copy(unshiftedMapX1.view(), map_x_1.view());
+            shiftMesh(map_x_1, -constantShiftFactor);
         }
 
         previousShiftFactor = constantShiftFactor;
