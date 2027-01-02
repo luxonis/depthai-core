@@ -1289,8 +1289,9 @@ void Camera::buildStage2() {
                     }
                 }
 #ifndef FSYNC_DONT_WRITE
-                FsyncController::getInstance().setFps(fsyncExtOut, wantedStmFps);
+                // Register first, so setFps() already writes the strobe duty (not the fsync duty) to this pin
                 FsyncController::getInstance().registerChannelForExposureUpdates(fsyncExtOut);
+                FsyncController::getInstance().setFps(fsyncExtOut, wantedStmFps);
 #endif
                 logger->info("This device is a FSync master!");
             } else if(fsyncRole == dai::ExternalFrameSyncRole::SLAVE) {

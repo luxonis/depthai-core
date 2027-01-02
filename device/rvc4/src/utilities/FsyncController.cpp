@@ -339,11 +339,15 @@ void FsyncController::setFps(int id, float fps) {
     if(desc.isFsyncStm) {
         DAI_CHECK_V(stmFd >= 0, "Failed to open the fsync-stm device");
 
+        // The external strobe output drives a light (active while the line is low, polarity 0). The fsync duty
+        // (8/2048) would hold the light on for ~99.6 % of each frame until the first exposure update arrives,
+        // so start that pin at the strobe duty instead.
+        const bool isStrobePin = m_enableExternalStrobe && m_updatedChannels.count(id) > 0;
         struct fsync_stm_ioctl_pin_data ioctl_data = {
             .id = id,
             .fps = *((int*)&fps),
             .polarity = 0,
-            .duty = getDutyCycle(stmFd),
+            .duty = isStrobePin ? getExternalStrobeDuty(fps) : getDutyCycle(stmFd),
             .locked = false,
         };
 
@@ -576,6 +580,16 @@ void FsyncController::updateStmLedExposure(uint32_t exposureNs) {
     }
 }
 
+int FsyncController::getExternalStrobeDuty(float fps) const {
+    const int maxDuty = std::min(2048, static_cast<int>(ceil(m_strobeMaxDutyCycle * 2048.f)));
+    const int minDuty = std::max(0, static_cast<int>(floor(m_strobeMinDutyCycle * 2048.f)));
+    if(!m_lastExternalStrobeExposureNs.has_value() || fps <= 0.f) {
+        return maxDuty;  // No exposure known yet: shortest light pulse the limits allow
+    }
+    int duty = 2048 - static_cast<int>(round(2048.f * float(*m_lastExternalStrobeExposureNs) * 1e-9 * fps));
+    return std::max(minDuty, std::min(maxDuty, duty));
+}
+
 void FsyncController::updateExternalStrobeExposure(uint32_t exposureNs) {
     if (!m_enableExternalStrobe) {
         return;
@@ -585,15 +599,11 @@ void FsyncController::updateExternalStrobeExposure(uint32_t exposureNs) {
 
     DAI_CHECK_V(stmFd >= 0, "Failed to open the fsync-stm device");
     
+    m_lastExternalStrobeExposureNs = exposureNs;
     for (auto id : m_updatedChannels) {
         float fps = getFps(id);
+        int duty = getExternalStrobeDuty(fps);
 
-        int duty = static_cast<int>(round(2048.f * float(exposureNs) * 1e-9 * fps));
-        duty = 2048 - duty;
-
-        duty = std::min(static_cast<int>(ceil(m_strobeMaxDutyCycle * 2048.f)), duty);
-        duty = std::max(static_cast<int>(floor(m_strobeMinDutyCycle * 2048.f)), duty);
-        
         struct fsync_stm_ioctl_pin_data ioctl_data = {
             .id = id,
             .fps = *((int*)&fps),

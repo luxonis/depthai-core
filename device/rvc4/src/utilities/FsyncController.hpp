@@ -70,6 +70,7 @@ class FsyncController {
     float m_strobeMinDutyCycle;
     float m_strobeMaxDutyCycle;
     bool m_enableExternalStrobe;
+    std::optional<uint32_t> m_lastExternalStrobeExposureNs;
 
     std::optional<CameraExposureMaster> m_ledExposureMasterCamera;
     std::optional<CameraExposureMaster> m_externalStrobeExposureMasterCamera;
@@ -161,6 +162,7 @@ class FsyncController {
 
     void updateStmLedExposure(uint32_t exposureNs);
     void updateExternalStrobeExposure(uint32_t exposureNs);
+    int getExternalStrobeDuty(float fps) const;  // Light-on pulse = last exposure, clamped to the strobe limits
 };
 
 }  // namespace gate
