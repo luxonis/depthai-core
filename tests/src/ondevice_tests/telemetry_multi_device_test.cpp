@@ -140,10 +140,10 @@ subprocess::env_map_t makeChildEnv(const std::filesystem::path& tempHome) {
     };
 }
 
-ChildResult collectChildResult(subprocess::Popen& proc, bool wasKilled) {
+ChildResult collectChildResult(subprocess::Popen& proc, int status, bool wasKilled) {
     auto childOutput = proc.communicate();
     return {
-        proc.retcode(),
+        status,
         std::string(childOutput.first.buf.begin(), childOutput.first.buf.end()),
         std::string(childOutput.second.buf.begin(), childOutput.second.buf.end()),
         wasKilled,
@@ -257,7 +257,7 @@ std::vector<ReceivedRequest> runTelemetryScenario() {
         }
     }
 
-    const auto childResult = collectChildResult(proc, childKilled);
+    const auto childResult = collectChildResult(proc, status, childKilled);
     CAPTURE(childResult.status);
     CAPTURE(childResult.wasKilled);
     INFO("Child stdout:\n" << childResult.stdoutText);

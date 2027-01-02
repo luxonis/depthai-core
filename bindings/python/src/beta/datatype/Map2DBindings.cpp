@@ -1,12 +1,7 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-#include <pybind11/stl.h>
-
 #include <cstring>
 
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/Map2D.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_beta_map2d(pybind11::module& m, void* pCallstack) {
     using namespace dai;

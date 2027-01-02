@@ -3,15 +3,12 @@
 #include <memory>
 #include <stack>
 #include <thread>
-#include <unordered_map>
 
 #include "Common.hpp"
 #include "depthai/pipeline/DeviceNode.hpp"
 #include "depthai/pipeline/DeviceNodeGroup.hpp"
 #include "depthai/pipeline/InputQueue.hpp"
-#include "depthai/pipeline/Node.hpp"
 #include "depthai/pipeline/NodeGroup.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/ThreadedNode.hpp"
 #include "depthai/pipeline/node/internal/XLinkIn.hpp"
 #include "depthai/pipeline/node/internal/XLinkInHost.hpp"
@@ -19,7 +16,6 @@
 #include "depthai/pipeline/node/internal/XLinkOutHost.hpp"
 #include "hedley/hedley.h"
 #include "pipeline/ThreadedNodeImpl.hpp"
-#include "pybind11/stl_bind.h"
 
 thread_local std::stack<dai::Pipeline*> implicitPipelines;
 dai::Pipeline* getImplicitPipeline() {

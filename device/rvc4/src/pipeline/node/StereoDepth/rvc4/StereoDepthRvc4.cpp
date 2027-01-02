@@ -185,13 +185,6 @@ void StereoDepth::_ThreadWarp() {
     if(enableRectification) {
         rectifiedFrameLeftPool = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outRectifiedFrameSize);
         rectifiedFrameRightPool = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outRectifiedFrameSize);
-
-        if(rectifiedFrameLeftPool == nullptr) {
-            throw std::runtime_error(fmt::format("Stereo allocation error for rectified left frame pool"));
-        }
-        if(rectifiedFrameRightPool == nullptr) {
-            throw std::runtime_error(fmt::format("Stereo allocation error for rectified right frame pool"));
-        }
     }
 
     uint32_t currentEepromId = getParentPipeline().getEepromId();
@@ -272,20 +265,12 @@ void StereoDepth::_ThreadWarp() {
             rectifiedLeftFrame->setWidth(outFrameWidth);
             rectifiedLeftFrame->setHeight(outFrameHeight);
             rectifiedLeftFrame->setType(dai::ImgFrame::Type::RAW8);
-            if(rectifiedLeftFrame->data == nullptr) {
-                logger->error("Stereo allocation error: {}, skipping frame!", __LINE__);
-                continue;
-            }
 
             rectifiedRightFrame = rectifiedFrameRightPool->get();
             rectifiedRightFrame->setMetadata(*rightIn);
             rectifiedRightFrame->setWidth(outFrameWidth);
             rectifiedRightFrame->setHeight(outFrameHeight);
             rectifiedRightFrame->setType(dai::ImgFrame::Type::RAW8);
-            if(rectifiedRightFrame->data == nullptr) {
-                logger->error("Stereo allocation error: {}, skipping frame!", __LINE__);
-                continue;
-            }
 
             tWarpAllocationEnd = steady_clock::now();
             tStartWarp = tWarpAllocationEnd;
@@ -440,10 +425,6 @@ void StereoDepth::_ThreadStereo() {
         disparityFrame->setHeight(outFrameHeight);
         disparityFrame->setType(dai::ImgFrame::Type::RAW16);
         disparityFrame->fb.stride = disparityFrame->fb.width * disparityFrame->fb.bytesPP;
-        if(disparityFrame->data == nullptr) {
-            logger->error("Stereo allocation error: {}, skipping frame!", __LINE__);
-            continue;
-        }
 
         std::shared_ptr<dai::ImgFrame> confidenceFrame = confidenceFramePool->get();
         confidenceFrame->setMetadata(*referenceFrame);
@@ -451,10 +432,6 @@ void StereoDepth::_ThreadStereo() {
         confidenceFrame->setHeight(outFrameHeight);
         confidenceFrame->setType(dai::ImgFrame::Type::RAW8);
         confidenceFrame->fb.stride = confidenceFrame->fb.width * confidenceFrame->fb.bytesPP;
-        if(confidenceFrame->data == nullptr) {
-            logger->error("Stereo allocation error: {}, skipping frame!", __LINE__);
-            continue;
-        }
 
         bool newConfig = false;
         std::shared_ptr<StereoDepthConfig> pConfig;
@@ -613,10 +590,6 @@ void StereoDepth::_ThreadStereo() {
             disparityFrameSecondary->setHeight(outFrameHeight);
             disparityFrameSecondary->setType(dai::ImgFrame::Type::RAW16);
             disparityFrameSecondary->fb.stride = disparityFrameSecondary->fb.width * disparityFrameSecondary->fb.bytesPP;
-            if(disparityFrameSecondary->data == nullptr) {
-                logger->error("Stereo allocation error: {}, skipping frame!", __LINE__);
-                continue;
-            }
 
             if(!confidenceFramePool_RL) {
                 confidenceFramePool_RL = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outConfidenceFrameSize);
@@ -627,10 +600,6 @@ void StereoDepth::_ThreadStereo() {
             confidenceFrameSecondary->setHeight(outFrameHeight);
             confidenceFrameSecondary->setType(dai::ImgFrame::Type::RAW8);
             confidenceFrameSecondary->fb.stride = disparityFrameSecondary->fb.width * disparityFrameSecondary->fb.bytesPP;
-            if(confidenceFrameSecondary->data == nullptr) {
-                logger->error("Stereo allocation error: {}, skipping frame!", __LINE__);
-                continue;
-            }
 
             stereoDepth.Run(primarySearchR2L ? rectifiedLeftFrame : rectifiedRightFrame,
                             primarySearchR2L ? rectifiedRightFrame : rectifiedLeftFrame,
@@ -708,10 +677,6 @@ void StereoDepth::_ThreadStereo() {
             disparityFrameDs->setHeight(outFrameHeight / 2);
             disparityFrameDs->setType(dai::ImgFrame::Type::RAW16);
             disparityFrameDs->fb.stride = disparityFrameDs->fb.width * disparityFrameDs->fb.bytesPP;
-            if(disparityFrameDs->data == nullptr) {
-                logger->error("Stereo allocation error: {}, skipping frame!", __LINE__);
-                continue;
-            }
 
             confidenceFrameDs = confidenceDsFramePool->get();
             confidenceFrameDs->setMetadata(*referenceFrame);
@@ -719,10 +684,6 @@ void StereoDepth::_ThreadStereo() {
             confidenceFrameDs->setHeight(outFrameHeight / 2);
             confidenceFrameDs->setType(dai::ImgFrame::Type::RAW8);
             confidenceFrameDs->fb.stride = confidenceFrameDs->fb.width * confidenceFrameDs->fb.bytesPP;
-            if(confidenceFrameDs->data == nullptr) {
-                logger->error("Stereo allocation error: {}, skipping frame!", __LINE__);
-                continue;
-            }
 
             logger->debug("Waiting for DS..");
 
@@ -773,10 +734,6 @@ void StereoDepth::_ThreadStereo() {
             disparityFrameDsSecondary->setHeight(outFrameHeight / 2);
             disparityFrameDsSecondary->setType(dai::ImgFrame::Type::RAW16);
             disparityFrameDsSecondary->fb.stride = disparityFrameDsSecondary->fb.width * disparityFrameDsSecondary->fb.bytesPP;
-            if(disparityFrameDsSecondary->data == nullptr) {
-                logger->error("Stereo allocation error: {}, skipping frame!", __LINE__);
-                continue;
-            }
 
             auto confidenceFrameDsSecondary = confidenceDsFramePool_RL->get();
             confidenceFrameDsSecondary->setMetadata(*referenceFrame);
@@ -784,10 +741,6 @@ void StereoDepth::_ThreadStereo() {
             confidenceFrameDsSecondary->setHeight(outFrameHeight / 2);
             confidenceFrameDsSecondary->setType(dai::ImgFrame::Type::RAW8);
             confidenceFrameDsSecondary->fb.stride = confidenceFrameDsSecondary->fb.width * confidenceFrameDsSecondary->fb.bytesPP;
-            if(confidenceFrameDsSecondary->data == nullptr) {
-                logger->error("Stereo allocation error: {}, skipping frame!", __LINE__);
-                continue;
-            }
 
             if(latestConfig->algorithmControl.enableSwLeftRightCheck) {
                 stereoConfigDs.eSearchDir = primarySearchR2L ? StereoSearchDir::L2R : StereoSearchDir::R2L;
@@ -1181,10 +1134,6 @@ void StereoDepth::_ThreadPostProcessing() {
                         decimatedDisparity->setHeight(postDecimationHeight);
                         decimatedDisparity->setType(dai::ImgFrame::Type::RAW16);
                         decimatedDisparity->fb.stride = decimatedDisparity->fb.width * decimatedDisparity->fb.bytesPP;
-                        if(decimatedDisparity->data == nullptr) {
-                            logger->error("Stereo allocation error: {}, skipping frame!", __LINE__);
-                            continue;
-                        }
                         decimatedDisparity->data->setSize(decimatedDisparitySize);
 
                         logger->debug("Executing decimation filter..");
@@ -1272,10 +1221,6 @@ void StereoDepth::_ThreadPostProcessing() {
                 std::shared_ptr<dai::ImgFrame> depthFrame = depthFramePool->get();
                 depthFrame->setMetadata(*disparityFrame);
                 depthFrame->setType(dai::ImgFrame::Type::RAW16);
-                if(depthFrame->data == nullptr) {
-                    logger->error("Stereo post-processing allocation error: {}, skipping frame!", __LINE__);
-                    continue;
-                }
                 depthFrame->data->setSize(static_cast<size_t>(depthFrame->getWidth()) * depthFrame->getHeight() * sizeof(uint16_t));
 
                 auto startTimer = high_resolution_clock::now();

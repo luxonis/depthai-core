@@ -22,6 +22,7 @@ constexpr std::size_t kMaxDet = 300;
 constexpr double kMaxWh = 7680.0;
 constexpr double kFullBoxIouThres = 0.9;
 constexpr std::int64_t kBorderThres = 20;
+constexpr std::size_t MAX_SEGMENTATION_INSTANCES = 255;
 
 struct Candidate {
     double cx = 0.0, cy = 0.0, w = 0.0, h = 0.0;
@@ -528,13 +529,18 @@ FastsamResult computeFastsamMask(const std::vector<ClassificationUtils::ShapedTe
     result.width = width;
     result.height = height;
 
-    const std::vector<DetectionRow> rows =
+    std::vector<DetectionRow> rows =
         decodeFastsamOutput(yoloOutputs, static_cast<std::int64_t>(height), static_cast<std::int64_t>(width), confThreshold, iouThreshold, numClasses);
 
     if(rows.empty()) {
         result.mergedMask.assign(height * width, 255);
         result.maskCount = 0;
         return result;
+    }
+
+    if(promptConfig.prompt == "everything" && rows.size() > MAX_SEGMENTATION_INSTANCES) {
+        result.ignoredInstances = rows.size() - MAX_SEGMENTATION_INSTANCES;
+        rows.resize(MAX_SEGMENTATION_INSTANCES);
     }
 
     DAI_CHECK_V(protos.dims.size() == 4, "FastSAM protos output must be a 4D NCHW tensor, got {} dimensions.", protos.dims.size());

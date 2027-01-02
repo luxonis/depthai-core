@@ -96,6 +96,27 @@ TEST_CASE("Model zoo does not cache a model that it cannot write", "[modelzoo]")
     REQUIRE(server.modelRequests == 2);
 }
 
+TEST_CASE("Model zoo downloads the models of a folder in name order", "[modelzoo]") {
+    ModelServer server("/model.rvc4.tar.xz", false);
+    const auto models = server.cache / "yamls";
+    std::filesystem::create_directories(models);
+    for(const char name : std::string("hcafdbge")) {
+        dai::NNModelDescription description;
+        description.model = std::string("luxonis/test-model:") + name;
+        description.platform = "RVC4";
+        description.saveToYamlFile(models / (std::string(1, name) + ".yaml"));
+    }
+
+    REQUIRE(dai::downloadModelsFromZoo(models, server.cache));
+
+    std::ifstream metadata(server.cache / "metadata.yaml");
+    std::string order;
+    for(std::string line; std::getline(metadata, line);) {
+        if(line.find(".yaml:") == 1) order += line[0];
+    }
+    REQUIRE(order == "abcdefgh");
+}
+
 TEST_CASE("Model zoo sends only the requested HubAI download filters", "[modelzoo]") {
     dai::NNModelDescription description;
     description.model = "luxonis/test-model:variant:1.0.0";

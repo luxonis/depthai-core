@@ -17,22 +17,6 @@
 #include "utilities/DmaBufSyncGuard.hpp"
 #include "utilities/ErrorMacros.hpp"
 
-#undef DEBUG
-#ifdef DEBUG_ON
-    #define DEBUG(A) fprintf(stderr, "VideoEncoder: " A "\n")
-    #define DEBUG_V(A, ...) fprintf(stderr, "VideoEncoder: " A "\n", __VA_ARGS__)
-#else
-    #define DEBUG(...)
-    #define DEBUG_V(...)
-#endif
-
-#undef DAI_PRINTF_TIME
-#ifdef TIME_DEBUG_ON
-    #define DAI_PRINTF_TIME(...) printf(__VA_ARGS__)
-#else
-    #define DAI_PRINTF_TIME(...)
-#endif
-
 namespace dai {
 namespace gate {
 
@@ -143,20 +127,16 @@ std::tuple<bool, std::string> VideoEncoder::copyFrame(std::shared_ptr<dai::ImgFr
 }
 
 void VideoEncoder::sendBuffer(const ImgFrame& frameMeta, const uint8_t* buffer, std::size_t bufferSize, EncodedFrame::FrameType frameType) {
-    DAI_LOG_TIME_START(sendBuffer);
     const bool sendBitstream = !bitstream.getConnections().empty();
     const bool sendOut = !out.getConnections().empty();
     std::shared_ptr<VectorMemory> payload;
     if(sendBitstream || sendOut) {
         payload = std::make_shared<VectorMemory>();
         if(bufferSize > 0) {
-            DAI_LOG_TIME_START(sendBufferMEMCPY);
             payload->assign(buffer, buffer + bufferSize);
-            DAI_LOG_TIME_END(sendBufferMEMCPY);
         }
     }
     sendEncodedMemory(frameMeta, std::move(payload), frameType);
-    DAI_LOG_TIME_END(sendBuffer);
 }
 
 void VideoEncoder::sendEncodedMemory(const ImgFrame& frameMeta, std::shared_ptr<VectorMemory> payload, EncodedFrame::FrameType frameType) {
@@ -226,7 +206,6 @@ void VideoEncoder::sendEncodedMemory(const ImgFrame& frameMeta, std::shared_ptr<
 }
 
 void VideoEncoder::notifyJpegData(JpegJob* job, uint32_t encodedSize) noexcept {
-    DAI_LOG_TIME_START(notifyJpegData);
     std::unique_ptr<JpegJob> ownedJob(job);
     if(!ownedJob) {
         logger->error("JPEG completion received with null job.");
@@ -242,7 +221,6 @@ void VideoEncoder::notifyJpegData(JpegJob* job, uint32_t encodedSize) noexcept {
     const auto& frame = ownedJob->msg.frame;
     const std::size_t maxSize = outputBuffer->getMaxSize();
     const std::size_t copySize = std::min<std::size_t>(encodedSize, maxSize);
-    DEBUG_V("End compressing, encodedSize: %d", encodedSize);
     try {
         const DmaBufSyncGuard outReadSync(outputBuffer->fd(), DMA_BUF_SYNC_READ);
         if(!outReadSync.ok()) {
@@ -259,7 +237,6 @@ void VideoEncoder::notifyJpegData(JpegJob* job, uint32_t encodedSize) noexcept {
     }
     jpegOutputPool.release(std::move(outputBuffer));
     jpegInputStagingPool.release(std::move(inputStaging));
-    DAI_LOG_TIME_END(notifyJpegData);
 }
 
 void VideoEncoder::initialize(int width, int height) {
@@ -343,8 +320,6 @@ void VideoEncoder::run() {
         }
         auto tGotInput = std::chrono::steady_clock::now();
         this->pipelineEventDispatcher->startTrackedEvent(PipelineEvent::Type::LOOP, "_mainLoop", inputFrame->getSequenceNum(), startTs);
-        DAI_LOG_TIME_START(getFrame);
-        DEBUG("VideoEncoder Got frame from queue\n");
         auto tProcessed = std::chrono::steady_clock::now();
         if(useV4l2) {
             bool ok = false;
@@ -414,15 +389,11 @@ void VideoEncoder::run() {
             }
             const int outputFd = outputBuffer->fd();
             passthroughMessage.frame = ImgFrame().setMetadata(*inputFrame);
-            DEBUG("Before encode()");
             job->outputBuffer = std::move(outputBuffer);
             job->msg = std::move(passthroughMessage);
             JpegJob* jobTag = job.release();  // From here the encoder owns the job and hands it back through notifyJpegData()
-            DAI_LOG_TIME_START(getFrameJpegEncode);
             const bool encoded = (inputHandle != nullptr) ? jpegEncoder.encode(inputHandle, outputFd, inputFrame->getSequenceNum(), quality, jobTag)
                                                           : jpegEncoder.encode(inputFd, outputFd, inputFrame->getSequenceNum(), quality, jobTag);
-            DAI_LOG_TIME_END(getFrameJpegEncode);
-            DEBUG("After encode()");
             if(!encoded) {
                 std::unique_ptr<JpegJob> failedJob(jobTag);
                 jpegOutputPool.release(std::move(failedJob->outputBuffer));
@@ -430,7 +401,6 @@ void VideoEncoder::run() {
                 DAI_CHECK_IN(false);
             }
         }
-        DAI_LOG_TIME_END(getFrame);
         auto tAbsoluteEnd = std::chrono::steady_clock::now();
         dai::gate::logTiming(logger, this->getName(), startTs, tGotInput, tProcessed, tAbsoluteEnd);
     }

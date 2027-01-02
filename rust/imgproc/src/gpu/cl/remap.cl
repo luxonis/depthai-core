@@ -6,18 +6,27 @@ inline int wadd(int a, int b) {
     return as_int(as_uint(a) + as_uint(b));
 }
 
-inline uchar cast15(int v) {
-    return convert_uchar_sat((v + (1 << 14)) >> 15);
+inline uchar cast16(int v) {
+    return convert_uchar_sat((v + (1 << 15)) >> 16);
+}
+
+inline int4 weights(int f) {
+    int fx = f & 255, fy = f >> 8;
+    return (int4)((256 - fx) * (256 - fy), fx * (256 - fy), (256 - fx) * fy, fx * fy);
+}
+
+inline float4 weights_f(int f) {
+    return convert_float4(weights(f)) * (1.0f / 65536.0f);
 }
 
 #define DEF_REMAP(CN)                                                                                                          \
-    inline uint remap_u8_c##CN(global const uchar* s, int soff, int sstride, int sw, int sh, int sx, int sy, short4 w, uint bval) { \
+    inline uint remap_u8_c##CN(global const uchar* s, int soff, int sstride, int sw, int sh, int sx, int sy, int4 w, uint bval) { \
         uint out = 0;                                                                                                          \
         if ((uint)sx < (uint)max(sw - 1, 0) && (uint)sy < (uint)max(sh - 1, 0)) {                                              \
             global const uchar* p = s + soff + sy * sstride + sx * CN;                                                         \
             for (int k = 0; k < CN; k++) {                                                                                     \
                 int v = p[k] * w.s0 + p[k + CN] * w.s1 + p[k + sstride] * w.s2 + p[k + sstride + CN] * w.s3;                  \
-                out |= (uint)cast15(v) << (8 * k);                                                                             \
+                out |= (uint)cast16(v) << (8 * k);                                                                             \
             }                                                                                                                  \
             return out;                                                                                                        \
         }                                                                                                                      \
@@ -30,7 +39,7 @@ inline uchar cast15(int v) {
             int v1 = x1 && y0 ? s[i + CN] : c;                                                                                 \
             int v2 = x0 && y1 ? s[i + sstride] : c;                                                                            \
             int v3 = x1 && y1 ? s[i + sstride + CN] : c;                                                                       \
-            out |= (uint)cast15(v0 * w.s0 + v1 * w.s1 + v2 * w.s2 + v3 * w.s3) << (8 * k);                                     \
+            out |= (uint)cast16(v0 * w.s0 + v1 * w.s1 + v2 * w.s2 + v3 * w.s3) << (8 * k);                                     \
         }                                                                                                                      \
         return out;                                                                                                            \
     }
@@ -40,9 +49,9 @@ DEF_REMAP(2)
 DEF_REMAP(3)
 
 inline int3 affine_entry(global const int* t, int dw, int dh, int x, int y) {
-    int X = wadd(t[2 * dw + y], t[x]) >> 5;
-    int Y = wadd(t[2 * dw + dh + y], t[dw + x]) >> 5;
-    return (int3)(clamp(X >> 5, -32768, 32767), clamp(Y >> 5, -32768, 32767), ((Y & 31) << 5) | (X & 31));
+    int X = wadd(t[2 * dw + y], t[x]) >> 2;
+    int Y = wadd(t[2 * dw + dh + y], t[dw + x]) >> 2;
+    return (int3)(clamp(X >> 8, -32768, 32767), clamp(Y >> 8, -32768, 32767), ((Y & 255) << 8) | (X & 255));
 }
 
 inline void store_c1(global uchar* d, uint v) {
@@ -61,21 +70,19 @@ inline void store_c3(global uchar* d, uint v) {
 #define DEF_REMAP_KERNELS(CN)                                                                                                  \
     kernel void remap_linear_u8_c##CN(global const uchar* src, int soff, int sstride, int sw, int sh, global const short* xy,  \
                                       int xyoff, int xystride, global const ushort* fr, int froff, int frstride,               \
-                                      global uchar* dst, int doff, int dstride, int w, int h, global const short* wtab,        \
-                                      uint bval) {                                                                             \
+                                      global uchar* dst, int doff, int dstride, int w, int h, uint bval) {                     \
         int x = get_global_id(0), y = get_global_id(1);                                                                        \
         if (x >= w || y >= h) return;                                                                                          \
         short2 p = vload2(0, xy + xyoff + y * xystride + 2 * x);                                                               \
-        int f = fr[froff + y * frstride + x] & 1023;                                                                           \
-        store_c##CN(dst + doff + y * dstride + x * CN, remap_u8_c##CN(src, soff, sstride, sw, sh, p.x, p.y, vload4(f, wtab), bval)); \
+        int f = fr[froff + y * frstride + x];                                                                                  \
+        store_c##CN(dst + doff + y * dstride + x * CN, remap_u8_c##CN(src, soff, sstride, sw, sh, p.x, p.y, weights(f), bval)); \
     }                                                                                                                          \
     kernel void warp_affine_u8_c##CN(global const uchar* src, int soff, int sstride, int sw, int sh, global const int* tab,    \
-                                     global uchar* dst, int doff, int dstride, int w, int h, global const short* wtab,         \
-                                     uint bval) {                                                                              \
+                                     global uchar* dst, int doff, int dstride, int w, int h, uint bval) {                      \
         int x = get_global_id(0), y = get_global_id(1);                                                                        \
         if (x >= w || y >= h) return;                                                                                          \
         int3 e = affine_entry(tab, w, h, x, y);                                                                                \
-        store_c##CN(dst + doff + y * dstride + x * CN, remap_u8_c##CN(src, soff, sstride, sw, sh, e.x, e.y, vload4(e.z, wtab), bval)); \
+        store_c##CN(dst + doff + y * dstride + x * CN, remap_u8_c##CN(src, soff, sstride, sw, sh, e.x, e.y, weights(e.z), bval)); \
     }
 
 DEF_REMAP_KERNELS(1)
@@ -104,18 +111,18 @@ inline ushort remap_u16_c1(global const ushort* s, int soff, int sstride, int sw
 
 kernel void remap_linear_u16_c1(global const ushort* src, int soff, int sstride, int sw, int sh, global const short* xy, int xyoff, int xystride,
                                 global const ushort* fr, int froff, int frstride, global ushort* dst, int doff, int dstride, int w, int h,
-                                global const float* wtab, uint bval) {
+                                uint bval) {
     int x = get_global_id(0), y = get_global_id(1);
     if (x >= w || y >= h) return;
     short2 p = vload2(0, xy + xyoff + y * xystride + 2 * x);
-    int f = fr[froff + y * frstride + x] & 1023;
-    dst[doff + y * dstride + x] = remap_u16_c1(src, soff, sstride, sw, sh, p.x, p.y, vload4(f, wtab), bval);
+    int f = fr[froff + y * frstride + x];
+    dst[doff + y * dstride + x] = remap_u16_c1(src, soff, sstride, sw, sh, p.x, p.y, weights_f(f), bval);
 }
 
 kernel void warp_affine_u16_c1(global const ushort* src, int soff, int sstride, int sw, int sh, global const int* tab, global ushort* dst, int doff,
-                               int dstride, int w, int h, global const float* wtab, uint bval) {
+                               int dstride, int w, int h, uint bval) {
     int x = get_global_id(0), y = get_global_id(1);
     if (x >= w || y >= h) return;
     int3 e = affine_entry(tab, w, h, x, y);
-    dst[doff + y * dstride + x] = remap_u16_c1(src, soff, sstride, sw, sh, e.x, e.y, vload4(e.z, wtab), bval);
+    dst[doff + y * dstride + x] = remap_u16_c1(src, soff, sstride, sw, sh, e.x, e.y, weights_f(e.z), bval);
 }

@@ -4,10 +4,8 @@
 #include <iostream>
 #include <memory>
 #include <opencv2/opencv.hpp>
-#include <thread>
 
 #include "depthai/depthai.hpp"
-#include "depthai/pipeline/datatype/MessageGroup.hpp"
 
 // Global flag for graceful shutdown
 std::atomic<bool> quitEvent(false);
@@ -80,12 +78,8 @@ int main() {
     std::cout << "Started to save video to video.encoded" << std::endl;
     std::cout << "Press Ctrl+C to stop" << std::endl;
 
-    auto timeStart = std::chrono::steady_clock::now();
-
     while(pipeline.isRunning() && !quitEvent) {
         auto frame = outputQueue->get<dai::ImgFrame>();
-        if(frame == nullptr) continue;
-
         cv::imshow("video", frame->getCvFrame());
 
         int key = cv::waitKey(1);

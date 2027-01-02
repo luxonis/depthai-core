@@ -4,7 +4,7 @@
 # GCC 11.4 and binutils 2.38, the same versions as the Luxonis OS SDK) and the public sysroot of Luxonis OS at
 # /opt/rvc4-sysroot. The sysroot has link stubs, not the code, of the Qualcomm libraries that the firmware links; the
 # device has the real libraries. All software of the images comes from the Ubuntu archive (its source code is there),
-# except the sysroot, the FastCV headers, numpy (the wheel of PyPI), protoc (the release of the protobuf project) and
+# except the sysroot, numpy (the wheel of PyPI), protoc (the release of the protobuf project) and
 # the scripts of depthai-core.
 # /usr/share/doc/depthai-device-sdk/NOTICE.md in the images (written by sdk/write-notices.sh) tells where the license
 # texts and the source code of each part are.
@@ -19,7 +19,6 @@
 # the target needs.
 #
 # Qualcomm SDKs that the build uses:
-#   FastCV        headers in the images (published by Qualcomm Innovation Center under BSD-3-Clause-Clear, see below)
 #   QAIRT (SNPE)  not in the images: Luxonis may not redistribute it. The build scripts mount it into the sysroot from
 #                 a cache on the host, which sdk/fetch-qairt.sh fills (docker/container-env.sh)
 #   Hexagon SDK   optional, not in the images: builds the DSP offload from source instead of taking it prebuilt
@@ -96,19 +95,6 @@ RUN --mount=type=bind,from=sysroot,target=/sysroot-input \
     tar -xJf /sysroot-input/rvc4-public-sysroot.tar.xz -C /opt; \
     test -f /opt/rvc4-sysroot/usr/include/python3.10/Python.h; \
     grep -q "^os-release: Luxonis OS RVC4 $RVC4_OS_VERSION " /opt/rvc4-sysroot/VERSION
-
-# FastCV: the firmware calls a few FastCV functions. The device has the library and the sysroot has its link stub, so
-# the build needs only the headers. Qualcomm Innovation Center publishes them under BSD-3-Clause-Clear in the
-# third-party repository of OpenCV. The license and the notice file of that package are installed with them.
-ARG FASTCV_URL=https://raw.githubusercontent.com/opencv/opencv_3rdparty/9e8d42b6d7e769548d70b2e5674e263b056de8b4/fastcv/fastcv_linux_aarch64_2025_07_09.tgz
-ARG FASTCV_SHA256=599f4c1b9081f78855043e69a981cbd6c2652b7206da0c39462394d14c6717c1
-RUN curl -fsSL --retry 3 -o /tmp/fastcv.tgz "$FASTCV_URL" \
-    && echo "$FASTCV_SHA256  /tmp/fastcv.tgz" | sha256sum -c - \
-    && mkdir -p /tmp/fastcv /opt/rvc4-sysroot/usr/include/fastcv /opt/rvc4-sysroot/usr/share/licenses/fastcv \
-    && tar -xzf /tmp/fastcv.tgz -C /tmp/fastcv inc/fastcv.h inc/fastcvExt.h LICENSE NOTICE \
-    && cp /tmp/fastcv/inc/fastcv.h /tmp/fastcv/inc/fastcvExt.h /opt/rvc4-sysroot/usr/include/fastcv/ \
-    && cp /tmp/fastcv/LICENSE /tmp/fastcv/NOTICE /opt/rvc4-sysroot/usr/share/licenses/fastcv/ \
-    && rm -rf /tmp/fastcv /tmp/fastcv.tgz
 
 # protoc: a firmware build with DEPTHAI_ENABLE_PROTOBUF=ON generates the protobuf messages with it. The generated code
 # must match the protobuf library of the sysroot, which is 3.19.6, so protoc is the same release. The protobuf project

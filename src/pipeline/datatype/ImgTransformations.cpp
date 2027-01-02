@@ -128,9 +128,7 @@ void ImgTransformation::calcCrops() {
         sourceMaxY = std::min(sourceMaxY, std::ceil(maxy));
     }
     const bool empty = !(sourceMinX < sourceMaxX && sourceMinY < sourceMaxY);
-    srcCrop = empty
-                  ? RotatedRect{}
-                  : RotatedRect{{(sourceMinX + sourceMaxX) / 2.0f, (sourceMinY + sourceMaxY) / 2.0f}, {sourceMaxX - sourceMinX, sourceMaxY - sourceMinY}, 0.0f};
+    srcCrop = empty ? RotatedRect{} : RotatedRect{Rect{sourceMinX, sourceMinY, sourceMaxX - sourceMinX, sourceMaxY - sourceMinY, false}};
     dstCrop = empty ? srcCrop : transformRect(srcCrop);
     cropsValid = true;
 }

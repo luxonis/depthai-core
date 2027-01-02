@@ -852,8 +852,12 @@ void CalibrationHandler::clearDistortionRefinement(CameraBoardSocket cameraId) {
 
 bool CalibrationHandler::eepromToJsonFile(std::filesystem::path destPath) const {
     std::ofstream ob(destPath);
+    if(!ob.is_open()) {
+        return false;
+    }
     ob << std::setw(4) << eepromToJson() << std::endl;
-    return true;
+    ob.close();
+    return ob.good();
 }
 
 nlohmann::json CalibrationHandler::eepromToJson() const {

@@ -133,8 +133,6 @@ check() {
             S="$DEPTHAI_DEVICE_RVC4_SYSROOT"
             test -f "$S/usr/include/python3.10/Python.h"
             cat "$S/VERSION"
-            test -f "$S/usr/include/fastcv/fastcv.h"
-            test -f "$S/usr/share/licenses/fastcv/LICENSE"
             install-hexagon-sdk.sh --help >/dev/null
             # The C headers come from the sysroot, not from a C library of the compiler
             stdio=$(echo "#include <stdio.h>" | aarch64-linux-gnu-gcc --sysroot="$S" -x c -M - | tr " " "\n" | grep "/stdio.h$")

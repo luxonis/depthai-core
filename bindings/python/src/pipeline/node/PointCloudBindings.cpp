@@ -1,7 +1,4 @@
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/PointCloud.hpp"
 
 void bind_pointcloud(pybind11::module& m, void* pCallstack) {
@@ -37,10 +34,8 @@ void bind_pointcloud(pybind11::module& m, void* pCallstack) {
              py::overload_cast<>(&PointCloud::getColorInput),
              py::return_value_policy::reference_internal,
              DOC(dai, node, PointCloud, getColorInput))
-        .def_property_readonly(
-            "inputDepth", [](PointCloud& node) -> Node::Input* { return &node.inputDepth; }, py::return_value_policy::reference_internal)
-        .def_property_readonly(
-            "inputColor", [](PointCloud& node) -> Node::Input* { return &node.getColorInput(); }, py::return_value_policy::reference_internal)
+        .def_property_readonly("inputDepth", [](PointCloud& node) -> Node::Input* { return &node.inputDepth; })
+        .def_property_readonly("inputColor", [](PointCloud& node) -> Node::Input* { return &node.getColorInput(); })
         .def(
             "getDepthInput",
             [](PointCloud& node, const std::string& name) -> Node::Input* { return &node.getDepthInput(name); },
@@ -58,7 +53,7 @@ void bind_pointcloud(pybind11::module& m, void* pCallstack) {
         .def_static("getDepthInputKey", &PointCloud::getDepthInputKey, py::arg("name"), DOC(dai, node, PointCloud, getDepthInputKey))
         .def_static("getColorInputKey", &PointCloud::getColorInputKey, py::arg("name"), DOC(dai, node, PointCloud, getColorInputKey))
         .def_property_readonly(
-            "sync", [](PointCloud& node) { return &(*node.sync); }, py::return_value_policy::reference_internal, DOC(dai, node, PointCloud, sync))
+            "sync", [](PointCloud& node) { return &(*node.sync); }, DOC(dai, node, PointCloud, sync))
         .def_readonly(
             "outputPointCloud", &PointCloud::outputPointCloud, DOC(dai, node, PointCloud, outputPointCloud), DOC(dai, node, PointCloud, outputPointCloud))
         .def_readonly(

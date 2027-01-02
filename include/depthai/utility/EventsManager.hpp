@@ -20,6 +20,7 @@
 namespace dai {
 namespace proto {
 namespace event {
+class BatchFileUploadResult;
 class Event;
 class FileUploadGroupResult;
 enum PrepareFileUploadClass : int;
@@ -205,14 +206,17 @@ class EventsManager {
     };
 
     bool fetchConfigurationLimits(const bool retryOnFail);
-    void uploadFileBatch(std::deque<std::shared_ptr<SnapData>> inputSnapBatch);
-    bool uploadGroup(std::shared_ptr<SnapData> snapData, dai::proto::event::FileUploadGroupResult prepareGroupResult);
+    std::unique_ptr<proto::event::BatchFileUploadResult> prepareFileBatch(const std::deque<std::shared_ptr<SnapData>>& inputSnapBatch);
+    void uploadFileBatch(const std::deque<std::shared_ptr<SnapData>>& inputSnapBatch);
+    bool uploadGroup(const std::shared_ptr<SnapData>& snapData, const dai::proto::event::FileUploadGroupResult& prepareGroupResult);
     bool uploadFile(std::shared_ptr<FileData> fileData, std::string uploadUrl);
+    static void notifyFailure(const EventData& eventData, SendSnapCallbackStatus status);
     void uploadEventBatch();
     bool checkPendingUploadsFinished();
     bool validateEvent(const proto::event::Event& inputEvent);
     void cacheEvents();
-    void cacheSnapData(std::deque<std::shared_ptr<SnapData>>& inputSnapBatch);
+    void cacheSnapData(const std::deque<std::shared_ptr<SnapData>>& inputSnapBatch);
+    void cacheOrDropSnaps(const std::deque<std::shared_ptr<SnapData>>& snaps);
     void uploadCachedEvents();
     void uploadCachedSnaps();
     bool checkForCachedData(const std::filesystem::path& directory);

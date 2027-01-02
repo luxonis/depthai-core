@@ -2,10 +2,10 @@
 
 use super::coords::{row_term, Warp, SHIFT};
 use crate::border::{self, Border};
-use crate::interp::{bilinear, INTER_BITS};
+use crate::interp::{linear_weights, INTER_BITS, INTER_TAB_SIZE, LINEAR_COEF_BITS};
 use crate::num::saturate_cast;
 use crate::plane::PlaneMut;
-use crate::remap::{cast_u8, BorderSpec, Source};
+use crate::remap::{cast_linear, BorderSpec, Source};
 use crate::resize::hgather::Gather;
 use crate::simd;
 use std::ops::Range;
@@ -23,14 +23,21 @@ struct Columns {
 fn gathers<const CN: usize>(c: &Columns, sw: usize) -> Vec<Gather> {
     c.inside
         .iter()
-        .map(|r| Gather::new::<CN>(r.len(), sw * CN, |i| c.sx[r.start + i] as u32, |i| (32 - c.fx[r.start + i] as u32) | (c.fx[r.start + i] as u32) << 16))
+        .map(|r| {
+            Gather::new::<CN>(
+                r.len(),
+                sw * CN,
+                |i| c.sx[r.start + i] as u32,
+                |i| (INTER_TAB_SIZE as u32 - c.fx[r.start + i] as u32) | (c.fx[r.start + i] as u32) << 16,
+            )
+        })
         .collect()
 }
 
 #[inline(always)]
 fn coord(base: i32, delta: i32) -> (i32, u16) {
     let v = base.wrapping_add(delta) >> SHIFT;
-    (saturate_cast::<i16, _>(v >> INTER_BITS) as i32, (v & 31) as u16)
+    (saturate_cast::<i16, _>(v >> INTER_BITS) as i32, (v & (INTER_TAB_SIZE as i32 - 1)) as u16)
 }
 
 fn columns(m: &[f64; 6], ad: &[i32], sw: usize) -> Columns {
@@ -66,7 +73,7 @@ fn hline<const CN: usize>(src: &[u8], c: &Columns, g: &[Gather], h: &mut [u16]) 
         for x in r.start + done / CN..r.end {
             let (o, f) = (c.sx[x] as usize * CN, c.fx[x]);
             for k in 0..CN {
-                h[x * CN + k] = (32 - f) * src[o + k] as u16 + f * src[o + CN + k] as u16;
+                h[x * CN + k] = (INTER_TAB_SIZE as u16 - f) * src[o + k] as u16 + f * src[o + CN + k] as u16;
             }
         }
     }
@@ -74,9 +81,9 @@ fn hline<const CN: usize>(src: &[u8], c: &Columns, g: &[Gather], h: &mut [u16]) 
 
 #[inline(always)]
 fn vline(h0: &[u16], h1: &[u16], fy: u16, out: &mut [u8]) {
-    let (a, b) = (32 - fy as u32, fy as u32);
+    let (a, b) = (INTER_TAB_SIZE as u32 - fy as u32, fy as u32);
     for ((o, &p), &q) in out.iter_mut().zip(h0).zip(h1) {
-        *o = ((a * p as u32 + b * q as u32 + 512) >> 10) as u8;
+        *o = ((a * p as u32 + b * q as u32 + (1 << (LINEAR_COEF_BITS - 1))) >> LINEAR_COEF_BITS) as u8;
     }
 }
 
@@ -95,17 +102,16 @@ fn edge<const CN: usize>(s: &Source<u8>, b: &BorderSpec<u8>, c: &Columns, taps: 
         out[cols.start * CN..cols.end * CN].chunks_exact_mut(CN).for_each(|o| o.copy_from_slice(&value));
         return;
     }
-    let tab = &bilinear().i;
     for x in cols {
         let t = taps[x];
         let o: &mut [u8; CN] = (&mut out[x * CN..(x + 1) * CN]).try_into().unwrap();
         *o = if constant(t) {
             value
         } else {
-            let w = tab[(fy as usize) << INTER_BITS | c.fx[x] as usize].map(|v| v as i32);
+            let w = linear_weights(fy << INTER_BITS | c.fx[x]);
             std::array::from_fn(|k| {
                 let v = [at(t[0], rows[0], k), at(t[1], rows[0], k), at(t[0], rows[1], k), at(t[1], rows[1], k)].map(|v| v as i32);
-                cast_u8(v[0] * w[0] + v[1] * w[1] + v[2] * w[2] + v[3] * w[3])
+                cast_linear(v[0] * w[0] + v[1] * w[1] + v[2] * w[2] + v[3] * w[3])
             })
         };
     }
@@ -194,21 +200,11 @@ mod tests {
 
     #[test]
     fn one_column_ignores_fx() {
-        let tab = &bilinear().i;
-        let px = |e: &[i16; 4], a: i32, b: i32| cast_u8(a * e[0] as i32 + a * e[1] as i32 + b * e[2] as i32 + b * e[3] as i32);
-        let sums = |e: &[i16; 4]| (e[0] as i32 + e[1] as i32, e[2] as i32 + e[3] as i32);
-        for fy in 0..32usize {
-            for fx in 0..32usize {
-                let (e, r) = (&tab[fy << INTER_BITS | fx], &tab[fy << INTER_BITS | 1]);
-                if (fy, fx) != (0, 0) {
-                    assert_eq!(sums(e), sums(r), "fy {fy} fx {fx}");
-                    continue;
-                }
-                for a in 0..256 {
-                    for b in 0..256 {
-                        assert_eq!(px(e, a, b), px(r, a, b), "entry 0 ([32767, 0, 0, 1]), a {a} b {b}");
-                    }
-                }
+        for fy in 0..INTER_TAB_SIZE as u16 {
+            let rows = |w: [i32; 4]| (w[0] + w[1], w[2] + w[3]);
+            let first = rows(linear_weights(fy << INTER_BITS));
+            for fx in 0..INTER_TAB_SIZE as u16 {
+                assert_eq!(rows(linear_weights(fy << INTER_BITS | fx)), first, "fy {fy} fx {fx}");
             }
         }
     }

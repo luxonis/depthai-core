@@ -4,22 +4,10 @@ use super::memory::{Chain, Dir};
 use super::planes::FAMILY;
 use super::runtime::{Arg, Ctx};
 use crate::abi::{dst, export, no_overlap, require, src, DaiImage, Elem, Error, Result};
-use crate::interp::bilinear;
 use crate::num::cv_round;
-use crate::warp::coords::affine_inverse;
+use crate::warp::coords::{affine_inverse, AB_SCALE, ROUND_DELTA};
 
-const AB_BITS: u32 = 10;
-const AB_SCALE: f64 = (1 << AB_BITS) as f64;
-const ROUND_DELTA: i32 = 16;
 const MAX_SIDE: i32 = i16::MAX as i32 - 1;
-
-fn weights(c: &mut Ctx) -> Result<super::cl::Handle> {
-    c.constant("bilinear", || bilinear().i.iter().flat_map(|w| w.iter().flat_map(|v| v.to_ne_bytes())).collect())
-}
-
-fn weights_f(c: &mut Ctx) -> Result<super::cl::Handle> {
-    c.constant("bilinear_f", || bilinear().f.iter().flat_map(|w| w.iter().flat_map(|v| v.to_ne_bytes())).collect())
-}
 
 pub fn affine_tables(m: &[f64; 6], dw: usize, dh: usize) -> Vec<i32> {
     let mut t = vec![0i32; 2 * dw + 2 * dh];
@@ -84,7 +72,6 @@ pub fn enqueue_remap(
     bval: u32,
 ) -> Result {
     let (elem, cn) = check_remap(s, d, xy, fr)?;
-    let wt = if elem == Elem::U16 { weights_f(c)? } else { weights(c)? };
     let [a0, a1, a2, a3, a4] = source_args(c, ch, s, sbuf)?;
     let (xb, fb, db) = (ch.bind(c, xy, xybuf, Dir::Read)?, ch.bind(c, fr, frbuf, Dir::Read)?, ch.bind(c, d, dbuf, Dir::Write)?);
     let args = [
@@ -104,14 +91,9 @@ pub fn enqueue_remap(
         Arg::I32(db.stride),
         Arg::I32(d.width),
         Arg::I32(d.height),
-        Arg::Mem(wt),
         Arg::U32(bval),
     ];
-    let kernel = if elem == Elem::U16 {
-        "remap_linear_u16_c1"
-    } else {
-        ["remap_linear_u8_c1", "remap_linear_u8_c2", "remap_linear_u8_c3"][cn - 1]
-    };
+    let kernel = if elem == Elem::U16 { "remap_linear_u16_c1" } else { ["remap_linear_u8_c1", "remap_linear_u8_c2", "remap_linear_u8_c3"][cn - 1] };
     c.run(&FAMILY, kernel, &args, [d.width as usize, d.height as usize])
 }
 
@@ -127,30 +109,12 @@ pub fn check_warp(s: &DaiImage, d: &DaiImage, tables: &[i32]) -> Result<(Elem, u
 #[allow(clippy::too_many_arguments, reason = "one view and one handle per image")]
 pub fn enqueue_warp(c: &mut Ctx, ch: &mut Chain, s: &DaiImage, sbuf: u64, d: &DaiImage, dbuf: u64, tables: &[i32], tbuf: u64, bval: u32) -> Result {
     let (elem, cn) = check_warp(s, d, tables)?;
-    let wt = if elem == Elem::U16 { weights_f(c)? } else { weights(c)? };
     let [a0, a1, a2, a3, a4] = source_args(c, ch, s, sbuf)?;
     let t = ch.table(c, unsafe { std::slice::from_raw_parts(tables.as_ptr() as *const u8, std::mem::size_of_val(tables)) }, tbuf)?;
     let db = ch.bind(c, d, dbuf, Dir::Write)?;
-    let args = [
-        a0,
-        a1,
-        a2,
-        a3,
-        a4,
-        Arg::Mem(t),
-        Arg::Mem(db.mem),
-        Arg::I32(db.off),
-        Arg::I32(db.stride),
-        Arg::I32(d.width),
-        Arg::I32(d.height),
-        Arg::Mem(wt),
-        Arg::U32(bval),
-    ];
-    let kernel = if elem == Elem::U16 {
-        "warp_affine_u16_c1"
-    } else {
-        ["warp_affine_u8_c1", "warp_affine_u8_c2", "warp_affine_u8_c3"][cn - 1]
-    };
+    let args =
+        [a0, a1, a2, a3, a4, Arg::Mem(t), Arg::Mem(db.mem), Arg::I32(db.off), Arg::I32(db.stride), Arg::I32(d.width), Arg::I32(d.height), Arg::U32(bval)];
+    let kernel = if elem == Elem::U16 { "warp_affine_u16_c1" } else { ["warp_affine_u8_c1", "warp_affine_u8_c2", "warp_affine_u8_c3"][cn - 1] };
     c.run(&FAMILY, kernel, &args, [d.width as usize, d.height as usize])
 }
 

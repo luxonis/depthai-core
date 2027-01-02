@@ -29,7 +29,6 @@ function(DepthaiBootloaderDownload)
     string(TOLOWER "${maturity}" maturity_lower)
 
     if("${maturity_lower}" STREQUAL "snapshot")
-        set(_selected_repo "${DOWNLOADER_REPO_SNAPSHOT}")
         set(commit ${commit_version_arg})
 
         string(CONFIGURE "@DOWNLOADER_BASE_URL@/@DOWNLOADER_REPO_SNAPSHOT@/@DOWNLOADER_ARTIFACT_PREFIX@/@commit@" _download_directory_url)
@@ -37,7 +36,6 @@ function(DepthaiBootloaderDownload)
         set(_version_commit_identifier "${commit}")
 
     elseif(${maturity_lower} STREQUAL "release")
-        set(_selected_repo "${DOWNLOADER_REPO_RELEASE}")
         set(version ${commit_version_arg})
 
         string(CONFIGURE "@DOWNLOADER_BASE_URL@/@DOWNLOADER_REPO_RELEASE@/@DOWNLOADER_ARTIFACT_PREFIX@/@version@" _download_directory_url)

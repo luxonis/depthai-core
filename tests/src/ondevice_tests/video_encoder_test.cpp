@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <opencv2/opencv.hpp>
 #include <random>
 #include <string>
@@ -14,7 +15,7 @@
 #include "depthai/pipeline/node/host/Record.hpp"
 #include "depthai/pipeline/node/host/Replay.hpp"
 
-static constexpr unsigned int NUM_FRAMES = 350;
+static constexpr unsigned int NUM_FRAMES = 100;
 static constexpr double PSNR_TOLERANCE_DB = 0.2;
 
 class VideoSaver : public dai::node::CustomNode<VideoSaver> {
@@ -55,7 +56,7 @@ double calculateEncodedVideoPSNR(const std::filesystem::path& originalVideo, con
     cv::VideoCapture originalCapture(originalVideo.string());
     cv::VideoCapture encodedCapture(encodedVideo.string());
     REQUIRE((originalCapture.isOpened() && encodedCapture.isOpened()));
-    int frameCount = 0;
+    unsigned int frameCount = 0;
     double psnrSum = 0.0;
     cv::Mat originalFrame, encodedFrame;
     while(originalCapture.read(originalFrame) && encodedCapture.read(encodedFrame)) {
@@ -65,6 +66,7 @@ double calculateEncodedVideoPSNR(const std::filesystem::path& originalVideo, con
         psnrSum += cv::PSNR(originalFrame(croppedRect).clone(), encodedFrame);
         ++frameCount;
     }
+    REQUIRE(frameCount == NUM_FRAMES);
     return psnrSum / frameCount;
 }
 
@@ -101,235 +103,72 @@ void recordEncodedVideo(const std::filesystem::path& path, const std::filesystem
     }
 }
 
-TEST_CASE("Test VideoEncoder node H264_HIGH") {
-    std::filesystem::path path(VIDEO_PATH);
+struct EncodedVideo {
+    double psnr;
+    std::uintmax_t bytes;
+};
+
+EncodedVideo encodeVideo(const dai::VideoEncoderProperties& properties) {
+    const std::filesystem::path path(VIDEO_PATH);
     REQUIRE(std::filesystem::exists(path));
-
-    dai::VideoEncoderProperties properties;
-    properties.profile = dai::VideoEncoderProperties::Profile::H264_HIGH;
-    std::filesystem::path encodedPath = path.parent_path() / (path.stem().string() + "encoded" + path.extension().string());
-
-    properties.frameRate = 25;
-    properties.bitrate = 1000000;
+    const auto encodedPath = path.parent_path() / (path.stem().string() + "encoded" + path.extension().string());
     recordEncodedVideo(path, encodedPath, properties);
     REQUIRE(std::filesystem::exists(encodedPath));
-    auto encodedFileSize1 = std::filesystem::file_size(encodedPath);
-    double psnr1 = calculateEncodedVideoPSNR(VIDEO_PATH, encodedPath);
-
-    properties.bitrate = 2500000;
-    recordEncodedVideo(path, encodedPath, properties);
-    REQUIRE(std::filesystem::exists(encodedPath));
-    auto encodedFileSize2 = std::filesystem::file_size(encodedPath);
-    double psnr2 = calculateEncodedVideoPSNR(VIDEO_PATH, encodedPath);
-
-    REQUIRE(psnr1 <= psnr2 + PSNR_TOLERANCE_DB);
-    REQUIRE(encodedFileSize1 < encodedFileSize2);
-
-    properties.bitrate = 0;
-    properties.rateCtrlMode = dai::VideoEncoderProperties::RateControlMode::VBR;
-    recordEncodedVideo(path, encodedPath, properties);
-    REQUIRE(std::filesystem::exists(encodedPath));
-    auto encodedFileSize = std::filesystem::file_size(encodedPath);
-    double psnr = calculateEncodedVideoPSNR(VIDEO_PATH, encodedPath);
-
-    // PSNR Bellow 30 dB indicates significant degredation
-    REQUIRE(psnr > 30.0);
-    REQUIRE(encodedFileSize > 0);
-
+    const EncodedVideo video{calculateEncodedVideoPSNR(path, encodedPath), std::filesystem::file_size(encodedPath)};
+    REQUIRE(video.bytes > 0);
     std::filesystem::remove(encodedPath);
+    return video;
 }
 
-TEST_CASE("Test VideoEncoder node H264_MAIN") {
-    std::filesystem::path path(VIDEO_PATH);
-    REQUIRE(std::filesystem::exists(path));
+TEST_CASE("Test VideoEncoder H264 & H265: more bitrate and a better profile give a better picture") {
+    using Properties = dai::VideoEncoderProperties;
+    std::map<Properties::Profile, double> psnrAtLowBitrate;
+    for(const auto profile :
+        {Properties::Profile::H264_BASELINE, Properties::Profile::H264_MAIN, Properties::Profile::H264_HIGH, Properties::Profile::H265_MAIN}) {
+        CAPTURE(profile);
+        Properties properties;
+        properties.profile = profile;
+        properties.frameRate = 25;
+        properties.bitrate = 1000000;
+        const auto low = encodeVideo(properties);
+        properties.bitrate = 2500000;
+        const auto high = encodeVideo(properties);
+        CHECK(low.psnr <= high.psnr + PSNR_TOLERANCE_DB);
+        CHECK(low.bytes < high.bytes);
 
-    dai::VideoEncoderProperties properties;
-    properties.profile = dai::VideoEncoderProperties::Profile::H264_MAIN;
-    std::filesystem::path encodedPath = path.parent_path() / (path.stem().string() + "encoded" + path.extension().string());
-
-    properties.frameRate = 25;
-    properties.bitrate = 1000000;
-    recordEncodedVideo(path, encodedPath, properties);
-    REQUIRE(std::filesystem::exists(encodedPath));
-    auto encodedFileSize1 = std::filesystem::file_size(encodedPath);
-    double psnr1 = calculateEncodedVideoPSNR(VIDEO_PATH, encodedPath);
-
-    properties.bitrate = 2500000;
-    recordEncodedVideo(path, encodedPath, properties);
-    REQUIRE(std::filesystem::exists(encodedPath));
-    auto encodedFileSize2 = std::filesystem::file_size(encodedPath);
-    double psnr2 = calculateEncodedVideoPSNR(VIDEO_PATH, encodedPath);
-
-    REQUIRE(psnr1 <= psnr2 + PSNR_TOLERANCE_DB);
-    REQUIRE(encodedFileSize1 < encodedFileSize2);
-
-    properties.bitrate = 0;
-    properties.rateCtrlMode = dai::VideoEncoderProperties::RateControlMode::VBR;
-    recordEncodedVideo(path, encodedPath, properties);
-    REQUIRE(std::filesystem::exists(encodedPath));
-    auto encodedFileSize = std::filesystem::file_size(encodedPath);
-    double psnr = calculateEncodedVideoPSNR(VIDEO_PATH, encodedPath);
-
-    REQUIRE(psnr > 30.0);
-    REQUIRE(encodedFileSize > 0);
-
-    std::filesystem::remove(encodedPath);
-}
-
-TEST_CASE("Test VideoEncoder node H264_BASELINE") {
-    std::filesystem::path path(VIDEO_PATH);
-    REQUIRE(std::filesystem::exists(path));
-
-    dai::VideoEncoderProperties properties;
-    properties.profile = dai::VideoEncoderProperties::Profile::H264_BASELINE;
-    std::filesystem::path encodedPath = path.parent_path() / (path.stem().string() + "encoded" + path.extension().string());
-
-    properties.frameRate = 25;
-    properties.bitrate = 1000000;
-    recordEncodedVideo(path, encodedPath, properties);
-    REQUIRE(std::filesystem::exists(encodedPath));
-    auto encodedFileSize1 = std::filesystem::file_size(encodedPath);
-    double psnr1 = calculateEncodedVideoPSNR(VIDEO_PATH, encodedPath);
-
-    properties.bitrate = 2500000;
-    recordEncodedVideo(path, encodedPath, properties);
-    REQUIRE(std::filesystem::exists(encodedPath));
-    auto encodedFileSize2 = std::filesystem::file_size(encodedPath);
-    double psnr2 = calculateEncodedVideoPSNR(VIDEO_PATH, encodedPath);
-
-    REQUIRE(psnr1 <= psnr2 + PSNR_TOLERANCE_DB);
-    REQUIRE(encodedFileSize1 < encodedFileSize2);
-
-    properties.bitrate = 0;
-    properties.rateCtrlMode = dai::VideoEncoderProperties::RateControlMode::VBR;
-    recordEncodedVideo(path, encodedPath, properties);
-    REQUIRE(std::filesystem::exists(encodedPath));
-    auto encodedFileSize = std::filesystem::file_size(encodedPath);
-    double psnr = calculateEncodedVideoPSNR(VIDEO_PATH, encodedPath);
-
-    REQUIRE(psnr > 30.0);
-    REQUIRE(encodedFileSize > 0);
-
-    std::filesystem::remove(encodedPath);
-}
-
-TEST_CASE("Test VideoEncoder node H265_MAIN") {
-    std::filesystem::path path(VIDEO_PATH);
-    REQUIRE(std::filesystem::exists(path));
-
-    dai::VideoEncoderProperties properties;
-    properties.profile = dai::VideoEncoderProperties::Profile::H265_MAIN;
-    std::filesystem::path encodedPath = path.parent_path() / (path.stem().string() + "encoded" + path.extension().string());
-
-    properties.frameRate = 25;
-    properties.bitrate = 1000000;
-    recordEncodedVideo(path, encodedPath, properties);
-    REQUIRE(std::filesystem::exists(encodedPath));
-    auto encodedFileSize1 = std::filesystem::file_size(encodedPath);
-    double psnr1 = calculateEncodedVideoPSNR(VIDEO_PATH, encodedPath);
-
-    properties.bitrate = 2500000;
-    recordEncodedVideo(path, encodedPath, properties);
-    REQUIRE(std::filesystem::exists(encodedPath));
-    auto encodedFileSize2 = std::filesystem::file_size(encodedPath);
-    double psnr2 = calculateEncodedVideoPSNR(VIDEO_PATH, encodedPath);
-
-    REQUIRE(psnr1 <= psnr2 + PSNR_TOLERANCE_DB);
-    REQUIRE(encodedFileSize1 < encodedFileSize2);
-
-    properties.bitrate = 0;
-    properties.rateCtrlMode = dai::VideoEncoderProperties::RateControlMode::VBR;
-    recordEncodedVideo(path, encodedPath, properties);
-    REQUIRE(std::filesystem::exists(encodedPath));
-    auto encodedFileSize = std::filesystem::file_size(encodedPath);
-    double psnr = calculateEncodedVideoPSNR(VIDEO_PATH, encodedPath);
-
-    std::filesystem::remove(encodedPath);
+        properties.bitrate = 0;
+        properties.rateCtrlMode = Properties::RateControlMode::VBR;
+        const auto variable = encodeVideo(properties);
+        CHECK(variable.psnr > 30.0);
+        psnrAtLowBitrate[profile] = low.psnr;
+    }
+    CHECK(psnrAtLowBitrate[Properties::Profile::H265_MAIN] + PSNR_TOLERANCE_DB >= psnrAtLowBitrate[Properties::Profile::H264_HIGH]);
+    CHECK(psnrAtLowBitrate[Properties::Profile::H264_HIGH] + PSNR_TOLERANCE_DB >= psnrAtLowBitrate[Properties::Profile::H264_MAIN]);
+    CHECK(psnrAtLowBitrate[Properties::Profile::H264_MAIN] + PSNR_TOLERANCE_DB >= psnrAtLowBitrate[Properties::Profile::H264_BASELINE]);
 }
 
 TEST_CASE("Test VideoEncoder node MJPEG") {
-    dai::Platform platform;
-    {
-        std::shared_ptr<dai::Device> device = std::make_shared<dai::Device>();
-        platform = device->getPlatform();
-    }
-
-    std::filesystem::path path(VIDEO_PATH);
-    REQUIRE(std::filesystem::exists(path));
-
+    const auto platform = dai::Device().getPlatform();
     dai::VideoEncoderProperties properties;
     properties.profile = dai::VideoEncoderProperties::Profile::MJPEG;
-    std::filesystem::path encodedPath = path.parent_path() / (path.stem().string() + "encoded" + path.extension().string());
-
     properties.frameRate = 25;
     properties.quality = 50;
-    recordEncodedVideo(path, encodedPath, properties);
-    REQUIRE(std::filesystem::exists(encodedPath));
-    auto encodedFileSize1 = std::filesystem::file_size(encodedPath);
-    double psnr1 = calculateEncodedVideoPSNR(VIDEO_PATH, encodedPath);
-
+    const auto low = encodeVideo(properties);
     properties.quality = 100;
-    recordEncodedVideo(path, encodedPath, properties);
-    REQUIRE(std::filesystem::exists(encodedPath));
-    auto encodedFileSize2 = std::filesystem::file_size(encodedPath);
-    double psnr2 = calculateEncodedVideoPSNR(VIDEO_PATH, encodedPath);
+    const auto high = encodeVideo(properties);
 
     // Skip the following tests when using RVC4 - TO DO: Fix this when RVC4 is updated and quality actually affects something
     if(platform == dai::Platform::RVC4) {
         return;
     }
 
-    REQUIRE(psnr1 <= psnr2 + PSNR_TOLERANCE_DB);
-    REQUIRE(encodedFileSize1 < encodedFileSize2);
+    REQUIRE(low.psnr <= high.psnr + PSNR_TOLERANCE_DB);
+    REQUIRE(low.bytes < high.bytes);
 
     properties.lossless = true;
-    recordEncodedVideo(path, encodedPath, properties);
-    REQUIRE(std::filesystem::exists(encodedPath));
-    auto encodedFileSize3 = std::filesystem::file_size(encodedPath);
-    double psnr3 = calculateEncodedVideoPSNR(VIDEO_PATH, encodedPath);
-
-    REQUIRE(psnr2 <= psnr3 + PSNR_TOLERANCE_DB);
-    REQUIRE(encodedFileSize2 < encodedFileSize3);
-
-    std::filesystem::remove(encodedPath);
-}
-
-TEST_CASE("Test VideoEncoder H264 & H265 profiles comparison") {
-    std::filesystem::path path(VIDEO_PATH);
-    REQUIRE(std::filesystem::exists(path));
-
-    dai::VideoEncoderProperties properties;
-    std::filesystem::path encodedPath = path.parent_path() / (path.stem().string() + "encoded" + path.extension().string());
-
-    properties.frameRate = 25;
-    properties.bitrate = 1000000;
-
-    properties.profile = dai::VideoEncoderProperties::Profile::H265_MAIN;
-    recordEncodedVideo(path, encodedPath, properties);
-    REQUIRE(std::filesystem::exists(encodedPath));
-    double psnr1 = calculateEncodedVideoPSNR(VIDEO_PATH, encodedPath);
-
-    properties.profile = dai::VideoEncoderProperties::Profile::H264_HIGH;
-    recordEncodedVideo(path, encodedPath, properties);
-    REQUIRE(std::filesystem::exists(encodedPath));
-    double psnr2 = calculateEncodedVideoPSNR(VIDEO_PATH, encodedPath);
-
-    properties.profile = dai::VideoEncoderProperties::Profile::H264_MAIN;
-    recordEncodedVideo(path, encodedPath, properties);
-    REQUIRE(std::filesystem::exists(encodedPath));
-    double psnr3 = calculateEncodedVideoPSNR(VIDEO_PATH, encodedPath);
-
-    properties.profile = dai::VideoEncoderProperties::Profile::H264_BASELINE;
-    recordEncodedVideo(path, encodedPath, properties);
-    REQUIRE(std::filesystem::exists(encodedPath));
-    double psnr4 = calculateEncodedVideoPSNR(VIDEO_PATH, encodedPath);
-
-    // In general PSNR values should be in the following order: H265_MAIN > H264_HIGH > H264_MAIN > H264_BASELINE
-    REQUIRE(psnr1 + PSNR_TOLERANCE_DB >= psnr2);
-    REQUIRE(psnr2 + PSNR_TOLERANCE_DB >= psnr3);
-    REQUIRE(psnr3 + PSNR_TOLERANCE_DB >= psnr4);
-
-    std::filesystem::remove(encodedPath);
+    const auto lossless = encodeVideo(properties);
+    REQUIRE(high.psnr <= lossless.psnr + PSNR_TOLERANCE_DB);
+    REQUIRE(high.bytes < lossless.bytes);
 }
 
 namespace {

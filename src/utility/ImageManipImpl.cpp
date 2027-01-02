@@ -223,96 +223,6 @@ void dai::impl::WarpH::transform(const std::vector<std::shared_ptr<OffsetMemory>
     commit();
 }
 #endif
-bool transformFastCV(const uint8_t* src,
-                     uint8_t* dst,
-                     const size_t srcWidth,
-                     const size_t srcHeight,
-                     const size_t srcStride,
-                     const size_t dstWidth,
-                     const size_t dstHeight,
-                     const size_t dstStride,
-                     const uint16_t numChannels,
-                     const uint16_t bpp,
-                     const std::array<std::array<float, 3>, 3>& matrix,
-                     const std::vector<uint32_t>& background,
-                     const dai::impl::FrameSpecs& srcImgSpecs,
-                     const size_t sourceMinX,
-                     const size_t sourceMinY,
-                     const size_t sourceMaxX,
-                     const size_t sourceMaxY,
-                     uint32_t* fastCvBorder) {
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT) && DEPTHAI_IMAGEMANIPV2_FASTCV
-    if(numChannels != 3 && numChannels != 1) throw std::runtime_error("Only 1 or 3 channels supported with FastCV");
-    if(bpp != 1) throw std::runtime_error("Only 8bpp supported with FastCV");
-    if(!((ptrdiff_t)src % 128 == 0 && (ptrdiff_t)dst % 128 == 0 && (ptrdiff_t)fastCvBorder % 128 == 0 && srcStride % 8 == 0 && srcStride > 0)) {
-        throw std::runtime_error("Assumptions not taken into account");
-    }
-    int ssF = srcImgSpecs.width / srcWidth;
-    assert(ssF == (int)(srcImgSpecs.height / srcHeight) && (ssF == 1 || ssF == 2));
-    if(floatEq(matrix[2][0], 0) && floatEq(matrix[2][1], 0) && floatEq(matrix[2][2], 1)) {
-        float affine[6] = {matrix[0][0], matrix[0][1], matrix[0][2] / ssF, matrix[1][0], matrix[1][1], matrix[1][2] / ssF};
-        if(isSingleChannelu8(src)) {
-            fcvTransformAffineClippedu8_v3(src,
-                                           srcWidth,
-                                           srcHeight,
-                                           srcStride,
-                                           affine,
-                                           dst,
-                                           dstWidth,
-                                           dstHeight,
-                                           dstStride,
-                                           nullptr,
-                                           FASTCV_INTERPOLATION_TYPE_BILINEAR,
-                                           FASTCV_BORDER_CONSTANT,
-                                           0);
-        } else {
-            fcv3ChannelTransformAffineClippedBCu8(src, srcWidth, srcHeight, srcStride, affine, dst, dstWidth, dstHeight, dstStride, fastCvBorder);
-        }
-    } else {
-        float projection[9] = {
-            matrix[0][0], matrix[0][1], matrix[0][2] / ssF, matrix[1][0], matrix[1][1], matrix[1][2] / ssF, matrix[2][0], matrix[2][1], matrix[2][2]};
-        fcvStatus status = fcvStatus::FASTCV_SUCCESS;
-        if(isSingleChannelu8(src))
-            status = fcvWarpPerspectiveu8_v4(src,
-                                             srcWidth,
-                                             srcHeight,
-                                             srcStride,
-                                             dst,
-                                             dstWidth,
-                                             dstHeight,
-                                             dstStride,
-                                             projection,
-                                             FASTCV_INTERPOLATION_TYPE_BILINEAR,
-                                             FASTCV_BORDER_CONSTANT,
-                                             0);
-        else
-            fcv3ChannelWarpPerspectiveu8_v2(src, srcWidth, srcHeight, srcStride, dst, dstWidth, dstHeight, dstStride, projection);
-        if(status != fcvStatus::FASTCV_SUCCESS) {
-            return false;
-        }
-    }
-#else
-    (void)(src);
-    (void)(dst);
-    (void)(srcWidth);
-    (void)(srcHeight);
-    (void)(srcStride);
-    (void)(dstWidth);
-    (void)(dstHeight);
-    (void)(dstStride);
-    (void)(numChannels);
-    (void)(bpp);
-    (void)(matrix);
-    (void)(background);
-    (void)(srcImgSpecs);
-    (void)(sourceMinX);
-    (void)(sourceMinY);
-    (void)(sourceMaxX);
-    (void)(sourceMaxY);
-    (void)(fastCvBorder);
-    return false;
-#endif
-}
 
 static uint32_t chromaPlaneSize(uint32_t stride, uint32_t height) {
     using dai::impl::ALIGN_UP;
@@ -478,12 +388,8 @@ dai::impl::FrameSpecs dai::impl::getCcDstFrameSpecs(const FrameSpecs& srcSpecs, 
 
 bool dai::impl::isTypeSupported(dai::ImgFrame::Type type) {
     using ImgType = dai::ImgFrame::Type;
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT) && DEPTHAI_IMAGEMANIPV2_FASTCV
-    return type == ImgType::GRAY8 || type == ImgType::RAW8 || type == ImgType::RGB888i || type == ImgType::BGR888i;
-#else
     return type == ImgType::GRAY8 || type == ImgType::RAW8 || type == ImgType::RAW16 || type == ImgType::RGB888i || type == ImgType::BGR888i
            || type == ImgType::RGB888p || type == ImgType::BGR888p || type == ImgType::YUV420p || type == ImgType::NV12;
-#endif
 }
 
 bool dai::impl::getFrameTypeInfo(dai::ImgFrame::Type outFrameType, int& outNumPlanes, float& outBpp) {
@@ -751,13 +657,7 @@ void dai::impl::getTransformImpl(const ManipOp& op,
                                o.dst[i].y *= (float)outputHeight;
                            }
                        }
-#if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-                       std::array<float, 9> coeff = {};
-                       std::array<float, 8> srcData = {o.src[0].x, o.src[0].y, o.src[1].x, o.src[1].y, o.src[2].x, o.src[2].y, o.src[3].x, o.src[3].y};
-                       std::array<float, 8> dstData = {o.dst[0].x, o.dst[0].y, o.dst[1].x, o.dst[1].y, o.dst[2].x, o.dst[2].y, o.dst[3].x, o.dst[3].y};
-                       fcvGetPerspectiveTransformf32(srcData.data(), dstData.data(), coeff.data());
-                       mat = {{{coeff[0], coeff[1], coeff[2]}, {coeff[3], coeff[4], coeff[5]}, {coeff[6], coeff[7], coeff[8]}}};
-#elif defined(RVC2_FW)
+#if defined(RVC2_FW)
                        mat = matrix::getHomographyMatrix(o.src, o.dst);
 #else
                        const auto m = imgproc::getPerspectiveTransform(
@@ -1196,10 +1096,6 @@ bool colorConvertToRGB888p(const ColorChangeArgs& args) {
     FrameSpecs srcSpecs = args.srcSpecs;
     FrameSpecs dstSpecs = args.dstSpecs;
     ImgFrame::Type from = args.from;
-    std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
-
-    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
-    [[maybe_unused]] uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
 
     bool done = false;
     switch(from) {
@@ -1215,198 +1111,24 @@ bool colorConvertToRGB888p(const ColorChangeArgs& args) {
             done = true;
             break;
         case dai::ImgFrame::Type::RGB888i: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvChannelExtractu8(src + srcSpecs.p1Offset,
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                srcSpecs.p1Stride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_0,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                dstSpecs.p1Stride);
-            fcvChannelExtractu8(src + srcSpecs.p1Offset,
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                srcSpecs.p1Stride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_1,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
-                                dstSpecs.p2Stride);
-            fcvChannelExtractu8(src + srcSpecs.p1Offset,
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                srcSpecs.p1Stride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_2,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
-                                dstSpecs.p3Stride);
-    #else
             imgproc::split(planeOf(inputFrame, srcSpecs, 0, 3),
                            {planeOf(outputFrame, dstSpecs, 0, 1), planeOf(outputFrame, dstSpecs, 1, 1), planeOf(outputFrame, dstSpecs, 2, 1)});
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888i: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvChannelExtractu8(src + srcSpecs.p1Offset,
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                srcSpecs.p1Stride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_2,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                dstSpecs.p1Stride);
-            fcvChannelExtractu8(src + srcSpecs.p1Offset,
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                srcSpecs.p1Stride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_1,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
-                                dstSpecs.p2Stride);
-            fcvChannelExtractu8(src + srcSpecs.p1Offset,
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                srcSpecs.p1Stride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_0,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
-                                dstSpecs.p3Stride);
-    #else
             imgproc::split(planeOf(inputFrame, srcSpecs, 0, 3),
                            {planeOf(outputFrame, dstSpecs, 2, 1), planeOf(outputFrame, dstSpecs, 1, 1), planeOf(outputFrame, dstSpecs, 0, 1)});
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::NV12: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvColorYCbCr420PseudoPlanarToRGB888u8(src + srcSpecs.p1Offset,
-                                                   src + srcSpecs.p2Offset,
-                                                   srcSpecs.width,
-                                                   srcSpecs.height,
-                                                   srcSpecs.p1Stride,
-                                                   srcSpecs.p2Stride,
-                                                   ccAuxFrame->getOffsetData().data(),
-                                                   auxStride);
-            fcvChannelExtractu8(ccAuxFrame->getOffsetData().data(),
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                auxStride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_0,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                dstSpecs.p1Stride);
-            fcvChannelExtractu8(ccAuxFrame->getOffsetData().data(),
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                auxStride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_1,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
-                                dstSpecs.p2Stride);
-            fcvChannelExtractu8(ccAuxFrame->getOffsetData().data(),
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                auxStride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_2,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
-                                dstSpecs.p3Stride);
-    #else
             fromYuv420(args, ImgFrame::Type::RGB888p);
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::YUV420p: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvColorYCbCr420PlanarToRGB888u8(src + srcSpecs.p1Offset,
-                                             src + srcSpecs.p2Offset,
-                                             src + srcSpecs.p3Offset,
-                                             srcSpecs.width,
-                                             srcSpecs.height,
-                                             srcSpecs.p1Stride,
-                                             srcSpecs.p2Stride,
-                                             srcSpecs.p3Stride,
-                                             ccAuxFrame->getOffsetData().data(),
-                                             auxStride);
-            fcvChannelExtractu8(ccAuxFrame->getOffsetData().data(),
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                auxStride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_0,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                dstSpecs.p1Stride);
-            fcvChannelExtractu8(ccAuxFrame->getOffsetData().data(),
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                auxStride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_1,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
-                                dstSpecs.p2Stride);
-            fcvChannelExtractu8(ccAuxFrame->getOffsetData().data(),
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                auxStride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_2,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
-                                dstSpecs.p3Stride);
-    #else
             fromYuv420(args, ImgFrame::Type::RGB888p);
-    #endif
             done = true;
             break;
         }
@@ -1448,10 +1170,6 @@ bool colorConvertToBGR888p(const ColorChangeArgs& args) {
     FrameSpecs srcSpecs = args.srcSpecs;
     FrameSpecs dstSpecs = args.dstSpecs;
     ImgFrame::Type from = args.from;
-    std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
-
-    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
-    [[maybe_unused]] uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
 
     bool done = false;
     switch(from) {
@@ -1467,198 +1185,24 @@ bool colorConvertToBGR888p(const ColorChangeArgs& args) {
             done = true;
             break;
         case dai::ImgFrame::Type::RGB888i: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvChannelExtractu8(src + srcSpecs.p1Offset,
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                srcSpecs.p1Stride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_2,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                dstSpecs.p1Stride);
-            fcvChannelExtractu8(src + srcSpecs.p1Offset,
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                srcSpecs.p1Stride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_1,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
-                                dstSpecs.p2Stride);
-            fcvChannelExtractu8(src + srcSpecs.p1Offset,
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                srcSpecs.p1Stride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_0,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
-                                dstSpecs.p3Stride);
-    #else
             imgproc::split(planeOf(inputFrame, srcSpecs, 0, 3),
                            {planeOf(outputFrame, dstSpecs, 2, 1), planeOf(outputFrame, dstSpecs, 1, 1), planeOf(outputFrame, dstSpecs, 0, 1)});
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888i: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvChannelExtractu8(src + srcSpecs.p1Offset,
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                srcSpecs.p1Stride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_0,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                dstSpecs.p1Stride);
-            fcvChannelExtractu8(src + srcSpecs.p1Offset,
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                srcSpecs.p1Stride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_1,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
-                                dstSpecs.p2Stride);
-            fcvChannelExtractu8(src + srcSpecs.p1Offset,
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                srcSpecs.p1Stride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_2,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
-                                dstSpecs.p3Stride);
-    #else
             imgproc::split(planeOf(inputFrame, srcSpecs, 0, 3),
                            {planeOf(outputFrame, dstSpecs, 0, 1), planeOf(outputFrame, dstSpecs, 1, 1), planeOf(outputFrame, dstSpecs, 2, 1)});
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::NV12: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvColorYCbCr420PseudoPlanarToRGB888u8(src + srcSpecs.p1Offset,
-                                                   src + srcSpecs.p2Offset,
-                                                   srcSpecs.width,
-                                                   srcSpecs.height,
-                                                   srcSpecs.p1Stride,
-                                                   srcSpecs.p2Stride,
-                                                   ccAuxFrame->getOffsetData().data(),
-                                                   auxStride);
-            fcvChannelExtractu8(ccAuxFrame->getOffsetData().data(),
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                auxStride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_2,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                dstSpecs.p1Stride);
-            fcvChannelExtractu8(ccAuxFrame->getOffsetData().data(),
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                auxStride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_1,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
-                                dstSpecs.p2Stride);
-            fcvChannelExtractu8(ccAuxFrame->getOffsetData().data(),
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                auxStride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_0,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
-                                dstSpecs.p3Stride);
-    #else
             fromYuv420(args, ImgFrame::Type::BGR888p);
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::YUV420p: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvColorYCbCr420PlanarToRGB888u8(src + srcSpecs.p1Offset,
-                                             src + srcSpecs.p2Offset,
-                                             src + srcSpecs.p3Offset,
-                                             srcSpecs.width,
-                                             srcSpecs.height,
-                                             srcSpecs.p1Stride,
-                                             srcSpecs.p2Stride,
-                                             srcSpecs.p3Stride,
-                                             ccAuxFrame->getOffsetData().data(),
-                                             auxStride);
-            fcvChannelExtractu8(ccAuxFrame->getOffsetData().data(),
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                auxStride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_2,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                dstSpecs.p1Stride);
-            fcvChannelExtractu8(ccAuxFrame->getOffsetData().data(),
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                auxStride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_1,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
-                                dstSpecs.p2Stride);
-            fcvChannelExtractu8(ccAuxFrame->getOffsetData().data(),
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                auxStride,
-                                0,
-                                0,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_0,
-                                FASTCV_RGB,
-                                outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
-                                dstSpecs.p3Stride);
-    #else
             fromYuv420(args, ImgFrame::Type::BGR888p);
-    #endif
             done = true;
             break;
         }
@@ -1700,10 +1244,6 @@ bool colorConvertToRGB888i(const ColorChangeArgs& args) {
     FrameSpecs srcSpecs = args.srcSpecs;
     FrameSpecs dstSpecs = args.dstSpecs;
     ImgFrame::Type from = args.from;
-    std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
-
-    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
-    [[maybe_unused]] uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
 
     bool done = false;
     switch(from) {
@@ -1711,40 +1251,14 @@ bool colorConvertToRGB888i(const ColorChangeArgs& args) {
         case ImgFrame::Type::GRAY8:
             return colorConvertMono8ToColor(args, false);
         case dai::ImgFrame::Type::RGB888p: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvChannelCombine3Planesu8(src + srcSpecs.p1Offset,
-                                       srcSpecs.width,
-                                       srcSpecs.height,
-                                       srcSpecs.p1Stride,
-                                       src + srcSpecs.p2Offset,
-                                       srcSpecs.p2Stride,
-                                       src + srcSpecs.p3Offset,
-                                       srcSpecs.p3Stride,
-                                       outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                       dstSpecs.p1Stride);
-    #else
             imgproc::merge({planeOf(inputFrame, srcSpecs, 0, 1), planeOf(inputFrame, srcSpecs, 1, 1), planeOf(inputFrame, srcSpecs, 2, 1)},
                            planeOf(outputFrame, dstSpecs, 0, 3));
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888p: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvChannelCombine3Planesu8(src + srcSpecs.p3Offset,
-                                       srcSpecs.width,
-                                       srcSpecs.height,
-                                       srcSpecs.p3Stride,
-                                       src + srcSpecs.p2Offset,
-                                       srcSpecs.p2Stride,
-                                       src + srcSpecs.p1Offset,
-                                       srcSpecs.p1Stride,
-                                       outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                       dstSpecs.p1Stride);
-    #else
             imgproc::merge({planeOf(inputFrame, srcSpecs, 2, 1), planeOf(inputFrame, srcSpecs, 1, 1), planeOf(inputFrame, srcSpecs, 0, 1)},
                            planeOf(outputFrame, dstSpecs, 0, 3));
-    #endif
             done = true;
             break;
         }
@@ -1753,50 +1267,17 @@ bool colorConvertToRGB888i(const ColorChangeArgs& args) {
             done = true;
             break;
         case dai::ImgFrame::Type::BGR888i: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvColorRGB888ToBGR888u8(src + srcSpecs.p1Offset,
-                                     srcSpecs.width,
-                                     srcSpecs.height,
-                                     srcSpecs.p1Stride,
-                                     outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                     dstSpecs.p1Stride);
-    #else
             imgproc::swapRb(planeOf(inputFrame, srcSpecs, 0, 3), planeOf(outputFrame, dstSpecs, 0, 3));
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::NV12: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvColorYCbCr420PseudoPlanarToRGB888u8(src + srcSpecs.p1Offset,
-                                                   src + srcSpecs.p2Offset,
-                                                   srcSpecs.width,
-                                                   srcSpecs.height,
-                                                   srcSpecs.p1Stride,
-                                                   srcSpecs.p2Stride,
-                                                   outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                                   dstSpecs.p1Stride);
-    #else
             fromYuv420(args, ImgFrame::Type::RGB888i);
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::YUV420p: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvColorYCbCr420PlanarToRGB888u8(src + srcSpecs.p1Offset,
-                                             src + srcSpecs.p2Offset,
-                                             src + srcSpecs.p3Offset,
-                                             srcSpecs.width,
-                                             srcSpecs.height,
-                                             srcSpecs.p1Stride,
-                                             srcSpecs.p2Stride,
-                                             srcSpecs.p3Stride,
-                                             outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                             dstSpecs.p1Stride);
-    #else
             fromYuv420(args, ImgFrame::Type::RGB888i);
-    #endif
             done = true;
             break;
         }
@@ -1838,12 +1319,6 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
     FrameSpecs srcSpecs = args.srcSpecs;
     FrameSpecs dstSpecs = args.dstSpecs;
     ImgFrame::Type from = args.from;
-    std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
-
-    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-    uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
-    #endif
 
     bool done = false;
     switch(from) {
@@ -1851,54 +1326,19 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
         case ImgFrame::Type::GRAY8:
             return colorConvertMono8ToColor(args, false);
         case dai::ImgFrame::Type::RGB888p: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvChannelCombine3Planesu8(src + srcSpecs.p3Offset,
-                                       srcSpecs.width,
-                                       srcSpecs.height,
-                                       srcSpecs.p3Stride,
-                                       src + srcSpecs.p2Offset,
-                                       srcSpecs.p2Stride,
-                                       src + srcSpecs.p1Offset,
-                                       srcSpecs.p1Stride,
-                                       outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                       dstSpecs.p1Stride);
-    #else
             imgproc::merge({planeOf(inputFrame, srcSpecs, 2, 1), planeOf(inputFrame, srcSpecs, 1, 1), planeOf(inputFrame, srcSpecs, 0, 1)},
                            planeOf(outputFrame, dstSpecs, 0, 3));
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888p: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvChannelCombine3Planesu8(src + srcSpecs.p1Offset,
-                                       srcSpecs.width,
-                                       srcSpecs.height,
-                                       srcSpecs.p1Stride,
-                                       src + srcSpecs.p2Offset,
-                                       srcSpecs.p2Stride,
-                                       src + srcSpecs.p3Offset,
-                                       srcSpecs.p3Stride,
-                                       outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                       dstSpecs.p1Stride);
-    #else
             imgproc::merge({planeOf(inputFrame, srcSpecs, 0, 1), planeOf(inputFrame, srcSpecs, 1, 1), planeOf(inputFrame, srcSpecs, 2, 1)},
                            planeOf(outputFrame, dstSpecs, 0, 3));
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::RGB888i: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvColorRGB888ToBGR888u8(src + srcSpecs.p1Offset,
-                                     srcSpecs.width,
-                                     srcSpecs.height,
-                                     srcSpecs.p1Stride,
-                                     outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                     dstSpecs.p1Stride);
-    #else
             imgproc::swapRb(planeOf(inputFrame, srcSpecs, 0, 3), planeOf(outputFrame, dstSpecs, 0, 3));
-    #endif
             done = true;
             break;
         }
@@ -1907,48 +1347,12 @@ bool colorConvertToBGR888i(const ColorChangeArgs& args) {
             done = true;
             break;
         case dai::ImgFrame::Type::NV12: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvColorYCbCr420PseudoPlanarToRGB888u8(src + srcSpecs.p1Offset,
-                                                   src + srcSpecs.p2Offset,
-                                                   srcSpecs.width,
-                                                   srcSpecs.height,
-                                                   srcSpecs.p1Stride,
-                                                   srcSpecs.p2Stride,
-                                                   ccAuxFrame->getOffsetData().data(),
-                                                   auxStride);
-            fcvColorRGB888ToBGR888u8(ccAuxFrame->getOffsetData().data(),
-                                     srcSpecs.width,
-                                     srcSpecs.height,
-                                     auxStride,
-                                     outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                     dstSpecs.p1Stride);
-    #else
             fromYuv420(args, ImgFrame::Type::BGR888i);
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::YUV420p: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvColorYCbCr420PlanarToRGB888u8(src + srcSpecs.p1Offset,
-                                             src + srcSpecs.p2Offset,
-                                             src + srcSpecs.p3Offset,
-                                             srcSpecs.width,
-                                             srcSpecs.height,
-                                             srcSpecs.p1Stride,
-                                             srcSpecs.p2Stride,
-                                             srcSpecs.p3Stride,
-                                             ccAuxFrame->getOffsetData().data(),
-                                             auxStride);
-            fcvColorRGB888ToBGR888u8(ccAuxFrame->getOffsetData().data(),
-                                     srcSpecs.width,
-                                     srcSpecs.height,
-                                     auxStride,
-                                     outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                     dstSpecs.p1Stride);
-    #else
             fromYuv420(args, ImgFrame::Type::BGR888i);
-    #endif
             done = true;
             break;
         }
@@ -1990,98 +1394,26 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
     FrameSpecs srcSpecs = args.srcSpecs;
     FrameSpecs dstSpecs = args.dstSpecs;
     ImgFrame::Type from = args.from;
-    std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
-
-    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-    uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
-    #endif
 
     bool done = false;
     switch(from) {
         case dai::ImgFrame::Type::RGB888p: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvChannelCombine3Planesu8(src + srcSpecs.p3Offset,
-                                       srcSpecs.width,
-                                       srcSpecs.height,
-                                       srcSpecs.p3Stride,
-                                       src + srcSpecs.p2Offset,
-                                       srcSpecs.p2Stride,
-                                       src + srcSpecs.p1Offset,
-                                       srcSpecs.p1Stride,
-                                       ccAuxFrame->getOffsetData().data(),
-                                       auxStride);
-            fcvColorRGB888ToYCbCr420PseudoPlanaru8(ccAuxFrame->getOffsetData().data(),
-                                                   srcSpecs.width,
-                                                   srcSpecs.height,
-                                                   auxStride,
-                                                   outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                                   outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
-                                                   dstSpecs.p1Stride,
-                                                   dstSpecs.p2Stride);
-    #else
             toYuv420(args, ImgFrame::Type::NV12);
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888p: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvChannelCombine3Planesu8(src + srcSpecs.p1Offset,
-                                       srcSpecs.width,
-                                       srcSpecs.height,
-                                       srcSpecs.p1Stride,
-                                       src + srcSpecs.p2Offset,
-                                       srcSpecs.p2Stride,
-                                       src + srcSpecs.p3Offset,
-                                       srcSpecs.p3Stride,
-                                       ccAuxFrame->getOffsetData().data(),
-                                       auxStride);
-            fcvColorRGB888ToYCbCr420PseudoPlanaru8(ccAuxFrame->getOffsetData().data(),
-                                                   srcSpecs.width,
-                                                   srcSpecs.height,
-                                                   auxStride,
-                                                   outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                                   outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
-                                                   dstSpecs.p1Stride,
-                                                   dstSpecs.p2Stride);
-    #else
             toYuv420(args, ImgFrame::Type::NV12);
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::RGB888i: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvColorRGB888ToBGR888u8(
-                src + srcSpecs.p1Offset, srcSpecs.width, srcSpecs.height, srcSpecs.p1Stride, ccAuxFrame->getOffsetData().data(), auxStride);
-            fcvColorRGB888ToYCbCr420PseudoPlanaru8(ccAuxFrame->getOffsetData().data(),
-                                                   srcSpecs.width,
-                                                   srcSpecs.height,
-                                                   auxStride,
-                                                   outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                                   outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
-                                                   dstSpecs.p1Stride,
-                                                   dstSpecs.p2Stride);
-    #else
             toYuv420(args, ImgFrame::Type::NV12);
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888i:
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvColorRGB888ToYCbCr420PseudoPlanaru8(src + srcSpecs.p1Offset,
-                                                   srcSpecs.width,
-                                                   srcSpecs.height,
-                                                   srcSpecs.p1Stride,
-                                                   outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                                   outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
-                                                   dstSpecs.p1Stride,
-                                                   dstSpecs.p2Stride);
-    #else
             toYuv420(args, ImgFrame::Type::NV12);
-    #endif
             done = true;
             break;
         case dai::ImgFrame::Type::NV12:
@@ -2090,31 +1422,8 @@ bool colorConvertToNV12(const ColorChangeArgs& args) {
             done = true;
             break;
         case dai::ImgFrame::Type::YUV420p: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvChannelExtractu8(src + srcSpecs.p1Offset,
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                srcSpecs.p1Stride,
-                                src + srcSpecs.p2Offset,
-                                srcSpecs.p2Stride,
-                                src + srcSpecs.p3Offset,
-                                srcSpecs.p3Stride,
-                                FASTCV_CHANNEL_0,
-                                FASTCV_IYUV,
-                                outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                dstSpecs.p1Stride);
-            fcvChannelCombine2Planesu8(src + srcSpecs.p2Offset,
-                                       srcSpecs.width / 2,
-                                       srcSpecs.height / 2,
-                                       srcSpecs.p2Stride,
-                                       src + srcSpecs.p3Offset,
-                                       srcSpecs.p3Stride,
-                                       outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
-                                       dstSpecs.p2Stride);
-    #else
             imgproc::merge({planeOf(inputFrame, srcSpecs, 1, 1, 2), planeOf(inputFrame, srcSpecs, 2, 1, 2)}, planeOf(outputFrame, dstSpecs, 1, 2, 2));
             imgproc::copy(planeOf(inputFrame, srcSpecs, 0, 1), planeOf(outputFrame, dstSpecs, 0, 1));
-    #endif
             done = true;
             break;
         }
@@ -2164,150 +1473,31 @@ bool colorConvertToYUV420p(const ColorChangeArgs& args) {
     FrameSpecs srcSpecs = args.srcSpecs;
     FrameSpecs dstSpecs = args.dstSpecs;
     ImgFrame::Type from = args.from;
-    std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
-
-    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-    uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
-    #endif
 
     bool done = false;
     switch(from) {
         case dai::ImgFrame::Type::RGB888p: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvChannelCombine3Planesu8(src + srcSpecs.p3Offset,
-                                       srcSpecs.width,
-                                       srcSpecs.height,
-                                       srcSpecs.p3Stride,
-                                       src + srcSpecs.p2Offset,
-                                       srcSpecs.p2Stride,
-                                       src + srcSpecs.p1Offset,
-                                       srcSpecs.p1Stride,
-                                       ccAuxFrame->getOffsetData().data(),
-                                       auxStride);
-            fcvColorRGB888ToYCbCr420Planaru8(ccAuxFrame->getOffsetData().data(),
-                                             srcSpecs.width,
-                                             srcSpecs.height,
-                                             auxStride,
-                                             outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                             outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
-                                             outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
-                                             dstSpecs.p1Stride,
-                                             dstSpecs.p2Stride,
-                                             dstSpecs.p3Stride);
-    #else
             toYuv420(args, ImgFrame::Type::YUV420p);
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888p: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvChannelCombine3Planesu8(src + srcSpecs.p1Offset,
-                                       srcSpecs.width,
-                                       srcSpecs.height,
-                                       srcSpecs.p1Stride,
-                                       src + srcSpecs.p2Offset,
-                                       srcSpecs.p2Stride,
-                                       src + srcSpecs.p3Offset,
-                                       srcSpecs.p3Stride,
-                                       ccAuxFrame->getOffsetData().data(),
-                                       auxStride);
-            fcvColorRGB888ToYCbCr420Planaru8(ccAuxFrame->getOffsetData().data(),
-                                             srcSpecs.width,
-                                             srcSpecs.height,
-                                             auxStride,
-                                             outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                             outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
-                                             outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
-                                             dstSpecs.p1Stride,
-                                             dstSpecs.p2Stride,
-                                             dstSpecs.p3Stride);
-    #else
             toYuv420(args, ImgFrame::Type::YUV420p);
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::RGB888i: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvColorRGB888ToBGR888u8(
-                src + srcSpecs.p1Offset, srcSpecs.width, srcSpecs.height, srcSpecs.p1Stride, ccAuxFrame->getOffsetData().data(), auxStride);
-            fcvColorRGB888ToYCbCr420Planaru8(ccAuxFrame->getOffsetData().data(),
-                                             srcSpecs.width,
-                                             srcSpecs.height,
-                                             auxStride,
-                                             outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                             outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
-                                             outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
-                                             dstSpecs.p1Stride,
-                                             dstSpecs.p2Stride,
-                                             dstSpecs.p3Stride);
-    #else
             toYuv420(args, ImgFrame::Type::YUV420p);
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888i:
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvColorRGB888ToYCbCr420Planaru8(src + srcSpecs.p1Offset,
-                                             srcSpecs.width,
-                                             srcSpecs.height,
-                                             srcSpecs.p1Stride,
-                                             outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                             outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
-                                             outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
-                                             dstSpecs.p1Stride,
-                                             dstSpecs.p2Stride,
-                                             dstSpecs.p3Stride);
-    #else
             toYuv420(args, ImgFrame::Type::YUV420p);
-    #endif
             done = true;
             break;
         case dai::ImgFrame::Type::NV12: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvChannelExtractu8(src + srcSpecs.p1Offset,
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                srcSpecs.p1Stride,
-                                src + srcSpecs.p2Offset,
-                                srcSpecs.p2Stride,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_Y,
-                                FASTCV_NV12,
-                                outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                dstSpecs.p1Stride);
-            fcvChannelExtractu8(src + srcSpecs.p1Offset,
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                srcSpecs.p1Stride,
-                                src + srcSpecs.p2Offset,
-                                srcSpecs.p2Stride,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_U,
-                                FASTCV_NV12,
-                                outputFrame->getOffsetData().data() + dstSpecs.p2Offset,
-                                dstSpecs.p2Stride);
-            fcvChannelExtractu8(src + srcSpecs.p1Offset,
-                                srcSpecs.width,
-                                srcSpecs.height,
-                                srcSpecs.p1Stride,
-                                src + srcSpecs.p2Offset,
-                                srcSpecs.p2Stride,
-                                0,
-                                0,
-                                FASTCV_CHANNEL_V,
-                                FASTCV_NV12,
-                                outputFrame->getOffsetData().data() + dstSpecs.p3Offset,
-                                dstSpecs.p3Stride);
-    #else
             imgproc::split(planeOf(inputFrame, srcSpecs, 1, 2, 2), {planeOf(outputFrame, dstSpecs, 1, 1, 2), planeOf(outputFrame, dstSpecs, 2, 1, 2)});
             imgproc::copy(planeOf(inputFrame, srcSpecs, 0, 1), planeOf(outputFrame, dstSpecs, 0, 1));
-    #endif
             done = true;
             break;
         }
@@ -2356,141 +1546,43 @@ bool colorConvertToGRAY8(const ColorChangeArgs& args) {
     FrameSpecs srcSpecs = args.srcSpecs;
     FrameSpecs dstSpecs = args.dstSpecs;
     ImgFrame::Type from = args.from;
-    std::shared_ptr<OffsetMemory> ccAuxFrame = args.auxFrame;
-
-    [[maybe_unused]] auto src = inputFrame->getOffsetData().data();
-    [[maybe_unused]] uint32_t auxStride = ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
 
     bool done = false;
     switch(from) {
         case dai::ImgFrame::Type::RGB888p: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvChannelCombine3Planesu8(src + srcSpecs.p1Offset,
-                                       srcSpecs.width,
-                                       srcSpecs.height,
-                                       srcSpecs.p1Stride,
-                                       src + srcSpecs.p2Offset,
-                                       srcSpecs.p2Stride,
-                                       src + srcSpecs.p3Offset,
-                                       srcSpecs.p3Stride,
-                                       ccAuxFrame->getOffsetData().data(),
-                                       auxStride);
-            fcvColorRGB888ToGrayu8(ccAuxFrame->getOffsetData().data(),
-                                   srcSpecs.width,
-                                   srcSpecs.height,
-                                   auxStride,
-                                   outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                   dstSpecs.p1Stride);
-    #else
             imgproc::planarToGray(planeOf(inputFrame, srcSpecs, 0, 1),
                                   planeOf(inputFrame, srcSpecs, 1, 1),
                                   planeOf(inputFrame, srcSpecs, 2, 1),
                                   planeOf(outputFrame, dstSpecs, 0, 1),
                                   imgproc::ChannelOrder::RGB);
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888p: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvChannelCombine3Planesu8(src + srcSpecs.p3Offset,
-                                       srcSpecs.width,
-                                       srcSpecs.height,
-                                       srcSpecs.p3Stride,
-                                       src + srcSpecs.p2Offset,
-                                       srcSpecs.p2Stride,
-                                       src + srcSpecs.p1Offset,
-                                       srcSpecs.p1Stride,
-                                       ccAuxFrame->getOffsetData().data(),
-                                       auxStride);
-            fcvColorRGB888ToGrayu8(ccAuxFrame->getOffsetData().data(),
-                                   srcSpecs.width,
-                                   srcSpecs.height,
-                                   auxStride,
-                                   outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                   dstSpecs.p1Stride);
-    #else
             imgproc::planarToGray(planeOf(inputFrame, srcSpecs, 0, 1),
                                   planeOf(inputFrame, srcSpecs, 1, 1),
                                   planeOf(inputFrame, srcSpecs, 2, 1),
                                   planeOf(outputFrame, dstSpecs, 0, 1));
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::RGB888i: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvColorRGB888ToGrayu8(src + srcSpecs.p1Offset,
-                                   srcSpecs.width,
-                                   srcSpecs.height,
-                                   srcSpecs.p1Stride,
-                                   outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                   dstSpecs.p1Stride);
-    #else
             imgproc::bgrToGray(planeOf(inputFrame, srcSpecs, 0, 3), planeOf(outputFrame, dstSpecs, 0, 1), imgproc::ChannelOrder::RGB);
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::BGR888i: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvColorRGB888ToBGR888u8(
-                src + srcSpecs.p1Offset, srcSpecs.width, srcSpecs.height, srcSpecs.p1Stride, ccAuxFrame->getOffsetData().data(), auxStride);
-            fcvColorRGB888ToGrayu8(ccAuxFrame->getOffsetData().data(),
-                                   srcSpecs.width,
-                                   srcSpecs.height,
-                                   auxStride,
-                                   outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                   dstSpecs.p1Stride);
-    #else
             imgproc::bgrToGray(planeOf(inputFrame, srcSpecs, 0, 3), planeOf(outputFrame, dstSpecs, 0, 1));
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::NV12: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvColorYCbCr420PseudoPlanarToRGB888u8(src + srcSpecs.p1Offset,
-                                                   src + srcSpecs.p2Offset,
-                                                   srcSpecs.width,
-                                                   srcSpecs.height,
-                                                   srcSpecs.p1Stride,
-                                                   srcSpecs.p2Stride,
-                                                   ccAuxFrame->getOffsetData().data(),
-                                                   auxStride);
-            fcvColorRGB888ToGrayu8(ccAuxFrame->getOffsetData().data(),
-                                   srcSpecs.width,
-                                   srcSpecs.height,
-                                   auxStride,
-                                   outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                   dstSpecs.p1Stride);
-    #else
             fromYuv420(args, ImgFrame::Type::GRAY8);
-    #endif
             done = true;
             break;
         }
         case dai::ImgFrame::Type::YUV420p: {
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-            fcvColorYCbCr420PlanarToRGB888u8(src + srcSpecs.p1Offset,
-                                             src + srcSpecs.p2Offset,
-                                             src + srcSpecs.p3Offset,
-                                             srcSpecs.width,
-                                             srcSpecs.height,
-                                             srcSpecs.p1Stride,
-                                             srcSpecs.p2Stride,
-                                             srcSpecs.p3Stride,
-                                             ccAuxFrame->getOffsetData().data(),
-                                             auxStride);
-            fcvColorRGB888ToGrayu8(ccAuxFrame->getOffsetData().data(),
-                                   srcSpecs.width,
-                                   srcSpecs.height,
-                                   auxStride,
-                                   outputFrame->getOffsetData().data() + dstSpecs.p1Offset,
-                                   dstSpecs.p1Stride);
-    #else
             fromYuv420(args, ImgFrame::Type::GRAY8);
-    #endif
             done = true;
             break;
         }
@@ -2536,10 +1628,6 @@ void ColorChangeH::build(const FrameSpecs srcFrameSpecs, const FrameSpecs dstFra
     to = typeTo;
     srcSpecs = srcFrameSpecs;
     dstSpecs = dstFrameSpecs;
-    #if defined(DEPTHAI_HAVE_FASTCV_SUPPORT)
-    size_t newAuxFrameSize = ALIGN_UP(srcSpecs.height, DEPTHAI_HEIGHT_ALIGNMENT) * ALIGN_UP(3 * srcSpecs.width, DEPTHAI_STRIDE_ALIGNMENT);
-    if(!ccAuxFrame || ccAuxFrame->getOffsetSize() < newAuxFrameSize) ccAuxFrame = std::make_shared<ImageManipMemory>(newAuxFrameSize);
-    #endif
 }
 
 void ColorChangeH::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<OffsetMemory> dst) {
@@ -2551,26 +1639,26 @@ void ColorChangeH::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_p
     auto start = std::chrono::steady_clock::now();
     switch(to) {
         case dai::ImgFrame::Type::RGB888p:
-            done = colorConvertToRGB888p({src, dst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToRGB888p({src, dst, srcSpecs, dstSpecs, from});
             break;
         case dai::ImgFrame::Type::BGR888p:
-            done = colorConvertToBGR888p({src, dst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToBGR888p({src, dst, srcSpecs, dstSpecs, from});
             break;
         case dai::ImgFrame::Type::RGB888i:
-            done = colorConvertToRGB888i({src, dst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToRGB888i({src, dst, srcSpecs, dstSpecs, from});
             break;
         case dai::ImgFrame::Type::BGR888i:
-            done = colorConvertToBGR888i({src, dst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToBGR888i({src, dst, srcSpecs, dstSpecs, from});
             break;
         case dai::ImgFrame::Type::NV12:
-            done = colorConvertToNV12({src, dst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToNV12({src, dst, srcSpecs, dstSpecs, from});
             break;
         case dai::ImgFrame::Type::YUV420p:
-            done = colorConvertToYUV420p({src, dst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToYUV420p({src, dst, srcSpecs, dstSpecs, from});
             break;
         case dai::ImgFrame::Type::GRAY8:
         case dai::ImgFrame::Type::RAW8:
-            done = colorConvertToGRAY8({src, dst, srcSpecs, dstSpecs, from, ccAuxFrame});
+            done = colorConvertToGRAY8({src, dst, srcSpecs, dstSpecs, from});
             break;
         case ImgFrame::Type::YUV422i:
         case ImgFrame::Type::YUV444p:

@@ -384,10 +384,6 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
              static_cast<const AssetManager& (Pipeline::*)() const>(&Pipeline::getAssetManager),
              py::return_value_policy::reference_internal,
              DOC(dai, Pipeline, getAssetManager))
-        .def("getAssetManager",
-             static_cast<AssetManager& (Pipeline::*)()>(&Pipeline::getAssetManager),
-             py::return_value_policy::reference_internal,
-             DOC(dai, Pipeline, getAssetManager))
         .def("setCameraTuningBlobPath",
              py::overload_cast<const fs::path&>(&Pipeline::setCameraTuningBlobPath),
              py::arg("path"),
