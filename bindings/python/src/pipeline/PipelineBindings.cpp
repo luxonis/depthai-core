@@ -47,6 +47,7 @@
 #include "depthai/properties/GlobalProperties.hpp"
 #include "depthai/utility/RecordReplay.hpp"
 #include "node/NodeBindings.hpp"
+#include "pipeline/PipelineImpl.hpp"
 #include "pipeline/node/host/ReplayPrepare.hpp"
 
 std::shared_ptr<dai::Node> createNode(dai::Pipeline& p, py::object class_, const std::shared_ptr<dai::Device>& device = nullptr) {
