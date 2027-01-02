@@ -40,6 +40,10 @@ inline bool floatEq(float a, float b) {
 inline float zeroIfTiny(float value) {
     return fabsf(value) < 1e-6f ? 0.f : value;
 }
+inline float wholeIfNear(float value) {
+    const float whole = std::round(value);
+    return fabsf(value - whole) <= 1e-5f * std::max(whole, 1.f) ? whole : value;
+}
 
 #ifndef RVC2_FW
 namespace {
@@ -682,8 +686,8 @@ void dai::impl::getTransformImpl(const ManipOp& op,
                    },
                    [&](Crop o) {
                        if(o.normalized) {
-                           o.width *= width;
-                           o.height *= height;
+                           o.width = wholeIfNear(o.width * width);
+                           o.height = wholeIfNear(o.height * height);
                        } else if((o.width > 0 && o.width < 1) || (o.height > 0 && o.height < 1)) {
                            throw std::runtime_error("Crop not marked as normalized, but values seem to be normalized (height or width is less than 1)");
                        }
@@ -715,8 +719,8 @@ void dai::impl::getTransformImpl(const ManipOp& op,
                    },
                    [&](CropRotated o) {
                        if(o.normalized) {
-                           o.width *= width;
-                           o.height *= height;
+                           o.width = wholeIfNear(o.width * width);
+                           o.height = wholeIfNear(o.height * height);
                        } else if((o.width > 0 && o.width < 1) || (o.height > 0 && o.height < 1)) {
                            throw std::runtime_error("CropRotated not marked as normalized, but values seem to be normalized (height or width is less than 1)");
                        }
