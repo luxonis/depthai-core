@@ -494,11 +494,16 @@ if(DEPTHAI_ENABLE_PROTOBUF)
     target_link_libraries(image_transformations_test PRIVATE messages)
 endif()
 dai_set_test_labels(image_transformations_test onhost ci)
-dai_add_test(img_transformation_rebase_test src/onhost_tests/img_transformation_rebase_test.cpp)
-dai_set_test_labels(img_transformation_rebase_test onhost ci)
 
 dai_add_test(matrix_ops_tests src/onhost_tests/matrix_ops_tests.cpp)
 dai_set_test_labels(matrix_ops_tests onhost ci)
+
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    foreach(name camera_model_law_test coordinate_system_law_test matrix_law_test outer_rect_law_test two_cameras_law_test)
+        dai_add_test(${name} src/onhost_tests/laws/transformations/${name}.cpp)
+        dai_set_test_labels(${name} onhost ci)
+    endforeach()
+endif()
 
 file(GLOB _imgproc_tests CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/src/onhost_tests/imgproc/*_test.cpp")
 foreach(_imgproc_test_src IN LISTS _imgproc_tests)
