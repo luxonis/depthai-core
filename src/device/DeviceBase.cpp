@@ -1269,7 +1269,13 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
                         }
 
                         for(const auto& msg : messages) {
-                            pimpl->logCallbacks.forEach([&](const std::function<void(LogMessage)>& callback) { callback(msg); });
+                            pimpl->logCallbacks.forEach([&](const std::function<void(LogMessage)>& callback) {
+                                try {
+                                    callback(msg);
+                                } catch(const std::exception& ex) {
+                                    pimpl->logger.warn("Log callback exception caught: {}", ex.what());
+                                }
+                            });
                         }
 
                     } catch(const nlohmann::json::exception& ex) {
