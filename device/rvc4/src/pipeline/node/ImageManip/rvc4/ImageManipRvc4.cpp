@@ -530,34 +530,35 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
         impl::ImageManipOperations<DmaHeapMemory, ColorChangeQ, WarpQ> manip(properties, logger);
 
         std::shared_ptr<DmaFramePool> pool = nullptr;
+        std::optional<ImgTransformation> baseTransformation;
+        std::array<std::array<float, 3>, 3> undistortBaseIntrinsics{};
 
-        bool first = true;
         try {
             while(isRunning) {
                 auto msg = inQ.get<dai::ImgFrame>();
                 if(!msg) continue;
-                if(first) {
-                    first = false;
-                    auto srcFrameSpecs = impl::getSrcFrameSpecs(msg->fb);
-                    manip.build(cfg.base, cfg.outputFrameType, srcFrameSpecs, msg->getType());
-                    auto undistortBaseIntrinsics = getUndistortBaseIntrinsics(msg->transformation, msg->getWidth(), msg->getHeight(), alphaScaling);
-                    auto newCameraMatrix = impl::matmul(impl::atPixelCenters(manip.getMatrix()), undistortBaseIntrinsics);
-                    if(refinements) {
-                        manip.setDistortionRefinement(
-                            refinements->find(static_cast<CameraBoardSocket>(msg->getInstanceNum()), msg->transformation.getDistortionCoefficients()));
-                    }
-                    manip.buildUndistort(cfg.base.undistort,
-                                         flatten(msg->transformation.getIntrinsicMatrix()),
-                                         flatten(newCameraMatrix),
-                                         msg->transformation.getDistortionCoefficients(),
-                                         alphaScaling,
-                                         msg->getType(),
-                                         msg->getWidth(),
-                                         msg->getHeight(),
-                                         manip.getOutputWidth(),
-                                         manip.getOutputHeight());
-                    pool = DmaFramePool::create(numFramesPool, manip.getOutputSize());
+                auto srcFrameSpecs = impl::getSrcFrameSpecs(msg->fb);
+                manip.build(cfg.base, cfg.outputFrameType, srcFrameSpecs, msg->getType());
+                if(!baseTransformation || !baseTransformation->isEqualTransformation(msg->transformation)) {
+                    undistortBaseIntrinsics = getUndistortBaseIntrinsics(msg->transformation, msg->getWidth(), msg->getHeight(), alphaScaling);
+                    baseTransformation = msg->transformation;
                 }
+                auto newCameraMatrix = impl::matmul(impl::atPixelCenters(manip.getMatrix()), undistortBaseIntrinsics);
+                if(refinements) {
+                    manip.setDistortionRefinement(
+                        refinements->find(static_cast<CameraBoardSocket>(msg->getInstanceNum()), msg->transformation.getDistortionCoefficients()));
+                }
+                manip.buildUndistort(cfg.base.undistort,
+                                     flatten(msg->transformation.getIntrinsicMatrix()),
+                                     flatten(newCameraMatrix),
+                                     msg->transformation.getDistortionCoefficients(),
+                                     alphaScaling,
+                                     msg->getType(),
+                                     msg->getWidth(),
+                                     msg->getHeight(),
+                                     manip.getOutputWidth(),
+                                     manip.getOutputHeight());
+                if(pool == nullptr || pool->getFrameDataSize() < manip.getOutputSize()) pool = DmaFramePool::create(numFramesPool, manip.getOutputSize());
                 auto dst = pool->get();
                 dst->data->setSize(dst->data->getMaxSize());
 
