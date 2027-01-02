@@ -133,4 +133,34 @@ TEST_CASE("RemoteConnection throws a catchable error when a live listener holds 
 
     REQUIRE_NOTHROW(dai::RemoteConnection(dai::RemoteConnection::DEFAULT_ADDRESS, webSocketPort, true, httpPort));
 }
+
+static std::string httpGet(uint16_t port, const std::string& path) {
+    Socket client;
+    auto address = makeAddress(INADDR_LOOPBACK, port);
+    REQUIRE(::connect(client.fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+    const std::string request = "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    REQUIRE(::send(client.fd, request.data(), request.size(), 0) == static_cast<ssize_t>(request.size()));
+    std::string response;
+    char buf[4096];
+    ssize_t n = 0;
+    while((n = ::recv(client.fd, buf, sizeof(buf), 0)) > 0) {
+        response.append(buf, static_cast<size_t>(n));
+    }
+    return response;
+}
+
+TEST_CASE("RemoteConnection HTTP server serves GET requests and shuts down cleanly") {
+    const auto ports = freePorts(2);
+    const auto webSocketPort = ports[0];
+    const auto httpPort = ports[1];
+    {
+        dai::RemoteConnection remote("127.0.0.1", webSocketPort, true, httpPort);
+        const auto rootResp = httpGet(httpPort, "/");
+        CHECK(rootResp.rfind("HTTP/1.1 200", 0) == 0);
+        const auto missingResp = httpGet(httpPort, "/__nonexistent_test_path__");
+        CHECK(missingResp.rfind("HTTP/1.1 404", 0) == 0);
+        CHECK(missingResp.find("File not found") != std::string::npos);
+    }
+    REQUIRE_NOTHROW(Listener(httpPort));
+}
 #endif

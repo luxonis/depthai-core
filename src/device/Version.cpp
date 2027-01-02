@@ -100,18 +100,15 @@ class Version::Impl {
          const std::optional<uint16_t>& preReleaseVersion,
          const std::string& buildInfo)
 #if defined(SEMVER_VERSION_MAJOR) && SEMVER_VERSION_MAJOR >= 1
-        : version(static_cast<uint16_t>(major),
-                  static_cast<uint16_t>(minor),
-                  static_cast<uint16_t>(patch),
-                  formatPreReleaseTag(type, preReleaseVersion)),
-          buildInfo(buildInfo) {
-    }
+        : version(static_cast<uint16_t>(major), static_cast<uint16_t>(minor), static_cast<uint16_t>(patch), formatPreReleaseTag(type, preReleaseVersion)),
+          buildInfo(buildInfo){}
 #else
         : version(major, minor, patch, convertPreReleaseToSemver(type), preReleaseVersion), buildInfo(buildInfo) {
     }
 #endif
 
-    bool operator==(const Impl& other) const {
+          bool
+          operator==(const Impl& other) const {
         return version == other.version;
     }
 

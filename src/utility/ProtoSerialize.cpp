@@ -74,7 +74,9 @@ std::vector<std::uint8_t> serializeProto(std::unique_ptr<google::protobuf::Messa
     std::vector<std::uint8_t> buffer(nbytes);
 
     if(nbytes > 0) {  // buffer.data() can be NULL when nbytes is 0
-        protoMessage->SerializeToArray(buffer.data(), nbytes);
+        if(!protoMessage->SerializeToArray(buffer.data(), static_cast<int>(nbytes))) {
+            throw std::runtime_error("Failed to serialize protobuf message");
+        }
     }
 
     return buffer;

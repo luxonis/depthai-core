@@ -36,7 +36,7 @@ const int DEFAULT_PORT{11492};
 const int gateTimeout = 2000;
 const int gateFileTimeout = 60000;  // The gate compresses the crash dump before it answers GET_FILE; an unread response blocks the next requests
 const auto gateSessionEndTimeout = std::chrono::seconds(30);  // Lets the gate stop an unresponsive firmware; without a limit close() hangs
-constexpr size_t maxDownloadSize = 1024ULL * 1024 * 1024;  // cpp-httplib caps responses at 100 MB by default; crash dumps can be larger
+constexpr size_t maxDownloadSize = 1024ULL * 1024 * 1024;
 
 enum USBRequestID_t {
     RESPONSE_OK,

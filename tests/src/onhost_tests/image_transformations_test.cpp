@@ -345,6 +345,10 @@ TEST_CASE("Get outer rect opencv comparison") {
         }
         auto rrImpl = dai::impl::getOuterRotatedRect(pointsArr);
         auto rrCv = cv::minAreaRect(cvPointsArr);
+        while(rrCv.angle < 0.f) {
+            rrCv.angle += 90.f;
+            std::swap(rrCv.size.width, rrCv.size.height);
+        }
         while(rrCv.angle >= 90.f) {
             rrCv.angle -= 90.f;
             std::swap(rrCv.size.width, rrCv.size.height);

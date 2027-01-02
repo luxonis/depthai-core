@@ -476,7 +476,9 @@ bool EventsManager::fetchConfigurationLimits(const bool retryOnFail) {
         } else {
             logger::info("Configuration limits fetched successfully");
             auto apiUsage = std::make_unique<proto::event::ApiUsage>();
-            apiUsage->ParseFromString(response.text);
+            if(!apiUsage->ParseFromString(response.text)) {
+                logger::warn("Failed to parse ApiUsage response");
+            }
             if(logResponse) {
                 logger::info("ApiUsage response: \n{}", apiUsage->DebugString());
             }
@@ -511,7 +513,10 @@ std::unique_ptr<proto::event::BatchFileUploadResult> EventsManager::prepareFileB
     }
 
     std::string serializedBatch;
-    request.SerializeToString(&serializedBatch);
+    if(!request.SerializeToString(&serializedBatch)) {
+        logger::error("Failed to serialize batch file upload request");
+        return nullptr;
+    }
     const cpr::Url requestUrl{this->url + "/v2/files/prepare-batch"};
 
     for(int attempt = 1; attempt <= uploadRetryPolicy.maxAttempts && !stopUploadThread.load(); ++attempt) {
@@ -525,7 +530,9 @@ std::unique_ptr<proto::event::BatchFileUploadResult> EventsManager::prepareFileB
         if(response.status_code == cpr::status::HTTP_OK || response.status_code == cpr::status::HTTP_CREATED) {
             logger::info("Batch of file groups has been successfully prepared");
             auto results = std::make_unique<proto::event::BatchFileUploadResult>();
-            results->ParseFromString(response.text);
+            if(!results->ParseFromString(response.text)) {
+                logger::warn("Failed to parse BatchFileUploadResult response");
+            }
             if(logResponse) {
                 logger::info("BatchFileUploadResult response: \n{}", results->DebugString());
             }
@@ -552,7 +559,9 @@ void EventsManager::notifyFailure(const EventData& eventData, SendSnapCallbackSt
         return;
     }
     std::string serializedPayload;
-    eventData.event->SerializeToString(&serializedPayload);
+    if(!eventData.event->SerializeToString(&serializedPayload)) {
+        logger::warn("Failed to serialize event payload");
+    }
     (*onFailure)(SendSnapCallbackResult{
         eventData.event->name(),
         eventData.event->created_at(),
@@ -711,7 +720,10 @@ void EventsManager::uploadEventBatch() {
         }
     }
     std::string serializedBatch;
-    eventBatch->SerializeToString(&serializedBatch);
+    if(!eventBatch->SerializeToString(&serializedBatch)) {
+        logger::error("Failed to serialize event batch");
+        return;
+    }
     cpr::Url requestUrl = static_cast<cpr::Url>(this->url + "/v2/events");
     cpr::Response response = cpr::Post(
         cpr::Url{requestUrl},
@@ -738,7 +750,9 @@ void EventsManager::uploadEventBatch() {
                 }
                 auto event = eventBuffer.at(index)->event;
                 std::string serializedPayload;
-                event->SerializeToString(&serializedPayload);
+                if(!event->SerializeToString(&serializedPayload)) {
+                    logger::warn("Failed to serialize event payload");
+                }
                 onFailure.value()(SendSnapCallbackResult{event->name(),
                                                          event->created_at(),
                                                          eventBuffer.at(index)->localID,
@@ -756,7 +770,9 @@ void EventsManager::uploadEventBatch() {
     } else {
         logger::info("Event sent successfully");
         auto eventBatchUploadResults = std::make_unique<proto::event::BatchUploadEventsResult>();
-        eventBatchUploadResults->ParseFromString(response.text);
+        if(!eventBatchUploadResults->ParseFromString(response.text)) {
+            logger::warn("Failed to parse BatchUploadEventsResult response");
+        }
         if(logResponse) {
             logger::info("BatchUploadEvents response: \n{}", eventBatchUploadResults->DebugString());
         }
@@ -768,7 +784,9 @@ void EventsManager::uploadEventBatch() {
             bool hasFailureCallback = onFailure.has_value() && onFailure.value() != nullptr;
             auto event = eventBuffer.at(index)->event;
             std::string serializedPayload;
-            event->SerializeToString(&serializedPayload);
+            if(!event->SerializeToString(&serializedPayload)) {
+                logger::warn("Failed to serialize event payload");
+            }
             if(eventBatchUploadResults->events(index).result_case() == proto::event::EventResult::kAccepted && hasSuccessCallback) {
                 onSuccess.value()(SendSnapCallbackResult{event->name(),
                                                          event->created_at(),
@@ -1018,7 +1036,9 @@ void EventsManager::cacheEvents() {
         const auto& path = *entry;
         logger::info("Caching event to {}", path.string());
         std::ofstream eventFile(path / "event.pb", std::ios::binary);
-        eventData->event->SerializeToOstream(&eventFile);
+        if(!eventData->event->SerializeToOstream(&eventFile)) {
+            logger::error("Failed to cache event to {}", path.string());
+        }
     }
     eventBuffer.clear();
 }
@@ -1041,7 +1061,9 @@ void EventsManager::cacheSnapData(const std::deque<std::shared_ptr<SnapData>>& i
             file->toFile(path);
         }
         std::ofstream eventFile(path / "snap.pb", std::ios::binary);  // written last: uploadCachedSnaps takes only entries with snap.pb
-        snap->eventData->event->SerializeToOstream(&eventFile);
+        if(!snap->eventData->event->SerializeToOstream(&eventFile)) {
+            logger::error("Failed to cache snap to {}", path.string());
+        }
     }
 }
 
@@ -1067,7 +1089,9 @@ void EventsManager::uploadCachedEvents() {
             std::ifstream eventFile(entry.path() / "event.pb", std::ios::binary);
             auto eventData = std::make_unique<EventData>();
             auto event = std::make_shared<proto::event::Event>();
-            event->ParseFromIstream(&eventFile);
+            if(!event->ParseFromIstream(&eventFile)) {
+                logger::warn("Failed to parse cached event from {}", entry.path().string());
+            }
 
             std::lock_guard<std::mutex> lock(eventBufferMutex);
             if(eventBuffer.size() >= eventsPerRequest) {
@@ -1097,7 +1121,9 @@ void EventsManager::uploadCachedSnaps() {
             auto eventData = std::make_shared<EventData>();
             auto event = std::make_shared<proto::event::Event>();
             auto fileGroup = std::make_shared<dai::utility::FileGroup>();
-            event->ParseFromIstream(&snapFile);
+            if(!event->ParseFromIstream(&snapFile)) {
+                logger::warn("Failed to parse cached snap from {}", entry.path().string());
+            }
             std::error_code fileEc;
             for(std::filesystem::directory_iterator fileIt(entry.path(), fileEc), fileEnd; !fileEc && fileIt != fileEnd; fileIt.increment(fileEc)) {
                 const auto& fileEntry = *fileIt;

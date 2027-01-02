@@ -172,8 +172,9 @@ class Server {
     }
     void prepare(const httplib::Request& q, httplib::Response& r, const httplib::ContentReader& reader) {
         event::BatchPrepareFileUpload batch;
-        batch.ParseFromString(bodyOf(reader));
+        const bool parsed = batch.ParseFromString(bodyOf(reader));
         std::unique_lock<std::recursive_mutex> lock(mutex);
+        expect(parsed, "valid BatchPrepareFileUpload protobuf");
         changed.wait(lock, [&] { return !service.holdsFiles || isFromAnotherManager(q, r); });
         if(isFromAnotherManager(q, r)) return;
         expect(batch.groups_size() <= service.groupsPerBatch, "at most the allowed groups in one request");
@@ -236,8 +237,9 @@ class Server {
     }
     void takeEvents(const httplib::Request& q, httplib::Response& r, const httplib::ContentReader& reader) {
         event::BatchUploadEvents batch;
-        batch.ParseFromString(bodyOf(reader));
+        const bool parsed = batch.ParseFromString(bodyOf(reader));
         const std::lock_guard<std::recursive_mutex> lock(mutex);
+        expect(parsed, "valid BatchUploadEvents protobuf");
         if(isFromAnotherManager(q, r)) return;
         ++service.eventRequests;
         expect(batch.events_size() <= service.eventsPerRequest, "at most the allowed events in one request");

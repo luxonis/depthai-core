@@ -88,9 +88,6 @@ endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/@PROJECT_EXPORT_GROUP@.cmake")
 if(NOT DEPTHAI_SHARED_LIBS)
-    # FindLibArchive leaves out the zlib of a static libarchive (vcpkg's wrapper adds it only in the build),
-    # and libarchive 3.8 unconditionally calls BCrypt* on Windows without listing bcrypt in the wrapper.
-    # Added to depthai::core, not LibArchive::LibArchive, which may come from a parent directory where ZLIB::ZLIB is not visible.
     set_property(TARGET depthai::core APPEND PROPERTY INTERFACE_LINK_LIBRARIES "$<LINK_ONLY:ZLIB::ZLIB>")
     if(WIN32)
         set_property(TARGET depthai::core APPEND PROPERTY INTERFACE_LINK_LIBRARIES "$<LINK_ONLY:bcrypt>")
