@@ -45,8 +45,23 @@ void ImgDetectionsT<DetectionT>::setSegmentationMask(dai::ImgFrame& frame) {
     if(frame.getType() != dai::ImgFrame::Type::GRAY8) {
         throw std::runtime_error("SegmentationMask: ImgFrame type must be GRAY8");
     }
+    const size_t width = frame.getWidth();
+    const size_t height = frame.getHeight();
+    const size_t stride = frame.getStride();
     auto dataSpan = frame.getData();
-    std::vector<std::uint8_t> vecMask(dataSpan.begin(), dataSpan.end());
+    std::vector<std::uint8_t> vecMask;
+    if(dataSpan.size() <= width * height) {
+        vecMask.assign(dataSpan.begin(), dataSpan.end());
+    } else {
+        const size_t minSourceSize = ((height - 1) * stride) + width;
+        if(dataSpan.size() < minSourceSize) {
+            throw std::runtime_error("SegmentationMask: ImgFrame data size does not match width/height/stride");
+        }
+        vecMask.resize(width * height);
+        for(size_t y = 0; y < height; y++) {
+            std::copy_n(dataSpan.data() + (y * stride), width, vecMask.data() + (y * width));
+        }
+    }
     setData(std::move(vecMask));
     this->segmentationMaskWidth = frame.getWidth();
     this->segmentationMaskHeight = frame.getHeight();
