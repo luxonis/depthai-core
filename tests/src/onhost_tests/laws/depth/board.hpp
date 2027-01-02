@@ -32,8 +32,17 @@ struct Board {
     std::vector<dai::StereoPair> pairs;
     std::vector<dai::CameraFeatures> features;
     std::vector<Zoo> models;
+    bool fastNeural = true;
 
-    explicit Board(Platform platform = Platform::RVC4, const Hardware& hardware = {}) : camera(platform == Platform::RVC4 ? X_LINK_RVC4 : X_LINK_MYRIAD_X) {
+    explicit Board(Platform platform = Platform::RVC4, const Hardware& hardware = {}, std::optional<std::string> osVersion = std::string("1.50.0"))
+        : camera(platform == Platform::RVC4 ? X_LINK_RVC4 : X_LINK_MYRIAD_X) {
+        if(!osVersion) {
+            camera.on("getOSVersion", [](const Json&) -> Json { throw std::runtime_error("unsupported"); });
+            fastNeural = false;
+        } else {
+            camera.on("getOSVersion", *osVersion);
+            fastNeural = !osVersion->empty() && dai::Version(*osVersion) >= dai::Version(1, 47, 0);
+        }
         device = std::make_shared<dai::Device>(camera.info());
         set(hardware);
     }

@@ -27,13 +27,14 @@ using namespace dai;
 namespace dai::node {
 
 struct DepthTestAccess {
-    static std::pair<Depth::Algorithm, Depth::Config> selectBackend(std::optional<std::pair<uint32_t, uint32_t>> resolution,
+    static std::pair<Depth::Algorithm, Depth::Config> selectBackend(const std::shared_ptr<Device>& device,
+                                                                    std::optional<std::pair<uint32_t, uint32_t>> resolution,
                                                                     float targetFps,
                                                                     const std::vector<Depth::Algorithm>& supportedAlgorithms,
                                                                     const std::vector<DeviceModelZoo>& modelFilter = {},
                                                                     bool strict = false,
                                                                     bool allowAnyNeuralSize = false) {
-        const auto selection = Depth::selectBackend(Platform::RVC4, resolution, targetFps, supportedAlgorithms, modelFilter, strict, allowAnyNeuralSize);
+        const auto selection = Depth::selectBackend(device, resolution, targetFps, supportedAlgorithms, modelFilter, strict, allowAnyNeuralSize);
         return {selection.algorithm, selection.config};
     }
 };
@@ -923,7 +924,7 @@ TEST_CASE("Depth FPS profiles wire and stream the selected backend", "[Depth][Fp
         std::optional<std::pair<node::Depth::Algorithm, node::Depth::Config>> expected;
         try {
             expected = node::DepthTestAccess::selectBackend(
-                std::make_pair(c.width, c.height), c.fps, algorithms, models, true, c.algorithm == node::Depth::Algorithm::NEURAL);
+                device, std::make_pair(c.width, c.height), c.fps, algorithms, models, true, c.algorithm == node::Depth::Algorithm::NEURAL);
         } catch(const std::runtime_error&) {
         }
         const auto depth = pipeline.create<node::Depth>()->build(c.algorithm, c.fps, std::make_pair(c.width, c.height));
