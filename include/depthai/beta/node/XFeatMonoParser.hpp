@@ -41,6 +41,7 @@ namespace node {
 class XFeatMonoParser : public DeviceNodeCRTP<BetaNode, XFeatMonoParser, XFeatMonoParserProperties> {
    protected:
     Properties& getProperties() override;
+    void buildStage1() override;
 
    public:
     constexpr static const char* NAME = "XFeatMonoParser";
@@ -185,7 +186,11 @@ class XFeatMonoParser : public DeviceNodeCRTP<BetaNode, XFeatMonoParser, XFeatMo
 
     /**
      * Requests the reference frame update: after the next decoded frame's message is emitted, that frame's keypoints become the reference the following
-     * frames are matched against. May be called at any time while the pipeline runs.
+     * frames are matched against. May be called at any time while the parser runs on the host (on RVC4 this requires calling setRunOnHost(true) before
+     * starting the pipeline; on RVC2 the parser always runs on the host).
+     *
+     * @throws std::runtime_error if the pipeline is built and the parser runs on the device. If called before the pipeline is built while the parser runs
+     * on the device, Pipeline::build() / Pipeline::start() throws std::runtime_error.
      */
     void setTrigger();
 
