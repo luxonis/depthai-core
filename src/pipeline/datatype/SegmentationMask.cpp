@@ -103,13 +103,11 @@ void SegmentationMask::setMask(dai::ImgFrame& frame) {
         setMask(frame.getData(), width, height);
     } else {
         auto dataSpan = frame.getData();
-        const size_t packedSize = static_cast<size_t>(width) * static_cast<size_t>(height);
         const size_t minSourceSize = (static_cast<size_t>(height - 1) * static_cast<size_t>(stride)) + static_cast<size_t>(width);
         if(dataSpan.size() < minSourceSize) {
             throw std::runtime_error("SegmentationMask: ImgFrame data size does not match width/height/stride");
         }
-        data->setSize(packedSize);
-        auto dst = data->getData();
+        auto dst = prepareMask(width, height);
         for(size_t y = 0; y < height; y++) {
             const size_t srcOffset = y * static_cast<size_t>(stride);
             const size_t dstOffset = y * static_cast<size_t>(width);
