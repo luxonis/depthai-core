@@ -199,6 +199,35 @@ TEST_CASE("ImageManip crops the last quarter of a picture with odd sizes", "[Ima
     CHECK(countMismatches(*output, 32, 24, 3, [](uint32_t x, uint32_t y, uint32_t c) { return pattern(x + 32, y + 24, c); }) == 0);
 }
 
+TEST_CASE("ImageManip keeps every pixel of a crop given in fractions of the picture", "[ImageManip]") {
+    Manip manip({});
+    for(uint32_t width = 2; width <= 160; ++width) {
+        for(const uint32_t height : {2U, 30U, 45U, 101U}) {
+            CAPTURE(width, height);
+            const auto input = makePacked(ImgFrame::Type::GRAY8, width, height);
+            ImageManipConfig whole;
+            whole.addCrop(dai::Rect(0, 0, 1, 1), true);
+            ImageManipConfig rotated;
+            rotated.addCropRotatedRect(dai::RotatedRect(dai::Point2f(0.5F, 0.5F, true), dai::Size2f(1, 1, true), 0), true);
+            ImageManipConfig quarter;
+            quarter.addCrop(dai::Rect(0.5F, 0.5F, 0.5F, 0.5F), true);
+            for(const auto& config : {whole, rotated}) {
+                const auto output = run(manip, config, input);
+                REQUIRE(output);
+                REQUIRE(output->specs.width == width);
+                REQUIRE(output->specs.height == height);
+                CHECK(countMismatches(*output, width, height, 1, pattern) == 0);
+            }
+            if(width % 2 == 0 && height % 2 == 0) {
+                const auto output = run(manip, quarter, input);
+                REQUIRE(output);
+                CHECK(output->specs.width == width / 2);
+                CHECK(output->specs.height == height / 2);
+            }
+        }
+    }
+}
+
 TEST_CASE("The colors of a YUV420p output are right in getCvFrame and in a second ImageManip", "[ImageManip]") {
     const auto [width, height] = GENERATE(std::array<uint32_t, 2>{640, 480}, std::array<uint32_t, 2>{300, 200}, std::array<uint32_t, 2>{640, 320});
     CAPTURE(width, height);
