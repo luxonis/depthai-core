@@ -9,11 +9,11 @@
 #include <utility>
 #include <vector>
 
-#include "beta/node/ResolveNNArchive.hpp"
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "beta/utilities/LaneDetection/LaneDetectionUtils.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -22,7 +22,7 @@ namespace beta {
 namespace node {
 
 std::shared_ptr<LaneDetectionParser> LaneDetectionParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<LaneDetectionParser>(shared_from_this());
@@ -43,7 +43,7 @@ void LaneDetectionParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head
 }
 
 void LaneDetectionParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    setConfig(detail::findSingleHead(config, NAME, "a"));
+    setConfig(dai::utilities::findSingleHead(config, NAME, "a"));
 
     const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
     DAI_CHECK_V(configV1.model.inputs.size() == 1, "Only one input supported for LaneDetectionParser, got {} inputs.", configV1.model.inputs.size());

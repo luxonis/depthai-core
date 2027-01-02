@@ -43,6 +43,7 @@ TEST_CASE("a node on the host does not call getProperties() on its own thread be
               ImageManip,
               ImgDetectionsFilter,
               PointCloud,
+              SCRFDParser,
               SegmentationParser,
               SpatialLocationCalculator,
               ToFDepthConfidenceFilter>();
@@ -56,7 +57,6 @@ TEST_CASE("a node on the host does not call getProperties() on its own thread be
               MPPalmDetectionParser,
               PPTextDetectionParser,
               RFDETRParser,
-              SCRFDParser,
               SuperAnimalParser,
               XFeatMonoParser,
               XFeatStereoParser,

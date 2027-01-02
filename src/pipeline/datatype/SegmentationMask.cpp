@@ -171,16 +171,16 @@ std::optional<dai::Point2f> SegmentationMask::getCentroid(uint8_t index) const {
         return std::nullopt;
     }
 
-    int32_t area = 0;
-    int32_t sumX = 0;
-    int32_t sumY = 0;
+    std::uint64_t area = 0;
+    std::uint64_t sumX = 0;
+    std::uint64_t sumY = 0;
     for(size_t y = 0; y < height; y++) {
         for(size_t x = 0; x < width; x++) {
             size_t idx = y * width + x;
             if(maskData[idx] == index) {
                 area++;
-                sumX += static_cast<int32_t>(x);
-                sumY += static_cast<int32_t>(y);
+                sumX += x;
+                sumY += y;
             }
         }
     }

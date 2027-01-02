@@ -8,11 +8,11 @@
 #include <utility>
 #include <vector>
 
-#include "beta/node/ResolveNNArchive.hpp"
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "beta/utilities/Keypoints/KeypointsUtils.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -30,7 +30,7 @@ SuperAnimalParser::Properties& SuperAnimalParser::getProperties() {
 }
 
 std::shared_ptr<SuperAnimalParser> SuperAnimalParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<SuperAnimalParser>(shared_from_this());
@@ -51,7 +51,7 @@ void SuperAnimalParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) 
 }
 
 void SuperAnimalParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    setConfig(detail::findSingleHead(config, NAME, "a"));
+    setConfig(dai::utilities::findSingleHead(config, NAME, "a"));
 }
 
 void SuperAnimalParser::setConfig(const dai::nn_archive::v1::Head& head) {
@@ -145,7 +145,7 @@ void SuperAnimalParser::run() {
         std::shared_ptr<dai::NNData> nnData;
         {
             auto blockEvent = this->inputBlockEvent();
-            detail::updateRuntimeConfig(inputConfig, inputConfigSync, config, *logger, NAME);
+            dai::utilities::updateRuntimeConfig(inputConfig, inputConfigSync, config, *logger, NAME);
 
             nnData = input.get<dai::NNData>();
             if(!nnData) {

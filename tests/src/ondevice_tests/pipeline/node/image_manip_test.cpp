@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <cmath>
+#include <opencv2/calib3d.hpp>
 #include <tuple>
 #include <utility>
 
@@ -750,7 +751,16 @@ TEST_CASE("Test ImageManip with u16 frames") {
 
     for(size_t i = 0; i < N; ++i) {
         auto inFrame = std::make_shared<dai::ImgFrame>();
-        inFrame->setData(std::vector<uint8_t>(inputWidth * inputHeight * 2));
+        std::vector<uint8_t> data(static_cast<size_t>(inputWidth) * inputHeight * 2);
+        for(int y = 0; y < inputHeight; ++y) {
+            for(int x = 0; x < inputWidth; ++x) {
+                const auto value = static_cast<uint16_t>(40 * x + 30 * y + static_cast<int>(i));
+                const size_t at = 2 * (static_cast<size_t>(y) * inputWidth + static_cast<size_t>(x));
+                data[at] = static_cast<uint8_t>(value & 0xFF);
+                data[at + 1] = static_cast<uint8_t>(value >> 8);
+            }
+        }
+        inFrame->setData(data);
         inFrame->setWidth(inputWidth);
         inFrame->setHeight(inputHeight);
         inFrame->setStride(inputWidth * 2);
@@ -763,6 +773,17 @@ TEST_CASE("Test ImageManip with u16 frames") {
 
         REQUIRE(outFrame->getWidth() == outputWidth);
         REQUIRE(outFrame->getHeight() == outputHeight);
+        REQUIRE(outFrame->getType() == dai::ImgFrame::Type::RAW16);
+        const auto out = outFrame->getData();
+        int wrong = 0;
+        for(int y = 0; y < outputHeight; ++y) {
+            for(int x = 0; x < outputWidth; ++x) {
+                const size_t at = outFrame->fb.p1Offset + y * outFrame->getStride() + 2 * x;
+                const int value = out[at] | (out[at + 1] << 8);
+                wrong += value != 40 * (x + (inputWidth - outputWidth) / 2) + 30 * (y + (inputHeight - outputHeight) / 2) + static_cast<int>(i);
+            }
+        }
+        CHECK(wrong == 0);
     }
 }
 
@@ -954,19 +975,30 @@ TEST_CASE("ImageManip rebuild on cfg change") {
     auto ifQueue = manip->inputImage.createInputQueue();
     auto icQueue = manip->inputConfig.createInputQueue();
     p.start();
-    dai::ImageManipConfig cfg;
-    cfg.setOutputSize(400, 200);
-    ifQueue->send(nextFrame(*camQueue, "camera frame"));
-    icQueue->send(std::make_shared<dai::ImageManipConfig>(cfg));
-    auto imgFrame = nextFrame(*manipQueue);
-    REQUIRE(imgFrame->getWidth() == 400);
-    REQUIRE(imgFrame->getHeight() == 200);
-    cfg.setOutputSize(200, 400);
-    ifQueue->send(nextFrame(*camQueue, "camera frame"));
-    icQueue->send(std::make_shared<dai::ImageManipConfig>(cfg));
-    imgFrame = nextFrame(*manipQueue);
-    REQUIRE(imgFrame->getWidth() == 200);
-    REQUIRE(imgFrame->getHeight() == 400);
+    for(const auto& [width, height] : {std::pair<int, int>{400, 200}, {200, 400}, {400, 200}}) {
+        dai::ImageManipConfig cfg;
+        cfg.setOutputSize(width, height);
+        const auto input = nextFrame(*camQueue, "camera frame");
+        ifQueue->send(input);
+        icQueue->send(std::make_shared<dai::ImageManipConfig>(cfg));
+        auto imgFrame = nextFrame(*manipQueue);
+        CAPTURE(width, height);
+        REQUIRE(imgFrame->getWidth() == static_cast<unsigned>(width));
+        REQUIRE(imgFrame->getHeight() == static_cast<unsigned>(height));
+        const auto luma = input->getData();
+        const cv::Mat centerOfInput =
+            cv::Mat(static_cast<int>(input->getHeight()), static_cast<int>(input->getWidth()), CV_8UC1, luma.data() + input->fb.p1Offset, input->getStride())(
+                cv::Rect((static_cast<int>(input->getWidth()) - width) / 2, (static_cast<int>(input->getHeight()) - height) / 2, width, height));
+        const auto outLuma = imgFrame->getData();
+        const cv::Mat output(height, width, CV_8UC1, outLuma.data() + imgFrame->fb.p1Offset, imgFrame->getStride());
+        const double meanDifference = cv::norm(output, centerOfInput, cv::NORM_L1) / static_cast<double>(output.total());
+        CAPTURE(meanDifference);
+        if(p.getDefaultDevice()->getPlatform() == dai::Platform::RVC4) {
+            CHECK(cv::norm(output, centerOfInput, cv::NORM_INF) == 0);
+        } else {
+            CHECK(meanDifference < 0.5);
+        }
+    }
     p.stop();
 }
 
@@ -1020,56 +1052,6 @@ TEST_CASE("Multiple image manips") {
     }
 
     p.stop();
-}
-
-bool equal(const cv::Mat& a, const cv::Mat& b) {
-    cv::Scalar s = cv::sum(a != b);
-    for(int i = 0; i < a.dims; i++) {
-        if(a.size[i] != b.size[i] || s[i] > 0) return false;
-    }
-    return true;
-}
-double compareHistograms(const cv::Mat& img1, const cv::Mat& img2) {
-    if(img1.empty() || img2.empty()) {
-        std::cerr << "Empty image(s) provided." << std::endl;
-        return -1.0;
-    }
-
-    if(img1.channels() != img2.channels()) {
-        std::cerr << "Image channel mismatch." << std::endl;
-        return -1.0;
-    }
-
-    cv::Mat hist1, hist2;
-
-    if(img1.channels() == 1) {
-        int histSize = 256;
-        float range[] = {0, 256};
-        const float* histRange = {range};
-
-        cv::calcHist(&img1, 1, 0, cv::Mat(), hist1, 1, &histSize, &histRange, true, false);
-        cv::calcHist(&img2, 1, 0, cv::Mat(), hist2, 1, &histSize, &histRange, true, false);
-    } else {
-        cv::Mat hsv1, hsv2;
-        cv::cvtColor(img1, hsv1, cv::COLOR_BGR2HSV);
-        cv::cvtColor(img2, hsv2, cv::COLOR_BGR2HSV);
-
-        int h_bins = 50, s_bins = 60;
-        int histSize[] = {h_bins, s_bins};
-        float h_range[] = {0, 180};
-        float s_range[] = {0, 256};
-        const float* ranges[] = {h_range, s_range};
-        int channels[] = {0, 1};
-
-        cv::calcHist(&hsv1, 1, channels, cv::Mat(), hist1, 2, histSize, ranges, true, false);
-        cv::calcHist(&hsv2, 1, channels, cv::Mat(), hist2, 2, histSize, ranges, true, false);
-    }
-
-    cv::normalize(hist1, hist1, 0, 1, cv::NORM_MINMAX);
-    cv::normalize(hist2, hist2, 0, 1, cv::NORM_MINMAX);
-
-    double similarity = cv::compareHist(hist1, hist2, cv::HISTCMP_CORREL);
-    return similarity;
 }
 
 cv::Mat createFourPointTransformInputImage(int width, int height) {
@@ -1199,6 +1181,34 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
     auto getFrame = [&](std::shared_ptr<dai::ImageManipConfig> _cfg, uint32_t outWidth, uint32_t outHeight) {
         return getFrames(_cfg, outWidth, outHeight).second;
     };
+    dai::Pipeline hostPipeline(false);
+    auto hostManip = hostPipeline.create<dai::node::ImageManip>();
+    hostManip->setRunOnHost(true);
+    hostManip->setMaxOutputFrameSize(6750208);
+    hostManip->inputConfig.setWaitForMessage(true);
+    auto hostInputQueue = hostManip->inputImage.createInputQueue();
+    auto hostConfigQueue = hostManip->inputConfig.createInputQueue();
+    auto hostOutputQueue = hostManip->out.createOutputQueue();
+    hostPipeline.start();
+    const auto onHost = [&](const std::shared_ptr<dai::ImgFrame>& input, const dai::ImageManipConfig& cfg) {
+        hostConfigQueue->send(std::make_shared<dai::ImageManipConfig>(cfg));
+        hostInputQueue->send(input);
+        return nextFrame(*hostOutputQueue, "host ImageManip output")->getCvFrame();
+    };
+    const auto meanDifference = [](const cv::Mat& a, const cv::Mat& b) { return cv::norm(a, b, cv::NORM_L1) / static_cast<double>(a.total() * a.channels()); };
+    const auto checkUndistortion =
+        [&](dai::ImageManipConfig cfg, const std::pair<std::shared_ptr<dai::ImgFrame>, std::shared_ptr<dai::ImgFrame>>& undistorted, dai::ImgFrame& plain) {
+            const auto& [input, output] = undistorted;
+            const auto pixels = output->getCvFrame();
+            if(!useCoeffs) {
+                if(p.getDefaultDevice()->getPlatform() == dai::Platform::RVC4) CHECK(cv::norm(pixels, plain.getCvFrame(), cv::NORM_INF) == 0);
+                return;
+            }
+            const double toReference = meanDifference(pixels, onHost(input, cfg));
+            const double toUnchanged = meanDifference(pixels, onHost(input, cfg.setUndistort(false)));
+            CAPTURE(toReference, toUnchanged);
+            CHECK(toReference < toUnchanged / 2);
+        };
 
     {
         auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
@@ -1206,8 +1216,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         auto outFrame1 = getFrame(cfg, 1400, 700);
         if(undistort) {
             cfg->setUndistort(true);
-            auto outFrame2 = getFrame(cfg, 1400, 700);
-            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            checkUndistortion(*cfg, getFrames(cfg, 1400, 700), *outFrame1);
         }
     }
 
@@ -1217,8 +1226,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         auto outFrame1 = getFrame(cfg, 1500, 1500);
         if(undistort) {
             cfg->setUndistort(true);
-            auto outFrame2 = getFrame(cfg, 1500, 1500);
-            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            checkUndistortion(*cfg, getFrames(cfg, 1500, 1500), *outFrame1);
         }
     }
 
@@ -1228,8 +1236,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         auto outFrame1 = getFrame(cfg, 1500, 1500);
         if(undistort) {
             cfg->setUndistort(true);
-            auto outFrame2 = getFrame(cfg, 1500, 1500);
-            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            checkUndistortion(*cfg, getFrames(cfg, 1500, 1500), *outFrame1);
         }
     }
 
@@ -1240,8 +1247,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         auto outFrame1 = getFrame(cfg, 1500, 1500);
         if(undistort) {
             cfg->setUndistort(true);
-            auto outFrame2 = getFrame(cfg, 1500, 1500);
-            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            checkUndistortion(*cfg, getFrames(cfg, 1500, 1500), *outFrame1);
         }
     }
 
@@ -1251,8 +1257,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         auto outFrame1 = getFrame(cfg, 600, 400);
         if(undistort) {
             cfg->setUndistort(true);
-            auto outFrame2 = getFrame(cfg, 600, 400);
-            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            checkUndistortion(*cfg, getFrames(cfg, 600, 400), *outFrame1);
         }
     }
 
@@ -1262,8 +1267,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         auto outFrame1 = getFrame(cfg, 600, 400);
         if(undistort) {
             cfg->setUndistort(true);
-            auto outFrame2 = getFrame(cfg, 600, 400);
-            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            checkUndistortion(*cfg, getFrames(cfg, 600, 400), *outFrame1);
         }
     }
 
@@ -1273,8 +1277,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         auto outFrame1 = getFrame(cfg, 600, 400);
         if(undistort) {
             cfg->setUndistort(true);
-            auto outFrame2 = getFrame(cfg, 600, 400);
-            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            checkUndistortion(*cfg, getFrames(cfg, 600, 400), *outFrame1);
         }
     }
 
@@ -1285,8 +1288,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         auto outFrame1 = getFrame(cfg, 600, 400);
         if(undistort) {
             cfg->setUndistort(true);
-            auto outFrame2 = getFrame(cfg, 600, 400);
-            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            checkUndistortion(*cfg, getFrames(cfg, 600, 400), *outFrame1);
         }
     }
 
@@ -1296,8 +1298,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         auto outFrame1 = getFrame(cfg, 600, 400);
         if(undistort) {
             cfg->setUndistort(true);
-            auto outFrame2 = getFrame(cfg, 600, 400);
-            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            checkUndistortion(*cfg, getFrames(cfg, 600, 400), *outFrame1);
         }
     }
 
@@ -1307,8 +1308,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         auto outFrame1 = getFrame(cfg, 600, 400);
         if(undistort) {
             cfg->setUndistort(true);
-            auto outFrame2 = getFrame(cfg, 600, 400);
-            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            checkUndistortion(*cfg, getFrames(cfg, 600, 400), *outFrame1);
         }
     }
 
@@ -1319,8 +1319,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         auto outFrame1 = getFrame(cfg, 100, 100);
         if(undistort) {
             cfg->setUndistort(true);
-            auto outFrame2 = getFrame(cfg, 100, 100);
-            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            checkUndistortion(*cfg, getFrames(cfg, 100, 100), *outFrame1);
         }
     }
 
@@ -1331,8 +1330,7 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         auto outFrame1 = getFrame(cfg, 400, 400);
         if(undistort) {
             cfg->setUndistort(true);
-            auto outFrame2 = getFrame(cfg, 400, 400);
-            if(useCoeffs) REQUIRE(!equal(outFrame1->getCvFrame(), outFrame2->getCvFrame()));
+            checkUndistortion(*cfg, getFrames(cfg, 400, 400), *outFrame1);
         }
     }
 
@@ -1340,9 +1338,15 @@ void runManipTests(dai::ImgFrame::Type type, bool undistort, bool useCoeffs = tr
         {
             auto cfg = std::make_shared<dai::ImageManipConfig>(*config);
             cfg->setUndistort(true);
-            auto frames = getFrames(cfg, 1024, 512);
-            REQUIRE(compareHistograms(frames.first->getCvFrame(), frames.second->getCvFrame()) > 0.6);
-            REQUIRE(!equal(frames.first->getCvFrame(), frames.second->getCvFrame()));
+            const auto [input, output] = getFrames(cfg, 1024, 512);
+            const auto k = input->transformation.getIntrinsicMatrix();
+            const cv::Matx33d cameraMatrix(k[0][0], k[0][1], k[0][2], k[1][0], k[1][1], k[1][2], k[2][0], k[2][1], k[2][2]);
+            cv::Mat expected;
+            cv::undistort(input->getCvFrame(), expected, cameraMatrix, input->transformation.getDistortionCoefficients(), cameraMatrix);
+            const double toOpenCv = meanDifference(output->getCvFrame(), expected);
+            const double toInput = meanDifference(output->getCvFrame(), input->getCvFrame());
+            CAPTURE(toOpenCv, toInput);
+            CHECK(toOpenCv < toInput / 2);
         }
     }
 

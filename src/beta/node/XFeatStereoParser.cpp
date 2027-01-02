@@ -6,10 +6,10 @@
 #include <string>
 #include <utility>
 
-#include "beta/node/ResolveNNArchive.hpp"
 #include "beta/utilities/XFeat/XFeatUtils.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -27,7 +27,7 @@ XFeatStereoParser::Properties& XFeatStereoParser::getProperties() {
 }
 
 std::shared_ptr<XFeatStereoParser> XFeatStereoParser::build(Node::Output& reference, Node::Output& target, const Model& model) {
-    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     reference.link(referenceInput);
     target.link(targetInput);
@@ -50,7 +50,7 @@ void XFeatStereoParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) 
 }
 
 void XFeatStereoParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    const auto& xfeatHead = detail::findSingleHead(config, NAME, "an");
+    const auto& xfeatHead = dai::utilities::findSingleHead(config, NAME, "an");
 
     setConfig(xfeatHead);
 
@@ -160,7 +160,7 @@ void XFeatStereoParser::run() {
         std::shared_ptr<dai::NNData> targetOutput;
         {
             auto blockEvent = this->inputBlockEvent();
-            detail::updateRuntimeConfig(inputConfig, inputConfigSync, config, *logger, NAME);
+            dai::utilities::updateRuntimeConfig(inputConfig, inputConfigSync, config, *logger, NAME);
 
             referenceOutput = referenceInput.get<dai::NNData>();
             targetOutput = targetInput.get<dai::NNData>();

@@ -70,7 +70,7 @@ TEST_CASE("Host nodes read their initial config without getProperties() on the n
     checkPropertiesOnlyFromCallerThread<dai::beta::node::MPPalmDetectionParser>();
     checkPropertiesOnlyFromCallerThread<dai::beta::node::PPTextDetectionParser>();
     checkPropertiesOnlyFromCallerThread<dai::beta::node::RFDETRParser>();
-    checkPropertiesOnlyFromCallerThread<dai::beta::node::SCRFDParser>();
+    checkPropertiesOnlyFromCallerThread<dai::node::SCRFDParser>();
     checkPropertiesOnlyFromCallerThread<dai::beta::node::SuperAnimalParser>();
     checkPropertiesOnlyFromCallerThread<dai::beta::node::XFeatMonoParser>();
     checkPropertiesOnlyFromCallerThread<dai::beta::node::XFeatStereoParser>();

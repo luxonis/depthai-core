@@ -20,9 +20,7 @@
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
-namespace beta {
-namespace node {
-namespace detail {
+namespace utilities {
 
 using ParserModel = std::variant<NNModelDescription, NNArchive, std::string>;
 
@@ -95,7 +93,5 @@ inline void updateRuntimeConfig(Node::Input& inputConfig, bool inputConfigSync, 
     }
 }
 
-}  // namespace detail
-}  // namespace node
-}  // namespace beta
+}  // namespace utilities
 }  // namespace dai

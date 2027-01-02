@@ -28,6 +28,7 @@
 #include "build/version.hpp"
 #include "depthai/device/DeviceBase.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
+#include "pipeline/PipelineImpl.hpp"
 #include "utility/Logging.hpp"
 #include "utility/Platform.hpp"
 #include "utility/ProcessLocal.hpp"

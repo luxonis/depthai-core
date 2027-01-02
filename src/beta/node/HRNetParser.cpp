@@ -8,11 +8,11 @@
 #include <utility>
 #include <vector>
 
-#include "beta/node/ResolveNNArchive.hpp"
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "beta/utilities/Keypoints/KeypointsUtils.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -30,7 +30,7 @@ HRNetParser::Properties& HRNetParser::getProperties() {
 }
 
 std::shared_ptr<HRNetParser> HRNetParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<HRNetParser>(shared_from_this());
@@ -51,7 +51,7 @@ void HRNetParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void HRNetParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    setConfig(detail::findSingleHead(config, NAME, "an"));
+    setConfig(dai::utilities::findSingleHead(config, NAME, "an"));
 }
 
 void HRNetParser::setConfig(const dai::nn_archive::v1::Head& head) {
@@ -121,7 +121,7 @@ void HRNetParser::run() {
         std::shared_ptr<dai::NNData> nnData;
         {
             auto blockEvent = this->inputBlockEvent();
-            detail::updateRuntimeConfig(inputConfig, inputConfigSync, config, *logger, NAME);
+            dai::utilities::updateRuntimeConfig(inputConfig, inputConfigSync, config, *logger, NAME);
 
             nnData = input.get<dai::NNData>();
             if(!nnData) {

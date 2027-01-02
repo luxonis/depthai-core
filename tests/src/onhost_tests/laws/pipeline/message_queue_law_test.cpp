@@ -430,3 +430,46 @@ TEST_CASE("waitAny and getAny see each message, also between their check and the
     sender.wait();
     CHECK(wrong == 0);
 }
+
+TEST_CASE("copying and copy-assigning a queue while callbacks change stays consistent and deadlock-free") {
+    MessageQueue source("source", 4, false);
+    std::atomic<int> permanentCalls{0};
+    source.addCallback([&] { ++permanentCalls; });
+
+    std::atomic<bool> stop{false};
+    auto mutator = std::async(std::launch::async, [&] {
+        int i = 0;
+        while(!stop.load(std::memory_order_relaxed)) {
+            const auto id = source.addCallback([] {});
+            source.trySend(numbered(i++));
+            source.removeCallback(id);
+        }
+    });
+
+    MessageQueue assigned("assigned", 4, false);
+    int copiesChecked = 0;
+    for(int i = 0; i < 400; ++i) {
+        MessageQueue copied(source);
+        assigned = source;
+        const int before = permanentCalls.load();
+        copied.trySend(numbered(i));
+        assigned.trySend(numbered(i));
+        if(permanentCalls.load() >= before + 2) ++copiesChecked;
+    }
+    stop.store(true, std::memory_order_relaxed);
+    mutator.get();
+    CHECK(copiesChecked == 400);
+
+    MessageQueue a("a", 4, false);
+    MessageQueue b("b", 4, false);
+    a.addCallback([] {});
+    b.addCallback([] {});
+    auto assignAB = std::async(std::launch::async, [&] {
+        for(int i = 0; i < 400; ++i) a = b;
+    });
+    auto assignBA = std::async(std::launch::async, [&] {
+        for(int i = 0; i < 400; ++i) b = a;
+    });
+    assignAB.get();
+    assignBA.get();
+}

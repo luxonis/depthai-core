@@ -1,9 +1,8 @@
-#include "depthai/beta/datatype/SCRFDParserConfig.hpp"
+#include "depthai/pipeline/datatype/SCRFDParserConfig.hpp"
 
-#include "utility/ErrorMacros.hpp"
+#include <stdexcept>
 
 namespace dai {
-namespace beta {
 
 SCRFDParserConfig::~SCRFDParserConfig() = default;
 
@@ -19,7 +18,9 @@ bool SCRFDParserConfig::validate() const {
 void SCRFDParserConfig::setConfidenceThreshold(float threshold) {
     auto candidate = *this;
     candidate.confidenceThreshold = threshold;
-    DAI_CHECK(candidate.validate(), "Confidence threshold must be between 0 and 1.");
+    if(!candidate.validate()) {
+        throw std::runtime_error("Confidence threshold must be between 0 and 1.");
+    }
     confidenceThreshold = threshold;
 }
 
@@ -30,7 +31,9 @@ float SCRFDParserConfig::getConfidenceThreshold() const {
 void SCRFDParserConfig::setIouThreshold(float threshold) {
     auto candidate = *this;
     candidate.iouThreshold = threshold;
-    DAI_CHECK(candidate.validate(), "IoU threshold must be between 0 and 1.");
+    if(!candidate.validate()) {
+        throw std::runtime_error("IoU threshold must be between 0 and 1.");
+    }
     iouThreshold = threshold;
 }
 
@@ -41,7 +44,9 @@ float SCRFDParserConfig::getIouThreshold() const {
 void SCRFDParserConfig::setMaxDetections(int value) {
     auto candidate = *this;
     candidate.maxDetections = value;
-    DAI_CHECK(candidate.validate(), "Maximum detections must be positive.");
+    if(!candidate.validate()) {
+        throw std::runtime_error("Maximum detections must be positive.");
+    }
     maxDetections = value;
 }
 
@@ -49,5 +54,4 @@ int SCRFDParserConfig::getMaxDetections() const {
     return maxDetections;
 }
 
-}  // namespace beta
 }  // namespace dai

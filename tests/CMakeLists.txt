@@ -494,11 +494,16 @@ if(DEPTHAI_ENABLE_PROTOBUF)
     target_link_libraries(image_transformations_test PRIVATE messages)
 endif()
 dai_set_test_labels(image_transformations_test onhost ci)
-dai_add_test(img_transformation_rebase_test src/onhost_tests/img_transformation_rebase_test.cpp)
-dai_set_test_labels(img_transformation_rebase_test onhost ci)
 
 dai_add_test(matrix_ops_tests src/onhost_tests/matrix_ops_tests.cpp)
 dai_set_test_labels(matrix_ops_tests onhost ci)
+
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    foreach(name camera_model_law_test coordinate_system_law_test matrix_law_test outer_rect_law_test two_cameras_law_test)
+        dai_add_test(${name} src/onhost_tests/laws/transformations/${name}.cpp)
+        dai_set_test_labels(${name} onhost ci)
+    endforeach()
+endif()
 
 file(GLOB _imgproc_tests CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/src/onhost_tests/imgproc/*_test.cpp")
 foreach(_imgproc_test_src IN LISTS _imgproc_tests)
@@ -605,6 +610,11 @@ endif()
 dai_add_test(rvc4_frame_rate_slots_test src/onhost_tests/rvc4_frame_rate_slots_test.cpp)
 target_include_directories(rvc4_frame_rate_slots_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
 dai_set_test_labels(rvc4_frame_rate_slots_test onhost ci)
+
+dai_add_test(rvc4_worker_scope_test src/onhost_tests/rvc4_worker_scope_test.cpp)
+target_sources(rvc4_worker_scope_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/utilities/FpsRegulator.cpp)
+target_include_directories(rvc4_worker_scope_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+dai_set_test_labels(rvc4_worker_scope_test onhost ci)
 
 dai_add_test(encoder_time_law_test src/onhost_tests/laws/timing/encoder_time_law_test.cpp)
 target_sources(encoder_time_law_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/pipeline/node/rvc4/VideoEncoderPts.cpp)
@@ -1124,6 +1134,9 @@ endif()
 dai_add_test(subnode_test src/ondevice_tests/pipeline/subnode_test.cpp)
 dai_set_test_labels(subnode_test ondevice rvc2_all rvc4 rvc4ffc rvc4rgb ci)
 
+dai_add_test(pipeline_stop_device_test src/ondevice_tests/pipeline/pipeline_stop_device_test.cpp)
+dai_set_test_labels(pipeline_stop_device_test ondevice rvc2_all rvc4 ci)
+
 dai_add_test(depth_node_test src/ondevice_tests/pipeline/node/depth_node_test.cpp)
 dai_set_test_labels(depth_node_test ondevice rvc2_all rvc4 ci noreplayrvc2poe)
 
@@ -1338,6 +1351,8 @@ dai_add_test(stereo_depth_distortion_refinement_test src/ondevice_tests/stereo_d
 dai_set_test_labels(stereo_depth_distortion_refinement_test ondevice rvc2_all rvc4 ci)
 dai_add_test(camera_distortion_refinement_test src/ondevice_tests/camera_distortion_refinement_test.cpp)
 dai_set_test_labels(camera_distortion_refinement_test ondevice rvc2_all rvc4 ci noreplayci)
+dai_add_test(camera_undistort_rvc4_test src/ondevice_tests/camera_undistort_rvc4_test.cpp)
+dai_set_test_labels(camera_undistort_rvc4_test ondevice rvc4 ci noreplayci)
 
 if(NOT WIN32)
     dai_add_test(distortion_refinement_store_test src/onhost_tests/distortion_refinement_store_test.cpp)
@@ -1358,7 +1373,7 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT)
 
     dai_add_test(image_manip_undistort_crop_test src/onhost_tests/image_manip_undistort_crop_test.cpp)
     dai_set_test_labels(image_manip_undistort_crop_test onhost ci)
-    foreach(name image_filters_law_test image_manip_color_law_test image_manip_config_law_test)
+    foreach(name image_filters_law_test image_manip_color_law_test image_manip_config_law_test image_manip_runtime_law_test)
         dai_add_test(${name} src/onhost_tests/laws/image_manip/${name}.cpp)
         dai_set_test_labels(${name} onhost ci)
     endforeach()
@@ -1373,6 +1388,12 @@ if(DEPTHAI_FETCH_ARTIFACTS)
     target_compile_definitions(image_manip_optimization_test PRIVATE LENNA_PATH="${lenna_png}")
     dai_set_test_labels(image_manip_optimization_test ondevice rvc4 rvc4rgb ci)
 endif()
+
+dai_add_test(image_manip_hw_rvc4_test src/ondevice_tests/pipeline/node/image_manip_hw_rvc4_test.cpp)
+dai_set_test_labels(image_manip_hw_rvc4_test ondevice rvc4 rvc4rgb ci)
+
+dai_add_test(image_manip_history_rvc4_test src/ondevice_tests/pipeline/node/image_manip_history_rvc4_test.cpp)
+dai_set_test_labels(image_manip_history_rvc4_test ondevice rvc4 rvc4rgb ci)
 
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(imgframe_host_frames_test src/ondevice_tests/imgframe_host_frames_test.cpp)

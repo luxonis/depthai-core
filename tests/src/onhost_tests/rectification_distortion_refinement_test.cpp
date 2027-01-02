@@ -191,6 +191,30 @@ TEST_CASE("Rectification applies the distortion refinement to a pair that OpenCV
     for(const auto error : rectifiedErrors(true, 1, {2, 0, 1}, 0.0f)) CHECK(error < 2.0);
 }
 
+TEST_CASE("ImageManip follows a runtime calibration that removes or adds the distortion refinement") {
+    dai::Pipeline pipeline(false);
+    pipeline.setCalibrationData(calibration(1, -0.05f));
+    pipeline.enableDistortionRefinement();
+    auto manip = pipeline.create<dai::node::ImageManip>();
+    manip->setRunOnHost(true);
+    manip->initialConfig->setUndistort(true);
+    manip->setMaxOutputFrameSize(WIDTH * HEIGHT);
+    auto input = manip->inputImage.createInputQueue();
+    auto output = manip->out.createOutputQueue();
+    pipeline.start();
+    for(const int refined : {1, 0, 1}) {
+        const auto calib = calibration(refined, -0.05f);
+        pipeline.setCalibrationData(calib);
+        input->send(renderedFrame(calib, SOCKETS[0], 1));
+        bool timedOut = false;
+        const auto frame = output->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+        REQUIRE_FALSE(timedOut);
+        CAPTURE(refined);
+        CHECK(meanPatternError(*frame, 1) < 2.0);
+    }
+    pipeline.stop();
+}
+
 TEST_CASE("ImageManip undistorts with the distortion refinement, on the luma and chroma planes") {
     const bool refinement = GENERATE(true, false);
     CAPTURE(refinement);
