@@ -515,9 +515,9 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
                                       std::function<std::shared_ptr<ImgFrame>(std::shared_ptr<ImgFrame>)> prepareSend,
                                       bool useCpu,
                                       std::shared_ptr<spdlog::async_logger> pLogger) {
-    isRunning = true;
     auto logger = std::make_shared<spdlog::async_logger>(*pLogger);
-    this->resizerThread = std::make_unique<std::thread>([this, numFramesPool, logger, prepareSend, useCpu]() {
+    workerLogger = logger;
+    worker.spawn([this, numFramesPool, logger = std::move(logger), prepareSend = std::move(prepareSend), useCpu]() {
         ImageManipProperties properties;
         properties.initialConfig = cfg;
         if(useCpu) {  // Undistort on the GPU: AUTO undistorts small frames on the CPU, about 3x slower than the GPU mesh
@@ -532,53 +532,48 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
         std::shared_ptr<DmaFramePool> pool = nullptr;
 
         bool first = true;
-        try {
-            while(isRunning) {
-                auto msg = inQ.get<dai::ImgFrame>();
-                if(!msg) continue;
-                if(first) {
-                    first = false;
-                    auto srcFrameSpecs = impl::getSrcFrameSpecs(msg->fb);
-                    manip.build(cfg.base, cfg.outputFrameType, srcFrameSpecs, msg->getType());
-                    auto undistortBaseIntrinsics = getUndistortBaseIntrinsics(msg->transformation, msg->getWidth(), msg->getHeight(), alphaScaling);
-                    auto newCameraMatrix = impl::matmul(impl::atPixelCenters(manip.getMatrix()), undistortBaseIntrinsics);
-                    if(refinements) {
-                        manip.setDistortionRefinement(
-                            refinements->find(static_cast<CameraBoardSocket>(msg->getInstanceNum()), msg->transformation.getDistortionCoefficients()));
-                    }
-                    manip.buildUndistort(cfg.base.undistort,
-                                         flatten(msg->transformation.getIntrinsicMatrix()),
-                                         flatten(newCameraMatrix),
-                                         msg->transformation.getDistortionCoefficients(),
-                                         alphaScaling,
-                                         msg->getType(),
-                                         msg->getWidth(),
-                                         msg->getHeight(),
-                                         manip.getOutputWidth(),
-                                         manip.getOutputHeight());
-                    pool = DmaFramePool::create(numFramesPool, manip.getOutputSize());
+        while(!worker.isCancelled()) {
+            auto msg = inQ.get<dai::ImgFrame>();
+            if(!msg) continue;
+            if(first) {
+                first = false;
+                auto srcFrameSpecs = impl::getSrcFrameSpecs(msg->fb);
+                manip.build(cfg.base, cfg.outputFrameType, srcFrameSpecs, msg->getType());
+                auto undistortBaseIntrinsics = getUndistortBaseIntrinsics(msg->transformation, msg->getWidth(), msg->getHeight(), alphaScaling);
+                auto newCameraMatrix = impl::matmul(impl::atPixelCenters(manip.getMatrix()), undistortBaseIntrinsics);
+                if(refinements) {
+                    manip.setDistortionRefinement(
+                        refinements->find(static_cast<CameraBoardSocket>(msg->getInstanceNum()), msg->transformation.getDistortionCoefficients()));
                 }
-                auto dst = pool->get();
-                dst->data->setSize(dst->data->getMaxSize());
-
-                std::shared_ptr<OffsetMemory> srcMem = ConvertedOffsetMemory::convert(msg->data);
-                manip.apply(srcMem, ConvertedOffsetMemory::convert(dst->data));
-                setDstMetadata(manip, *msg, *dst);
-
-                outQ.send(prepareSend(dst));
+                manip.buildUndistort(cfg.base.undistort,
+                                     flatten(msg->transformation.getIntrinsicMatrix()),
+                                     flatten(newCameraMatrix),
+                                     msg->transformation.getDistortionCoefficients(),
+                                     alphaScaling,
+                                     msg->getType(),
+                                     msg->getWidth(),
+                                     msg->getHeight(),
+                                     manip.getOutputWidth(),
+                                     manip.getOutputHeight());
+                pool = DmaFramePool::create(numFramesPool, manip.getOutputSize());
             }
-        } catch(const std::exception& e) {
-            logger->error("Resizer encountered an error: {}", e.what());
+            auto dst = pool->get();
+            dst->data->setSize(dst->data->getMaxSize());
+
+            std::shared_ptr<OffsetMemory> srcMem = ConvertedOffsetMemory::convert(msg->data);
+            manip.apply(srcMem, ConvertedOffsetMemory::convert(dst->data));
+            setDstMetadata(manip, *msg, *dst);
+
+            outQ.send(prepareSend(dst));
         }
     });
 }
 
 void ManipResizer::stop() {
-    isRunning = false;
-    inQ.close();
+    worker.cancel();
 }
 void ManipResizer::join() {
-    if(resizerThread != nullptr && resizerThread->joinable()) resizerThread->join();
+    worker.join();
 }
 
 inline bool float_eq(float a, float b) {

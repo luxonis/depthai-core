@@ -606,6 +606,11 @@ dai_add_test(rvc4_frame_rate_slots_test src/onhost_tests/rvc4_frame_rate_slots_t
 target_include_directories(rvc4_frame_rate_slots_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
 dai_set_test_labels(rvc4_frame_rate_slots_test onhost ci)
 
+dai_add_test(rvc4_worker_scope_test src/onhost_tests/rvc4_worker_scope_test.cpp)
+target_sources(rvc4_worker_scope_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/utilities/FpsRegulator.cpp)
+target_include_directories(rvc4_worker_scope_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+dai_set_test_labels(rvc4_worker_scope_test onhost ci)
+
 dai_add_test(encoder_time_law_test src/onhost_tests/laws/timing/encoder_time_law_test.cpp)
 target_sources(encoder_time_law_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/pipeline/node/rvc4/VideoEncoderPts.cpp)
 target_include_directories(encoder_time_law_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
