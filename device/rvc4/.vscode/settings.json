@@ -1,0 +1,11 @@
+{
+    "cmake.generator": "Ninja Multi-Config",
+    "cmake.buildDirectory": "${workspaceFolder}/build_docker_arm64_${buildKit}",
+    "cmake.configureOnOpen": false,
+    "editor.defaultFormatter": "llvm-vs-code-extensions.vscode-clangd",
+    "clangd.arguments": [
+        "--query-driver=/usr/local/oe-sdk-hardcoded-buildpath/sysroots/x86_64-qtisdk-linux/usr/bin/aarch64-oe-linux/*",
+        "--compile-commands-dir=${workspaceFolder}/build_docker_arm64_rvc4"
+    ],
+    "debug.onTaskErrors": "debugAnyway"
+}

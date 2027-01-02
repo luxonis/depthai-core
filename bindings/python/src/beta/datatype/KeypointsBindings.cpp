@@ -1,24 +1,13 @@
-#include <pybind11/chrono.h>
-#include <pybind11/stl.h>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/Keypoints.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_beta_keypoints(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
     auto betaModule = m.def_submodule("beta", "Experimental APIs");
-    py::class_<beta::Keypoints, Py<beta::Keypoints>, Buffer, Transformable, std::shared_ptr<beta::Keypoints>> keypoints(
-        betaModule, "Keypoints", DOC(dai, beta, Keypoints));
+    py::class_<beta::Keypoints, Py<beta::Keypoints>, Buffer, Transformable, py::smart_holder> keypoints(betaModule, "Keypoints", DOC(dai, beta, Keypoints));
 
-    ///////////////////////////////////////////////////////////////////////
-    // Callstack handling
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
-    ///////////////////////////////////////////////////////////////////////
+    bindNext(m, pCallstack);
 
     keypoints.def(py::init<>())
         .def("__repr__", &beta::Keypoints::str)

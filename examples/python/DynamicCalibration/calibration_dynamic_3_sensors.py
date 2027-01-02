@@ -1,7 +1,6 @@
 import time
 
 import cv2
-import numpy as np
 
 import depthai as dai
 
@@ -25,7 +24,6 @@ def print_calibration_result(result: dai.DynamicCalibrationResult) -> None:
     print(f"Data confidence: {calibration_data.dataConfidence:.3f}")
 
     quality = calibration_data.calibrationDifference
-    rotation_change = np.array(quality.rotationChange, dtype=float)
     print(f"Mean Sampson error achievable = {quality.sampsonErrorNew:.3f} px")
     print(f"Mean Sampson error current    = {quality.sampsonErrorCurrent:.3f} px")
 
@@ -102,5 +100,4 @@ with dai.Pipeline() as pipeline:
                 inputControl.send(dai.DynamicCalibrationControl.startCalibration())
 
         if cv2.waitKey(1) == ord("q"):
-            pipeline.stop()
             break

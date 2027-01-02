@@ -11,6 +11,7 @@
 #include <string>
 #include <tuple>
 #include <unordered_set>
+#include <utility>
 
 #include "depthai/common/CameraInfo.hpp"
 #include "depthai/common/DepthUnit.hpp"
@@ -21,7 +22,9 @@
 #include "device/CalibrationHandler.hpp"
 #include "nlohmann/json.hpp"
 #include "spdlog/spdlog.h"
+#include "utility/DistortionRefinementUtils.hpp"
 #include "utility/Logging.hpp"
+#include "utility/Platform.hpp"
 
 namespace dai {
 
@@ -117,7 +120,6 @@ CalibrationHandler::ExtrinsicGraphValidationResult CalibrationHandler::validateE
         std::vector<std::vector<float>> srcOriginMatrix = getExtrinsicsToOrigin(start, false, originCamera);
         originMap[start] = originCamera;
     }
-    // Now, check that all cameras have the same origin
     if(!originMap.empty()) {
         CameraBoardSocket expectedOrigin = originMap.begin()->second;
 
@@ -134,6 +136,15 @@ CalibrationHandler::ExtrinsicGraphValidationResult CalibrationHandler::validateE
 }
 
 void CalibrationHandler::validateCalibrationHandler(bool throwOnError) const {
+    for(const auto& [socket, refinement] : eepromData.distortionRefinements) {
+        try {
+            utility::validateDistortionRefinement(refinement);
+        } catch(const std::invalid_argument& e) {
+            const auto message = "Invalid distortion refinement of " + toString(socket) + ": " + e.what();
+            if(throwOnError) throw std::runtime_error(message);
+            std::cout << "Warning: " << message << std::endl;
+        }
+    }
     auto result = validateExtrinsicGraph();
 
     if(result.error == ExtrinsicGraphError::None) return;
@@ -172,6 +183,15 @@ CalibrationHandler::CalibrationHandler(std::filesystem::path eepromDataPath, std
         throw std::runtime_error("Calibration data file not found or corrupted");
     }
     nlohmann::json jsonData = nlohmann::json::parse(jsonStream);
+    if(!jsonData.is_object()) {
+        throw std::runtime_error("File " + platform::pathToUtf8String(eepromDataPath) + " must contain a JSON object with calibration data");
+    }
+    const nlohmann::json knownFields = EepromData{};
+    auto knownItems = knownFields.items();
+    if(std::none_of(knownItems.begin(), knownItems.end(), [&](const auto& field) { return jsonData.contains(field.key()); })) {
+        throw std::runtime_error("File " + platform::pathToUtf8String(eepromDataPath)
+                                 + " is valid JSON but not calibration data: it has none of the calibration fields");
+    }
     eepromData = jsonData;
     if(validateCalibration.value_or(false)) {
         validateCalibrationHandler();
@@ -256,7 +276,6 @@ CalibrationHandler::CalibrationHandler(std::filesystem::path calibrationDataPath
 
     std::vector<float> calibrationBuff(versionSize / sizeof(float));
     file.read(reinterpret_cast<char*>(calibrationBuff.data()), fSize);
-    // std::vector<float> calibrationBuff(std::istreambuf_iterator<char>(file), {});
 
     eepromData.stereoRectificationData.rectifiedRotationLeft = matrixConv(calibrationBuff, 0);
     eepromData.stereoRectificationData.rectifiedRotationRight = matrixConv(calibrationBuff, 9);
@@ -269,7 +288,7 @@ CalibrationHandler::CalibrationHandler(std::filesystem::path calibrationDataPath
 
     eepromData.cameraData[left].cameraType = CameraModel::Perspective;
     eepromData.cameraData[right].cameraType = CameraModel::Perspective;
-    eepromData.cameraData[CameraBoardSocket::CAM_A].cameraType = CameraModel::Perspective;  // 9*5 + 3
+    eepromData.cameraData[CameraBoardSocket::CAM_A].cameraType = CameraModel::Perspective;
 
     eepromData.cameraData[left].width = 1280;
     eepromData.cameraData[left].height = 800;
@@ -333,7 +352,6 @@ bool CalibrationHandler::hasCalibrationData() const {
 }
 
 bool CalibrationHandler::hasCameraCalibration(CameraBoardSocket cameraId) const {
-    // Checks both that the device has a current calibration version and that data exists for this camera.
     return hasCalibrationData() && eepromData.cameraData.find(cameraId) != eepromData.cameraData.end();
 }
 
@@ -377,6 +395,8 @@ std::vector<std::vector<float>> CalibrationHandler::getCameraIntrinsics(
                 scaleW = std::min(scaleW, scaleH);
                 scaleMat = {{scaleW, 0, 0}, {0, scaleW, 0}, {0, 0, 1}};
                 intrinsicMatrix = matMul(scaleMat, intrinsicMatrix);
+                intrinsicMatrix[0][2] += 0.5f * (scaleMat[0][0] - 1);
+                intrinsicMatrix[1][2] += 0.5f * (scaleMat[1][1] - 1);
 
                 if(scaleW * eepromData.cameraData.at(cameraId).height < resizeHeight) {
                     intrinsicMatrix[1][2] += static_cast<float>(resizeHeight - eepromData.cameraData.at(cameraId).height * scaleW) / 2.0f;
@@ -391,6 +411,8 @@ std::vector<std::vector<float>> CalibrationHandler::getCameraIntrinsics(
 
                 scaleMat = {{scale, 0, 0}, {0, scale, 0}, {0, 0, 1}};
                 intrinsicMatrix = matMul(scaleMat, intrinsicMatrix);
+                intrinsicMatrix[0][2] += 0.5f * (scaleMat[0][0] - 1);
+                intrinsicMatrix[1][2] += 0.5f * (scaleMat[1][1] - 1);
                 if(scale * eepromData.cameraData.at(cameraId).height > resizeHeight) {
                     intrinsicMatrix[1][2] -= (eepromData.cameraData.at(cameraId).height * scale - resizeHeight) / 2;
                 } else if(scale * eepromData.cameraData.at(cameraId).width > resizeWidth) {
@@ -402,6 +424,8 @@ std::vector<std::vector<float>> CalibrationHandler::getCameraIntrinsics(
             float scaleY = resizeHeight / static_cast<float>(eepromData.cameraData.at(cameraId).height);
             scaleMat = {{scaleX, 0, 0}, {0, scaleY, 0}, {0, 0, 1}};
             intrinsicMatrix = matMul(scaleMat, intrinsicMatrix);
+            intrinsicMatrix[0][2] += 0.5f * (scaleMat[0][0] - 1);
+            intrinsicMatrix[1][2] += 0.5f * (scaleMat[1][1] - 1);
         }
     }
     if(resizeWidth != -1 || resizeHeight != -1) {
@@ -466,16 +490,12 @@ std::vector<float> CalibrationHandler::getDistortionCoefficients(CameraBoardSock
     validateIntrinsicsMatrix(cameraId);
 
     if(eepromData.cameraData.at(cameraId).cameraType == CameraModel::Fisheye) {
-        // in this case the camera model is Fisheye; we only want to return four floats.
-        // camera calibration is stored as 14 floats in eeprom, only return the first four.
-        std::vector<float> ret(4);
-        for(int i = 0; i < 4; i++) {
-            ret[i] = eepromData.cameraData.at(cameraId).distortionCoeff[i];
-        }
+        const auto& distortionCoeff = eepromData.cameraData.at(cameraId).distortionCoeff;
+        std::vector<float> ret(4, 0.0f);
+        std::copy_n(distortionCoeff.begin(), std::min(ret.size(), distortionCoeff.size()), ret.begin());
         return ret;
     }
 
-    // in this case the camera model is Perspective, we want to return all 14
     return eepromData.cameraData.at(cameraId).distortionCoeff;
 }
 
@@ -485,7 +505,6 @@ float CalibrationHandler::getFov(CameraBoardSocket cameraId, bool useSpec) const
     if(useSpec) {
         return eepromData.cameraData.at(cameraId).specHfovDeg;
     }
-    // Calculate fov from intrinsics
     std::vector<std::vector<float>> intrinsics;
     int width, height;
     std::tie(intrinsics, width, height) = CalibrationHandler::getDefaultIntrinsics(cameraId);
@@ -519,14 +538,6 @@ std::vector<std::vector<float>> CalibrationHandler::getCameraExtrinsics(CameraBo
                                                                         CameraBoardSocket dstCamera,
                                                                         bool useSpecTranslation,
                                                                         LengthUnit unit) const {
-    /**
-     * 1. Check if both camera ID exists.
-     * 2. Check if the forward link exists from source and destination camera to origin camera.
-     * 3. Call computeExtrinsicMatrix to get the projection matrix from source -> origin camera.
-     * 4. Invert the matrix from destination -> origin camera.
-     * 5. Multiply the two matrices to get the projection matrix from source -> destination camera.
-     * 6. Return the projection matrix.
-     */
     if(!hasCameraCalibration(srcCamera)) {
         throw std::runtime_error("There is no Camera data available corresponding to the requested source cameraId");
     }
@@ -538,7 +549,6 @@ std::vector<std::vector<float>> CalibrationHandler::getCameraExtrinsics(CameraBo
     CameraBoardSocket originCamera1;
     CameraBoardSocket originCamera2;
 
-    // Get matrix from src to -1 camera and dst to -1 camera and set originCamera1 and originCamera2
     std::vector<std::vector<float>> srcOriginMatrix = getExtrinsicsToOrigin(srcCamera, useSpecTranslation, originCamera1);
     std::vector<std::vector<float>> dstOriginMatrix = getExtrinsicsToOrigin(dstCamera, useSpecTranslation, originCamera2);
 
@@ -546,10 +556,8 @@ std::vector<std::vector<float>> CalibrationHandler::getCameraExtrinsics(CameraBo
         throw std::runtime_error("Missing extrinsic link from source camera to to destination camera.");
     }
 
-    // Invert the matrix dstOriginMatrix
     invertSe3Matrix4x4InPlace(dstOriginMatrix);
 
-    // Get the matrix from src to dst camera
     extrinsics = matMul(dstOriginMatrix, srcOriginMatrix);
     scaleTranslationInPlace(extrinsics, unit);
     return extrinsics;
@@ -560,16 +568,14 @@ std::vector<std::vector<float>> CalibrationHandler::getExtrinsicsToOrigin(Camera
                                                                           CameraBoardSocket& originSocket) const {
     std::vector<std::vector<float>> extrinsics;
 
-    // Check if the cameraId exists in the data
     auto cameraIt = eepromData.cameraData.find(cameraId);
     if(cameraIt == eepromData.cameraData.end()) {
         logger::error("Camera ID {} does not exist in the calibration data.", static_cast<int>(cameraId));
         throw std::runtime_error("Camera ID does not exist in the calibration data.");
     }
 
-    // Traverse to find the origin camera (the one that has toCameraSocket == AUTO/-1)
     CameraBoardSocket currentCameraId = cameraId;
-    std::vector<CameraBoardSocket> path;  // To store the path of sockets
+    std::vector<CameraBoardSocket> path;
     path.push_back(currentCameraId);
 
     while(true) {
@@ -581,7 +587,6 @@ std::vector<std::vector<float>> CalibrationHandler::getExtrinsicsToOrigin(Camera
 
         CameraBoardSocket nextCameraSocket = currentIt->second.extrinsics.toCameraSocket;
 
-        // Prevent infinite loop in case of cyclic connections
         if(std::find(path.begin(), path.end(), nextCameraSocket) != path.end()) {
             throw std::runtime_error("Cyclic extrinsics detected in device calibration data.");
         }
@@ -590,17 +595,12 @@ std::vector<std::vector<float>> CalibrationHandler::getExtrinsicsToOrigin(Camera
             break;
         }
 
-        // Move to the next camera in the chain
         currentCameraId = nextCameraSocket;
         path.push_back(currentCameraId);
     }
 
-    // Set the origin camera
     originSocket = currentCameraId;
 
-    // Now compute the extrinsic matrix from cameraId to the origin
-
-    // If the cameraId is the origin (no actual transformation needed), return identity matrix
     if(cameraId == currentCameraId) {
         extrinsics = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
     } else {
@@ -629,10 +629,12 @@ std::vector<std::vector<float>> CalibrationHandler::getHousingToHousingOriginExt
                                                                                         LengthUnit unit) const {
     const float mmToUnitScale = getDistanceUnitScale(unit, LengthUnit::MILLIMETER);
     const Extrinsics& housingExtrinsics = eepromData.housingExtrinsics;
+    if(!housingExtrinsics.hasValidRotationMatrix()) {
+        throw std::runtime_error("Device calibration has missing or invalid housing extrinsics; housing calibration is not available for this device");
+    }
 
-    originSocket = housingExtrinsics.toCameraSocket;
+    originSocket = housingExtrinsics.toCameraSocket;  // Also cast to HousingCoordinateSystem: both enums must keep the same order
 
-    // Convert CameraBoardSocket to HousingCoordinateSystem (they have the same enum order)
     HousingCoordinateSystem housingOrigin = static_cast<HousingCoordinateSystem>(static_cast<int32_t>(housingExtrinsics.toCameraSocket));
 
     auto housingRotation = housingExtrinsics.rotationMatrix;
@@ -641,56 +643,39 @@ std::vector<std::vector<float>> CalibrationHandler::getHousingToHousingOriginExt
     const auto housingSpecTranslationVector = housingExtrinsics.getTranslationVector(true, unit);
     auto housingSpecTranslation = Point3f(housingSpecTranslationVector[0], housingSpecTranslationVector[1], housingSpecTranslationVector[2]);
 
-    // ------------------------------------------------------------
-    // If using spec translation, try to get it from the database
-    // ------------------------------------------------------------
     if(useSpecTranslation) {
         if(const auto dbTranslation = lookupHousingEntry(eepromData.productName, housingOrigin)) {
-            // Get the translation from the database (in mm) and convert to cm.
-            // The database positions are in the housing frame, but the translation
-            // column of [R | t] must be in the destination (housing-origin) frame:
-            // t = -R * db / scale
-            std::vector<std::vector<float>> c = {
-                {-(*dbTranslation)[0] * mmToUnitScale}, {-(*dbTranslation)[1] * mmToUnitScale}, {-(*dbTranslation)[2] * mmToUnitScale}};
+            std::vector<std::vector<float>> c = {// db positions (mm) are in the housing frame; [R | t] needs t in the housing-origin frame: t = -R * db
+                                                 {-(*dbTranslation)[0] * mmToUnitScale},
+                                                 {-(*dbTranslation)[1] * mmToUnitScale},
+                                                 {-(*dbTranslation)[2] * mmToUnitScale}};
             auto rc = matMul(housingRotation, c);
             housingSpecTranslation = Point3f(rc[0][0], rc[1][0], rc[2][0]);
         }
     }
 
-    // Build 4x4 transform matrix from HousingOrigin to Housing
     std::vector<std::vector<float>> translationHousingToHousingOrigin(4, std::vector<float>(4, 0.0f));
 
     for(int r = 0; r < 3; ++r) {
-        // Copy rotation row
         for(int c = 0; c < 3; ++c) {
             translationHousingToHousingOrigin[r][c] = housingRotation[r][c];
         }
 
-        // Pick translation vector
         const auto& t = useSpecTranslation ? housingSpecTranslation : housingTranslation;
 
-        // Map row index -> x/y/z
         float tval = (r == 0 ? t.x : (r == 1 ? t.y : t.z));
         translationHousingToHousingOrigin[r][3] = tval;
     }
 
-    // Last row = [0 0 0 1]
     translationHousingToHousingOrigin[3][3] = 1.0f;
 
-    // ------------------------------------------------------------
-    // Get the requested specific housing coordinate system translation and subtract it
-    // ------------------------------------------------------------
     if(useSpecTranslation && housingCS != HousingCoordinateSystem::AUTO) {
         if(const auto requestedDbTranslation = lookupHousingEntry(eepromData.productName, housingCS)) {
-            // All housing coordinate systems share the same orientation;
-            // only their origins differ. Build the pure-translation transform
-            // translationSpecificHousing_to_Housing from the database position.
             std::vector<std::vector<float>> translationSpecificHousingToHousing = {{1.0f, 0.0f, 0.0f, (*requestedDbTranslation)[0] * mmToUnitScale},
                                                                                    {0.0f, 1.0f, 0.0f, (*requestedDbTranslation)[1] * mmToUnitScale},
                                                                                    {0.0f, 0.0f, 1.0f, (*requestedDbTranslation)[2] * mmToUnitScale},
                                                                                    {0.0f, 0.0f, 0.0f, 1.0f}};
 
-            // Compose: translationSpecificHousing→HousingOrigin = translationHousing→HousingOrigin * translationSpecificHousing→Housing
             translationHousingToHousingOrigin = matMul(translationHousingToHousingOrigin, translationSpecificHousingToHousing);
         }
     }
@@ -702,7 +687,6 @@ std::vector<std::vector<float>> CalibrationHandler::getHousingCalibration(Camera
                                                                           const HousingCoordinateSystem housingCS,
                                                                           bool useSpecTranslation,
                                                                           LengthUnit unit) const {
-    // Ensure we have calibration data for the requested source camera
     if(eepromData.cameraData.find(srcCamera) == eepromData.cameraData.end()) {
         throw std::runtime_error("There is no Camera data available corresponding to the requested source cameraId");
     }
@@ -713,48 +697,20 @@ std::vector<std::vector<float>> CalibrationHandler::getHousingCalibration(Camera
     CameraBoardSocket originCamera1;
     CameraBoardSocket originCamera2;
 
-    // ------------------------------------------------------------
-    // 1. Retrieve the following transformations:
-    //    cam_src           → origin
-    //    housing_origin    → origin
-    //    housing           → housing_origin
-    // These are provided by the calibration data.
-    // ------------------------------------------------------------
-
     std::vector<std::vector<float>> housingToHousingOrigin = getHousingToHousingOriginExtrinsics(housingCS, useSpecTranslation, housingOriginCamera);
 
     std::vector<std::vector<float>> housingOriginToOrigin = getExtrinsicsToOrigin(housingOriginCamera, useSpecTranslation, originCamera1);
 
     std::vector<std::vector<float>> camToOrigin = getExtrinsicsToOrigin(srcCamera, useSpecTranslation, originCamera2);
 
-    // The "origin" for both lookups must be the same camera
     if(originCamera1 != originCamera2) {
         throw std::runtime_error("Missing extrinsic link from source camera to destination camera.");
     }
 
-    // ------------------------------------------------------------
-    // 2. To combine cam_src → origin with origin → housing_origin,
-    //    we need the matrices:
-    //         origin → housing_origin
-    //         housing_origin → housing
-    //    But what we have:
-    //         housing_origin → origin
-    //         housing → housing_origin
-    //    So we invert that SE3 transform first.
-    // ------------------------------------------------------------
     invertSe3Matrix4x4InPlace(housingOriginToOrigin);   // now represents origin → housing_origin
     invertSe3Matrix4x4InPlace(housingToHousingOrigin);  // now represents housing_origin → housing
-    // ------------------------------------------------------------
-    // 3. Compose transformations:
-    //    cam_src → origin → housing_origin
-    // ------------------------------------------------------------
     camToHousingOrigin = matMul(housingOriginToOrigin, camToOrigin);
 
-    // ------------------------------------------------------------
-    // 4. And finally:
-    //    cam_src → housing_origin → housing
-    //    Which gives us: cam_src → housing
-    // ------------------------------------------------------------
     camToHousing = matMul(housingToHousingOrigin, camToHousingOrigin);
     scaleTranslationInPlace(camToHousing, unit);
 
@@ -878,15 +834,37 @@ dai::ImuCalibrationParams CalibrationHandler::getImuParameters() const {
     return params;
 }
 
+void CalibrationHandler::setDistortionRefinement(CameraBoardSocket cameraId, const DistortionRefinement& refinement) {
+    utility::validateDistortionRefinement(refinement);
+    eepromData.distortionRefinements[cameraId] = refinement;
+}
+
+std::optional<DistortionRefinement> CalibrationHandler::getDistortionRefinement(CameraBoardSocket cameraId) const {
+    const auto it = eepromData.distortionRefinements.find(cameraId);
+    if(it == eepromData.distortionRefinements.end()) return std::nullopt;
+    return it->second;
+}
+
+void CalibrationHandler::clearDistortionRefinement(CameraBoardSocket cameraId) {
+    eepromData.distortionRefinements.erase(cameraId);
+}
+
 bool CalibrationHandler::eepromToJsonFile(std::filesystem::path destPath) const {
-    nlohmann::json j = eepromData;
     std::ofstream ob(destPath);
-    ob << std::setw(4) << j << std::endl;
-    return true;
+    if(!ob.is_open()) {
+        return false;
+    }
+    ob << std::setw(4) << eepromToJson() << std::endl;
+    ob.close();
+    return ob.good();
 }
 
 nlohmann::json CalibrationHandler::eepromToJson() const {
-    return eepromData;
+    nlohmann::json data = eepromData;
+    if(eepromData.distortionRefinements.empty()) {
+        data.erase("distortionRefinements");
+    }
+    return data;
 }
 
 std::vector<std::vector<float>> CalibrationHandler::computeExtrinsicMatrix(CameraBoardSocket srcCamera,
@@ -994,7 +972,6 @@ void CalibrationHandler::setBoardInfo(const std::string& productName,
         logger::warn("batchName parameter not supported anymore");
     }
 
-    // Bump version to V7
     eepromData.version = 7;
 }
 
@@ -1022,23 +999,30 @@ void CalibrationHandler::setBoardInfo(const std::string& deviceName,
         logger::warn("batchName parameter not supported anymore");
     }
 
-    // Bump version to V7
     eepromData.version = 7;
 }
 
 void CalibrationHandler::setDeviceName(const std::string& deviceName) {
     eepromData.deviceName = deviceName;
 
-    // Bump version to V7
     eepromData.version = 7;
 }
 
 void CalibrationHandler::setProductName(const std::string& productName) {
     eepromData.productName = productName;
 
-    // Bump version to V7
     eepromData.version = 7;
 }
+
+namespace {
+void clearStaleDistortionRefinement(EepromData& eepromData, CameraBoardSocket cameraId, const char* changedField) {
+    if(eepromData.distortionRefinements.erase(cameraId) > 0) {
+        logger::warn("Clearing distortion refinement for {} because its {} changed; refit the refinement against the new OpenCV model",
+                     toString(cameraId),
+                     changedField);
+    }
+}
+}  // namespace
 
 void CalibrationHandler::setCameraIntrinsics(CameraBoardSocket cameraId, const std::vector<std::vector<float>>& intrinsics, int width, int height) {
     if(!isValidIntrinsicsMatrix(intrinsics)) {
@@ -1048,18 +1032,17 @@ void CalibrationHandler::setCameraIntrinsics(CameraBoardSocket cameraId, const s
         throw std::runtime_error("Invalid calibration resolution entered!!");
     }
 
-    if(eepromData.cameraData.find(cameraId) == eepromData.cameraData.end()) {
-        dai::CameraInfo camera_info;
-        camera_info.height = height;
-        camera_info.width = width;
-        camera_info.intrinsicMatrix = intrinsics;
-        eepromData.cameraData.emplace(cameraId, camera_info);
-    } else {
-        eepromData.cameraData.at(cameraId).height = height;
-        eepromData.cameraData.at(cameraId).width = width;
-        eepromData.cameraData.at(cameraId).intrinsicMatrix = intrinsics;
+    const auto it = eepromData.cameraData.find(cameraId);
+    const bool changed = it == eepromData.cameraData.end() || it->second.width != static_cast<uint16_t>(width)
+                         || it->second.height != static_cast<uint16_t>(height) || it->second.intrinsicMatrix != intrinsics;
+    if(changed) {
+        clearStaleDistortionRefinement(eepromData, cameraId, "camera intrinsics");
     }
-    return;
+
+    auto& camera = eepromData.cameraData[cameraId];
+    camera.height = static_cast<uint16_t>(height);
+    camera.width = static_cast<uint16_t>(width);
+    camera.intrinsicMatrix = intrinsics;
 }
 
 void CalibrationHandler::setCameraIntrinsics(CameraBoardSocket cameraId, const std::vector<std::vector<float>>& intrinsics, Size2f frameSize) {
@@ -1078,29 +1061,26 @@ void CalibrationHandler::setCameraIntrinsics(CameraBoardSocket cameraId,
 }
 
 void CalibrationHandler::setDistortionCoefficients(CameraBoardSocket cameraId, std::vector<float> distortionCoefficients) {
-    const size_t num = 14;
+    constexpr size_t num = 14;
 
     if(distortionCoefficients.size() > num) {
         throw std::runtime_error("Too many distortion coefficients! Max is 14.");
     }
 
-    if(num != 14) {
-        while(distortionCoefficients.size() != num) {
-            // Pad to 14 parameters.
-            // On the device it's static PoD, we always want it to be 14 parameters - for Perspective camera model, we return all 14; for Fisheye camera model,
-            // we only return the first four.
-            distortionCoefficients.push_back(0.0f);
-        }
+    distortionCoefficients.resize(num, 0.0f);  // The device struct is a static PoD of 14 coefficients
+    const auto it = eepromData.cameraData.find(cameraId);
+    bool changed = true;
+    if(it != eepromData.cameraData.end()) {
+        const auto& stored = it->second.distortionCoeff;
+        const auto [storedMismatch, incomingMismatch] =
+            std::mismatch(stored.cbegin(), stored.cend(), distortionCoefficients.cbegin(), distortionCoefficients.cend());
+        changed = storedMismatch != stored.cend()
+                  || std::any_of(incomingMismatch, distortionCoefficients.cend(), [](float coefficient) { return coefficient != 0.0f; });
     }
-
-    if(eepromData.cameraData.find(cameraId) == eepromData.cameraData.end()) {
-        dai::CameraInfo camera_info;
-        camera_info.distortionCoeff = distortionCoefficients;
-        eepromData.cameraData.emplace(cameraId, camera_info);
-    } else {
-        eepromData.cameraData.at(cameraId).distortionCoeff = distortionCoefficients;
+    if(changed) {
+        clearStaleDistortionRefinement(eepromData, cameraId, "distortion coefficients");
     }
-    return;
+    eepromData.cameraData[cameraId].distortionCoeff = std::move(distortionCoefficients);
 }
 
 void CalibrationHandler::setFov(CameraBoardSocket cameraId, float hfov) {
@@ -1126,12 +1106,17 @@ void CalibrationHandler::setLensPosition(CameraBoardSocket cameraId, uint8_t len
 }
 
 void CalibrationHandler::setCameraType(CameraBoardSocket cameraId, CameraModel cameraModel) {
-    if(eepromData.cameraData.find(cameraId) == eepromData.cameraData.end()) {
+    const auto it = eepromData.cameraData.find(cameraId);
+    const bool changed = it == eepromData.cameraData.end() || it->second.cameraType != cameraModel;
+    if(changed) {
+        clearStaleDistortionRefinement(eepromData, cameraId, "camera model");
+    }
+    if(it == eepromData.cameraData.end()) {
         dai::CameraInfo camera_info;
         camera_info.cameraType = cameraModel;
         eepromData.cameraData.emplace(cameraId, camera_info);
     } else {
-        eepromData.cameraData.at(cameraId).cameraType = cameraModel;
+        it->second.cameraType = cameraModel;
     }
     return;
 }
@@ -1198,21 +1183,6 @@ void CalibrationHandler::setCameraExtrinsics(CameraBoardSocket srcCameraId,
         throw std::runtime_error(message);
     }
     return;
-}
-
-void CalibrationHandler::setHousingToHousingOriginExtrinsics(std::vector<std::vector<float>> rotationMatrix, std::vector<float> translation, LengthUnit unit) {
-    validateRotationMatrix3x3(rotationMatrix);
-    if(translation.size() != 3) {
-        throw std::runtime_error("Translation vector size should always be 3x1");
-    }
-    const float scale = getDistanceUnitScale(getEepromTranslationUnits(), unit);
-    if(scale != 1.0f) {
-        for(auto& value : translation) {
-            value *= scale;
-        }
-    }
-    eepromData.housingExtrinsics.rotationMatrix = rotationMatrix;
-    eepromData.housingExtrinsics.translation = dai::Point3f(translation[0], translation[1], translation[2]);
 }
 
 void CalibrationHandler::setImuExtrinsics(CameraBoardSocket destCameraId,

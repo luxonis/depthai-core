@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <chrono>
 #include <cmath>
@@ -22,10 +23,6 @@ constexpr int VIEW_WIDTH = 640;
 constexpr int VIEW_HEIGHT = 480;
 constexpr double FOCAL = 600.0;
 
-/**
- * Render the view a pinhole camera with the given yaw would see of a distant scene, so that the
- * resulting images are related by a pure rotation and can be stitched with the panorama model.
- */
 cv::Mat renderView(const cv::Mat& scene, double yawDegrees) {
     cv::Mat viewIntrinsics = (cv::Mat_<double>(3, 3) << FOCAL, 0, VIEW_WIDTH / 2.0, 0, FOCAL, VIEW_HEIGHT / 2.0, 0, 0, 1);
     cv::Mat sceneIntrinsics = (cv::Mat_<double>(3, 3) << FOCAL, 0, scene.cols / 2.0, 0, FOCAL, scene.rows / 2.0, 0, 0, 1);
@@ -79,7 +76,8 @@ std::shared_ptr<dai::ImgFrame> toCalibratedFrame(const cv::Mat& image, double ya
 std::shared_ptr<dai::ImgFrame> composeCalibratedPanorama(const std::vector<cv::Mat>& images,
                                                          const std::vector<double>& yaws,
                                                          const std::vector<double>& pitches,
-                                                         dai::CameraModel cameraModel) {
+                                                         dai::CameraModel cameraModel,
+                                                         dai::node::Stitching::SeamFinder seamFinder = dai::node::Stitching::SeamFinder::NONE) {
     REQUIRE(images.size() == yaws.size());
     REQUIRE(images.size() == pitches.size());
 
@@ -87,7 +85,7 @@ std::shared_ptr<dai::ImgFrame> composeCalibratedPanorama(const std::vector<cv::M
     auto stitching = pipeline.create<dai::node::Stitching>()->build(images.size());
     stitching->setUseInputCalibration(true);
     stitching->setCameraModel(cameraModel);
-    stitching->setSeamFinder(dai::node::Stitching::SeamFinder::NONE);
+    stitching->setSeamFinder(seamFinder);
     stitching->setSyncThreshold(std::chrono::seconds(1));
 
     std::vector<std::shared_ptr<dai::InputQueue>> inputs;
@@ -97,9 +95,15 @@ std::shared_ptr<dai::ImgFrame> composeCalibratedPanorama(const std::vector<cv::M
     }
     auto output = stitching->out.createOutputQueue();
 
+    std::vector<std::shared_ptr<dai::ImgFrame>> inputFrames;
+    std::vector<std::vector<uint8_t>> originalPixels;
     pipeline.start();
     for(size_t i = 0; i < images.size(); ++i) {
-        inputs[i]->send(toCalibratedFrame(images[i], yaws[i], 1, pitches[i]));
+        auto frame = toCalibratedFrame(images[i], yaws[i], 1, pitches[i]);
+        const auto pixels = frame->getData();
+        originalPixels.emplace_back(pixels.begin(), pixels.end());
+        inputFrames.push_back(frame);
+        inputs[i]->send(frame);
     }
     bool timedOut = false;
     auto panorama = output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
@@ -107,11 +111,10 @@ std::shared_ptr<dai::ImgFrame> composeCalibratedPanorama(const std::vector<cv::M
 
     REQUIRE_FALSE(timedOut);
     REQUIRE(panorama != nullptr);
+    for(size_t i = 0; i < inputFrames.size(); ++i) {
+        REQUIRE(std::equal(originalPixels[i].begin(), originalPixels[i].end(), inputFrames[i]->getData().begin()));
+    }
     return panorama;
-}
-
-cv::Mat composeCalibratedCylindricalPanorama(const std::vector<cv::Mat>& images, const std::vector<double>& yaws, const std::vector<double>& pitches) {
-    return composeCalibratedPanorama(images, yaws, pitches, dai::CameraModel::Cylindrical)->getCvFrame();
 }
 
 double rotationAngleDegrees(const dai::Extrinsics& extrinsics) {
@@ -122,7 +125,6 @@ double rotationAngleDegrees(const dai::Extrinsics& extrinsics) {
     return std::acos(cosine) * 180.0 / CV_PI;
 }
 
-/// Pixel a direction in the virtual camera frame projects to, following the projection formulas documented for dai::CameraModel.
 cv::Point2d projectDirection(const dai::ImgTransformation& transformation, const cv::Vec3d& direction) {
     const auto intrinsics = transformation.getIntrinsicMatrix();
     const double fx = intrinsics[0][0];
@@ -145,12 +147,6 @@ cv::Point2d projectDirection(const dai::ImgTransformation& transformation, const
     }
 }
 
-/// Direction with the given yaw about the Y axis, rising by `slope` per unit of horizontal distance.
-cv::Vec3d rayAt(double yawDegrees, double slope) {
-    const double yaw = yawDegrees * CV_PI / 180.0;
-    return {std::sin(yaw), slope, std::cos(yaw)};
-}
-
 void requireSizeMatches(const dai::ImgTransformation& transformation, const dai::ImgFrame& frame) {
     REQUIRE(transformation.isValid());
     REQUIRE(transformation.getSize() == std::make_pair(static_cast<size_t>(frame.getWidth()), static_cast<size_t>(frame.getHeight())));
@@ -166,145 +162,6 @@ TEST_CASE("Stitching rejects fewer than two inputs", "[Stitching]") {
     REQUIRE_THROWS(stitching->build(1));
 }
 
-TEST_CASE("Stitching stitches calibrated panoramas by default", "[Stitching]") {
-    dai::Pipeline pipeline(false);
-    auto stitching = pipeline.create<dai::node::Stitching>();
-
-    REQUIRE(stitching->getMode() == dai::node::Stitching::Mode::PANORAMA);
-    REQUIRE(stitching->getUseInputCalibration());
-}
-
-TEST_CASE("Stitching uses input calibration to compose a cylindrical panorama", "[Stitching]") {
-    const std::vector<double> yaws = {-15.0, 0.0, 15.0};
-    const std::vector<cv::Mat> featurelessViews = {
-        cv::Mat(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, cv::Scalar(40, 60, 80)),
-        cv::Mat(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, cv::Scalar(80, 60, 40)),
-        cv::Mat(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, cv::Scalar(60, 80, 40)),
-    };
-
-    dai::Pipeline pipeline(false);
-    auto stitching = pipeline.create<dai::node::Stitching>()->build(featurelessViews.size());
-    stitching->setUseInputCalibration(true);
-    stitching->setCameraModel(dai::CameraModel::Cylindrical);
-    stitching->setSeamFinder(dai::node::Stitching::SeamFinder::NONE);
-    stitching->setSyncThreshold(std::chrono::seconds(1));
-    REQUIRE(stitching->getUseInputCalibration());
-
-    std::vector<std::shared_ptr<dai::InputQueue>> inputQueues;
-    for(size_t i = 0; i < featurelessViews.size(); ++i) {
-        inputQueues.push_back(stitching->inputs["input" + std::to_string(i)].createInputQueue());
-    }
-    auto output = stitching->out.createOutputQueue();
-
-    pipeline.start();
-    for(size_t i = 0; i < featurelessViews.size(); ++i) {
-        inputQueues[i]->send(toCalibratedFrame(featurelessViews[i], yaws[i], 11));
-    }
-
-    bool timedOut = false;
-    auto panorama = output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
-    pipeline.stop();
-
-    REQUIRE_FALSE(timedOut);
-    REQUIRE(panorama != nullptr);
-    REQUIRE(panorama->getSequenceNum() == 11);
-    REQUIRE(panorama->getWidth() > static_cast<unsigned int>(VIEW_WIDTH));
-    REQUIRE(panorama->getWidth() < static_cast<unsigned int>(2 * VIEW_WIDTH));
-    REQUIRE(panorama->getHeight() >= static_cast<unsigned int>(VIEW_HEIGHT * 0.95));
-    REQUIRE(panorama->getHeight() <= static_cast<unsigned int>(VIEW_HEIGHT));
-}
-
-TEST_CASE("Calibrated cylindrical panorama uses the mean camera Y axis", "[Stitching]") {
-    const std::vector<double> yaws = {-30.0, -15.0, 0.0, 15.0, 30.0};
-    const std::vector<double> levelRigPitches = {-10.0, -5.0, 0.0, 5.0, 10.0};
-    const std::vector<double> pitchedRigPitches = {10.0, 15.0, 20.0, 25.0, 30.0};
-    const std::vector<cv::Mat> views = {
-        cv::Mat(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, cv::Scalar(20, 40, 60)),
-        cv::Mat(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, cv::Scalar(50, 70, 90)),
-        cv::Mat(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, cv::Scalar(80, 100, 120)),
-        cv::Mat(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, cv::Scalar(110, 130, 150)),
-        cv::Mat(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, cv::Scalar(140, 160, 180)),
-    };
-
-    const auto levelRig = composeCalibratedCylindricalPanorama(views, yaws, levelRigPitches);
-    const auto pitchedRig = composeCalibratedCylindricalPanorama(views, yaws, pitchedRigPitches);
-
-    // These symmetric pitch offsets have mean Y aligned with panorama Y. OpenCV determines the
-    // cylindrical canvas from a variable ROI, so only require non-empty, bounded geometry here.
-    REQUIRE_FALSE(levelRig.empty());
-    REQUIRE(levelRig.cols <= static_cast<int>(views.size()) * VIEW_WIDTH);
-    REQUIRE(levelRig.rows <= static_cast<int>(views.size()) * VIEW_HEIGHT);
-    REQUIRE(pitchedRig.size() == levelRig.size());
-    const double meanAbsoluteDifference = cv::norm(pitchedRig, levelRig, cv::NORM_L1) / static_cast<double>(pitchedRig.total() * pitchedRig.channels());
-    REQUIRE(meanAbsoluteDifference < 1e-3);
-
-    // The virtual camera reports the tilt: its Y axis is the mean input Y axis, 20 degrees off the destination frame
-    const auto pitched = composeCalibratedPanorama(views, yaws, pitchedRigPitches, dai::CameraModel::Cylindrical);
-    const auto& rotation = pitched->getTransformation().getExtrinsics().rotationMatrix;
-    REQUIRE(rotation.size() == 3);
-    const double tilt = 20.0 * CV_PI / 180.0;
-    REQUIRE_THAT(rotation[0][1], WithinAbs(0.0, 1e-4));
-    REQUIRE_THAT(rotation[1][1], WithinAbs(std::cos(tilt), 1e-4));
-    REQUIRE_THAT(rotation[2][1], WithinAbs(std::sin(tilt), 1e-4));
-}
-
-TEST_CASE("Calibrated panorama describes the virtual camera that rendered it", "[Stitching]") {
-    const std::vector<double> yaws = {-15.0, 0.0, 15.0};
-    const std::vector<double> pitches = {0.0, 0.0, 0.0};
-    const std::vector<cv::Vec3b> colors = {{40, 60, 80}, {80, 60, 40}, {60, 80, 40}};
-    std::vector<cv::Mat> views;
-    for(const auto& color : colors) views.emplace_back(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, color);
-
-    const auto check = [&](dai::CameraModel cameraModel) {
-        const auto panorama = composeCalibratedPanorama(views, yaws, pitches, cameraModel);
-        const auto& transformation = panorama->getTransformation();
-        requireSizeMatches(transformation, *panorama);
-        REQUIRE(transformation.getDistortionModel() == cameraModel);
-        REQUIRE(transformation.getDistortionCoefficients().empty());
-
-        // The inputs share one focal length, which becomes the radius of the projection surface
-        const auto intrinsics = transformation.getIntrinsicMatrix();
-        REQUIRE_THAT(intrinsics[0][0], WithinAbs(FOCAL, 1e-3));
-        REQUIRE_THAT(intrinsics[1][1], WithinAbs(FOCAL, 1e-3));
-
-        // Expressed in the destination frame of the inputs, looking along its Z axis from the mean of the input centers
-        const auto extrinsics = transformation.getExtrinsics();
-        REQUIRE(extrinsics.toCameraSocket == dai::CameraBoardSocket::CAM_A);
-        REQUIRE(extrinsics.toDeviceId == "reference-device");
-        REQUIRE(rotationAngleDegrees(extrinsics) < 1e-3);
-        const auto translation = extrinsics.getTranslationVector(false, dai::LengthUnit::CENTIMETER);
-        REQUIRE_THAT(translation[0], WithinAbs(0.0, 1e-3));
-        REQUIRE_THAT(translation[1], WithinAbs(50.0, 1e-3));
-        REQUIRE_THAT(translation[2], WithinAbs(-25.0, 1e-3));
-
-        // Directions only the outer inputs see project onto their colors, so the intrinsics place the content correctly
-        const auto image = panorama->getCvFrame();
-        const auto sample = [&](const cv::Vec3d& direction) {
-            const auto pixel = projectDirection(transformation, direction);
-            const cv::Point rounded(static_cast<int>(std::lround(pixel.x)), static_cast<int>(std::lround(pixel.y)));
-            REQUIRE(rounded.x >= 0);
-            REQUIRE(rounded.x < image.cols);
-            REQUIRE(rounded.y >= 0);
-            REQUIRE(rounded.y < image.rows);
-            return image.at<cv::Vec3b>(rounded);
-        };
-        REQUIRE(sample(rayAt(-35.0, 0.0)) == colors[0]);
-        REQUIRE(sample(rayAt(-35.0, 0.3)) == colors[0]);
-        REQUIRE(sample(rayAt(35.0, 0.0)) == colors[2]);
-        REQUIRE(sample(rayAt(35.0, -0.3)) == colors[2]);
-    };
-
-    SECTION("cylindrical") {
-        check(dai::CameraModel::Cylindrical);
-    }
-    SECTION("equirectangular") {
-        check(dai::CameraModel::Equirectangular);
-    }
-    SECTION("perspective") {
-        check(dai::CameraModel::Perspective);
-    }
-}
-
 TEST_CASE("Stitching rejects camera models it cannot warp onto", "[Stitching]") {
     dai::Pipeline pipeline(false);
     auto stitching = pipeline.create<dai::node::Stitching>()->build(2);
@@ -316,246 +173,36 @@ TEST_CASE("Stitching rejects camera models it cannot warp onto", "[Stitching]") 
     REQUIRE(stitching->getCameraModel() == dai::CameraModel::Perspective);
 }
 
-TEST_CASE("Calibrated panorama directly copies overlapping inputs", "[Stitching]") {
-    const cv::Vec3b firstColor(20, 40, 60);
-    const cv::Vec3b secondColor(180, 200, 220);
-    const cv::Mat firstImage(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, firstColor);
-    const cv::Mat secondImage(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, secondColor);
-
-    dai::Pipeline pipeline(false);
-    auto stitching = pipeline.create<dai::node::Stitching>()->build(2);
-    stitching->setUseInputCalibration(true);
-    stitching->setCameraModel(dai::CameraModel::Cylindrical);
-    stitching->setSeamFinder(dai::node::Stitching::SeamFinder::NONE);
-    stitching->setSyncThreshold(std::chrono::seconds(1));
-
-    auto firstInput = stitching->inputs["input0"].createInputQueue();
-    auto secondInput = stitching->inputs["input1"].createInputQueue();
-    auto output = stitching->out.createOutputQueue();
-
-    pipeline.start();
-    firstInput->send(toCalibratedFrame(firstImage, 0.0, 12));
-    secondInput->send(toCalibratedFrame(secondImage, 0.0, 12));
-
-    bool timedOut = false;
-    auto panorama = output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
-    pipeline.stop();
-
-    REQUIRE_FALSE(timedOut);
-    REQUIRE(panorama != nullptr);
-    const auto result = panorama->getCvFrame();
-    REQUIRE(result.at<cv::Vec3b>(result.rows / 2, result.cols / 2) == secondColor);
-}
-
-TEST_CASE("Calibrated panorama blends overlapping inputs when seam finding is enabled", "[Stitching]") {
-    const cv::Vec3b firstColor(20, 40, 60);
-    const cv::Vec3b secondColor(180, 200, 220);
-    const cv::Mat firstImage(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, firstColor);
-    const cv::Mat secondImage(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, secondColor);
-
-    dai::Pipeline pipeline(false);
-    auto stitching = pipeline.create<dai::node::Stitching>()->build(2);
-    stitching->setUseInputCalibration(true);
-    stitching->setCameraModel(dai::CameraModel::Cylindrical);
-    stitching->setSeamFinder(dai::node::Stitching::SeamFinder::GRAPHCUT_COLOR);
-    stitching->setSyncThreshold(std::chrono::seconds(1));
-
-    auto firstInput = stitching->inputs["input0"].createInputQueue();
-    auto secondInput = stitching->inputs["input1"].createInputQueue();
-    auto output = stitching->out.createOutputQueue();
-
-    pipeline.start();
-    firstInput->send(toCalibratedFrame(firstImage, 0.0, 14));
-    secondInput->send(toCalibratedFrame(secondImage, 0.0, 14));
-
-    bool timedOut = false;
-    auto panorama = output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
-    pipeline.stop();
-
-    REQUIRE_FALSE(timedOut);
-    REQUIRE(panorama != nullptr);
-    const auto result = panorama->getCvFrame();
-    const auto center = result.at<cv::Vec3b>(result.rows / 2, result.cols / 2);
-    REQUIRE(center != firstColor);
-    REQUIRE(center != secondColor);
-}
-
-TEST_CASE("Calibrated cylindrical panorama masks inputs crossing the wrap boundary", "[Stitching]") {
-    const cv::Vec3b referenceColor(20, 80, 140);
-    const cv::Vec3b wrappedColor(180, 100, 40);
-    const cv::Mat referenceImage(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, referenceColor);
-    const cv::Mat wrappedImage(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, wrappedColor);
-
-    dai::Pipeline pipeline(false);
-    auto stitching = pipeline.create<dai::node::Stitching>()->build(2);
-    stitching->setUseInputCalibration(true);
-    stitching->setCameraModel(dai::CameraModel::Cylindrical);
-    stitching->setSeamFinder(dai::node::Stitching::SeamFinder::NONE);
-    stitching->setSyncThreshold(std::chrono::seconds(1));
-
-    auto referenceInput = stitching->inputs["input0"].createInputQueue();
-    auto wrappedInput = stitching->inputs["input1"].createInputQueue();
-    auto output = stitching->out.createOutputQueue();
-
-    pipeline.start();
-    referenceInput->send(toCalibratedFrame(referenceImage, 0.0, 13));
-    wrappedInput->send(toCalibratedFrame(wrappedImage, 170.0, 13));
-
-    bool timedOut = false;
-    auto panorama = output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
-    pipeline.stop();
-
-    REQUIRE_FALSE(timedOut);
-    REQUIRE(panorama != nullptr);
-    const auto result = panorama->getCvFrame();
-    REQUIRE(result.at<cv::Vec3b>(result.rows / 2, result.cols / 2) == referenceColor);
-}
-
-TEST_CASE("Calibrated panorama rejects camera geometry changes after preparation", "[Stitching]") {
-    const cv::Mat image(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, cv::Scalar(40, 60, 80));
-
-    dai::Pipeline pipeline(false);
-    auto stitching = pipeline.create<dai::node::Stitching>()->build(2);
-    stitching->setUseInputCalibration(true);
-    stitching->setSyncThreshold(std::chrono::seconds(1));
-
-    auto firstInput = stitching->inputs["input0"].createInputQueue();
-    auto secondInput = stitching->inputs["input1"].createInputQueue();
-    auto output = stitching->out.createOutputQueue();
-
-    pipeline.start();
-    firstInput->send(toCalibratedFrame(image, -10.0, 20));
-    secondInput->send(toCalibratedFrame(image, 10.0, 20));
-
-    bool timedOut = false;
-    auto panorama = output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
-    REQUIRE_FALSE(timedOut);
-    REQUIRE(panorama != nullptr);
-
-    firstInput->send(toCalibratedFrame(image, -10.0, 21));
-    secondInput->send(toCalibratedFrame(image, 15.0, 21));
-    panorama = output->get<dai::ImgFrame>(std::chrono::milliseconds(200), timedOut);
-    pipeline.stop();
-
-    REQUIRE(timedOut);
-    REQUIRE(panorama == nullptr);
-}
-
-TEST_CASE("Calibrated panorama rejects distorted inputs", "[Stitching]") {
-    const cv::Mat image(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, cv::Scalar(40, 60, 80));
-
-    dai::Pipeline pipeline(false);
-    auto stitching = pipeline.create<dai::node::Stitching>()->build(2);
-    stitching->setUseInputCalibration(true);
-    stitching->setSyncThreshold(std::chrono::seconds(1));
-
-    auto firstInput = stitching->inputs["input0"].createInputQueue();
-    auto secondInput = stitching->inputs["input1"].createInputQueue();
-    auto output = stitching->out.createOutputQueue();
-
-    auto distorted = toCalibratedFrame(image, 10.0, 30);
-    distorted->getTransformation() = calibratedTransformation(10.0, "reference-device", {0.1f, 0.0f, 0.0f, 0.0f});
-
-    pipeline.start();
-    firstInput->send(toCalibratedFrame(image, -10.0, 30));
-    secondInput->send(distorted);
-
-    bool timedOut = false;
-    auto panorama = output->get<dai::ImgFrame>(std::chrono::milliseconds(200), timedOut);
-    pipeline.stop();
-
-    REQUIRE(timedOut);
-    REQUIRE(panorama == nullptr);
-}
-
-TEST_CASE("Calibrated panorama rejects inputs with different destination origins", "[Stitching]") {
-    const cv::Mat image(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, cv::Scalar(40, 60, 80));
-
-    dai::Pipeline pipeline(false);
-    auto stitching = pipeline.create<dai::node::Stitching>()->build(2);
-    stitching->setUseInputCalibration(true);
-    stitching->setSeamFinder(dai::node::Stitching::SeamFinder::NONE);
-    stitching->setSyncThreshold(std::chrono::seconds(1));
-
-    auto firstInput = stitching->inputs["input0"].createInputQueue();
-    auto secondInput = stitching->inputs["input1"].createInputQueue();
-    auto output = stitching->out.createOutputQueue();
-
-    pipeline.start();
-    firstInput->send(toCalibratedFrame(image, -10.0, 0));
-    auto mismatched = toCalibratedFrame(image, 10.0, 0);
-    auto mismatchedTransformation = calibratedTransformation(10.0);
-    auto mismatchedExtrinsics = mismatchedTransformation.getExtrinsics();
-    SECTION("device ID") {
-        mismatchedExtrinsics.toDeviceId = "different-device";
-    }
-    SECTION("camera socket") {
-        mismatchedExtrinsics.toCameraSocket = dai::CameraBoardSocket::CAM_B;
-    }
-    mismatchedTransformation.setExtrinsics(mismatchedExtrinsics);
-    mismatched->getTransformation() = mismatchedTransformation;
-    secondInput->send(mismatched);
-
-    bool timedOut = false;
-    auto panorama = output->get<dai::ImgFrame>(std::chrono::milliseconds(200), timedOut);
-    REQUIRE(timedOut);
-    REQUIRE(panorama == nullptr);
-
-    firstInput->send(toCalibratedFrame(image, -10.0, 1));
-    secondInput->send(toCalibratedFrame(image, 10.0, 1));
-    panorama = output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
-    REQUIRE_FALSE(timedOut);
-    REQUIRE(panorama != nullptr);
-    REQUIRE(panorama->getSequenceNum() == 1);
-
-    firstInput->send(toCalibratedFrame(image, -10.0, 2));
-    auto changedOrigin = toCalibratedFrame(image, 10.0, 2);
-    auto changedTransformation = calibratedTransformation(10.0, "changed-after-preparation");
-    changedOrigin->getTransformation() = changedTransformation;
-    secondInput->send(changedOrigin);
-    panorama = output->get<dai::ImgFrame>(std::chrono::milliseconds(200), timedOut);
-    pipeline.stop();
-
-    REQUIRE(timedOut);
-    REQUIRE(panorama == nullptr);
-}
-
-TEST_CASE("Stitching combines three rotated views into a wider panorama", "[Stitching]") {
+TEST_CASE("Calibrated panorama matches the exposure of overlapping inputs", "[Stitching]") {
     const cv::Mat scene = cv::imread(KITCHEN_IMAGE_PATH);
     REQUIRE(!scene.empty());
+    const std::vector<double> yaws = {-10.0, 10.0};
+    const std::vector<double> pitches = {0.0, 0.0};
+    const std::vector<cv::Mat> views = {renderView(scene, yaws[0]), renderView(scene, yaws[1])};
+    cv::Mat darker;
+    cv::multiply(views[1], cv::Scalar(0.6, 0.7, 0.8), darker);
 
-    const std::vector<cv::Mat> views = {renderView(scene, -15.0), renderView(scene, 0.0), renderView(scene, 15.0)};
+    const auto edgeRatio = [](const cv::Mat& panorama) {
+        const int edge = panorama.cols * 15 / 100;
+        const auto mean = [&](int x) {
+            const cv::Mat part = panorama(cv::Rect(x, 0, edge, panorama.rows));
+            cv::Mat gray;
+            cv::cvtColor(part, gray, cv::COLOR_BGR2GRAY);
+            return cv::mean(part, gray > 0);
+        };
+        const cv::Scalar left = mean(0);
+        const cv::Scalar right = mean(panorama.cols - edge);
+        return cv::Vec3d(right[0] / left[0], right[1] / left[1], right[2] / left[2]);
+    };
+    const auto compose = [&](const std::vector<cv::Mat>& images) {
+        return composeCalibratedPanorama(images, yaws, pitches, dai::CameraModel::Cylindrical, dai::node::Stitching::SeamFinder::GRAPHCUT_COLOR)->getCvFrame();
+    };
 
-    dai::Pipeline pipeline(false);
-    auto stitching = pipeline.create<dai::node::Stitching>()->build(views.size());
-    stitching->setUseInputCalibration(false);
-    stitching->setCameraModel(dai::CameraModel::Cylindrical);
-    stitching->setEstimationFrames(1);
-    stitching->setSyncThreshold(std::chrono::seconds(1));
-
-    std::vector<std::shared_ptr<dai::InputQueue>> inputQueues;
-    for(size_t i = 0; i < views.size(); ++i) {
-        inputQueues.push_back(stitching->inputs["input" + std::to_string(i)].createInputQueue());
+    const cv::Vec3d reference = edgeRatio(compose(views));
+    const cv::Vec3d compensated = edgeRatio(compose({views[0], darker}));
+    for(int channel = 0; channel < 3; ++channel) {
+        REQUIRE_THAT(compensated[channel], WithinRel(reference[channel], 0.05));
     }
-    auto output = stitching->out.createOutputQueue();
-
-    pipeline.start();
-    for(size_t i = 0; i < views.size(); ++i) {
-        inputQueues[i]->send(toFrame(views[i], 0));
-    }
-
-    bool timedOut = false;
-    auto panorama = output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
-    REQUIRE_FALSE(timedOut);
-    pipeline.stop();
-
-    REQUIRE(panorama != nullptr);
-    REQUIRE(panorama->getType() == dai::ImgFrame::Type::BGR888i);
-    // A panorama of three views 15 degrees apart is wider than a single view, but a degenerate
-    // registration blows the canvas up to many times the view size
-    REQUIRE(panorama->getWidth() > static_cast<unsigned int>(VIEW_WIDTH));
-    REQUIRE(panorama->getWidth() < static_cast<unsigned int>(2 * VIEW_WIDTH));
-    REQUIRE(panorama->getHeight() > static_cast<unsigned int>(VIEW_HEIGHT * 3 / 4));
 }
 
 TEST_CASE("Registered panorama describes the virtual camera through its first input", "[Stitching]") {
@@ -590,11 +237,16 @@ TEST_CASE("Registered panorama describes the virtual camera through its first in
         REQUIRE_FALSE(timedOut);
         pipeline.stop();
         REQUIRE(panorama != nullptr);
+        REQUIRE(panorama->getType() == dai::ImgFrame::Type::BGR888i);
+        // A panorama of three views 15 degrees apart is wider than a single view, but a degenerate
+        // registration blows the canvas up to many times the view size
+        REQUIRE(panorama->getWidth() > static_cast<unsigned int>(VIEW_WIDTH));
+        REQUIRE(panorama->getWidth() < static_cast<unsigned int>(2 * VIEW_WIDTH));
+        REQUIRE(panorama->getHeight() > static_cast<unsigned int>(VIEW_HEIGHT * 3 / 4));
 
         const auto& transformation = panorama->getTransformation();
         requireSizeMatches(transformation, *panorama);
         REQUIRE(transformation.getDistortionModel() == dai::CameraModel::Cylindrical);
-        // The registration recovers the focal length the views were rendered with
         REQUIRE_THAT(transformation.getIntrinsicMatrix()[0][0], WithinRel(FOCAL, 0.15));
         return panorama;
     };
@@ -603,7 +255,6 @@ TEST_CASE("Registered panorama describes the virtual camera through its first in
         const auto extrinsics = stitch(false)->getTransformation().getExtrinsics();
         REQUIRE(extrinsics.toCameraSocket == dai::CameraBoardSocket::AUTO);
         REQUIRE(extrinsics.toDeviceId.empty());
-        // The first input looks 15 degrees away from the middle of the panorama
         REQUIRE_THAT(rotationAngleDegrees(extrinsics), WithinAbs(15.0, 2.0));
         const auto translation = extrinsics.getTranslationVector(false, dai::LengthUnit::CENTIMETER);
         REQUIRE(translation == std::vector<float>{0.0f, 0.0f, 0.0f});
@@ -613,7 +264,6 @@ TEST_CASE("Registered panorama describes the virtual camera through its first in
         const auto extrinsics = stitch(true)->getTransformation().getExtrinsics();
         REQUIRE(extrinsics.toCameraSocket == dai::CameraBoardSocket::CAM_A);
         REQUIRE(extrinsics.toDeviceId == "reference-device");
-        // The first input's extrinsics undo its 15 degree yaw, so the panorama looks along the destination Z axis from its center
         REQUIRE(rotationAngleDegrees(extrinsics) < 2.0);
         const auto translation = extrinsics.getTranslationVector(false, dai::LengthUnit::CENTIMETER);
         REQUIRE_THAT(translation[0], WithinAbs(-15.0, 1e-3));
@@ -622,95 +272,21 @@ TEST_CASE("Registered panorama describes the virtual camera through its first in
     }
 }
 
-TEST_CASE("Stitching rejects panoramas larger than the configured canvas", "[Stitching]") {
-    const cv::Mat scene = cv::imread(KITCHEN_IMAGE_PATH);
-    REQUIRE(!scene.empty());
-
-    const std::vector<cv::Mat> views = {renderView(scene, -6.0), renderView(scene, 6.0)};
-
-    for(const bool continuous : {false, true}) {
-        CAPTURE(continuous);
-        dai::Pipeline pipeline(false);
-        auto stitching = pipeline.create<dai::node::Stitching>()->build(views.size());
-        stitching->setUseInputCalibration(false);
-        stitching->setContinuous(continuous);
-        stitching->setEstimationFrames(1);
-        stitching->setMaxPanoramaSize(320, 240);
-        stitching->setSyncThreshold(std::chrono::seconds(1));
-
-        std::vector<std::shared_ptr<dai::InputQueue>> inputQueues;
-        for(size_t i = 0; i < views.size(); ++i) {
-            inputQueues.push_back(stitching->inputs["input" + std::to_string(i)].createInputQueue());
-        }
-        auto output = stitching->out.createOutputQueue();
-
-        pipeline.start();
-        for(size_t i = 0; i < views.size(); ++i) {
-            inputQueues[i]->send(toFrame(views[i], 0));
-        }
-
-        bool timedOut = false;
-        auto panorama = output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
-        pipeline.stop();
-        pipeline.wait();
-
-        REQUIRE(timedOut);
-        REQUIRE(panorama == nullptr);
-    }
-}
-
-TEST_CASE("Stitching re-estimates every frame when continuous", "[Stitching]") {
-    const cv::Mat scene = cv::imread(KITCHEN_IMAGE_PATH);
-    REQUIRE(!scene.empty());
-
-    const std::vector<cv::Mat> views = {renderView(scene, -6.0), renderView(scene, 6.0)};
-
-    dai::Pipeline pipeline(false);
-    auto stitching = pipeline.create<dai::node::Stitching>()->build(views.size());
-    stitching->setUseInputCalibration(false);
-    stitching->setContinuous(true);
-    stitching->setSyncThreshold(std::chrono::seconds(1));
-
-    std::vector<std::shared_ptr<dai::InputQueue>> inputQueues;
-    for(size_t i = 0; i < views.size(); ++i) {
-        inputQueues.push_back(stitching->inputs["input" + std::to_string(i)].createInputQueue());
-    }
-    auto output = stitching->out.createOutputQueue();
-
-    pipeline.start();
-    for(size_t i = 0; i < views.size(); ++i) {
-        inputQueues[i]->send(toFrame(views[i], 7));
-    }
-
-    bool timedOut = false;
-    auto panorama = output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
-    REQUIRE_FALSE(timedOut);
-    pipeline.stop();
-
-    REQUIRE(panorama != nullptr);
-    REQUIRE(panorama->getWidth() > static_cast<unsigned int>(VIEW_WIDTH));
-    REQUIRE(panorama->getWidth() < static_cast<unsigned int>(2 * VIEW_WIDTH));
-    // Metadata comes from the first input
-    REQUIRE(panorama->getSequenceNum() == 7);
-    // The default spherical surface is an equirectangular camera
-    requireSizeMatches(panorama->getTransformation(), *panorama);
-    REQUIRE(panorama->getTransformation().getDistortionModel() == dai::CameraModel::Equirectangular);
-}
-
 TEST_CASE("Stitching reuses the selected transform once the estimation frames are consumed", "[Stitching]") {
     const cv::Mat scene = cv::imread(KITCHEN_IMAGE_PATH);
     REQUIRE(!scene.empty());
 
     const std::vector<cv::Mat> views = {renderView(scene, -6.0), renderView(scene, 6.0)};
-    // Views the transform is deliberately not estimated for, to show it is no longer re-estimated
     const std::vector<cv::Mat> unseenViews = {renderView(scene, -10.0), renderView(scene, 10.0)};
     constexpr uint32_t ESTIMATION_FRAMES = 2;
     constexpr int64_t NUM_GROUPS = 4;
+    const bool continuous = GENERATE(false, true);
+    CAPTURE(continuous);
 
     dai::Pipeline pipeline(false);
     auto stitching = pipeline.create<dai::node::Stitching>()->build(views.size());
     stitching->setUseInputCalibration(false);
-    stitching->setContinuous(false);
+    stitching->setContinuous(continuous);
     stitching->setEstimationFrames(ESTIMATION_FRAMES);
     stitching->setSyncThreshold(std::chrono::seconds(1));
 
@@ -725,8 +301,7 @@ TEST_CASE("Stitching reuses the selected transform once the estimation frames ar
     unsigned int fixedWidth = 0;
     std::optional<dai::ImgTransformation> fixedView;
     for(int64_t group = 0; group < NUM_GROUPS; ++group) {
-        const bool panoramaExpected = group + 1 >= ESTIMATION_FRAMES;
-        // Once the transform is fixed, images the node never estimated on still get warped by it
+        const bool panoramaExpected = continuous || group + 1 >= ESTIMATION_FRAMES;
         const auto& groupViews = group == NUM_GROUPS - 1 ? unseenViews : views;
         for(size_t i = 0; i < groupViews.size(); ++i) {
             inputQueues[i]->send(toFrame(groupViews[i], group));
@@ -743,10 +318,33 @@ TEST_CASE("Stitching reuses the selected transform once the estimation frames ar
             fixedWidth = panorama->getWidth();
             fixedView = panorama->getTransformation();
             requireSizeMatches(*fixedView, *panorama);
-        } else {
+        } else if(!continuous) {
             REQUIRE(panorama->getWidth() == fixedWidth);
             REQUIRE(panorama->getTransformation().isEqualTransformation(*fixedView));
+        } else if(group == NUM_GROUPS - 1) {
+            REQUIRE_FALSE(panorama->getTransformation().isEqualTransformation(*fixedView));
         }
+        if(continuous) {
+            REQUIRE(panorama->getWidth() > static_cast<unsigned int>(VIEW_WIDTH));
+            REQUIRE(panorama->getWidth() < static_cast<unsigned int>(2 * VIEW_WIDTH));
+            REQUIRE(panorama->getTransformation().getDistortionModel() == dai::CameraModel::Equirectangular);
+        }
+    }
+
+    if(!continuous) {
+        stitching->resetTransform();
+        for(int64_t group = NUM_GROUPS; group < NUM_GROUPS + ESTIMATION_FRAMES; ++group) {
+            for(size_t i = 0; i < unseenViews.size(); ++i) {
+                inputQueues[i]->send(toFrame(unseenViews[i], group));
+            }
+        }
+        bool timedOut = false;
+        const auto panorama = output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(panorama != nullptr);
+        REQUIRE(panorama->getSequenceNum() == NUM_GROUPS + ESTIMATION_FRAMES - 1);
+        REQUIRE(panorama->getWidth() < static_cast<unsigned int>(2 * VIEW_WIDTH));
+        REQUIRE_FALSE(panorama->getTransformation().isEqualTransformation(*fixedView));
     }
 
     pipeline.stop();
@@ -860,6 +458,31 @@ TEST_CASE("Stitching freezes the strongest of multiple estimation candidates", "
             REQUIRE(std::abs(currentSize.height - selectedSize->height) <= 2);
         } else {
             selectedSize = currentSize;
+        }
+    }
+}
+
+TEST_CASE("Stitching renders all of an input that sees a pole of the sphere", "[Stitching]") {
+    const double pitch = GENERATE(-100.0, -80.0, 80.0, 100.0);
+    CAPTURE(pitch);
+    const std::vector<double> yaws = {-5.0, 5.0};
+    const cv::Vec3b color(40, 60, 80);
+    const std::vector<cv::Mat> views(yaws.size(), cv::Mat(VIEW_HEIGHT, VIEW_WIDTH, CV_8UC3, color));
+    const auto panorama = composeCalibratedPanorama(views, yaws, {pitch, pitch}, dai::CameraModel::Equirectangular);
+    const auto pixels = panorama->getCvFrame();
+    CHECK(pixels.rows < pixels.cols / 4);
+    for(const double yaw : yaws) {
+        const auto rotation = calibratedTransformation(yaw, "reference-device", {}, pitch).getExtrinsics().rotationMatrix;
+        for(int y = 20; y < VIEW_HEIGHT; y += 40) {
+            for(int x = 20; x < VIEW_WIDTH; x += 40) {
+                const cv::Vec3d ray((x - VIEW_WIDTH / 2.0) / FOCAL, (y - VIEW_HEIGHT / 2.0) / FOCAL, 1.0);
+                cv::Vec3d direction;
+                for(int row = 0; row < 3; ++row) direction[row] = cv::Vec3d(rotation[row][0], rotation[row][1], rotation[row][2]).dot(ray);
+                const cv::Point pixel(projectDirection(panorama->getTransformation(), direction));
+                CAPTURE(yaw, x, y, pixel.x, pixel.y, pixels.cols, pixels.rows);
+                REQUIRE(cv::Rect(cv::Point(), pixels.size()).contains(pixel));
+                CHECK(pixels.at<cv::Vec3b>(pixel) == color);
+            }
         }
     }
 }

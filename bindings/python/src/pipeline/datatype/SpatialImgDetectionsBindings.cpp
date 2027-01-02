@@ -1,42 +1,16 @@
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
-#include "pipeline/CommonBindings.hpp"
-
-// depthai
 #include "depthai/pipeline/datatype/SpatialImgDetections.hpp"
 #include "ndarray_converter.h"
-
-// pybind
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-// #include "spdlog/spdlog.h"
 
 void bind_spatialimgdetections(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    // py::class_<RawSpatialImgDetections, RawBuffer, std::shared_ptr<RawSpatialImgDetections>> rawSpatialImgDetections(m, "RawSpatialImgDetections", DOC(dai,
-    // RawSpatialImgDetections));
     py::class_<SpatialImgDetection> spatialImgDetection(m, "SpatialImgDetection", DOC(dai, SpatialImgDetection));
-    py::class_<SpatialImgDetections, Py<SpatialImgDetections>, Buffer, ProtoSerializable, Transformable, std::shared_ptr<SpatialImgDetections>>
-        spatialImgDetections(m, "SpatialImgDetections", DOC(dai, SpatialImgDetections));
+    py::class_<SpatialImgDetections, Py<SpatialImgDetections>, Buffer, ProtoSerializable, Transformable, py::smart_holder> spatialImgDetections(
+        m, "SpatialImgDetections", DOC(dai, SpatialImgDetections));
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
+    bindNext(m, pCallstack);
 
-    // Metadata / raw
     spatialImgDetection.def(py::init<>())
         .def(py::init<const RotatedRect&, Point3f, float, std::uint32_t>(),
              py::arg("boundingBox"),
@@ -84,7 +58,17 @@ void bind_spatialimgdetections(pybind11::module& m, void* pCallstack) {
         .def_readwrite("spatialCoordinates", &SpatialImgDetection::spatialCoordinates)
         .def_readwrite("boundingBoxMapping", &SpatialImgDetection::boundingBoxMapping)
         .def_readwrite("boundingBox", &SpatialImgDetection::boundingBox)
-        .def("setBoundingBox", &SpatialImgDetection::setBoundingBox, py::arg("boundingBox"), DOC(dai, SpatialImgDetection, setBoundingBox))
+        .def("setBoundingBox",
+             py::overload_cast<RotatedRect>(&SpatialImgDetection::setBoundingBox),
+             py::arg("boundingBox"),
+             DOC(dai, SpatialImgDetection, setBoundingBox))
+        .def("setBoundingBox",
+             py::overload_cast<RotatedRect, unsigned int, unsigned int>(&SpatialImgDetection::setBoundingBox),
+             py::arg("boundingBox"),
+             py::arg("width"),
+             py::arg("height"),
+             DOC(dai, SpatialImgDetection, setBoundingBox, 2))
+        .def("getOuterBoundingBox", &SpatialImgDetection::getOuterBoundingBox, DOC(dai, SpatialImgDetection, getOuterBoundingBox))
         .def("getBoundingBox", &SpatialImgDetection::getBoundingBox, DOC(dai, SpatialImgDetection, getBoundingBox))
         .def("setOuterBoundingBox",
              &SpatialImgDetection::setOuterBoundingBox,
@@ -125,7 +109,6 @@ void bind_spatialimgdetections(pybind11::module& m, void* pCallstack) {
         .def("getHeight", &SpatialImgDetection::getHeight, DOC(dai, SpatialImgDetection, getHeight))
         .def("getAngle", &SpatialImgDetection::getAngle, DOC(dai, SpatialImgDetection, getAngle));
 
-    // Message
     spatialImgDetections.def(py::init<>(), DOC(dai, ImgDetectionsT, ImgDetectionsT))
         .def("__repr__", &SpatialImgDetections::str)
         .def_readwrite("unit", &SpatialImgDetections::unit, DOC(dai, SpatialImgDetections, unit))
@@ -133,8 +116,7 @@ void bind_spatialimgdetections(pybind11::module& m, void* pCallstack) {
             "detections",
             [](SpatialImgDetections& det) -> std::vector<SpatialImgDetection>& { return det.detections; },
             [](SpatialImgDetections& det, std::vector<SpatialImgDetection>& val) { det.detections = val; },
-            DOC(dai, ImgDetectionsT, detections),
-            py::return_value_policy::reference_internal)
+            DOC(dai, ImgDetectionsT, detections))
         .def("getTransformation", [](SpatialImgDetections& msg) { return msg.transformation; })
         .def("setTransformation",
              [](SpatialImgDetections& msg, const std::optional<ImgTransformation>& transformation) { msg.transformation = transformation; })

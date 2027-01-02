@@ -1,5 +1,4 @@
 import depthai as dai
-import numpy as np
 import time
 import cv2
 
@@ -84,5 +83,4 @@ with dai.Pipeline() as pipeline:
 
         key = cv2.waitKey(1)
         if key == ord('q'):
-            pipeline.stop()
             break

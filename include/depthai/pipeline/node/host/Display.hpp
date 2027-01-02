@@ -12,6 +12,14 @@ class Display : public dai::NodeCRTP<ThreadedHostNode, Display> {
    public:
     explicit Display(std::string name = "Display");
     Input input{*this, {}};
+    /**
+     * Set the name of the window that shows the frames. Throws if the pipeline is running.
+     */
+    Display& setWindowName(std::string windowName);
+    /**
+     * Get the name of the window that shows the frames.
+     */
+    std::string getWindowName() const;
     void run() override;
 };
 }  // namespace node

@@ -1,7 +1,7 @@
 
 {
   "name": "pybind11",
-  "version-string": "luxonis-smart-holder",
+  "version-string": "3.2.0-dev-84867069ea",
   "description": "Seamless operability between C++11 and Python",
   "dependencies": [
 	    {

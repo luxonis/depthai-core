@@ -94,7 +94,7 @@ int main() {
                         cv::putText(frame, kp.labelName, cv::Point(keypointPos.x + 5, keypointPos.y + 5), cv::FONT_HERSHEY_TRIPLEX, 0.4, cv::Scalar(0, 255, 0));
                     }
                 }
-                auto keypoints = detection.keypoints->getPoints2f();
+                auto keypoints = detection.getKeypoints2f();
                 for(auto edge : detection.getEdges()) {
                     auto kp1 = keypoints.at(edge[0]);
                     auto kp2 = keypoints.at(edge[1]);

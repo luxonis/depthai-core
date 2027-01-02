@@ -2,10 +2,7 @@
 
 #include <depthai/pipeline/DeviceNode.hpp>
 #include <depthai/pipeline/datatype/ImageManipConfig.hpp>
-
-// shared
 #include <depthai/properties/ImageManipProperties.hpp>
-#include <functional>
 
 namespace dai {
 namespace node {
@@ -50,7 +47,6 @@ class ImageManip : public DeviceNodeCRTP<DeviceNode, ImageManip, ImageManipPrope
     /**
      * Outputs ImgFrame message that carries modified image.
      */
-    // Output out{*this, "out", Output::Type::MSender, {{DatatypeEnum::ImgFrame, true}}};
     Output out{*this, {"out", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, true}}}}};
 
     /**
@@ -92,7 +88,7 @@ class ImageManip : public DeviceNodeCRTP<DeviceNode, ImageManip, ImageManipPrope
     ImageManip& setBackend(Backend backend);
 
     /**
-     * Set performance mode
+     * Set performance mode. It has no effect: all modes give the same result in the same way.
      * @param performanceMode Performance mode
      */
     ImageManip& setPerformanceMode(PerformanceMode performanceMode);

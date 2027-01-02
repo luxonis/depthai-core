@@ -1,7 +1,8 @@
-// https://herbsutter.com/gotw/_101/
-#pragma once
+#pragma once  // Pimpl pattern from https://herbsutter.com/gotw/_101/
 
 #include <utility>
+
+#include "depthai/utility/Pimpl.hpp"
 
 namespace dai {
 

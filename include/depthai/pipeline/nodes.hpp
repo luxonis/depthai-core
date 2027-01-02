@@ -1,6 +1,6 @@
 #pragma once
 
-// all the nodes
+#include "depthai/config/config.hpp"
 #include "node/Align.hpp"
 #include "node/AprilTag.hpp"
 #include "node/BenchmarkIn.hpp"
@@ -11,6 +11,7 @@
 #include "node/DetectionNetwork.hpp"
 #include "node/DetectionParser.hpp"
 #include "node/Rectification.hpp"
+#include "node/SCRFDParser.hpp"
 #include "node/SegmentationParser.hpp"
 #ifdef DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
     #include "node/AutoCalibration.hpp"
@@ -46,7 +47,6 @@
     #include "node/Vpp.hpp"
     #include "node/host/Display.hpp"
     #include "node/host/HostCamera.hpp"
-    #include "node/host/HostNode.hpp"
     #include "node/host/Record.hpp"
     #include "node/host/Replay.hpp"
 #endif
@@ -62,7 +62,7 @@
     #include "depthai/basalt/BasaltVIO.hpp"
 #endif
 
-// Internal nodes
+#include "node/ImgDetectionsFilter.hpp"
 #include "node/internal/XLinkIn.hpp"
 #include "node/internal/XLinkInHost.hpp"
 #include "node/internal/XLinkOut.hpp"

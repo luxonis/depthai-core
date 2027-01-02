@@ -1,11 +1,6 @@
 #pragma once
 
 #include <depthai/pipeline/DeviceNode.hpp>
-
-// standard
-#include <fstream>
-
-// shared
 #include <depthai/properties/FeatureTrackerProperties.hpp>
 
 #include "depthai/pipeline/datatype/FeatureTrackerConfig.hpp"

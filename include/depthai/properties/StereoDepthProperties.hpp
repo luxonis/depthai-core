@@ -36,7 +36,14 @@ struct StereoDepthProperties : PropertiesSerializable<Properties, StereoDepthPro
          */
         uint16_t stepHeight = 16;
 
-        DEPTHAI_SERIALIZE(RectificationMesh, meshLeftUri, meshRightUri, meshSize, stepWidth, stepHeight);
+        /**
+         * Mesh array size in bytes expected for a 'width' x 'height' input: one (y, x) float pair per mesh point
+         */
+        std::uint64_t expectedSize(std::uint32_t width, std::uint32_t height) const {
+            return std::uint64_t(width / stepWidth + 1) * (height / stepHeight + 1) * 2 * sizeof(float);
+        }
+
+        DEPTHAI_SERIALIZE_DECL(RectificationMesh, meshLeftUri, meshRightUri, meshSize, stepWidth, stepHeight);
     };
 
     /// Initial stereo config
@@ -198,28 +205,30 @@ struct StereoDepthProperties : PropertiesSerializable<Properties, StereoDepthPro
     ~StereoDepthProperties() override;
 };
 
-DEPTHAI_SERIALIZE_EXT(StereoDepthProperties,
-                      initialConfig,
-                      depthAlignCamera,
-                      enableRectification,
-                      rectifyEdgeFillColor,
-                      width,
-                      height,
-                      outWidth,
-                      outHeight,
-                      outKeepAspectRatio,
-                      mesh,
-                      enableRuntimeStereoModeSwitch,
-                      numFramesPool,
-                      numPostProcessingShaves,
-                      numPostProcessingMemorySlices,
-                      focalLengthFromCalibration,
-                      useHomographyRectification,
-                      enableFrameSync,
-                      baseline,
-                      focalLength,
-                      disparityToDepthUseSpecTranslation,
-                      rectificationUseSpecTranslation,
-                      depthAlignmentUseSpecTranslation,
-                      alphaScaling);
+DEPTHAI_SERIALIZE_EXT_DECL(StereoDepthProperties,
+                           initialConfig,
+                           depthAlignCamera,
+                           enableRectification,
+                           rectifyEdgeFillColor,
+                           width,
+                           height,
+                           outWidth,
+                           outHeight,
+                           outKeepAspectRatio,
+                           mesh,
+                           enableRuntimeStereoModeSwitch,
+                           numFramesPool,
+                           numPostProcessingShaves,
+                           numPostProcessingMemorySlices,
+                           focalLengthFromCalibration,
+                           useHomographyRectification,
+                           enableFrameSync,
+                           baseline,
+                           focalLength,
+                           disparityToDepthUseSpecTranslation,
+                           rectificationUseSpecTranslation,
+                           depthAlignmentUseSpecTranslation,
+                           alphaScaling);
 }  // namespace dai
+
+extern template struct dai::PropertiesSerializable<dai::Properties, dai::StereoDepthProperties>;

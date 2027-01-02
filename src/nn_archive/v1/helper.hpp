@@ -1,11 +1,3 @@
-//  To parse this JSON data, first install
-//
-//      json.hpp  https://github.com/nlohmann/json
-//
-//  Then include this file, and then do
-//
-//     helper.hpp data = nlohmann::json::parse(jsonString);
-
 #pragma once
 
 #include <nlohmann/json.hpp>
@@ -19,35 +11,8 @@ namespace nn_archive {
 namespace v1 {
 using nlohmann::json;
 
-#ifndef NLOHMANN_UNTYPED_dai_nn_archive_v1_HELPER
-    #define NLOHMANN_UNTYPED_dai_nn_archive_v1_HELPER
-inline json get_untyped(const json& j, const char* property) {
-    if(j.find(property) != j.end()) {
-        return j.at(property).get<json>();
-    }
-    return json();
-}
-
-inline json get_untyped(const json& j, const std::string& property) {
-    return get_untyped(j, property.data());
-}
-#endif
-
 #ifndef NLOHMANN_OPTIONAL_dai_nn_archive_v1_HELPER
     #define NLOHMANN_OPTIONAL_dai_nn_archive_v1_HELPER
-template <typename T>
-inline std::shared_ptr<T> get_heap_optional(const json& j, const char* property) {
-    auto it = j.find(property);
-    if(it != j.end() && !it->is_null()) {
-        return j.at(property).get<std::shared_ptr<T>>();
-    }
-    return std::shared_ptr<T>();
-}
-
-template <typename T>
-inline std::shared_ptr<T> get_heap_optional(const json& j, std::string property) {
-    return get_heap_optional<T>(j, property.data());
-}
 template <typename T>
 inline std::optional<T> get_stack_optional(const json& j, const char* property) {
     auto it = j.find(property);

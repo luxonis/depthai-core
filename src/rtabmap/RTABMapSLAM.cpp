@@ -3,6 +3,8 @@
 #include "../utility/PimplImpl.hpp"
 #include "RTABMapConversions.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
+#include "imgproc/Color.hpp"
+#include "imgproc/FrameViews.hpp"
 #include "pcl/filters/filter.h"
 #include "pcl/point_cloud.h"
 #include "pipeline/ThreadedNodeImpl.hpp"
@@ -19,6 +21,7 @@
 #include "rtabmap/core/util3d.h"
 #include "rtabmap/core/util3d_mapping.h"
 #include "spdlog/spdlog.h"
+#include "utility/CvMatViews.hpp"
 
 namespace dai {
 namespace node {
@@ -47,13 +50,13 @@ class RTABMapSLAM::Impl {
         float xMin, yMin;
         cv::Mat map = occupancyGrid->getMap(xMin, yMin);
         if(!map.empty()) {
-            cv::Mat map8U = rtabmap::util3d::convertMap2Image8U(map);
-            cv::flip(map8U, map8U, 0);
+            const cv::Mat map8U = rtabmap::util3d::convertMap2Image8U(map);
 
             auto mapMsg = std::make_shared<dai::MapData>();
             dai::ImgFrame mapImg;
             mapImg.setTimestamp(std::chrono::steady_clock::now());
-            mapImg.setCvFrame(map8U, ImgFrame::Type::GRAY8);
+            imgproc::prepareOutput(mapImg, ImgFrame::Type::GRAY8, map8U.cols, map8U.rows);
+            imgproc::flipVertical(utility::constView(map8U), imgproc::planeView(mapImg, 0));
             mapMsg->ts = mapImg.ts;
             mapMsg->minX = xMin;
             mapMsg->minY = yMin;
@@ -70,7 +73,6 @@ class RTABMapSLAM::Impl {
 
         if(publishObstacleCloud) {
             auto obstaclesMap = cloudMap->getMapObstacles();
-            // convert point to point3frgba
 
             auto pclData = setPclDataRGB(obstaclesMap);
             obstaclePCL.send(pclData);
@@ -82,7 +84,6 @@ class RTABMapSLAM::Impl {
         }
     }
     std::shared_ptr<dai::PointCloudData> setPclDataRGB(const pcl::PointCloud<pcl::PointXYZRGB>::Ptr& cloud) {
-        // Ensure cloud is valid
         if(!cloud) {
             throw std::invalid_argument("Input cloud is null");
         }
@@ -228,13 +229,11 @@ void RTABMapSLAM::syncCB(std::shared_ptr<dai::ADatatype> data) {
 
 void RTABMapSLAM::odomPoseCB(std::shared_ptr<dai::ADatatype> data) {
     auto odomPose = std::dynamic_pointer_cast<dai::TransformData>(data);
-    // convert odom pose to rtabmap pose
     rtabmap::Transform p = getRTABMapTransform(odomPose->transform);
     pimplRtabmap->currPose = p;
 
     auto outTransform = rtabmapToTransformData(pimplRtabmap->odomCorr * pimplRtabmap->currPose);
     auto outCorrection = rtabmapToTransformData(pimplRtabmap->odomCorr);
-    // set unit rotation for outCorrection
     transform.send(outTransform);
     odomCorrection.send(outCorrection);
     passthroughOdom.send(odomPose);
@@ -260,8 +259,9 @@ void RTABMapSLAM::run() {
 
                     const std::map<int, rtabmap::Transform>& optimizedPoses = pimplRtabmap->rtabmap.getLocalOptimizedPoses();
 
-                    if(optimizedPoses.find(stats.getLastSignatureData().id()) != optimizedPoses.end()) {
-                        const rtabmap::Signature& node = stats.getLastSignatureData();
+                    const rtabmap::Signature& node = stats.getLastSignatureData();
+                    const bool hasOccupancyGrid = node.sensorData().gridCellSize() > 0.0f;
+                    if(hasOccupancyGrid && optimizedPoses.find(node.id()) != optimizedPoses.end()) {
                         pimplRtabmap->localMaps->add(node.id(),
                                                      node.sensorData().gridGroundCellsRaw(),
                                                      node.sensorData().gridObstacleCellsRaw(),
@@ -280,7 +280,6 @@ void RTABMapSLAM::run() {
                 }
             }
         }
-        // save database periodically if set
         if(saveDatabasePeriodically
            && std::chrono::duration<double>(std::chrono::steady_clock::now() - pimplRtabmap->startTime).count() > databaseSaveInterval) {
             pimplRtabmap->rtabmap.close(true, databasePath);

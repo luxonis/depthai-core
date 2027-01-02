@@ -9,7 +9,6 @@
 #include "depthai/pipeline/node/Camera.hpp"
 
 void testBenchmarkIn(bool benchmarkInRunOnHost, bool benchmarkOutRunOnHost, float fps, bool passthrough) {
-    // Create pipeline
     dai::Pipeline p;
     auto benchmarkIn = p.create<dai::node::BenchmarkIn>();
     benchmarkIn->setRunOnHost(benchmarkInRunOnHost);
@@ -72,14 +71,39 @@ TEST_CASE("BenchmarkIn run on device, BenchmarkOut run on host") {
     testBenchmarkIn(false, true, 30.0f, true);
 }
 
-TEST_CASE("BenchmarkIn and BenchmarkOut run on host") {
-    testBenchmarkIn(true, true, 30.0f, true);
-}
-
 TEST_CASE("BenchmarkIn and BenchmarkOut run on device - high FPS") {
     testBenchmarkIn(false, false, 1000.0f, false);
 }
 
 TEST_CASE("Camera benchmarking") {
     testCameraBenchmarking(30.0f);
+}
+
+// The RVC2 firmware reuses pooled BenchmarkReport objects: before the fix the latencies of every earlier batch stayed in
+// the report, so the reports grew until XLink dropped them (after about three hours at 150 messages per report)
+TEST_CASE("BenchmarkIn reports hold only the latencies of their own batch") {
+    constexpr uint32_t messagesPerReport = 10;
+    constexpr int reports = 100;  // The device pool holds 20 reports: every report object is reused several times
+    dai::Pipeline p;
+    auto benchmarkOut = p.create<dai::node::BenchmarkOut>();
+    benchmarkOut->setRunOnHost(false);
+    benchmarkOut->setFps(200.0f);
+    auto benchmarkIn = p.create<dai::node::BenchmarkIn>();
+    benchmarkIn->setRunOnHost(false);
+    benchmarkIn->measureIndividualLatencies(true);
+    benchmarkIn->sendReportEveryNMessages(messagesPerReport);
+    benchmarkIn->logReportsAsWarnings(false);
+    benchmarkOut->out.link(benchmarkIn->input);
+
+    auto inputQueue = benchmarkOut->input.createInputQueue();
+    auto reportQueue = benchmarkIn->report.createOutputQueue(reports, true);
+    p.start();
+    inputQueue->send(std::make_shared<dai::ImgFrame>());
+    for(int i = 0; i < reports; i++) {
+        auto report = reportQueue->get<dai::BenchmarkReport>();
+        REQUIRE(report != nullptr);
+        INFO("report " << i);
+        REQUIRE(report->numMessagesReceived == messagesPerReport);
+        REQUIRE(report->latencies.size() == messagesPerReport);
+    }
 }

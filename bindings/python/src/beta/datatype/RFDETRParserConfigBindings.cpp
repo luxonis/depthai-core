@@ -1,17 +1,13 @@
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/RFDETRParserConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_beta_rfdetrparserconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     auto betaModule = m.def_submodule("beta", "Experimental APIs");
-    py::class_<beta::RFDETRParserConfig, Py<beta::RFDETRParserConfig>, Buffer, std::shared_ptr<beta::RFDETRParserConfig>> config(
+    py::class_<beta::RFDETRParserConfig, Py<beta::RFDETRParserConfig>, Buffer, py::smart_holder> config(
         betaModule, "RFDETRParserConfig", DOC(dai, beta, RFDETRParserConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     config.def(py::init<>())
         .def("__repr__", &beta::RFDETRParserConfig::str)

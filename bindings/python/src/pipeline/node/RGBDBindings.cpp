@@ -1,39 +1,19 @@
 
-#include <pybind11/eval.h>
-
 #include "Common.hpp"
-#include "NodeBindings.hpp"
 #include "depthai/pipeline/ThreadedHostNode.hpp"
 #include "depthai/pipeline/node/host/RGBD.hpp"
-
-extern py::handle daiNodeModule;
 
 void bind_rgbd(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     using namespace dai::node;
 
-    // declare upfront
     auto rgbdNode = ADD_NODE_DERIVED(RGBD, ThreadedHostNode);
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
+    bindNext(m, pCallstack);
 
-    // RGBD Node
     rgbdNode.def("setDepthUnit", &dai::node::RGBD::setDepthUnit, py::arg("depthUnit"), DOC(dai, node, RGBD, setDepthUnit))
-        .def_property_readonly(
-            "inColor", [](RGBD& node) { return &node.inColor; }, py::return_value_policy::reference_internal)
-        .def_property_readonly(
-            "inDepth", [](RGBD& node) { return &node.inDepth; }, py::return_value_policy::reference_internal)
+        .def_property_readonly("inColor", [](RGBD& node) { return &node.inColor; })
+        .def_property_readonly("inDepth", [](RGBD& node) { return &node.inDepth; })
         .def_readonly("pcl", &RGBD::pcl, DOC(dai, node, RGBD, pcl))
         .def_readonly("rgbd", &RGBD::rgbd, DOC(dai, node, RGBD, rgbd))
         .def("build", static_cast<std::shared_ptr<RGBD> (RGBD::*)()>(&RGBD::build))
@@ -44,7 +24,6 @@ void bind_rgbd(pybind11::module& m, void* pCallstack) {
              py::arg("size") = std::make_pair(640, 400),
              py::arg("fps") = std::nullopt,
              DOC(dai, node, RGBD, build, 2))
-        // Build method with DepthSource variant
         .def("build",
              py::overload_cast<const std::shared_ptr<Camera>&, const node::DepthSource&, const std::pair<int, int>&, std::optional<float>>(&RGBD::build),
              py::arg("camera"),

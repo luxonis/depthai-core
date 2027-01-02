@@ -11,12 +11,13 @@ struct PipelineEventAggregationProperties : PropertiesSerializable<Properties, P
     uint32_t aggregationWindowSize = 100;
     uint32_t statsUpdateIntervalMs = 1000;
     uint32_t eventWaitWindow = 16;
-    // Enables traceOut output. Will use the first received repeating configuration.
     bool traceOutput = false;
 
     ~PipelineEventAggregationProperties() override;
 };
 
-DEPTHAI_SERIALIZE_EXT(PipelineEventAggregationProperties, aggregationWindowSize, statsUpdateIntervalMs, eventWaitWindow, traceOutput);
+DEPTHAI_SERIALIZE_EXT_DECL(PipelineEventAggregationProperties, aggregationWindowSize, statsUpdateIntervalMs, eventWaitWindow, traceOutput);
 
 }  // namespace dai
+
+extern template struct dai::PropertiesSerializable<dai::Properties, dai::PipelineEventAggregationProperties>;

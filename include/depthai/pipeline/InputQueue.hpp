@@ -1,12 +1,17 @@
 #pragma once
 
+#include <atomic>
+
 #include "depthai/pipeline/Node.hpp"
 #include "depthai/pipeline/ThreadedHostNode.hpp"
 
 namespace dai {
 
+class PipelineImpl;
+
 class InputQueue {
     friend class Node::Input;
+    friend class PipelineImpl;
 
    public:
     /**
@@ -25,25 +30,17 @@ class InputQueue {
     bool trySend(const std::shared_ptr<ADatatype>& msg);
 
    private:
-    /**
-     * @brief Construct a new Input Queue object. The constructor is private as we only want to expose the relevant methods - only send for now
-     *
-     * @param maxSize: Maximum size of the input queue
-     * @param blocking: Whether the input queue should block when full
-     */
     explicit InputQueue(unsigned int maxSize = 16, bool blocking = false);
 
     class InputQueueNode : public node::ThreadedHostNode {
        public:
-        /** Constructor*/
         InputQueueNode(unsigned int maxSize, bool blocking);
 
-        /** Send message from host*/
         void send(const std::shared_ptr<ADatatype>& msg);
 
-        /** Try to send message from host, without waiting for space in the queue*/
         bool trySend(const std::shared_ptr<ADatatype>& msg);
 
+        void onStart() override;
         void run() override;
         const char* getName() const override;
         bool isBuiltInNode() const override {
@@ -52,9 +49,9 @@ class InputQueue {
 
         Node::Input input{*this, {"input", DEFAULT_GROUP, DEFAULT_BLOCKING, DEFAULT_QUEUE_SIZE, {{{DatatypeEnum::Buffer, true}}}, DEFAULT_WAIT_FOR_MESSAGE}};
         Node::Output output{*this, {"output", DEFAULT_GROUP, {{{DatatypeEnum::Buffer, true}}}}};
+        std::atomic<bool> finished{true};
     };
 
-    // Helper access functions
     inline Node::Output& getNodeOutput() {
         return inputQueueNode->output;
     }
@@ -62,7 +59,6 @@ class InputQueue {
         return inputQueueNode;
     }
 
-    /** Pointer to InputQueueNode that does the actual communication between host and device */
     std::shared_ptr<InputQueueNode> inputQueueNode;
 };
 }  // namespace dai

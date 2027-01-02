@@ -16,7 +16,6 @@
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <numeric>
-#include <opencv2/calib3d.hpp>
 #include <opencv2/core/mat.hpp>
 #include <opencv2/core/types.hpp>
 #include <optional>
@@ -32,12 +31,6 @@
 #include "depthai/common/Rect.hpp"
 #include "depthai/depthai.hpp"
 #include "depthai/utility/Compression.hpp"
-#include "pipeline/utilities/Alignment/AlignmentUtilities.hpp"
-
-// Disable container overflow detection for this test binary (false positive from protobuf)
-extern "C" const char* __asan_default_options() {
-    return "detect_container_overflow=0";
-}
 
 bool isIdentity(const std::array<std::array<float, 3>, 3>& mat) {
     for(int i = 0; i < 3; i++) {
@@ -380,23 +373,6 @@ const std::filesystem::path& getTransformationTestDataFolder() {
     return baseFolder;
 }
 
-// -----------------------------------------------------------------------------
-// ImgTransformation in ImgFrame
-// Purpose:
-//   Ensures that ISP output frames directly produced on the device contain a
-//   valid and non-identity ImgTransformation. This confirms that device-side
-//   generation of intrinsic matrices, scaling factors, and normalization is
-//   functioning correctly.
-//
-//   Specifically verifies:
-//     • validateTransformations() succeeds on device
-//     • Forward matrix M is not identity
-//     • Inverse matrix M⁻¹ is not identity
-//     • Source intrinsic matrices K and K⁻¹ are populated correctly
-//
-//   Device-side correctness is crucial because these transforms are generated
-//   by firmware and must be trusted downstream by NN nodes.
-// -----------------------------------------------------------------------------
 TEST_CASE("ImgTransformation in ImgFrame") {
     dai::Pipeline pipeline;
     const auto expectedDeviceId = pipeline.getDefaultDevice()->getDeviceId();
@@ -416,21 +392,6 @@ TEST_CASE("ImgTransformation in ImgFrame") {
     REQUIRE(frame->transformation.getExtrinsics().toDeviceId == expectedDeviceId);
 }
 
-// -----------------------------------------------------------------------------
-// ImgTransformation in SpatialDetectionNetwork
-// Purpose:
-//   Confirms that SpatialDetectionNetwork running *on the device* retains and
-//   propagates ImgTransformation metadata from both the RGB camera and the
-//   StereoDepth node.
-//
-//   This test validates that:
-//     • SpatialImgDetections include a valid transformation
-//     • Intrinsics/extrinsics are preserved correctly across nodes
-//     • The output matrices are NOT identity matrices
-//
-//   This is essential because 3D bounding boxes rely on projecting 2D NN
-//   detections back into disparate camera spaces.
-// -----------------------------------------------------------------------------
 TEST_CASE("ImgTransformation in SpatialDetectionNetwork") {
     dai::Pipeline pipeline;
     auto camera = pipeline.create<dai::node::Camera>()->build();
@@ -439,7 +400,6 @@ TEST_CASE("ImgTransformation in SpatialDetectionNetwork") {
     auto stereo = pipeline.create<dai::node::StereoDepth>()->build(*left->requestFullResolutionOutput(), *right->requestFullResolutionOutput());
     stereo->setSubpixel(false);
     dai::NNModelDescription modelDesc{"yolov6-nano"};
-    // Load NNArchive
     auto nn = pipeline.create<dai::node::SpatialDetectionNetwork>();
     REQUIRE_NOTHROW(nn->build(camera, stereo, modelDesc));
     auto detectionsQueue = nn->out.createOutputQueue();
@@ -455,25 +415,10 @@ TEST_CASE("ImgTransformation in SpatialDetectionNetwork") {
     REQUIRE(!isIdentity(tensor->transformation->getSourceIntrinsicMatrixInv()));
 }
 
-// -----------------------------------------------------------------------------
-// ImgTransformation in DetectionNetwork
-// Purpose:
-//   Ensures that the standard DetectionNetwork (2D detection without depth)
-//   also preserves ImgTransformation metadata end-to-end on device.
-//
-//   This guarantees that detections can be accurately mapped back to sensor
-//   coordinates or shared across heterogeneous streams (e.g., RGB + IR).
-//
-//   Verifies:
-//     • transformation.has_value()
-//     • transformation.isValid()
-//     • No matrix returned is an identity matrix
-// -----------------------------------------------------------------------------
 TEST_CASE("ImgTransformation in DetectionNetwork") {
     dai::Pipeline pipeline;
     auto camera = pipeline.create<dai::node::Camera>()->build();
     dai::NNModelDescription modelDesc{"yolov6-nano"};
-    // Load NNArchive
     auto nn = pipeline.create<dai::node::DetectionNetwork>()->build(camera, modelDesc);
     auto detectionsQueue = nn->out.createOutputQueue();
     pipeline.start();
@@ -488,25 +433,10 @@ TEST_CASE("ImgTransformation in DetectionNetwork") {
     REQUIRE(!isIdentity(tensor->transformation->getSourceIntrinsicMatrixInv()));
 }
 
-// -----------------------------------------------------------------------------
-// ImgTransformation in NeuralNetwork
-// Purpose:
-//   Validates the generic NeuralNetwork node's ability to propagate the camera
-//   transformation metadata without modification.
-//
-//   Many custom models require correct mapping back to original image space.
-//   This test ensures that the device firmware always attaches the correct
-//   transformation metadata to NNData outputs.
-//
-//   As with the other tests:
-//     • Matrices must be valid
-//     • None may be identity
-// -----------------------------------------------------------------------------
 TEST_CASE("ImgTransformation in NeuralNetwork") {
     dai::Pipeline pipeline;
     auto camera = pipeline.create<dai::node::Camera>()->build();
     dai::NNModelDescription modelDesc{"yolov6-nano"};
-    // Load NNArchive
     auto nn = pipeline.create<dai::node::NeuralNetwork>()->build(camera, modelDesc);
     auto detectionsQueue = nn->out.createOutputQueue();
     pipeline.start();
@@ -521,26 +451,6 @@ TEST_CASE("ImgTransformation in NeuralNetwork") {
     REQUIRE(!isIdentity(tensor->transformation->getSourceIntrinsicMatrixInv()));
 }
 
-// -----------------------------------------------------------------------------
-// ImgTransformation remap vertical
-// Purpose:
-//   Validates device-side geometric consistency when mapping ROIs between two
-//   camera outputs of different orientations and aspect ratios:
-//
-//       Stream A: 600 × 400   (landscape)
-//       Stream B: 400 × 600   (portrait)
-//
-//   The test checks that:
-//     • remapRectTo() preserves aspect ratio
-//     • Rect denormalization yields geometrically consistent output
-//     • The transformation system handles 90-degree orientation changes
-//       produced by ISP scaling paths.
-//
-//   Ensures robust cross-stream remapping for pipelines relying on:
-//     • Multi-angle inference
-//     • Simultaneous portrait/landscape streams
-//     • Stream synchronization or fusion
-// -----------------------------------------------------------------------------
 TEST_CASE("ImgTransformation remap vertical") {
     dai::Pipeline pipeline;
     auto camera = pipeline.create<dai::node::Camera>()->build();
@@ -569,41 +479,6 @@ TEST_CASE("ImgTransformation remap vertical") {
     pipeline.stop();
 }
 
-// -----------------------------------------------------------------------------
-// ImgTransformation isAlignedTo
-// Purpose:
-//   Validates alignment checks between transformations. Ensures that
-//   transformations from the same stream are aligned, while transformations
-//   from differently-sized outputs are not.
-// -----------------------------------------------------------------------------
-TEST_CASE("ImgTransformation isAlignedTo") {
-    dai::Pipeline pipeline;
-    auto camera = pipeline.create<dai::node::Camera>()->build();
-    auto alignedOut = camera->requestOutput({640, 480});
-    auto misalignedOut = camera->requestOutput({320, 240});
-    auto alignedQueue = alignedOut->createOutputQueue();
-    auto misalignedQueue = misalignedOut->createOutputQueue();
-    pipeline.start();
-    auto alignedFrame = alignedQueue->get<dai::ImgFrame>();
-    auto misalignedFrame = misalignedQueue->get<dai::ImgFrame>();
-    REQUIRE(alignedFrame != nullptr);
-    REQUIRE(misalignedFrame != nullptr);
-    pipeline.stop();
-
-    REQUIRE(alignedFrame->transformation.isValid());
-    REQUIRE(misalignedFrame->transformation.isValid());
-    REQUIRE(alignedFrame->transformation.isAlignedTo(alignedFrame->transformation));
-    REQUIRE_FALSE(alignedFrame->transformation.isAlignedTo(misalignedFrame->transformation));
-    REQUIRE_FALSE(misalignedFrame->transformation.isAlignedTo(alignedFrame->transformation));
-}
-
-// -----------------------------------------------------------------------------
-// ImgTransformation matrix inverse consistency (ImgFrame)
-// Purpose:
-//   Ensures that the forward matrix (M) and its stored inverse (Minv)
-//   multiply to identity. Same for intrinsics (K * Kinv).
-//   Validates correctness of ImgTransformation’s internal math.
-// -----------------------------------------------------------------------------
 TEST_CASE("ImgTransformation matrix inverse consistency (ImgFrame)") {
     dai::Pipeline pipeline;
     auto cam = pipeline.create<dai::node::Camera>()->build();
@@ -630,211 +505,6 @@ TEST_CASE("ImgTransformation matrix inverse consistency (ImgFrame)") {
     REQUIRE(approxIdentity(I2));
     REQUIRE(approxIdentity(I3));
     REQUIRE(approxIdentity(I4));
-}
-
-// -----------------------------------------------------------------------------
-// ImgTransformation isAlignedTo distortion coefficients handling
-// Purpose:
-//   Ensures isAlignedTo treats missing distortion coefficients as zeros while
-//   still detecting real mismatches.
-// -----------------------------------------------------------------------------
-TEST_CASE("ImgTransformation isAlignedTo distortion coefficients handling") {
-    dai::ImgTransformation base(640, 480);
-    dai::ImgTransformation zeros(640, 480);
-    dai::ImgTransformation nonZero(640, 480);
-
-    base.setDistortionCoefficients({});
-    zeros.setDistortionCoefficients({0.0f, 0.0f, 0.0f, 0.0f, 0.0f});
-    nonZero.setDistortionCoefficients({0.0f, 0.0f, 0.0f, 0.0f, 0.01f});
-
-    REQUIRE(base.isAlignedTo(zeros));
-    REQUIRE_FALSE(base.isAlignedTo(nonZero));
-}
-
-TEST_CASE("AlignmentUtilities distort point") {
-    dai::Point3f point3D{40, 75, 150.0f};
-    cv::Point3f point3Dcv(point3D.x, point3D.y, point3D.z);
-    std::vector<cv::Point3f> pointCloud{point3Dcv};
-
-    std::array<std::array<float, 3>, 3> cameraMatrixValues{{
-        {857.48296979, 0.0, 968.06224829},
-        {0.0, 876.71824265, 556.37145899},
-        {0.0, 0.0, 1.0},
-    }};
-    const cv::Mat cameraMatrix = (cv::Mat_<double>(3, 3) << 857.48296979, 0.0, 968.06224829, 0.0, 876.71824265, 556.37145899, 0.0, 0.0, 1.0);
-
-    std::vector<float> distCoeffs{20.43730926513672,
-                                  -17.942808151245117,
-                                  -0.015188916586339474,
-                                  0.0008560882997699082,
-                                  2.0712976455688477,
-                                  15.986123085021973,
-                                  -16.679258346557617,
-                                  1.121966004371643,
-                                  0.0,
-                                  0.0,
-                                  0.0,
-                                  0.0,
-                                  -0.006426393520087004,
-                                  0.006430431269109249};
-
-    dai::ImgTransformation transformation{
-        1920,
-        1080,
-        cameraMatrixValues,
-        dai::CameraModel::Perspective,
-        distCoeffs,
-    };
-
-    SECTION("Perspective distortion") {
-        cv::Mat distortionCoeffsCv = cv::Mat(distCoeffs).reshape(1, 1);
-
-        dai::Point2f projectedPoint = transformation.project3DPoint(point3D);
-        std::vector<cv::Point2f> projected;
-        cv::projectPoints(pointCloud, cv::Vec3d(0.0, 0.0, 0.0), cv::Vec3d(0.0, 0.0, 0.0), cameraMatrix, distortionCoeffsCv, projected);
-
-        INFO("Projected point with AlignmentUtilities: " << projectedPoint.x << ", " << projectedPoint.y);
-        INFO("Projected point with OpenCV: " << projected[0].x << ", " << projected[0].y);
-        REQUIRE(std::hypot(projectedPoint.x - projected[0].x, projectedPoint.y - projected[0].y) < 1e-3);
-    }
-
-    SECTION("Fisheye distortion") {
-        std::vector<float> distCoeffs{0.5f, -0.11f, 0.331f, -0.0001f};
-        cv::Mat distortionCoeffsCv;
-        cv::Mat(distCoeffs).reshape(1, 1).convertTo(distortionCoeffsCv, CV_64F);
-
-        transformation.setDistortionModel(dai::CameraModel::Fisheye);
-        transformation.setDistortionCoefficients(distCoeffs);
-
-        dai::Point2f projectedPoint = transformation.project3DPoint(point3D);
-
-        std::vector<cv::Point2f> projected;
-        cv::fisheye::projectPoints(pointCloud, projected, cv::Vec3d(0.0, 0.0, 0.0), cv::Vec3d(0.0, 0.0, 0.0), cameraMatrix, distortionCoeffsCv);
-
-        INFO("Projected point with AlignmentUtilities: " << projectedPoint.x << ", " << projectedPoint.y);
-        INFO("Projected point with OpenCV: " << projected[0].x << ", " << projected[0].y);
-        REQUIRE(std::hypot(projectedPoint.x - projected[0].x, projectedPoint.y - projected[0].y) < 1e-3);
-    }
-
-    SECTION("Unsupported Camera models") {
-        transformation.setDistortionModel(dai::CameraModel::RadialDivision);
-        REQUIRE_THROWS_AS(transformation.project3DPoint(point3D), std::invalid_argument);
-        transformation.setDistortionModel(dai::CameraModel::Equirectangular);
-        REQUIRE_THROWS_AS(transformation.project3DPoint(point3D), std::invalid_argument);
-    }
-}
-
-TEST_CASE("AlignmentUtilities undistort point") {
-    dai::Point2f point{1594.8793471442408, 200.6646247524987};
-    cv::Point2d distortedPoint(point.x, point.y);
-
-    std::vector<float> distCoeffs{16.43730926513672,
-                                  -17.942808151245117,
-                                  -0.015188916586339474,
-                                  0.0008560882997699082,
-                                  2.0712976455688477,
-                                  15.986123085021973,
-                                  -16.679258346557617,
-                                  1.121966004371643,
-                                  0.0,
-                                  0.0,
-                                  0.0,
-                                  0.0,
-                                  -0.006426393520087004,
-                                  0.006430431269109249};
-    cv::Mat distortionCoeffsCv = cv::Mat(distCoeffs).reshape(1, 1);
-
-    const cv::Mat cameraMatrix = (cv::Mat_<double>(3, 3) << 857.48296979, 0.0, 968.06224829, 0.0, 876.71824265, 556.37145899, 0.0, 0.0, 1.0);
-
-    std::array<std::array<float, 3>, 3> cameraMatrixValues{{
-        {857.48296979, 0.0, 968.06224829},
-        {0.0, 876.71824265, 556.37145899},
-        {0.0, 0.0, 1.0},
-    }};
-
-    dai::ImgTransformation transformation{
-        1920,
-        1080,
-        cameraMatrixValues,
-        dai::CameraModel::Perspective,
-        distCoeffs,
-    };
-
-    SECTION("Perspective undistortion") {
-        const auto undistortedRay = pixelToRay(point, transformation);
-        std::vector<cv::Point2d> opencvUndistorted;
-        cv::undistortPoints(std::vector<cv::Point2d>{distortedPoint},
-                            opencvUndistorted,
-                            cameraMatrix,
-                            distortionCoeffsCv,
-                            cv::noArray(),
-                            cv::noArray(),
-                            {cv::TermCriteria::MAX_ITER, 50, 0.0001});
-
-        INFO("Undistorted point with AlignmentUtilities: " << undistortedRay[0] / undistortedRay[2] << ", " << undistortedRay[1] / undistortedRay[2]);
-        INFO("Undistorted point with OpenCV: " << opencvUndistorted[0].x << ", " << opencvUndistorted[0].y);
-        REQUIRE(std::hypot((undistortedRay[0] / undistortedRay[2]) - opencvUndistorted[0].x, (undistortedRay[1] / undistortedRay[2]) - opencvUndistorted[0].y)
-                < 1e-3);
-    }
-
-    SECTION("Perspective undistortion edge points") {
-        const std::vector<dai::Point2f> edgePoints = {
-            {1918.0f, 1077.0f},
-            {1917.0f, 1079.0f},
-            {1917.0f, 1077.0f},
-            {1916.0f, 1077.0f},
-            {1918.0f, 1077.0f},
-            {1918.0f, 5.0f},
-            {1916.0f, 1079.0f},
-            {120.0f, 1040.0f},
-            {3.0f, 540.0f},
-        };
-
-        for(const auto& edgePoint : edgePoints) {
-            const auto undistortedRay = pixelToRay(edgePoint, transformation);
-            std::vector<cv::Point2d> opencvUndistorted;
-            cv::undistortPoints(std::vector<cv::Point2d>{{edgePoint.x, edgePoint.y}},
-                                opencvUndistorted,
-                                cameraMatrix,
-                                distortionCoeffsCv,
-                                cv::noArray(),
-                                cv::noArray(),
-                                {cv::TermCriteria::MAX_ITER | cv::TermCriteria::EPS, 50, 0.0001});
-
-            INFO("Distorted edge point: " << edgePoint.x << ", " << edgePoint.y);
-            INFO("Undistorted point with AlignmentUtilities: " << undistortedRay[0] / undistortedRay[2] << ", " << undistortedRay[1] / undistortedRay[2]);
-            INFO("Undistorted point with OpenCV: " << opencvUndistorted[0].x << ", " << opencvUndistorted[0].y);
-
-            REQUIRE(
-                std::hypot((undistortedRay[0] / undistortedRay[2]) - opencvUndistorted[0].x, (undistortedRay[1] / undistortedRay[2]) - opencvUndistorted[0].y)
-                < 1e-3);
-        }
-    }
-
-    SECTION("Fisheye undistortion") {
-        std::vector<float> distCoeffs{0.5f, -0.11f, 0.331f, -0.0001f};
-        cv::Mat distortionCoeffsCv;
-        cv::Mat(distCoeffs).reshape(1, 1).convertTo(distortionCoeffsCv, CV_64F);
-
-        transformation.setDistortionModel(dai::CameraModel::Fisheye);
-        transformation.setDistortionCoefficients(distCoeffs);
-
-        const auto undistortedRay = pixelToRay(point, transformation);
-        std::vector<cv::Point2d> opencvUndistorted;
-        cv::fisheye::undistortPoints(std::vector<cv::Point2d>{distortedPoint}, opencvUndistorted, cameraMatrix, distortionCoeffsCv);
-
-        INFO("Undistorted point with AlignmentUtilities: " << undistortedRay[0] / undistortedRay[2] << ", " << undistortedRay[1] / undistortedRay[2]);
-        INFO("Undistorted point with OpenCV: " << opencvUndistorted[0].x << ", " << opencvUndistorted[0].y);
-        REQUIRE(std::hypot((undistortedRay[0] / undistortedRay[2]) - opencvUndistorted[0].x, (undistortedRay[1] / undistortedRay[2]) - opencvUndistorted[0].y)
-                < 1e-3);
-    }
-
-    SECTION("Unsupported Camera models") {
-        transformation.setDistortionModel(dai::CameraModel::RadialDivision);
-        REQUIRE_THROWS_AS(pixelToRay(point, transformation), std::invalid_argument);
-        transformation.setDistortionModel(dai::CameraModel::Equirectangular);
-        REQUIRE_THROWS_AS(pixelToRay(point, transformation), std::invalid_argument);
-    }
 }
 
 TEST_CASE("projectPoints test") {

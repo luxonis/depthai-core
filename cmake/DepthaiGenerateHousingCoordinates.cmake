@@ -2,7 +2,6 @@ cmake_minimum_required(VERSION 3.19)
 
 function(DepthaiGenerateHousingCoordinates)
 
-    ### VARIABLES
     set(OUTPUT_FILE "${ARGV0}")
     set(JSON_DIR "${ARGV1}")
 
@@ -11,8 +10,7 @@ function(DepthaiGenerateHousingCoordinates)
     file(GLOB JSON_FILES "${JSON_DIR}/*.json")
 
     set(ALL_FILES "")
-    
-    # Loop through all housing coordinate files and parse their contents
+
     foreach(JSON_FILE ${JSON_FILES})
         get_filename_component(FILE_NAME ${JSON_FILE} NAME_WE)
         list(APPEND ALL_FILES "${FILE_NAME}")
@@ -27,7 +25,6 @@ function(DepthaiGenerateHousingCoordinates)
         
         math(EXPR POINTS_LAST "${POINTS_LENGTH} - 1")
         foreach(IDX RANGE ${POINTS_LAST})
-            # Parse the coordinate vector and format it as a map entry
             string(JSON POINT_ID ERROR_VARIABLE JSON_ERROR MEMBER "${JSON_CONTENT}" points ${IDX})
             
             string(JSON X_VAL ERROR_VARIABLE JSON_ERROR GET "${JSON_CONTENT}" points ${POINT_ID} x)
@@ -38,7 +35,6 @@ function(DepthaiGenerateHousingCoordinates)
         endforeach()
     endforeach()
 
-    # Create the map body
     set(MAP_INIT "")
     foreach(FILE_NAME ${ALL_FILES})
         if(DEFINED FILE_POINTS_${FILE_NAME})
@@ -46,8 +42,9 @@ function(DepthaiGenerateHousingCoordinates)
         endif()
     endforeach()
 
-    # Write the final file contents
-    file(WRITE ${OUTPUT_FILE}
+    # Write the final file contents. configure_file changes the output only when the content changed,
+    # so a reconfigure does not compile it again.
+    file(WRITE ${OUTPUT_FILE}.tmp
 "// depthai
 #include \"depthai/common/HousingCoordinateSystem.hpp\"
 
@@ -62,4 +59,5 @@ const std::unordered_map<std::string, std::unordered_map<dai::HousingCoordinateS
 
 } // namespace dai
 ")
+    configure_file(${OUTPUT_FILE}.tmp ${OUTPUT_FILE} COPYONLY)
 endfunction()

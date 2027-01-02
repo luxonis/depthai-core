@@ -56,10 +56,52 @@ class SourceParsingTests(unittest.TestCase):
         self.assertEqual(set(before), set(after))
         self.assertEqual(set(after), {"dai::f(constX&,int)"})
 
+    def test_template_parameter_names_do_not_change_identity(self):
+        before, _ = checker.public_api(
+            "namespace dai { struct S { template <typename _Ty, int N> void f(const std::vector<_Ty>& v, _Ty x, std::array<int, N> a); }; }", "x.hpp")
+        after, _ = checker.public_api(
+            "namespace dai { struct S { template <typename T, int Size> void f(const std::vector<T>& v, T x, std::array<int, Size> a); }; }", "x.hpp")
+        self.assertEqual(set(before), set(after))
+        self.assertIn("dai::S::f<typename,int>(conststd::vector<$T0>&,$T0,std::array<int,$T1>)", after)
+
+    def test_unnamed_template_parameters_keep_positions(self):
+        unnamed, _ = checker.public_api("namespace dai { template <typename, typename T> void f(T); }", "x.hpp")
+        named, _ = checker.public_api("namespace dai { template <typename Unused, typename T> void f(T); }", "x.hpp")
+        self.assertEqual(set(unnamed), set(named))
+        self.assertEqual(set(named), {"dai::f<typename,typename>($T1)"})
+
+    def test_template_names_like_markers_are_replaced_once(self):
+        markers, _ = checker.public_api("namespace dai { template <typename A, typename T0> void f(A, T0); }", "x.hpp")
+        plain, _ = checker.public_api("namespace dai { template <typename X, typename Y> void f(X, Y); }", "x.hpp")
+        self.assertEqual(set(markers), set(plain))
+        self.assertEqual(set(plain), {"dai::f<typename,typename>($T0,$T1)"})
+
+    def test_template_parameter_lists_keep_overloads_distinct(self):
+        api, _ = checker.public_api("namespace dai { template <typename A> void f(A); template <typename B, typename C> void f(B); }", "x.hpp")
+        self.assertEqual(set(api), {"dai::f<typename>($T0)", "dai::f<typename,typename>($T0)"})
+
     def test_unnamed_enum_values_and_void_parameters(self):
         api, errors = checker.public_api("namespace dai { enum { A, B }; void f(void); }", "x.hpp")
         self.assertFalse(errors)
         self.assertEqual(set(api), {"dai::A", "dai::B", "dai::f()"})
+
+    def test_nested_implementation_types_and_serialization_macros_are_not_api(self):
+        source = """
+        namespace dai {
+        class Node {
+        public:
+            class Impl { public: void compute(); int cache = 0; };
+            struct Internal { int value; };
+            enum class Impl2 { A };
+            DEPTHAI_SERIALIZE(Node, Buffer::sequenceNum, a, b);
+            DEPTHAI_SERIALIZE_OPTIONAL(Node, c);
+            int a = 0, b = 0;
+        };
+        }
+        """
+        api, errors = checker.public_api(source, "node.hpp")
+        self.assertFalse(errors)
+        self.assertEqual(set(api), {"dai::Node", "dai::Node::Impl2", "dai::Node::Impl2::A", "dai::Node::a", "dai::Node::b"})
 
     def test_preprocessor_branches_and_comments(self):
         source = """
@@ -143,6 +185,16 @@ class SourceParsingTests(unittest.TestCase):
                      "Example::field", "Example::Mode", "Example::Mode::A", "Other::other", "freeFunction", "unqualified"):
             self.assertIn("dai::" + name, evidence)
         self.assertNotIn("dai::Example::other", evidence)
+
+    def test_alias_of_an_alias(self):
+        source = """
+        void bind() {
+            using Outer = dai::Outer;
+            using Inner = Outer::Inner;
+            py::class_<Inner>(m, "Inner").def(py::init<>());
+        }
+        """
+        self.assertIn("dai::Outer::Inner::Inner", checker.binding_evidence(source))
 
     def test_node_macros_and_function_scopes(self):
         source = """
@@ -282,7 +334,6 @@ class GateTests(unittest.TestCase):
         failed, output = self.check()
         self.assertTrue(failed)
         self.assertIn("new overload/signature", output)
-        # Whitespace and unrelated bindings are insufficient.
         self.write(self.binding, (self.root / self.binding).read_text().replace('ex.def(', '\n ex.def(').replace('); }', ').def("other", &Example::other); }'))
         self.assertTrue(self.check()[0])
         self.write(self.binding, (self.root / self.binding).read_text().replace('.def("other", &Example::other)', '.def("existing", py::overload_cast<int>(&Example::existing))'))
@@ -295,7 +346,6 @@ class GateTests(unittest.TestCase):
             ex.def("added", py::overload_cast<int>(&dai::Example::added));
         }''')
         self.assertTrue(self.check()[0])
-        # A Python alias of the int overload still does not expose the float one.
         self.write(self.binding, (self.root / self.binding).read_text().replace(
             'ex.def("added",', 'ex.def("alias", py::overload_cast<int>(&dai::Example::added)); ex.def("added",'))
         self.assertTrue(self.check()[0])
@@ -358,18 +408,6 @@ class GateTests(unittest.TestCase):
             '&Example::existing)', '&Example::existing).def("added", &Example::added)'))
         self.assertFalse(self.check()[0])
 
-    def test_unsupported_conditional_declaration_fails_closed(self):
-        self.write(self.header, '''namespace dai { void added(
-        #ifdef FEATURE
-            float value
-        #else
-            int value
-        #endif
-        ); }''')
-        failed, output = self.check()
-        self.assertTrue(failed)
-        self.assertIn("cannot inspect new C++ syntax", output)
-
     def test_new_constructor_overloads_need_distinct_bindings(self):
         self.write(self.header, "namespace dai { struct Example { Example(int); Example(float); }; }")
         self.write(self.binding, '''void bind() {
@@ -418,7 +456,7 @@ class GateTests(unittest.TestCase):
         self.write(self.header, "namespace dai { struct Example { void added(); void added(int); }; }")
         self.assertTrue(self.check()[0])
         self.write(checker.EXCEPTIONS, '{"dai::Example::*": "Too broad"}')
-        self.assertTrue(self.check()[0])  # Keys are literal; '*' never acts as a wildcard.
+        self.assertTrue(self.check()[0])
 
     def test_exact_pointer_exception_is_accepted(self):
         self.write(self.header, "namespace dai { struct Example { void setExternalMemory(void* ptr); }; }")
@@ -439,10 +477,18 @@ class GateTests(unittest.TestCase):
         self.assertFalse(self.check()[0])
 
     def test_malformed_header_fails(self):
-        self.write("include/depthai/New.hpp", "namespace dai { struct New { @@@ void method(); }; }")
-        failed, output = self.check()
-        self.assertTrue(failed)
-        self.assertIn("cannot inspect new C++ syntax", output)
+        for header in ("namespace dai { struct New { @@@ void method(); }; }", '''namespace dai { void added(
+        #ifdef FEATURE
+            float value
+        #else
+            int value
+        #endif
+        ); }'''):
+            with self.subTest(header=header):
+                self.write("include/depthai/New.hpp", header)
+                failed, output = self.check()
+                self.assertTrue(failed)
+                self.assertIn("cannot inspect new C++ syntax", output)
 
 
 if __name__ == "__main__":

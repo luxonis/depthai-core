@@ -12,16 +12,13 @@
 
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "beta/utilities/MLSD/MLSDUtils.hpp"
-#include "depthai/common/ModelType.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
 namespace beta {
-
-MLSDParserProperties::~MLSDParserProperties() = default;
 
 namespace node {
 
@@ -34,73 +31,8 @@ MLSDParser::Properties& MLSDParser::getProperties() {
     return properties;
 }
 
-namespace {
-
-/**
- * tpMap tensor values in NCHW orientation together with the tensor shape.
- */
-struct NchwTensorData {
-    /// Tensor values in row-major order over dims.
-    std::vector<float> values;
-    /// Tensor shape in NCHW orientation.
-    std::vector<std::size_t> dims;
-};
-
-/**
- * Retrieve a tensor from NNData as dequantized FP32 values in NCHW orientation, matching the
- * source parser's output.getTensor(name, StorageOrder.NCHW, dequantize=True). The tensor's
- * stored order is honored; the data is permuted to NCHW, not just re-labeled.
- */
-NchwTensorData getNchwTensorData(dai::NNData& nnData, const std::string& tensorName) {
-#ifdef DEPTHAI_XTENSOR_SUPPORT
-    xt::xarray<float> tensor = nnData.getTensor<float>(tensorName, TensorInfo::StorageOrder::NCHW, true);
-    NchwTensorData result;
-    result.dims.assign(tensor.shape().begin(), tensor.shape().end());
-    result.values.assign(tensor.begin(), tensor.end());
-    return result;
-#else
-    (void)nnData;
-    (void)tensorName;
-    throw std::runtime_error("MLSDParser requires xtensor support to convert the tpMap tensor to NCHW orientation, but xtensor support is not available.");
-#endif
-}
-
-}  // namespace
-
-NNArchive MLSDParser::createNNArchive(NNModelDescription& modelDesc) {
-    // Download model from zoo
-    if(modelDesc.platform.empty()) {
-        auto device = getParentPipeline().getDefaultDevice();
-        DAI_CHECK(device != nullptr, "Device is not set. Specify the platform in the NNModelDescription when building without a device.");
-        modelDesc.platform = device->getPlatformAsString();
-    }
-    auto path = getModelFromZoo(modelDesc);
-    auto modelType = model::readModelType(path);
-    DAI_CHECK(modelType == model::ModelType::NNARCHIVE, "Model from zoo must be an NNArchive to use the build function");
-    auto nnArchive = NNArchive(path);
-    return nnArchive;
-}
-
-NNArchive MLSDParser::decodeModel(const Model& model) {
-    std::optional<NNArchive> nnArchive;
-
-    if(const auto* s = std::get_if<std::string>(&model)) {
-        NNModelDescription description;
-        description.model = *s;
-        nnArchive = createNNArchive(description);
-    } else if(const auto* desc = std::get_if<NNModelDescription>(&model)) {
-        NNModelDescription tmpDesc = *desc;
-        nnArchive = createNNArchive(tmpDesc);
-    } else if(const auto* archive = std::get_if<NNArchive>(&model)) {
-        nnArchive = *archive;
-    }
-
-    DAI_CHECK_V(nnArchive.has_value(), "Unsupported model type passed to MLSDParser::build");
-    return *nnArchive;
-}
-
 std::shared_ptr<MLSDParser> MLSDParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = decodeModel(model);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<MLSDParser>(shared_from_this());
@@ -121,28 +53,9 @@ void MLSDParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void MLSDParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
+    setConfig(dai::utilities::findSingleHead(config, NAME, "an"));
+
     const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int mlsdHeads = 0;
-    auto mlsdHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            mlsdHeads++;
-            mlsdHead = head;
-        }
-    }
-
-    DAI_CHECK_V(mlsdHeads > 0, "NNArchive does not contain an MLSDParser head.");
-    DAI_CHECK_V(mlsdHeads == 1, "NNArchive contains {} MLSDParser heads. Please build with a specific head.", mlsdHeads);
-
-    setConfig(mlsdHead);
-
-    // The input size is derived from the model input's declared shape and layout. A head carries
-    // no model input metadata, so this is only possible on the full-archive path; the source
-    // parser instead hard-codes the 512x512 input size of all known M-LSD models, which is kept
-    // as the default.
     DAI_CHECK_V(configV1.model.inputs.size() == 1, "Only one input supported for MLSDParser, got {} inputs.", configV1.model.inputs.size());
     const auto& modelInput = configV1.model.inputs.front();
     const std::string layout = modelInput.layout.value_or("");
@@ -162,10 +75,7 @@ void MLSDParser::setConfig(const dai::nn_archive::v1::Head& head) {
     DAI_CHECK_V(head.parser == NAME, "The provided head is not an MLSDParser head, got '{}'.", head.parser);
 
     const std::size_t numOutputs = head.outputs.has_value() ? head.outputs->size() : 0;
-    DAI_CHECK_V(numOutputs == 2, "Only two output layers are supported for MLSDParser, got {} layers.", numOutputs);
-    // The layers are assigned by substring: a layer whose name contains "tpMap" is the tpMap
-    // layer and a layer whose name contains "heat" is the heat layer, mirroring the source
-    // parser. A layer matching neither leaves the corresponding name unconfigured.
+    DAI_CHECK_V(head.outputs.has_value() && numOutputs == 2, "Only two output layers are supported for MLSDParser, got {} layers.", numOutputs);
     for(const auto& layer : *head.outputs) {
         if(layer.find("tpMap") != std::string::npos) {
             setOutputLayerTPMap(layer);
@@ -174,9 +84,6 @@ void MLSDParser::setConfig(const dai::nn_archive::v1::Head& head) {
         }
     }
 
-    // The M-LSD-specific keys without typed metadata fields live in the head metadata extra
-    // parameters. Missing keys keep the already configured values, mirroring the source parser
-    // behavior.
     const auto& extraParams = head.metadata.extraParams;
 
     if(extraParams.is_object() && extraParams.contains("topk_n") && !extraParams.at("topk_n").is_null()) {
@@ -245,18 +152,10 @@ std::pair<std::uint32_t, std::uint32_t> MLSDParser::getInputSize() const {
     return properties.inputSize;
 }
 
-void MLSDParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool MLSDParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void MLSDParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
-    auto config = getProperties().initialConfig;
+    auto config = *initialConfig;
     DAI_CHECK(config.validate(), "MLSDParser initial configuration is invalid.");
     const bool inputConfigSync = inputConfig.getWaitForMessage();
 
@@ -270,22 +169,7 @@ void MLSDParser::run() {
         std::shared_ptr<dai::NNData> nnData;
         {
             auto blockEvent = this->inputBlockEvent();
-            std::shared_ptr<MLSDParserConfig> candidate;
-            if(inputConfigSync) {
-                candidate = inputConfig.get<MLSDParserConfig>();
-            } else {
-                auto candidates = inputConfig.tryGetAll<MLSDParserConfig>();
-                if(!candidates.empty()) {
-                    candidate = candidates.back();
-                }
-            }
-            if(candidate) {
-                if(candidate->validate()) {
-                    config = *candidate;
-                } else {
-                    logger->warn("MLSDParser received an invalid configuration; retaining the previous configuration.");
-                }
-            }
+            dai::utilities::updateRuntimeConfig(inputConfig, inputConfigSync, config, *logger, NAME);
 
             nnData = input.get<dai::NNData>();
             if(!nnData) {
@@ -295,12 +179,9 @@ void MLSDParser::run() {
         auto tGotInput = std::chrono::steady_clock::now();
         const MLSDParserConfig configSnapshot = config;
 
-        // Extract. The tpMap tensor is permuted to NCHW orientation; the heat tensor is read in
-        // its stored order and flattened.
-        auto tpMap = getNchwTensorData(*nnData, properties.outputLayerTPMap);
+        auto tpMap = utilities::ClassificationUtils::getNchwTensorData(*nnData, properties.outputLayerTPMap);
         auto heat = utilities::ClassificationUtils::getFlattenedTensorData(*nnData, properties.outputLayerHeat);
 
-        // Compute. The heat map grid size is derived from the tpMap tensor shape.
         auto decoded = utilities::MLSDUtils::computeMlsdLines(tpMap.values,
                                                               tpMap.dims,
                                                               heat,
@@ -310,10 +191,10 @@ void MLSDParser::run() {
                                                               properties.inputSize.first,
                                                               properties.inputSize.second);
 
-        // Emit. Lines are ordered by descending confidence score.
         auto message = utilities::MLSDUtils::createLinesMessage(decoded);
-        if(nnData->transformation.has_value()) {
-            message->setTransformation(*nnData->transformation);
+        const auto& transformation = nnData->transformation;
+        if(transformation.has_value()) {
+            message->setTransformation(*transformation);
         }
         message->setBufferMetadataFrom(nnData);
 

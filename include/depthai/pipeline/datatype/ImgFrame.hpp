@@ -4,19 +4,15 @@
 #include <unordered_map>
 #include <vector>
 
-// project
 #include "depthai/common/CameraExposureOffset.hpp"
-#include "depthai/common/optional.hpp"
-#include "depthai/config/config.hpp"
-#include "depthai/pipeline/datatype/Buffer.hpp"
-
-// shared
 #include "depthai/common/FrameEvent.hpp"
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/common/Rect.hpp"
+#include "depthai/common/optional.hpp"
+#include "depthai/config/config.hpp"
+#include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/utility/ProtoSerializable.hpp"
 
-// optional
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     #include <opencv2/core/mat.hpp>
     #include <opencv2/opencv.hpp>
@@ -35,39 +31,39 @@ class ImgFrame : public Buffer, public ProtoSerializable {
 
     enum class Fsync : int32_t { NONE = 0, INPUT, OUTPUT, PTP };
     enum class Type {
-        YUV422i,    // interleaved 8 bit
-        YUV444p,    // planar 4:4:4 format
-        YUV420p,    // planar 4:2:0 format
-        YUV422p,    // planar 8 bit
-        YUV400p,    // 8-bit greyscale
-        RGBA8888,   // RGBA interleaved stored in 32 bit word
-        RGB161616,  // Planar 16 bit RGB data
-        RGB888p,    // Planar 8 bit RGB data
-        BGR888p,    // Planar 8 bit BGR data
-        RGB888i,    // Interleaved 8 bit RGB data
-        BGR888i,    // Interleaved 8 bit BGR data
-        LUT2,       // 1 bit  per pixel, Lookup table (used for graphics layers)
-        LUT4,       // 2 bits per pixel, Lookup table (used for graphics layers)
-        LUT16,      // 4 bits per pixel, Lookup table (used for graphics layers)
-        RAW16,      // save any raw type (8, 10, 12bit) on 16 bits
-        RAW14,      // 14bit value in 16bit storage
-        RAW12,      // 12bit value in 16bit storage
-        RAW10,      // 10bit value in 16bit storage
+        YUV422i,
+        YUV444p,
+        YUV420p,
+        YUV422p,
+        YUV400p,
+        RGBA8888,
+        RGB161616,
+        RGB888p,
+        BGR888p,
+        RGB888i,
+        BGR888i,
+        LUT2,   // 1 bit  per pixel, Lookup table (used for graphics layers)
+        LUT4,   // 2 bits per pixel, Lookup table (used for graphics layers)
+        LUT16,  // 4 bits per pixel, Lookup table (used for graphics layers)
+        RAW16,  // save any raw type (8, 10, 12bit) on 16 bits
+        RAW14,  // 14bit value in 16bit storage
+        RAW12,  // 12bit value in 16bit storage
+        RAW10,  // 10bit value in 16bit storage
         RAW8,
         PACK10,  // SIPP 10bit packed format
         PACK12,  // SIPP 12bit packed format
         YUV444i,
         NV12,
         NV21,
-        BITSTREAM,  // used for video encoder bitstream
+        BITSTREAM,
         HDR,
-        RGBF16F16F16p,  // Planar FP16 RGB data
-        BGRF16F16F16p,  // Planar FP16 BGR data
-        RGBF16F16F16i,  // Interleaved FP16 RGB data
-        BGRF16F16F16i,  // Interleaved FP16 BGR data
-        GRAY8,          // 8 bit grayscale (1 plane)
-        GRAYF16,        // FP16 grayscale (normalized)
-        RAW32,          // 32 bits raw
+        RGBF16F16F16p,
+        BGRF16F16F16p,
+        RGBF16F16F16i,
+        BGRF16F16F16i,
+        GRAY8,
+        GRAYF16,
+        RAW32,
         NONE
     };
 
@@ -88,27 +84,11 @@ class ImgFrame : public Buffer, public ProtoSerializable {
     }
 
 #ifdef DEPTHAI_ENABLE_PROTOBUF
-    /**
-     * Serialize message to proto buffer
-     *
-     * @returns serialized message
-     */
     std::vector<std::uint8_t> serializeProto(bool metadataOnly = false) const override;
-
-    /**
-     * @brief Set from a deserialized protobuf message of this object
-     */
     void deserializeProto(const std::vector<std::uint8_t>& bytes) override;
-
-    /**
-     * Serialize schema to proto buffer
-     *
-     * @returns serialized schema
-     */
     ProtoSerializable::SchemaPair serializeSchema() const override;
 #endif
 
-    // getters
     /**
      * Retrieves image timestamp (at the specified offset of exposure) related to dai::Clock::now()
      */
@@ -424,7 +404,6 @@ class ImgFrame : public Buffer, public ProtoSerializable {
      */
     static Rect remapRectBetweenFrames(const Rect& originRect, const ImgFrame& originFrame, const ImgFrame& destFrame);
 
-// Optional - OpenCV support
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     /**
      * @note This API only available if OpenCV support is enabled
@@ -440,7 +419,13 @@ class ImgFrame : public Buffer, public ProtoSerializable {
      *
      * Retrieves data as cv::Mat with specified width, height and type
      *
-     * @param copy If false only a reference to data is made, otherwise a copy
+     * Without a copy, the result shares ownership of the data, so it stays valid after the ImgFrame is destroyed.
+     * The bytes can still change:
+     * - A message goes to every connected queue without a copy, so a write through the result changes the frame of all receivers.
+     * - setData(const std::vector<std::uint8_t>&) writes into the same memory when the new data fits, so the result then shows the new bytes.
+     * - In a node on an RVC4 device, a frame pool can reuse the memory after the ImgFrame is released.
+     *
+     * @param copy If false only a reference to data is made, otherwise a copy. Python always copies; use getData() there for a view.
      * @returns cv::Mat with corresponding to ImgFrame parameters
      */
     cv::Mat getFrame(bool copy = false);
@@ -740,15 +725,15 @@ class ImgFrame : public Buffer, public ProtoSerializable {
 
     struct Specs {
         Type type = Type::NONE;
-        unsigned int width;     // width in pixels
-        unsigned int height;    // height in pixels
-        unsigned int stride;    // defined as distance in bytes from pix(y,x) to pix(y+1,x)
-        unsigned int bytesPP;   // bytes per pixel (for LUT types 1)
-        unsigned int p1Offset;  // Offset to first plane
-        unsigned int p2Offset;  // Offset to second plane
-        unsigned int p3Offset;  // Offset to third plane
+        unsigned int width;
+        unsigned int height;
+        unsigned int stride;   // defined as distance in bytes from pix(y,x) to pix(y+1,x)
+        unsigned int bytesPP;  // bytes per pixel (for LUT types 1)
+        unsigned int p1Offset;
+        unsigned int p2Offset;
+        unsigned int p3Offset;
 
-        DEPTHAI_SERIALIZE(Specs, type, width, height, stride, bytesPP, p1Offset, p2Offset, p3Offset);
+        DEPTHAI_SERIALIZE_DECL(Specs, type, width, height, stride, bytesPP, p1Offset, p2Offset, p3Offset);
     };
     struct CameraSettings {
         int32_t exposureTimeUs = 0;
@@ -761,20 +746,21 @@ class ImgFrame : public Buffer, public ProtoSerializable {
         float fps = -1.0f;
         std::optional<float> sensorTemperatureC = std::nullopt;
 
-        DEPTHAI_SERIALIZE(
+        DEPTHAI_SERIALIZE_DECL(
             CameraSettings, exposureTimeUs, sensitivityIso, lensPosition, wbColorTemp, lensPositionRaw, fsync, sensorMode, fps, sensorTemperatureC);
     };
 
     Specs fb = {};
     Specs sourceFb = {};
     CameraSettings cam;
-    uint32_t category = 0;     //
-    uint32_t instanceNum = 0;  // Which source created this frame (color, mono, ...)
+    uint32_t category = 0;
+    uint32_t instanceNum = 0;
     dai::FrameEvent event = dai::FrameEvent::NONE;
     ImgTransformation transformation;
 
    public:
-    DEPTHAI_SERIALIZE(ImgFrame, Buffer::ts, Buffer::tsDevice, Buffer::tsSystem, Buffer::sequenceNum, fb, sourceFb, cam, category, instanceNum, transformation);
+    DEPTHAI_SERIALIZE_DECL(
+        ImgFrame, Buffer::ts, Buffer::tsDevice, Buffer::tsSystem, Buffer::sequenceNum, fb, sourceFb, cam, category, instanceNum, transformation);
 };
 
 }  // namespace dai

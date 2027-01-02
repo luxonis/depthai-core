@@ -1,5 +1,3 @@
-#include <pybind11/stl.h>
-
 #include "depthai/beta/node/SuperAnimalParser.hpp"
 #include "pipeline/node/Common.hpp"
 
@@ -11,13 +9,7 @@ void bind_beta_superanimalparser(pybind11::module& m, void* pCallstack) {
     py::class_<beta::SuperAnimalParserProperties> properties(betaModule, "SuperAnimalParserProperties");
     auto superAnimalParser = ADD_BETA_NODE_DERIVED(SuperAnimalParser, dai::DeviceNode);
 
-    ///////////////////////////////////////////////////////////////////////
-    // Callstack handling
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
-    ///////////////////////////////////////////////////////////////////////
+    bindNext(m, pCallstack);
 
     properties.def_readwrite("initialConfig", &beta::SuperAnimalParserProperties::initialConfig)
         .def_readwrite("outputLayerName", &beta::SuperAnimalParserProperties::outputLayerName)
@@ -58,8 +50,8 @@ void bind_beta_superanimalparser(pybind11::module& m, void* pCallstack) {
         .def("getLabelNames", &SuperAnimalParser::getLabelNames, DOC(dai, beta, node, SuperAnimalParser, getLabelNames))
         .def("setEdges", &SuperAnimalParser::setEdges, py::arg("edges"), DOC(dai, beta, node, SuperAnimalParser, setEdges))
         .def("getEdges", &SuperAnimalParser::getEdges, DOC(dai, beta, node, SuperAnimalParser, getEdges))
-        .def("setRunOnHost", &SuperAnimalParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, SuperAnimalParser, setRunOnHost))
-        .def("runOnHost", &SuperAnimalParser::runOnHost, DOC(dai, beta, node, SuperAnimalParser, runOnHost));
+        .def("setRunOnHost", &SuperAnimalParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &SuperAnimalParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     superAnimalParser.attr("Properties") = properties;
 }

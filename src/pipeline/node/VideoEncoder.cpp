@@ -1,31 +1,39 @@
 #include "depthai/pipeline/node/VideoEncoder.hpp"
 
-// std
-#include <stdexcept>
-
-// libraries
-#include "spdlog/spdlog.h"
+#include "depthai/device/Device.hpp"
 #include "utility/Logging.hpp"
 
 namespace dai {
 namespace node {
 
+VideoEncoder::~VideoEncoder() = default;
+
+void VideoEncoder::buildStage1() {
+    DeviceNodeCRTP::buildStage1();
+    auto dev = getDevice();
+    if(dev != nullptr && dev->getPlatform() != Platform::RVC4 && properties.profile == VideoEncoderProperties::Profile::JPEG_TURBO) {
+        if(properties.lossless) {
+            logger::warn("VideoEncoder profile JPEG_TURBO is only supported on RVC4; falling back to lossy MJPEG (ignoring lossless).");
+            properties.lossless = false;
+        } else {
+            logger::warn("VideoEncoder profile JPEG_TURBO is only supported on RVC4; falling back to MJPEG.");
+        }
+        properties.profile = VideoEncoderProperties::Profile::MJPEG;
+    }
+}
+
 std::shared_ptr<VideoEncoder> VideoEncoder::build(Node::Output& input) {
     input.link(this->input);
     return std::static_pointer_cast<VideoEncoder>(shared_from_this());
 }
-// node properties
 void VideoEncoder::setNumFramesPool(int frames) {
     properties.numFramesPool = frames;
-    // // Set default input queue size as well
-    // input.defaultQueueSize = frames;
 }
 
 int VideoEncoder::getNumFramesPool() const {
     return properties.numFramesPool;
 }
 
-// encoder properties
 void VideoEncoder::setRateControlMode(VideoEncoderProperties::RateControlMode mode) {
     properties.rateCtrlMode = mode;
 }
@@ -86,10 +94,6 @@ int VideoEncoder::getKeyframeFrequency() const {
     return properties.keyframeFrequency;
 }
 
-// int VideoEncoder::getMaxBitrate() const {
-//    return properties.maxBitrate;
-//}
-
 int VideoEncoder::getNumBFrames() const {
     return properties.numBFrames;
 }
@@ -103,14 +107,12 @@ float VideoEncoder::getFrameRate() const {
 }
 
 void VideoEncoder::setDefaultProfilePreset(float fps, VideoEncoderProperties::Profile profile) {
-    // Checks
-
-    // Set properties
     setProfile(profile);
     setFrameRate(fps);
 
     switch(profile) {
         case VideoEncoderProperties::Profile::MJPEG:
+        case VideoEncoderProperties::Profile::JPEG_TURBO:
             properties.quality = 95;
             break;
 
@@ -118,10 +120,8 @@ void VideoEncoder::setDefaultProfilePreset(float fps, VideoEncoderProperties::Pr
         case VideoEncoderProperties::Profile::H264_HIGH:
         case VideoEncoderProperties::Profile::H264_MAIN:
         case VideoEncoderProperties::Profile::H265_MAIN:
-            // By default set keyframe frequency to equal fps
             properties.keyframeFrequency = static_cast<int32_t>(fps);
-            // A default bitrate computed by firmware based on size and fps
-            setBitrate(0);
+            setBitrate(0);  // 0 = firmware computes the bitrate from size and fps
             break;
 
         default:

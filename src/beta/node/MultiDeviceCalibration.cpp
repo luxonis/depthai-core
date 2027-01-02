@@ -15,9 +15,9 @@
 #include <vector>
 
 #include "beta/node/MultiDeviceCalibrationUtils.hpp"
+#include "utility/ImgFrameView.hpp"
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-    #include <opencv2/calib3d.hpp>
     #include <opencv2/core.hpp>
 #endif
 
@@ -28,6 +28,7 @@
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/node/Camera.hpp"
 #include "depthai/utility/matrixOps.hpp"
+#include "imgproc/Calib.hpp"
 #include "pipeline/node/DynamicCalibrationUtils.hpp"
 #include "utility/ErrorMacros.hpp"
 
@@ -97,7 +98,6 @@ class MultiDeviceCalibration::Impl {
     std::map<std::string, CalibrationHandler> calibrations;
     std::vector<KnownDistance> knownDistances;
     std::vector<MultiDeviceExtrinsics> initialGuesses;
-    // initialGuesses converted to local-origin-to-local-origin transforms for the current cycle
     std::vector<detail::PairwiseDeviceTransform> originGuesses;
     std::vector<StereoPair> stereoPairs;
 
@@ -236,7 +236,6 @@ void MultiDeviceCalibration::setInitialGuess(const MultiDeviceExtrinsics& guess)
 
     std::lock_guard<std::mutex> lock(pimpl->mutex);
     pimpl->requireIdle("initial guess");
-    // One guess per device pair, in either direction: the last one set wins
     const auto existing = std::find_if(pimpl->initialGuesses.begin(), pimpl->initialGuesses.end(), [&](const MultiDeviceExtrinsics& initial) {
         return (initial.fromDeviceId == fromDeviceId && initial.extrinsics.toDeviceId == toDeviceId)
                || (initial.fromDeviceId == toDeviceId && initial.extrinsics.toDeviceId == fromDeviceId);
@@ -334,8 +333,6 @@ bool MultiDeviceCalibration::initializeCycle(const std::shared_ptr<MessageGroup>
         }
     }
 
-    // Convert the initial guesses, given between arbitrary sockets, to local-origin-to-local-origin
-    // transforms: originGuess = (toSocket -> toOrigin) * guess * (fromOrigin -> fromSocket)
     std::map<std::string, CameraBoardSocket> originBySocketDevice;
     for(const auto& camera : pimpl->cameras) originBySocketDevice.emplace(camera.deviceId, camera.localOrigin);
     pimpl->originGuesses.clear();
@@ -399,7 +396,7 @@ bool MultiDeviceCalibration::initializeCycle(const std::shared_ptr<MessageGroup>
             error = "the first synchronized group is missing " + camera.inputName;
             return false;
         }
-        const auto image = frame->getCvFrame();
+        const auto image = frame->getFrame();
         if(image.empty()) {
             error = "the first synchronized group contains an empty image for " + camera.inputName;
             return false;
@@ -442,7 +439,7 @@ bool MultiDeviceCalibration::loadCompleteGroup(const std::shared_ptr<MessageGrou
             error = "synchronized group is incomplete";
             return false;
         }
-        const auto image = frame->getCvFrame();
+        const auto image = utility::getCvFrameView(*frame);
         if(image.empty()) {
             error = "synchronized group contains an empty image for " + camera.inputName;
             return false;
@@ -489,32 +486,28 @@ Extrinsics makeLocalOriginEdge(const MultiDeviceTransform& transform, const std:
 }
 
 MultiDeviceTransform transformFromDclPose(const dcl::MultiDevicePose& pose) {
-    cv::Mat rotationVector(3, 1, CV_64F);
-    for(std::size_t axis = 0; axis < 3; ++axis) rotationVector.at<double>(static_cast<int>(axis)) = pose.rvec[axis];
-    cv::Mat rotation;
-    cv::Rodrigues(rotationVector, rotation);
+    const auto rotation = imgproc::rodriguesToMatrix({pose.rvec[0], pose.rvec[1], pose.rvec[2]});
 
     MultiDeviceTransform transform = detail::identityTransform();
     for(std::size_t row = 0; row < 3; ++row) {
         for(std::size_t column = 0; column < 3; ++column)
-            transform[row][column] = static_cast<float>(rotation.at<double>(static_cast<int>(row), static_cast<int>(column)));
+            transform[row][column] = static_cast<float>(rotation(static_cast<int>(row), static_cast<int>(column)));
         transform[row][3] = static_cast<float>(pose.tvecMeters[row]);
     }
     return transform;
 }
 
 dcl::MultiDevicePose makeDclPose(const std::shared_ptr<const dcl::Device>& device, const MultiDeviceTransform& transform) {
-    cv::Mat rotation(3, 3, CV_64F);
+    imgproc::Mat3 rotation;
     for(std::size_t row = 0; row < 3; ++row) {
-        for(std::size_t column = 0; column < 3; ++column) rotation.at<double>(static_cast<int>(row), static_cast<int>(column)) = transform[row][column];
+        for(std::size_t column = 0; column < 3; ++column) rotation(static_cast<int>(row), static_cast<int>(column)) = transform[row][column];
     }
-    cv::Mat rotationVector;
-    cv::Rodrigues(rotation, rotationVector);
+    const auto rotationVector = imgproc::rodriguesToVector(rotation);
 
     dcl::MultiDevicePose pose;
     pose.device = device;
     for(std::size_t axis = 0; axis < 3; ++axis) {
-        pose.rvec[axis] = rotationVector.at<double>(static_cast<int>(axis));
+        pose.rvec[axis] = rotationVector[axis];
         pose.tvecMeters[axis] = transform[axis][3];
     }
     return pose;
@@ -671,7 +664,7 @@ void MultiDeviceCalibration::run() {
         bool complete = true;
         for(const auto& camera : pimpl->cameras) {
             const auto frame = group->get<ImgFrame>(camera.inputName);
-            if(!frame || frame->getCvFrame().empty()) {
+            if(!frame || frame->getFrame().empty()) {
                 complete = false;
                 break;
             }

@@ -16,9 +16,14 @@ struct VideoEncoderProperties : PropertiesSerializable<Properties, VideoEncoderP
     enum class RateControlMode : int { CBR, VBR };
 
     /**
-     * Encoding profile, H264 (AVC), H265 (HEVC) or MJPEG
+     * Encoding profile, H264 (AVC), H265 (HEVC), MJPEG or JPEG_TURBO.
+     *
+     * JPEG_TURBO uses parallel SIMD CPU JPEG encoding on RVC4 for lower latency than hardware MJPEG:
+     * - RVC4 only: on other platforms (e.g. RVC2), pipeline build falls back to lossy MJPEG and getProfile() then returns MJPEG.
+     * - NV12 input only (lossy JPEG only; setLossless(true) is ignored).
+     * - CPU cost: uses up to 6 CPU worker threads; on OAK 4 at 4000x3000@30, one encoder uses ~3.7 of 6 cores and two concurrent encoders drop to ~21 fps.
      */
-    enum class Profile : int { H264_BASELINE, H264_HIGH, H264_MAIN, H265_MAIN, MJPEG };
+    enum class Profile : int { H264_BASELINE, H264_HIGH, H264_MAIN, H265_MAIN, MJPEG, JPEG_TURBO };
     /**
      * Specifies preferred bitrate (in bit/s) of compressed output bitstream in CBR mode
      *
@@ -53,7 +58,7 @@ struct VideoEncoderProperties : PropertiesSerializable<Properties, VideoEncoderP
      */
     std::int32_t outputFrameSize = 0;
     /**
-     * Encoding profile, H264, H265 or MJPEG
+     * Encoding profile, H264, H265, MJPEG or JPEG_TURBO
      */
     Profile profile = Profile::H264_BASELINE;
     /**
@@ -76,17 +81,19 @@ struct VideoEncoderProperties : PropertiesSerializable<Properties, VideoEncoderP
     ~VideoEncoderProperties() override;
 };
 
-DEPTHAI_SERIALIZE_EXT(VideoEncoderProperties,
-                      bitrate,
-                      keyframeFrequency,
-                      maxBitrate,
-                      numBFrames,
-                      numFramesPool,
-                      outputFrameSize,
-                      profile,
-                      quality,
-                      lossless,
-                      rateCtrlMode,
-                      frameRate);
+DEPTHAI_SERIALIZE_EXT_DECL(VideoEncoderProperties,
+                           bitrate,
+                           keyframeFrequency,
+                           maxBitrate,
+                           numBFrames,
+                           numFramesPool,
+                           outputFrameSize,
+                           profile,
+                           quality,
+                           lossless,
+                           rateCtrlMode,
+                           frameRate);
 
 }  // namespace dai
+
+extern template struct dai::PropertiesSerializable<dai::Properties, dai::VideoEncoderProperties>;

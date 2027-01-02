@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <opencv2/imgproc.hpp>
 #include <utility>
 
 #include "StitchingCompositing.hpp"
+#include "depthai/utility/ImageManipImpl.hpp"
+#include "imgproc/Region.hpp"
+#include "imgproc/Runtime.hpp"
 #include "pipeline/utilities/Alignment/AlignmentUtilities.hpp"
 #include "utility/ErrorMacros.hpp"
 
@@ -15,9 +17,15 @@ namespace utilities {
 
 namespace {
 
+using detail::Vec3;
+using imgproc::Elem;
+using imgproc::Image;
+using imgproc::Mat3;
+
+constexpr double PI = 3.1415926535897932384626433832795;
+constexpr double PLANE_MAP_NS_PER_PIXEL = 80.0;
 constexpr double PARALLEL_EPS = 1e-9;
 constexpr double DEPTH_EPS = 1e-6;
-/// Samples taken along every edge of an image when its footprint on the plane is traced.
 constexpr int FOOTPRINT_SAMPLES_PER_EDGE = 64;
 constexpr uint32_t MIN_VIEW_SIZE = 16;
 
@@ -25,32 +33,32 @@ double toCentimeters(double value, LengthUnit unit) {
     return value * static_cast<double>(getDistanceUnitScale(LengthUnit::CENTIMETER, unit));
 }
 
-cv::Vec3d toVec(const Point3f& point) {
+Vec3 toVec(const Point3f& point) {
     return {point.x, point.y, point.z};
 }
 
-cv::Matx33d rotationOf(const std::array<std::array<float, 4>, 4>& transform) {
-    return {transform[0][0],
-            transform[0][1],
-            transform[0][2],
-            transform[1][0],
-            transform[1][1],
-            transform[1][2],
-            transform[2][0],
-            transform[2][1],
-            transform[2][2]};
+Mat3 rotationOf(const std::array<std::array<float, 4>, 4>& transform) {
+    return Mat3({transform[0][0],
+                 transform[0][1],
+                 transform[0][2],
+                 transform[1][0],
+                 transform[1][1],
+                 transform[1][2],
+                 transform[2][0],
+                 transform[2][1],
+                 transform[2][2]});
 }
 
-cv::Vec3d translationOf(const std::array<std::array<float, 4>, 4>& transform) {
+Vec3 translationOf(const std::array<std::array<float, 4>, 4>& transform) {
     return {transform[0][3], transform[1][3], transform[2][3]};
 }
 
-cv::Matx33d toMatx33(const std::array<std::array<float, 3>, 3>& matrix) {
-    return {matrix[0][0], matrix[0][1], matrix[0][2], matrix[1][0], matrix[1][1], matrix[1][2], matrix[2][0], matrix[2][1], matrix[2][2]};
+Mat3 toMat3(const std::array<std::array<float, 3>, 3>& matrix) {
+    return Mat3({matrix[0][0], matrix[0][1], matrix[0][2], matrix[1][0], matrix[1][1], matrix[1][2], matrix[2][0], matrix[2][1], matrix[2][2]});
 }
 
-cv::Vec3d normalized(const cv::Vec3d& vector) {
-    const double norm = cv::norm(vector);
+Vec3 normalized(const Vec3& vector) {
+    const double norm = detail::norm(vector);
     return norm > PARALLEL_EPS ? vector / norm : vector;
 }
 
@@ -79,7 +87,7 @@ CameraBoardSocket getCommonOrigin(const std::vector<ImgTransformation>& transfor
 
 void PlanarStitcher::setConfig(const Config& config) {
     DAI_CHECK_V(config.plane.has_value(), "Stitching in PLANAR_PROJECTION mode needs a plane, set it with setPlane()");
-    DAI_CHECK_V(cv::norm(toVec(config.plane->normal)) > PARALLEL_EPS, "The plane normal must not be a zero vector");
+    DAI_CHECK_V(detail::norm(toVec(config.plane->normal)) > PARALLEL_EPS, "The plane normal must not be a zero vector");
     DAI_CHECK_V(config.maxViewWidth > 0 && config.maxViewHeight > 0,
                 "The maximum view size must not be empty, got {}x{} pixels",
                 config.maxViewWidth,
@@ -109,17 +117,13 @@ void PlanarStitcher::setConfig(const Config& config) {
     reset();
 }
 
-const PlanarStitcher::Config& PlanarStitcher::getConfig() const {
-    return config;
-}
-
 void PlanarStitcher::reset() {
     prepared = false;
     compositingPrepared = false;
     numInputs = 0;
     preparedTransformations.clear();
     sources.clear();
-    compensator.release();
+    blender = FixedBlender{};
 }
 
 bool PlanarStitcher::isPrepared() const {
@@ -152,12 +156,11 @@ void PlanarStitcher::prepare(const std::vector<ImgTransformation>& transformatio
 
     planePoint = toCentimeters(1.0, config.plane->unit) * toVec(config.plane->point);
     planeNormal = normalized(toVec(config.plane->normal));
-    DAI_CHECK_V(cv::norm(planeNormal) > 0.5, "The plane normal must not be a zero vector");
+    DAI_CHECK_V(detail::norm(planeNormal) > 0.5, "The plane normal must not be a zero vector");
 
-    // Orient the normal towards the cameras, so that "in front of the plane" is well defined
-    double cameraSide = 0.0;
+    double cameraSide = 0.0;  // Orient the normal towards the cameras so "in front of the plane" is defined
     for(size_t i = 0; i < poses.size(); ++i) {
-        const double signedDistance = planeNormal.dot(poses[i].center - planePoint);
+        const double signedDistance = detail::dot(planeNormal, poses[i].center - planePoint);
         DAI_CHECK_V(std::abs(signedDistance) > PARALLEL_EPS, "Input {} camera center lies on the plane, so the plane cannot be projected onto", i);
         if(i == 0) {
             cameraSide = signedDistance;
@@ -173,74 +176,78 @@ void PlanarStitcher::prepare(const std::vector<ImgTransformation>& transformatio
     DAI_CHECK_V(view.width >= MIN_VIEW_SIZE && view.height >= MIN_VIEW_SIZE, "The view is {}x{} pixels, which is too small", view.width, view.height);
 
     const auto viewPoseScale = toCentimeters(1.0, view.unit);
-    const cv::Matx33d viewRotation = rotationOf(view.pose);
-    const cv::Vec3d viewCenter = viewPoseScale * translationOf(view.pose);
-    const cv::Matx33d viewIntrinsicsInv = toMatx33(view.intrinsics).inv();
+    const Mat3 viewRotation = rotationOf(view.pose);
+    const Vec3 viewCenter = viewPoseScale * translationOf(view.pose);
+    const Mat3 viewIntrinsicsInv = detail::inverse(toMat3(view.intrinsics));
 
     const auto width = static_cast<int>(view.width);
     const auto height = static_cast<int>(view.height);
     const double maxRangeSquared = static_cast<double>(config.maxRange) * static_cast<double>(config.maxRange);
-    const double minIncidenceSine = std::sin(static_cast<double>(config.minIncidenceAngle) * CV_PI / 180.0);
+    const double minIncidenceSine = std::sin(static_cast<double>(config.minIncidenceAngle) * PI / 180.0);
 
     const double area = static_cast<double>(view.width) * view.height;
     const double seamScale = std::min(1.0, std::sqrt(stitching::SEAM_ESTIMATION_RESOLUTION * 1e6 / area));
 
     for(size_t i = 0; i < transformations.size(); ++i) {
-        cv::Mat map(height, width, CV_32FC2, cv::Scalar(-1, -1));
-        cv::Mat validity = cv::Mat::zeros(height, width, CV_8U);
+        Image map = stitching::filledImage(width, height, Elem::F32, 2, -1.0);
+        Image validity = stitching::filledImage(width, height, Elem::U8, 1, 0.0);
+        const auto mapView = map.view();
+        const auto validityView = validity.view();
         const auto sourceSize = transformations[i].getSize();
         const auto sourceWidth = sourceSize.first;
         const auto sourceHeight = sourceSize.second;
 
-        // Mutable copy: prime the crop cache before the parallel read-only lookups below.
-        ImgTransformation cachedTransformation = transformations[i];
+        ImgTransformation cachedTransformation = transformations[i];  // Mutable copy: prime the crop cache before the parallel read-only lookups
         cachedTransformation.getDstMaskPt(0, 0);
-        cv::parallel_for_(cv::Range(0, height), [&](const cv::Range& rows) {
-            for(int y = rows.start; y < rows.end; ++y) {
-                for(int x = 0; x < width; ++x) {
-                    // Ray of the virtual camera, in the reference frame
-                    const cv::Vec3d direction = viewRotation * (viewIntrinsicsInv * cv::Vec3d(x, y, 1.0));
-                    const double denominator = planeNormal.dot(direction);
-                    if(std::abs(denominator) < PARALLEL_EPS) continue;
-                    const double distance = planeNormal.dot(planePoint - viewCenter) / denominator;
-                    if(distance <= 0.0) continue;
+        const auto cameraMatrix = transformations[i].getIntrinsicMatrix();
+        const auto model = transformations[i].getDistortionModel();
+        const auto coefficients = transformations[i].getDistortionCoefficients();
+        const Mat3 toCamera = poses[i].rotation.transposed();
+        imgproc::parallelFor(height, PLANE_MAP_NS_PER_PIXEL * width * height, [&](int y) {
+            auto* mapRow = mapView.row<float>(y);
+            auto* validityRow = validityView.row<std::uint8_t>(y);
+            for(int x = 0; x < width; ++x) {
+                const Vec3 direction = detail::mul(viewRotation, detail::mul(viewIntrinsicsInv, Vec3{static_cast<double>(x), static_cast<double>(y), 1.0}));
+                const double denominator = detail::dot(planeNormal, direction);
+                if(std::abs(denominator) < PARALLEL_EPS) continue;
+                const double distance = detail::dot(planeNormal, planePoint - viewCenter) / denominator;
+                if(distance <= 0.0) continue;
 
-                    const cv::Vec3d point = viewCenter + distance * direction;
-                    const cv::Vec3d toPoint = point - poses[i].center;
-                    const double rangeSquared = toPoint.dot(toPoint);
-                    if(rangeSquared > maxRangeSquared) continue;
-                    // Rays grazing the plane stretch a couple of pixels over a large part of it
-                    if(std::abs(planeNormal.dot(toPoint)) < minIncidenceSine * std::sqrt(rangeSquared)) continue;
+                const Vec3 point = viewCenter + distance * direction;
+                const Vec3 toPoint = point - poses[i].center;
+                const double rangeSquared = detail::dot(toPoint, toPoint);
+                if(rangeSquared > maxRangeSquared) continue;
+                if(std::abs(detail::dot(planeNormal, toPoint)) < minIncidenceSine * std::sqrt(rangeSquared)) continue;
 
-                    const cv::Vec3d inCamera = poses[i].rotation.t() * toPoint;
-                    if(inCamera[2] <= DEPTH_EPS) continue;
+                const Vec3 inCamera = detail::mul(toCamera, toPoint);
+                if(inCamera[2] <= DEPTH_EPS) continue;
 
-                    const auto projected =
-                        transformations[i].project3DPoint({static_cast<float>(inCamera[0]), static_cast<float>(inCamera[1]), static_cast<float>(inCamera[2])});
-                    if(projected.x < 0.0f || projected.y < 0.0f || projected.x > static_cast<float>(sourceWidth) - 1.0f
-                       || projected.y > static_cast<float>(sourceHeight) - 1.0f) {
-                        continue;
-                    }
-                    // Regions the input image does not cover, e.g. the padding of a letterboxed frame
-                    if(!cachedTransformation.getDstMaskPt(static_cast<size_t>(projected.x), static_cast<size_t>(projected.y))) continue;
-
-                    map.at<cv::Vec2f>(y, x) = cv::Vec2f(projected.x, projected.y);
-                    validity.at<uint8_t>(y, x) = 255;
+                const auto distorted =
+                    distortPoint({static_cast<float>(inCamera[0] / inCamera[2]), static_cast<float>(inCamera[1] / inCamera[2]), 1.0f}, model, coefficients);
+                const auto pixel = matrix::matVecMul(cameraMatrix, distorted);
+                const Point2f projected(pixel[0] / pixel[2], pixel[1] / pixel[2]);
+                if(projected.x < 0.0f || projected.y < 0.0f || projected.x > static_cast<float>(sourceWidth) - 1.0f
+                   || projected.y > static_cast<float>(sourceHeight) - 1.0f) {
+                    continue;
                 }
+                if(!cachedTransformation.getDstMaskPt(static_cast<size_t>(projected.x), static_cast<size_t>(projected.y))) continue;
+
+                mapRow[2 * x] = projected.x;
+                mapRow[2 * x + 1] = projected.y;
+                validityRow[x] = 255;
             }
         });
 
-        const cv::Rect roi = cv::boundingRect(validity);
+        const imgproc::RectI roi = imgproc::boundingRect(validityView);
         if(roi.empty()) continue;
         if(std::lround(roi.width * seamScale) <= 0 || std::lround(roi.height * seamScale) <= 0) continue;
 
         Source source;
         source.index = i;
         source.roi = roi;
-        source.mask = validity(roi).clone();
-        source.seamMask = source.mask;
-        source.imageSize = cv::Size(static_cast<int>(sourceWidth), static_cast<int>(sourceHeight));
-        cv::convertMaps(map(roi), cv::noArray(), source.map1, source.map2, CV_16SC2);
+        source.mask = stitching::cloneImage(validityView.roi(roi));
+        source.imageSize = {static_cast<int>(sourceWidth), static_cast<int>(sourceHeight)};
+        source.map = imgproc::FixedMap::fromFloat(mapView.roi(roi));
         sources.push_back(std::move(source));
     }
 
@@ -271,29 +278,26 @@ void PlanarStitcher::validateTransformations(const std::vector<ImgTransformation
 }
 
 Stitching::VirtualCamera PlanarStitcher::computeView(const std::vector<ImgTransformation>& transformations, const std::vector<SourcePose>& poses) const {
-    // In-plane axes of the rendered image: the reference frame looks "up" in the image, i.e. the optical axis of the
-    // reference camera, projected onto the plane, points towards the top of the image
-    cv::Vec3d heading = cv::Vec3d(0, 0, 1) - planeNormal.dot(cv::Vec3d(0, 0, 1)) * planeNormal;
-    if(cv::norm(heading) < 1e-3) {
-        heading = cv::Vec3d(1, 0, 0) - planeNormal.dot(cv::Vec3d(1, 0, 0)) * planeNormal;
+    Vec3 heading = Vec3{0, 0, 1} - detail::dot(planeNormal, Vec3{0, 0, 1}) * planeNormal;  // Projected reference optical axis points to the image top
+    if(detail::norm(heading) < 1e-3) {
+        heading = Vec3{1, 0, 0} - detail::dot(planeNormal, Vec3{1, 0, 0}) * planeNormal;
     }
     heading = normalized(heading);
-    const cv::Vec3d axisV = -heading;
-    const cv::Vec3d axisU = heading.cross(planeNormal);
+    const Vec3 axisV = -heading;
+    const Vec3 axisU = detail::cross(heading, planeNormal);
 
     double minU = std::numeric_limits<double>::max();
     double maxU = std::numeric_limits<double>::lowest();
     double minV = std::numeric_limits<double>::max();
     double maxV = std::numeric_limits<double>::lowest();
     uint32_t longestSide = 0;
-    const double minIncidenceSine = std::sin(static_cast<double>(config.minIncidenceAngle) * CV_PI / 180.0);
+    const double minIncidenceSine = std::sin(static_cast<double>(config.minIncidenceAngle) * PI / 180.0);
 
     for(size_t i = 0; i < transformations.size(); ++i) {
         const auto [width, height] = transformations[i].getSize();
         longestSide = std::max(longestSide, static_cast<uint32_t>(std::max(width, height)));
 
-        // Trace the border of the image, the footprint of a convex field of view is bounded by it
-        std::vector<dai::Point2f> border;
+        std::vector<dai::Point2f> border;  // The border suffices: it bounds the footprint of a convex field of view
         border.reserve(static_cast<size_t>(4) * FOOTPRINT_SAMPLES_PER_EDGE);
         for(int sample = 0; sample < FOOTPRINT_SAMPLES_PER_EDGE; ++sample) {
             const float alpha = static_cast<float>(sample) / FOOTPRINT_SAMPLES_PER_EDGE;
@@ -306,36 +310,36 @@ Stitching::VirtualCamera PlanarStitcher::computeView(const std::vector<ImgTransf
         }
 
         bool hasForwardIntersection = false;
+        const auto toSource = impl::atPixelCenters(transformations[i].getMatrixInv());
         for(const auto& pixel : border) {
-            const auto ray = pixelToRay(transformations[i].invTransformPoint(pixel), transformations[i]);
-            const cv::Vec3d direction = normalized(poses[i].rotation * cv::Vec3d(ray[0], ray[1], ray[2]));
-            const double denominator = planeNormal.dot(direction);
+            const auto source = matrix::dehomogenizePoint3(matrix::matVecMul(toSource, {pixel.x, pixel.y, 1.0f}));
+            const auto ray = pixelToRay({source[0], source[1]}, transformations[i]);
+            const Vec3 direction = normalized(detail::mul(poses[i].rotation, Vec3{ray[0], ray[1], ray[2]}));
+            const double denominator = detail::dot(planeNormal, direction);
 
             if(std::abs(denominator) < PARALLEL_EPS) continue;
-            const double distance = planeNormal.dot(planePoint - poses[i].center) / denominator;
+            const double distance = detail::dot(planeNormal, planePoint - poses[i].center) / denominator;
             if(distance <= 0.0) continue;
 
-            // Forward intersections past the configured range are clamped before being projected onto the plane.
-            const cv::Vec3d point = poses[i].center + std::min(distance, static_cast<double>(config.maxRange)) * direction;
-            const cv::Vec3d toPoint = point - poses[i].center;
-            const double rangeSquared = toPoint.dot(toPoint);
-            if(std::abs(planeNormal.dot(toPoint)) < minIncidenceSine * std::sqrt(rangeSquared)) continue;
+            const Vec3 point = poses[i].center + std::min(distance, static_cast<double>(config.maxRange)) * direction;
+            const Vec3 toPoint = point - poses[i].center;
+            const double rangeSquared = detail::dot(toPoint, toPoint);
+            if(std::abs(detail::dot(planeNormal, toPoint)) < minIncidenceSine * std::sqrt(rangeSquared)) continue;
             hasForwardIntersection = true;
-            const cv::Vec3d onPlane = point - planeNormal.dot(point - planePoint) * planeNormal - planePoint;
+            const Vec3 onPlane = point - detail::dot(planeNormal, point - planePoint) * planeNormal - planePoint;
 
-            minU = std::min(minU, onPlane.dot(axisU));
-            maxU = std::max(maxU, onPlane.dot(axisU));
-            minV = std::min(minV, onPlane.dot(axisV));
-            maxV = std::max(maxV, onPlane.dot(axisV));
+            minU = std::min(minU, detail::dot(onPlane, axisU));
+            maxU = std::max(maxU, detail::dot(onPlane, axisU));
+            minV = std::min(minV, detail::dot(onPlane, axisV));
+            maxV = std::max(maxV, detail::dot(onPlane, axisV));
         }
         DAI_CHECK_V(hasForwardIntersection, "Input {} has no forward-facing border rays that intersect the plane; check that the camera faces the plane", i);
     }
 
     const double extentU = std::max(maxU - minU, 1.0);
     const double extentV = std::max(maxV - minV, 1.0);
-    const cv::Vec3d center = planePoint + 0.5 * (minU + maxU) * axisU + 0.5 * (minV + maxV) * axisV;
+    const Vec3 center = planePoint + 0.5 * (minU + maxU) * axisU + 0.5 * (minV + maxV) * axisV;
 
-    // Keep the ground sampling distance of the inputs, within the configured bounds
     double width = longestSide;
     double height = width * extentV / extentU;
     if(height > width) {
@@ -353,16 +357,13 @@ Stitching::VirtualCamera PlanarStitcher::computeView(const std::vector<ImgTransf
     resolved.height = std::max(MIN_VIEW_SIZE, static_cast<uint32_t>(std::lround(height)));
     resolved.unit = LengthUnit::CENTIMETER;
 
-    // Any distance renders the same image as long as the focal length follows it, so the camera is placed the way a
-    // real one framing the area would be
-    const double distance = std::max(extentU, extentV);
+    const double distance = std::max(extentU, extentV);  // Any distance gives the same image if focal follows; placed like a real camera
     const double focal = resolved.width * distance / extentU;
     resolved.intrinsics = {
         {{static_cast<float>(focal), 0.0f, 0.5f * (resolved.width - 1)}, {0.0f, static_cast<float>(focal), 0.5f * (resolved.height - 1)}, {0.0f, 0.0f, 1.0f}}};
 
-    // Looking straight at the plane, with the in-plane axes as the image axes
-    const cv::Vec3d position = center + distance * planeNormal;
-    const cv::Vec3d axisZ = -planeNormal;
+    const Vec3 position = center + distance * planeNormal;
+    const Vec3 axisZ = -planeNormal;
     resolved.pose = {{{static_cast<float>(axisU[0]), static_cast<float>(axisV[0]), static_cast<float>(axisZ[0]), static_cast<float>(position[0])},
                       {static_cast<float>(axisU[1]), static_cast<float>(axisV[1]), static_cast<float>(axisZ[1]), static_cast<float>(position[1])},
                       {static_cast<float>(axisU[2]), static_cast<float>(axisV[2]), static_cast<float>(axisZ[2]), static_cast<float>(position[2])},
@@ -371,105 +372,37 @@ Stitching::VirtualCamera PlanarStitcher::computeView(const std::vector<ImgTransf
     return resolved;
 }
 
-void PlanarStitcher::prepareCompositing(const std::vector<cv::Mat>& warped) {
-    std::vector<cv::Point> corners;
-    std::vector<cv::UMat> images;
-    std::vector<cv::UMat> masks;
-    corners.reserve(sources.size());
-    images.reserve(sources.size());
-    masks.reserve(sources.size());
-    for(size_t i = 0; i < sources.size(); ++i) {
-        corners.push_back(sources[i].roi.tl());
-        images.push_back(warped[i].getUMat(cv::ACCESS_READ));
-        masks.push_back(sources[i].mask.getUMat(cv::ACCESS_READ));
-    }
-
-    compensator = cv::detail::ExposureCompensator::createDefault(cv::detail::ExposureCompensator::GAIN_BLOCKS);
-    compensator->feed(corners, images, masks);
-
-    // Seam estimation is the expensive part, so it runs on downscaled images, the way OpenCV's stitcher does
-    const double area = static_cast<double>(view.width) * view.height;
-    const double scale = std::min(1.0, std::sqrt(stitching::SEAM_ESTIMATION_RESOLUTION * 1e6 / area));
-
-    std::vector<cv::Point> seamCorners;
-    std::vector<cv::UMat> seamImages;
-    std::vector<cv::UMat> seamMasks;
-    seamCorners.reserve(sources.size());
-    seamImages.reserve(sources.size());
-    seamMasks.reserve(sources.size());
-    for(size_t i = 0; i < sources.size(); ++i) {
-        cv::Mat image;
-        cv::Mat mask;
-        const cv::Size seamSize(std::max(1, static_cast<int>(std::lround(warped[i].cols * scale))),
-                                std::max(1, static_cast<int>(std::lround(warped[i].rows * scale))));
-        cv::resize(warped[i], image, seamSize, 0, 0, cv::INTER_LINEAR_EXACT);
-        cv::resize(sources[i].mask, mask, image.size(), 0, 0, cv::INTER_NEAREST);
-        image.convertTo(image, CV_32F);
-
-        seamCorners.emplace_back(static_cast<int>(std::lround(sources[i].roi.x * scale)), static_cast<int>(std::lround(sources[i].roi.y * scale)));
-        seamImages.push_back(image.getUMat(cv::ACCESS_READ));
-        seamMasks.push_back(mask.getUMat(cv::ACCESS_RW));
-    }
-
-    stitching::createSeamFinder(config.seamFinder)->find(seamImages, seamCorners, seamMasks);
-
-    for(size_t i = 0; i < sources.size(); ++i) {
-        cv::Mat seamMask;
-        cv::dilate(seamMasks[i].getMat(cv::ACCESS_READ), seamMask, cv::Mat());
-        cv::resize(seamMask, seamMask, sources[i].mask.size(), 0, 0, cv::INTER_LINEAR);
-        sources[i].seamMask = seamMask & sources[i].mask;
-    }
-
-    compositingPrepared = true;
-}
-
-cv::Mat PlanarStitcher::compose(const std::vector<cv::Mat>& images) {
+void PlanarStitcher::compose(const std::vector<imgproc::ConstImageView>& images, const imgproc::ImageView& dst) {
     DAI_CHECK_V(prepared, "The planar projection was not prepared yet");
     DAI_CHECK_V(images.size() == numInputs, "Expected {} images, got {}", numInputs, images.size());
 
-    std::vector<cv::Mat> warped(sources.size());
-    for(size_t i = 0; i < sources.size(); ++i) {
-        const cv::Mat& image = images[sources[i].index];
-        DAI_CHECK_V(image.size() == sources[i].imageSize,
+    std::vector<imgproc::ConstImageView> sourceImages;
+    sourceImages.reserve(sources.size());
+    for(const auto& source : sources) {
+        const auto& image = images[source.index];
+        DAI_CHECK_V(image.size() == source.imageSize,
                     "Input {} changed its size from {}x{} to {}x{}",
-                    sources[i].index,
-                    sources[i].imageSize.width,
-                    sources[i].imageSize.height,
-                    image.cols,
-                    image.rows);
-        cv::remap(image, warped[i], sources[i].map1, sources[i].map2, cv::INTER_LINEAR, cv::BORDER_CONSTANT);
+                    source.index,
+                    source.imageSize.width,
+                    source.imageSize.height,
+                    image.width(),
+                    image.height());
+        sourceImages.push_back(image);
     }
-
     if(!compositingPrepared) {
-        prepareCompositing(warped);
+        std::vector<FixedBlender::Source> blendSources;
+        for(auto& source : sources) {
+            blendSources.push_back({{source.roi.x, source.roi.y}, std::move(source.mask), {}, {1.0, 1.0, 1.0, 1.0}, std::move(source.map)});
+        }
+        blender.prepareBlended({0, 0, static_cast<int>(view.width), static_cast<int>(view.height)},
+                               std::move(blendSources),
+                               sourceImages,
+                               stitching::seamMethod(config.seamFinder),
+                               stitching::SEAM_ESTIMATION_RESOLUTION,
+                               imgproc::Border::Constant);
+        compositingPrepared = true;
     }
-
-    const cv::Size viewSize(static_cast<int>(view.width), static_cast<int>(view.height));
-    auto blender = stitching::createBlender(viewSize);
-    blender->prepare(cv::Rect(0, 0, viewSize.width, viewSize.height));
-
-    for(size_t i = 0; i < sources.size(); ++i) {
-        compensator->apply(static_cast<int>(i), sources[i].roi.tl(), warped[i], sources[i].mask);
-
-        cv::Mat converted;
-        warped[i].convertTo(converted, CV_16S);
-        blender->feed(converted, sources[i].seamMask, sources[i].roi.tl());
-    }
-
-    cv::Mat result;
-    cv::Mat resultMask;
-    blender->blend(result, resultMask);
-    result.convertTo(result, CV_8U);
-
-    // The blender only guarantees the result covers the fed regions, the canvas is the view
-    if(result.size() != viewSize) {
-        cv::Mat canvas = cv::Mat::zeros(viewSize, result.type());
-        const cv::Rect overlap = cv::Rect(0, 0, result.cols, result.rows) & cv::Rect(0, 0, viewSize.width, viewSize.height);
-        result(overlap).copyTo(canvas(overlap));
-        result = canvas;
-    }
-
-    return result;
+    blender.blend(sourceImages, dst);
 }
 
 }  // namespace utilities

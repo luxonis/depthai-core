@@ -16,6 +16,8 @@
 #include <memory>
 #include <string>
 
+#include "depthai/config/config.hpp"
+
 namespace dai {
 class MessageGroup;
 namespace beta {

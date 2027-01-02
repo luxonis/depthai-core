@@ -4,6 +4,8 @@ vcpkg_from_github(
     REF 48c127d37750ed7033bf0f74972adad0ce099716
     SHA512 d46984e2f49b6b0c3eb313c03a935e2a1e3d480e40295bb2016f82ea1a23b484323f5bb534bffc309e1b09d219a7da8cf6dcea6e0b5ab8ee9f7aa65b6440b87d
     HEAD_REF master
+    PATCHES
+        fix-fmt12-vulkan14.patch
 )
 
 vcpkg_cmake_configure(

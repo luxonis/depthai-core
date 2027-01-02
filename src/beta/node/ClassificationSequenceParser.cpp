@@ -7,16 +7,13 @@
 #include <vector>
 
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
-#include "depthai/common/ModelType.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
 namespace beta {
-
-ClassificationSequenceParserProperties::~ClassificationSequenceParserProperties() = default;
 
 namespace node {
 
@@ -29,40 +26,8 @@ ClassificationSequenceParser::Properties& ClassificationSequenceParser::getPrope
     return properties;
 }
 
-NNArchive ClassificationSequenceParser::createNNArchive(NNModelDescription& modelDesc) {
-    // Download model from zoo
-    if(modelDesc.platform.empty()) {
-        auto device = getParentPipeline().getDefaultDevice();
-        DAI_CHECK(device != nullptr, "Device is not set. Specify the platform in the NNModelDescription when building without a device.");
-        modelDesc.platform = device->getPlatformAsString();
-    }
-    auto path = getModelFromZoo(modelDesc);
-    auto modelType = model::readModelType(path);
-    DAI_CHECK(modelType == model::ModelType::NNARCHIVE, "Model from zoo must be an NNArchive to use the build function");
-    auto nnArchive = NNArchive(path);
-    return nnArchive;
-}
-
-NNArchive ClassificationSequenceParser::decodeModel(const Model& model) {
-    std::optional<NNArchive> nnArchive;
-
-    if(const auto* s = std::get_if<std::string>(&model)) {
-        NNModelDescription description;
-        description.model = *s;
-        nnArchive = createNNArchive(description);
-    } else if(const auto* desc = std::get_if<NNModelDescription>(&model)) {
-        NNModelDescription tmpDesc = *desc;
-        nnArchive = createNNArchive(tmpDesc);
-    } else if(const auto* archive = std::get_if<NNArchive>(&model)) {
-        nnArchive = *archive;
-    }
-
-    DAI_CHECK_V(nnArchive.has_value(), "Unsupported model type passed to ClassificationSequenceParser::build");
-    return *nnArchive;
-}
-
 std::shared_ptr<ClassificationSequenceParser> ClassificationSequenceParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = decodeModel(model);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<ClassificationSequenceParser>(shared_from_this());
@@ -83,32 +48,14 @@ void ClassificationSequenceParser::setNNArchiveHead(const dai::nn_archive::v1::H
 }
 
 void ClassificationSequenceParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int classificationSequenceHeads = 0;
-    auto classificationSequenceHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            classificationSequenceHeads++;
-            classificationSequenceHead = head;
-        }
-    }
-
-    DAI_CHECK_V(classificationSequenceHeads > 0, "NNArchive does not contain a ClassificationSequenceParser head.");
-    DAI_CHECK_V(classificationSequenceHeads == 1,
-                "NNArchive contains {} ClassificationSequenceParser heads. Please build with a specific head.",
-                classificationSequenceHeads);
-
-    setConfig(classificationSequenceHead);
+    setConfig(dai::utilities::findSingleHead(config, NAME, "a"));
 }
 
 void ClassificationSequenceParser::setConfig(const dai::nn_archive::v1::Head& head) {
     DAI_CHECK_V(head.parser == NAME, "The provided head is not a ClassificationSequenceParser head, got '{}'.", head.parser);
 
     const std::size_t numOutputs = head.outputs.has_value() ? head.outputs->size() : 0;
-    DAI_CHECK_V(numOutputs == 1, "Only one output layer supported for ClassificationSequenceParser, got {} layers.", numOutputs);
+    DAI_CHECK_V(head.outputs.has_value() && numOutputs == 1, "Only one output layer supported for ClassificationSequenceParser, got {} layers.", numOutputs);
     setOutputLayerName(head.outputs->front());
 
     if(head.metadata.classes.has_value()) {
@@ -121,11 +68,9 @@ void ClassificationSequenceParser::setConfig(const dai::nn_archive::v1::Head& he
         setSoftmax(*head.metadata.isSoftmax);
     }
 
-    // The sequence-specific keys live in the head metadata extra parameters.
     const auto& extraParams = head.metadata.extraParams;
 
-    // Ignored indexes are reset when the head does not provide them, mirroring the source parser.
-    std::vector<std::int32_t> headIgnoredIndexes;
+    std::vector<std::int32_t> headIgnoredIndexes;  // Reset when the head has none, like the source parser
     if(extraParams.is_object() && extraParams.contains("ignored_indexes") && !extraParams.at("ignored_indexes").is_null()) {
         const auto& ignoredIndexesJson = extraParams.at("ignored_indexes");
         DAI_CHECK(ignoredIndexesJson.is_array(), "Ignored indexes must be a list.");
@@ -197,23 +142,13 @@ bool ClassificationSequenceParser::getConcatenateClasses() const {
     return initialConfig->getConcatenateClasses();
 }
 
-void ClassificationSequenceParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool ClassificationSequenceParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void ClassificationSequenceParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
-    auto config = getProperties().initialConfig;
+    auto config = *initialConfig;
     DAI_CHECK(config.validate(), "ClassificationSequenceParser initial configuration is invalid.");
     const bool inputConfigSync = inputConfig.getWaitForMessage();
 
-    // The resolved layer name persists across messages once auto-selected from a
-    // single-tensor NNData, mirroring the source parser behavior.
     std::string resolvedOutputLayerName = properties.outputLayerName;
 
     while(mainLoop()) {
@@ -221,22 +156,7 @@ void ClassificationSequenceParser::run() {
         std::shared_ptr<dai::NNData> nnData;
         {
             auto blockEvent = this->inputBlockEvent();
-            std::shared_ptr<ClassificationSequenceParserConfig> candidate;
-            if(inputConfigSync) {
-                candidate = inputConfig.get<ClassificationSequenceParserConfig>();
-            } else {
-                auto candidates = inputConfig.tryGetAll<ClassificationSequenceParserConfig>();
-                if(!candidates.empty()) {
-                    candidate = candidates.back();
-                }
-            }
-            if(candidate) {
-                if(candidate->validate()) {
-                    config = *candidate;
-                } else {
-                    logger->warn("ClassificationSequenceParser received an invalid configuration; retaining the previous configuration.");
-                }
-            }
+            dai::utilities::updateRuntimeConfig(inputConfig, inputConfigSync, config, *logger, NAME);
 
             nnData = input.get<dai::NNData>();
             if(!nnData) {
@@ -246,7 +166,6 @@ void ClassificationSequenceParser::run() {
         auto tGotInput = std::chrono::steady_clock::now();
         const ClassificationSequenceParserConfig configSnapshot = config;
 
-        // Extract
         const auto layerNames = nnData->getAllLayerNames();
         if(resolvedOutputLayerName.empty()) {
             DAI_CHECK_V(layerNames.size() == 1,
@@ -259,14 +178,13 @@ void ClassificationSequenceParser::run() {
 
         auto tensor = utilities::ClassificationUtils::getShapedTensorData(*nnData, resolvedOutputLayerName);
 
-        // Compute
         auto scores = utilities::ClassificationUtils::computeClassificationSequenceScores(std::move(tensor), properties.isSoftmax);
 
-        // Emit
         auto message = utilities::ClassificationUtils::createClassificationSequenceMessage(
             properties.classes, scores, configSnapshot.ignoredIndexes, configSnapshot.removeDuplicates, configSnapshot.concatenateClasses);
-        if(nnData->transformation.has_value()) {
-            message->setTransformation(*nnData->transformation);
+        const auto& transformation = nnData->transformation;
+        if(transformation.has_value()) {
+            message->setTransformation(*transformation);
         }
         message->setBufferMetadataFrom(nnData);
 

@@ -1,17 +1,7 @@
 #include <memory>
-#include <unordered_map>
 
 #include "DatatypeBindings.hpp"
-#include "pipeline/CommonBindings.hpp"
-
-// depthai
 #include "depthai/pipeline/datatype/IMUData.hpp"
-
-// pybind
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-// #include "spdlog/spdlog.h"
 
 void bind_imudata(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -26,23 +16,10 @@ void bind_imudata(pybind11::module& m, void* pCallstack) {
     py::class_<IMUReportRotationVectorWAcc, IMUReport, std::shared_ptr<IMUReportRotationVectorWAcc>> imuReportRotationVectorWAcc(
         m, "IMUReportRotationVectorWAcc", DOC(dai, IMUReportRotationVectorWAcc));
     py::class_<IMUPacket> imuPacket(m, "IMUPacket", DOC(dai, IMUPacket));
-    // py::class_<RawIMUData, RawBuffer, std::shared_ptr<RawIMUData>> rawIMUPackets(m, "RawIMUData", DOC(dai, RawIMUData));
-    py::class_<IMUData, Py<IMUData>, Buffer, ProtoSerializable, std::shared_ptr<IMUData>> imuData(m, "IMUData", DOC(dai, IMUData));
+    py::class_<IMUData, Py<IMUData>, Buffer, ProtoSerializable, py::smart_holder> imuData(m, "IMUData", DOC(dai, IMUData));
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
+    bindNext(m, pCallstack);
 
-    // Metadata / raw
     imuReport.def(py::init<>())
         .def_readwrite("tsSystem", &dai::IMUReport::tsSystem, DOC(dai, IMUReport, tsSystem))
         .def_readwrite("sequence", &IMUReport::sequence)
@@ -81,75 +58,12 @@ void bind_imudata(pybind11::module& m, void* pCallstack) {
         .def_readwrite("real", &IMUReportRotationVectorWAcc::real)
         .def_readwrite("rotationVectorAccuracy", &IMUReportRotationVectorWAcc::rotationVectorAccuracy);
 
-#if 0
-    py::class_<IMUReportRotationVector, IMUReport, std::shared_ptr<IMUReportRotationVector>>(m, "IMUReportRotationVector", DOC(dai, IMUReportRotationVector))
-        .def(py::init<>())
-        .def_readwrite("i", &IMUReportRotationVector::i)
-        .def_readwrite("j", &IMUReportRotationVector::j)
-        .def_readwrite("k", &IMUReportRotationVector::k)
-        .def_readwrite("real", &IMUReportRotationVector::real)
-        ;
-
-    py::class_<IMUReportGyroscopeUncalibrated, IMUReport, std::shared_ptr<IMUReportGyroscopeUncalibrated>>(m, "IMUReportGyroscopeUncalibrated", DOC(dai, IMUReportGyroscopeUncalibrated))
-        .def(py::init<>())
-        .def_readwrite("x", &IMUReportGyroscopeUncalibrated::x)
-        .def_readwrite("y", &IMUReportGyroscopeUncalibrated::y)
-        .def_readwrite("z", &IMUReportGyroscopeUncalibrated::z)
-        .def_readwrite("biasX", &IMUReportGyroscopeUncalibrated::biasX)
-        .def_readwrite("biasY", &IMUReportGyroscopeUncalibrated::biasY)
-        .def_readwrite("biasZ", &IMUReportGyroscopeUncalibrated::biasZ)
-        ;
-
-    py::class_<IMUReportMagneticFieldUncalibrated, IMUReport, std::shared_ptr<IMUReportMagneticFieldUncalibrated>>(m, "IMUReportMagneticFieldUncalibrated", DOC(dai, IMUReportMagneticFieldUncalibrated))
-        .def(py::init<>())
-        .def_readwrite("x", &IMUReportMagneticFieldUncalibrated::x)
-        .def_readwrite("y", &IMUReportMagneticFieldUncalibrated::y)
-        .def_readwrite("z", &IMUReportMagneticFieldUncalibrated::z)
-        .def_readwrite("biasX", &IMUReportMagneticFieldUncalibrated::biasX)
-        .def_readwrite("biasY", &IMUReportMagneticFieldUncalibrated::biasY)
-        .def_readwrite("biasZ", &IMUReportMagneticFieldUncalibrated::biasZ)
-        ;
-
-    py::class_<IMUReportGyroIntegratedRV, IMUReport, std::shared_ptr<IMUReportGyroIntegratedRV>>(m, "IMUReportGyroIntegratedRV", DOC(dai, IMUReportGyroIntegratedRV))
-        .def(py::init<>())
-        .def_readwrite("i", &IMUReportGyroIntegratedRV::i)
-        .def_readwrite("j", &IMUReportGyroIntegratedRV::j)
-        .def_readwrite("k", &IMUReportGyroIntegratedRV::k)
-        .def_readwrite("real", &IMUReportGyroIntegratedRV::real)
-        .def_readwrite("angVelX", &IMUReportGyroIntegratedRV::angVelX)
-        .def_readwrite("angVelY", &IMUReportGyroIntegratedRV::angVelY)
-        .def_readwrite("angVelZ", &IMUReportGyroIntegratedRV::angVelZ)
-        ;
-
-#endif
-
     imuPacket.def(py::init<>())
         .def_readwrite("acceleroMeter", &IMUPacket::acceleroMeter)
         .def_readwrite("gyroscope", &IMUPacket::gyroscope)
         .def_readwrite("magneticField", &IMUPacket::magneticField)
-        .def_readwrite("rotationVector", &IMUPacket::rotationVector)
-#if 0
-        .def_readwrite("rawAcceleroMeter", &IMUPacket::rawAcceleroMeter)
-        .def_readwrite("linearAcceleroMeter", &IMUPacket::linearAcceleroMeter)
-        .def_readwrite("gravity", &IMUPacket::gravity)
-        .def_readwrite("rawGyroscope", &IMUPacket::rawGyroscope)
-        .def_readwrite("gyroscopeUncalibrated", &IMUPacket::gyroscopeUncalibrated)
-        .def_readwrite("rawMagneticField", &IMUPacket::rawMagneticField)
-        .def_readwrite("magneticFieldUncalibrated", &IMUPacket::magneticFieldUncalibrated)
-        .def_readwrite("gameRotationVector", &IMUPacket::gameRotationVector)
-        .def_readwrite("geoMagRotationVector", &IMUPacket::geoMagRotationVector)
-        .def_readwrite("arvrStabilizedRotationVector", &IMUPacket::arvrStabilizedRotationVector)
-        .def_readwrite("arvrStabilizedGameRotationVector", &IMUPacket::arvrStabilizedGameRotationVector)
-        .def_readwrite("gyroIntegratedRotationVector", &IMUPacket::gyroIntegratedRotationVector)
-#endif
-        ;
+        .def_readwrite("rotationVector", &IMUPacket::rotationVector);
 
-    // rawIMUPackets
-    //     .def(py::init<>())
-    //     .def_readwrite("packets", &RawIMUData::packets)
-    //     ;
-
-    // Message
     imuData.def(py::init<>())
         .def("__repr__", &IMUData::str)
         .def_property(

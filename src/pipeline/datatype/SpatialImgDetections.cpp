@@ -2,7 +2,6 @@
 
 #include <array>
 #include <cstddef>
-#include <memory>
 #include <vector>
 
 #include "depthai/common/DepthUnit.hpp"
@@ -13,7 +12,6 @@
 #include "depthai/common/Size2f.hpp"
 #include "depthai/common/SpatialKeypoint.hpp"
 #include "depthai/pipeline/datatype/Transformable.hpp"
-#include "depthai/utility/ImageManipImpl.hpp"
 #include "depthai/utility/matrixOps.hpp"
 #ifdef DEPTHAI_ENABLE_PROTOBUF
     #include "depthai/schemas/SpatialImgDetections.pb.h"
@@ -21,8 +19,6 @@
 #endif
 
 namespace dai {
-
-// SpatialImgDetection functions
 
 SpatialImgDetection::SpatialImgDetection(const dai::RotatedRect& boundingBox, Point3f spatialCoordinates, float conf, uint32_t label) {
     setBoundingBox(boundingBox);
@@ -62,14 +58,24 @@ void SpatialImgDetection::setBoundingBox(const RotatedRect boundingBox) {
     ymax = outerPoints[3];
 }
 
+void SpatialImgDetection::setBoundingBox(const RotatedRect boundingBox, unsigned int width, unsigned int height) {
+    this->boundingBox = boundingBox;
+
+    const auto outerPoints = this->boundingBox->getOuterRectInFrame(width, height);
+    xmin = outerPoints[0];
+    ymin = outerPoints[1];
+    xmax = outerPoints[2];
+    ymax = outerPoints[3];
+}
+
 RotatedRect SpatialImgDetection::getBoundingBox() const {
     if(boundingBox.has_value()) {
         return boundingBox.value();
-    } else if(xmin == 0.f && xmax == 0.f && ymin == 0.f && ymax == 0.f) {
+    }
+    if(xmin == 0.f && xmax == 0.f && ymin == 0.f && ymax == 0.f) {
         throw std::runtime_error("All bounding box values are zero, no bounding box can be built.");
     }
 
-    // construct from legacy values
     RotatedRect rect = RotatedRect{dai::Rect{Point2f{xmin, ymin}, Point2f{xmax, ymax}}};
     return rect;
 }
@@ -84,6 +90,16 @@ void SpatialImgDetection::setOuterBoundingBox(const float xmin, const float ymin
     Point2f bottomRight{xmax, ymax};
 
     this->boundingBox = RotatedRect{Rect{topLeft, bottomRight}};
+}
+
+std::array<float, 4> SpatialImgDetection::getOuterBoundingBox() const {
+    if(!(xmin == 0.f && xmax == 0.f && ymin == 0.f && ymax == 0.f)) {
+        return {xmin, ymin, xmax, ymax};
+    }
+    if(boundingBox.has_value()) {
+        return boundingBox->getOuterRect();
+    }
+    throw std::runtime_error("All bounding box values are zero, no bounding box can be built.");
 }
 
 void SpatialImgDetection::setKeypoints(const SpatialKeypointsList kp) {
@@ -109,6 +125,12 @@ void SpatialImgDetection::setSpatialCoordinate(Point3f spatialCoordinates) {
 
 dai::ImgDetection SpatialImgDetection::getImgDetection() const {
     dai::ImgDetection imgDetection(getBoundingBox(), labelName, confidence, label);
+    if(!(xmin == 0.f && xmax == 0.f && ymin == 0.f && ymax == 0.f)) {
+        imgDetection.xmin = xmin;
+        imgDetection.ymin = ymin;
+        imgDetection.xmax = xmax;
+        imgDetection.ymax = ymax;
+    }
 
     if(keypoints.has_value()) {
         dai::KeypointsList converted;
@@ -183,7 +205,10 @@ void SpatialImgDetections::serialize(std::vector<std::uint8_t>& metadata, Dataty
 }
 
 void SpatialImgDetection::transformKeypointsFallback(const ImgTransformation& source, const ImgTransformation& target, const Point3f& spatialCoordinates) {
-    SpatialKeypointsList kpCopy = keypoints.value();
+    if(!keypoints.has_value()) {
+        throw std::runtime_error("Spatial keypoints are not set, cannot transform them.");
+    }
+    SpatialKeypointsList kpCopy = *keypoints;
     std::vector<Point3f> originalCoordinates = kpCopy.getSpatialCoordinates();
     std::vector<size_t> changedIndices;
     changedIndices.reserve(kpCopy.keypoints.size());
@@ -208,12 +233,15 @@ void SpatialImgDetection::transform(const ImgTransformation& source, const ImgTr
     float depth = spatialCoordinates.z * getDistanceUnitScale(LengthUnit::MILLIMETER, lengthUnit);
     RotatedRect rect = getBoundingBox();
 
+    const auto size = target.getSize();
+    const auto width = static_cast<unsigned int>(size.first);
+    const auto height = static_cast<unsigned int>(size.second);
     if(depth > 0) {
         const auto transMatrix = source.getExtrinsicsTransformationMatrixTo(target, false, lengthUnit);
-        setBoundingBox(source.projectRectTo(target, rect, depth));
+        setBoundingBox(source.projectRectTo(target, rect, depth), width, height);
         setSpatialCoordinate(matrix::transformPoint3f(transMatrix, spatialCoordinates));
     } else {
-        setBoundingBox(source.remapRectTo(target, rect));
+        setBoundingBox(source.remapRectTo(target, rect), width, height);
     }
 
     if(keypoints.has_value()) {
@@ -224,10 +252,11 @@ void SpatialImgDetection::transform(const ImgTransformation& source, const ImgTr
 }
 
 void SpatialImgDetections::transformToInternal(const ImgTransformation& target) {
-    if(!this->getTransformation().has_value()) {
+    const auto sourceTransformation = this->getTransformation();
+    if(!sourceTransformation.has_value()) {
         throw std::runtime_error("Source transformation is not set, cannot transform spatial image detections.");
     }
-    ImgTransformation source = *this->getTransformation();
+    const ImgTransformation& source = *sourceTransformation;
 
     for(auto& detection : detections) {
         detection.transform(source, target, unit);

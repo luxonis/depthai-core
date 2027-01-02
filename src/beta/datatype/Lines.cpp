@@ -11,7 +11,6 @@ namespace beta {
 
 namespace {
 
-// Visualization constants matching the source implementation in depthai-nodes.
 const Color PRIMARY_COLOR{21.0f / 255.0f, 127.0f / 255.0f, 88.0f / 255.0f, 1.0f};
 constexpr float LINE_THICKNESS = 2.0f;
 
@@ -25,10 +24,11 @@ void Lines::serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& datatyp
 }
 
 void Lines::transformToInternal(const ImgTransformation& target) {
-    if(!getTransformation().has_value()) {
+    const auto transformation = getTransformation();
+    if(!transformation.has_value()) {
         throw std::runtime_error("Source transformation is not set, cannot transform lines.");
     }
-    ImgTransformation source = *getTransformation();
+    const ImgTransformation& source = *transformation;
     for(auto& line : lines) {
         line.startPoint = source.remapPointTo(target, line.startPoint);
         line.endPoint = source.remapPointTo(target, line.endPoint);
@@ -43,7 +43,6 @@ Lines Lines::transformTo(const ImgTransformation& target) const {
 dai::VisualizeType Lines::getVisualizationMessage() const {
     ImgAnnotation annotation;
 
-    // Each line is drawn as one two-point LINE_STRIP annotation.
     for(const auto& line : lines) {
         PointsAnnotation lineAnnotation;
         lineAnnotation.type = PointsAnnotationType::LINE_STRIP;

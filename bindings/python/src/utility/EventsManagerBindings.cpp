@@ -1,6 +1,5 @@
 #include "EventsManagerBindings.hpp"
 
-// depthai
 #ifdef DEPTHAI_ENABLE_EVENTS_MANAGER
     #include "depthai/utility/EventsManager.hpp"
 #endif
@@ -8,17 +7,7 @@
 void EventsManagerBindings::bind(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
+    bindNext(m, pCallstack);
 
 #ifdef DEPTHAI_ENABLE_EVENTS_MANAGER
     using namespace dai::utility;
@@ -45,11 +34,6 @@ void EventsManagerBindings::bind(pybind11::module& m, void* pCallstack) {
              py::arg("fileTag"),
              py::arg("encodedFrame"),
              DOC(dai, utility, FileGroup, addFile))
-        //.def("addFile",
-        //     static_cast<void (FileGroup::*)(std::string, const std::shared_ptr<NNData>&)>(&FileGroup::addFile),
-        //     py::arg("fileTag"),
-        //     py::arg("nnData"),
-        //     DOC(dai, utility, FileGroup, addFile))
         .def("addFile",
              static_cast<void (FileGroup::*)(const std::optional<std::string>&, const std::shared_ptr<ImgDetections>&)>(&FileGroup::addFile),
              py::arg("fileTag"),
@@ -69,19 +53,6 @@ void EventsManagerBindings::bind(pybind11::module& m, void* pCallstack) {
              py::arg("encodedFrame"),
              py::arg("imgDetections"),
              DOC(dai, utility, FileGroup, addImageDetectionsPair));
-    //.def("addImageNNDataPair",
-    //     static_cast<void (FileGroup::*)(std::string, const std::shared_ptr<ImgFrame>&, const std::shared_ptr<NNData>&)>(&FileGroup::addImageNNDataPair),
-    //     py::arg("fileTag"),
-    //     py::arg("imgFrame"),
-    //     py::arg("nnData"),
-    //     DOC(dai, utility, FileGroup, addImageNNDataPair))
-    //.def(
-    //    "addImageNNDataPair",
-    //    static_cast<void (FileGroup::*)(std::string, const std::shared_ptr<EncodedFrame>&, const std::shared_ptr<NNData>&)>(&FileGroup::addImageNNDataPair),
-    //    py::arg("fileTag"),
-    //    py::arg("encodedFrame"),
-    //    py::arg("nnData"),
-    //    DOC(dai, utility, FileGroup, addImageNNDataPair));
 
     py::enum_<SendSnapCallbackStatus> sendSnapCallbackStatus(m, "SendSnapCallbackStatus", DOC(dai, utility, SendSnapCallbackStatus));
 
@@ -101,7 +72,7 @@ void EventsManagerBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readonly("snapPayload", &SendSnapCallbackResult::snapPayload)
         .def_readonly("uploadStatus", &SendSnapCallbackResult::uploadStatus);
 
-    py::class_<EventsManager>(m, "EventsManager")
+    py::class_<EventsManager>(m, "EventsManager", py::release_gil_before_calling_cpp_dtor())
         .def(py::init([](bool uploadCachedOnStart) { return std::make_unique<EventsManager>("", uploadCachedOnStart); }),
              py::arg("uploadCachedOnStart") = false)
         .def(py::init<std::string, bool>(), py::arg("apiKey") = "", py::arg("uploadCachedOnStart") = false)
@@ -123,7 +94,8 @@ void EventsManagerBindings::bind(pybind11::module& m, void* pCallstack) {
              py::arg("tags") = std::vector<std::string>(),
              py::arg("extras") = std::unordered_map<std::string, std::string>(),
              py::arg("associateFiles") = std::vector<std::string>(),
-             DOC(dai, utility, EventsManager, sendEvent))
+             DOC(dai, utility, EventsManager, sendEvent),
+             py::call_guard<py::gil_scoped_release>())
         .def("sendSnap",
              static_cast<std::optional<std::string> (EventsManager::*)(const std::string&,
                                                                        const std::shared_ptr<FileGroup>,

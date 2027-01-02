@@ -2,14 +2,20 @@
 
 #include <algorithm>
 #include <array>
-#include <cstring>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
 #include "depthai/pipeline/datatype/ImgDetections.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/datatype/SpatialImgDetections.hpp"
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+    #include "imgproc/Arith.hpp"
+    #include "imgproc/Color.hpp"
+    #include "imgproc/Lut.hpp"
+    #include "utility/CvMatViews.hpp"
+#endif
 
 namespace dai {
 
@@ -28,8 +34,8 @@ void ImgDetectionsT<DetectionT>::setSegmentationMask(const std::vector<std::uint
     if(mask.size() != width * height) {
         throw std::runtime_error("SegmentationMask: data size does not match width*height");
     }
-    auto vecMask = mask;          // Avoid mutating shared storage by moving a copy of the input into a new buffer
-    setData(std::move(vecMask));  // Call the rvalue overload to allocate a new memory holder
+    auto vecMask = mask;  // Avoid mutating shared storage by moving a copy of the input into a new buffer
+    setData(std::move(vecMask));
     this->segmentationMaskWidth = width;
     this->segmentationMaskHeight = height;
 }
@@ -41,7 +47,7 @@ void ImgDetectionsT<DetectionT>::setSegmentationMask(dai::ImgFrame& frame) {
     }
     auto dataSpan = frame.getData();
     std::vector<std::uint8_t> vecMask(dataSpan.begin(), dataSpan.end());
-    setData(std::move(vecMask));  // Call the rvalue overload to allocate a new memory holder
+    setData(std::move(vecMask));
     this->segmentationMaskWidth = frame.getWidth();
     this->segmentationMaskHeight = frame.getHeight();
 }
@@ -87,71 +93,78 @@ void ImgDetectionsT<DetectionT>::setCvSegmentationMask(cv::Mat mask) {
     } else {
         dataVec.insert(dataVec.begin(), mask.datastart, mask.dataend);
     }
-    setData(std::move(dataVec));  // Call the rvalue overload to allocate a new memory holder
+    setData(std::move(dataVec));
     this->segmentationMaskWidth = mask.cols;
     this->segmentationMaskHeight = mask.rows;
 }
 
-template <class DetectionT>
-std::optional<cv::Mat> ImgDetectionsT<DetectionT>::getCvSegmentationMask(cv::MatAllocator* allocator) {
-    if(data->getData().data() == nullptr) {
-        return std::nullopt;
+namespace {
+imgproc::ConstImageView segmentationMaskView(const Memory& data, size_t width, size_t height) {
+    if(data.getSize() == 0) {
+        return {};
     }
-    cv::Size size(getSegmentationMaskWidth(), getSegmentationMaskHeight());
-    int type = CV_8UC1;
-    if(size.width <= 0 || size.height <= 0) {
+    const int w = static_cast<int>(width);
+    const int h = static_cast<int>(height);
+    if(w <= 0 || h <= 0) {
         throw std::runtime_error("Segmentation mask metadata not valid (width or height <= 0).");
     }
-
-    const size_t requiredSize = CV_ELEM_SIZE(type) * static_cast<size_t>(size.area());
-    const size_t actualSize = data->getSize();
-
+    const size_t requiredSize = static_cast<size_t>(w) * static_cast<size_t>(h);
+    const size_t actualSize = data.getSize();
     if(actualSize != requiredSize) {
         throw std::runtime_error("Segmentation mask data size does not match the expected size, required " + std::to_string(requiredSize) + ", actual "
                                  + std::to_string(actualSize) + ".");
     }
+    return imgproc::ConstImageView::wrap(data.getData().data(), actualSize, w, h, w, imgproc::Elem::U8, 1);
+}
 
-    cv::Mat mask;
-    mask = cv::Mat(size, type, data->getData().data());
-    CV_Assert(mask.type() == CV_8UC1);
-
-    cv::Mat output;
+imgproc::ImageView outputView(cv::Mat& output, cv::MatAllocator* allocator, const imgproc::ConstImageView& mask) {
     if(allocator != nullptr) {
         output.allocator = allocator;
     }
-    (mask).copyTo(output);
+    output.create(mask.height(), mask.width(), CV_8UC1);
+    return utility::mutableView(output);
+}
+}  // namespace
+
+template <class DetectionT>
+std::optional<cv::Mat> ImgDetectionsT<DetectionT>::getCvSegmentationMask(cv::MatAllocator* allocator) {
+    const imgproc::ConstImageView mask = segmentationMaskView(*data, getSegmentationMaskWidth(), getSegmentationMaskHeight());
+    if(mask.empty()) {
+        return std::nullopt;
+    }
+    cv::Mat output;
+    imgproc::copy(mask, outputView(output, allocator, mask));
     return output;
 }
 
 template <class DetectionT>
 std::optional<cv::Mat> ImgDetectionsT<DetectionT>::getCvSegmentationMaskByIndex(uint8_t index, cv::MatAllocator* allocator) {
-    std::optional<cv::Mat> mask = getCvSegmentationMask(allocator);
-    if(!mask.has_value()) {
+    const imgproc::ConstImageView mask = segmentationMaskView(*data, getSegmentationMaskWidth(), getSegmentationMaskHeight());
+    if(mask.empty()) {
         return std::nullopt;
     }
-    cv::Mat classMask;
-    cv::compare(*mask, index, classMask, cv::CmpTypes::CMP_EQ);
+    cv::Mat indexMask;
+    imgproc::compare(mask, outputView(indexMask, allocator, mask), imgproc::CmpOp::Ne, index);
 
-    return classMask;
+    return indexMask;
 }
 
 template <class DetectionT>
 std::optional<cv::Mat> ImgDetectionsT<DetectionT>::getCvSegmentationMaskByClass(uint8_t semanticClass, cv::MatAllocator* allocator) {
-    std::optional<cv::Mat> mask = getCvSegmentationMask(allocator);
-    if(!mask.has_value()) {
+    const imgproc::ConstImageView mask = segmentationMaskView(*data, getSegmentationMaskWidth(), getSegmentationMaskHeight());
+    if(mask.empty()) {
         return std::nullopt;
     }
-    cv::Mat classMask = cv::Mat::zeros((*mask).size(), CV_8UC1) + 255;
-
-    for(uint8_t idx = 0; idx < detections.size(); idx++) {
+    std::array<std::uint8_t, 256> table;
+    table.fill(255);
+    const std::size_t indexCount = std::min<std::size_t>(detections.size(), 255);
+    for(std::size_t idx = 0; idx < indexCount; idx++) {
         if(detections[idx].label == semanticClass) {
-            std::optional<cv::Mat> indexMask = getCvSegmentationMaskByIndex(idx, allocator);
-            if(!indexMask.has_value()) {
-                return std::nullopt;
-            }
-            classMask.setTo(0, *indexMask);
+            table[idx] = 0;
         }
     }
+    cv::Mat classMask;
+    imgproc::lut(mask, outputView(classMask, allocator, mask), table.data(), table.size());
 
     return classMask;
 }

@@ -25,11 +25,12 @@ void displayFrame(const std::string& name,
         return;
     }
 
-    if(!tracklets->getTransformation().has_value()) {
+    const auto transformation = tracklets->getTransformation();
+    if(!transformation.has_value()) {
         return;
     }
 
-    const auto sourceTransform = tracklets->getTransformation().value();
+    const auto& sourceTransform = *transformation;
     const auto& targetTransform = frame->transformation;
 
     for(const auto& tracklet : tracklets->tracklets) {

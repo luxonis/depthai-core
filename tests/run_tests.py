@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 import threading
 import argparse
 import re
@@ -66,12 +67,10 @@ def enableUARTonAllDevices(enable):
         for reg in regs:
             dev.shell(f"devmem {reg} 32 {val}")
 
-# Function to run ctest with specific environment variables and labels
 def run_ctest(env_vars, labels, test_label="ci", timeout=1000, excluded_labels=None, blocking=True, name=""):
     env = os.environ.copy()
     env_vars["DEPTHAI_PIPELINE_DEBUGGING"] = "1"
-    
-    # Add LSAN suppressions if the file exists
+
     lsan_supp_path = pathlib.Path(__file__).parent / "lsan.supp"
     if lsan_supp_path.exists():
         lsan_supp_path = lsan_supp_path.resolve()
@@ -98,15 +97,15 @@ def run_ctest(env_vars, labels, test_label="ci", timeout=1000, excluded_labels=N
         "tail",
     ]
 
+    excluded_labels = list(excluded_labels or [])
     if os.name == "nt":
-        cmd.extend(["-LE", "^nowindows$"])
+        excluded_labels.append("nowindows")
 
     if excluded_labels:
         excluded_pattern = "|".join(f"^{label}$" for label in excluded_labels)
         cmd.extend(["-LE", excluded_pattern])
 
     for label in labels:
-        # Encapsulate label in ^label$ to match exactly
         label = f"^{label}$"
         cmd.extend(["-L", label])
     thread = ResultThread(cmd, env, name)
@@ -123,8 +122,9 @@ def compute_or_result(results):
 
 
 if __name__ == "__main__":
+    if sys.stdout is not None:
+        sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser()
-    # Positional argument for the path to the test directory
     default_path = pathlib.Path(__file__) / ".." / ".." / "build"
     parser.add_argument(
         "--test_dir",
@@ -158,6 +158,12 @@ if __name__ == "__main__":
         required=False,
     )
     
+    parser.add_argument(
+        "--rvc4ffc",
+        action="store_true",
+        required=False,
+    )
+
     parser.add_argument(
         "--rvc4usb",
         action="store_true",
@@ -204,9 +210,7 @@ if __name__ == "__main__":
         parser.error("--rvc2-protocol requires --rvc2 or --rvc2replay")
     test_dir = args.test_dir
     print("Going to run tests in directory:", test_dir)
-    # cd to the test directory
     os.chdir(pathlib.Path(test_dir).resolve())
-    # Example test configurations
     all_configs = [
         {
             "name": "Host",
@@ -222,6 +226,7 @@ if __name__ == "__main__":
             "name": "RVC4 - USB",
             "env": {"DEPTHAI_PLATFORM": "rvc4", "DEPTHAI_PROTOCOL": "usb"},
             "labels": ["rvc4"],
+            "excluded_labels": ["nousb"],
         },
         {
             "name": "RVC4 - Fsync",
@@ -239,22 +244,32 @@ if __name__ == "__main__":
             "labels": ["rvc4rgb"],
         },
         {
+            "name": "RVC4 - FFC",
+            "env": {
+                "DEPTHAI_PLATFORM": "rvc4",
+                "DEPTHAI_PROTOCOL": "tcpip",
+                "DEPTHAI_AUTOCALIBRATION": "OFF",
+            },
+            "labels": ["rvc4ffc"],
+        },
+        {
             "name": "RVC2 - USB",
             "env": {"DEPTHAI_PLATFORM": "rvc2", "DEPTHAI_PROTOCOL": "usb"},
             "labels": ["rvc2", "usb"],
+            "excluded_labels": ["nousb"],
+            "replay_excluded_labels": ["noreplayrvc2"],
         },
         {
             "name": "RVC2 - POE",
             "env": {"DEPTHAI_PLATFORM": "rvc2", "DEPTHAI_PROTOCOL": "tcpip"},
             "labels": ["rvc2", "poe"],
+            "replay_excluded_labels": ["noreplayrvc2", "noreplayrvc2poe"],
         },
     ]
 
-    # List to keep track of results
     resultThreads = []
-    replay_excluded_labels = ["noreplayci"]
+    replay_common_excluded_labels = ["noreplayci"]
 
-    # Filter configurations based on command-line arguments
     if args.rvc4:
         test_configs = [config for config in all_configs if "rvc4" in config.get("labels", []) and config.get("env", {}).get("DEPTHAI_PROTOCOL") == "tcpip"]
     elif args.rvc4usb:
@@ -271,6 +286,8 @@ if __name__ == "__main__":
         test_configs = [config for config in all_configs if "rvc2" in config.get("labels", []) or "onhost" in config.get("labels", [])]
     elif args.rvc4rgb:
         test_configs = [config for config in all_configs if "rvc4rgb" in config.get("labels", [])]
+    elif args.rvc4ffc:
+        test_configs = [config for config in all_configs if "rvc4ffc" in config.get("labels", [])]
     elif args.fsync:
         enableUARTonAllDevices(False)
         atexit.register(enableUARTonAllDevices, True)
@@ -292,13 +309,14 @@ if __name__ == "__main__":
         name = config["name"]
         env_vars = config["env"]
         labels = config.get("labels")
-        excluded_labels = replay_excluded_labels if args.rvc4replay or args.rvc2replay else []
+        excluded_labels = config.get("excluded_labels", [])
+        if args.rvc4replay or args.rvc2replay:
+            excluded_labels = excluded_labels + replay_common_excluded_labels + config.get("replay_excluded_labels", [])
 
         print(f"Running tests for configuration: {name}, on platform: {env_vars['DEPTHAI_PLATFORM'] if 'DEPTHAI_PLATFORM' in env_vars else 'HOST'}, on protocol: {env_vars['DEPTHAI_PROTOCOL'] if 'DEPTHAI_PROTOCOL' in env_vars else 'HOST'}, with labels: {",".join(labels) if labels is not None else ""}")
         resultThread = run_ctest(env_vars, labels, args.test_label, args.timeout, excluded_labels=excluded_labels, blocking=False, name=name)
         resultThreads.append((name, resultThread))
 
-    # Process the results
     any_failures = False
     for name, resultThread in resultThreads:
         resultThread.join()

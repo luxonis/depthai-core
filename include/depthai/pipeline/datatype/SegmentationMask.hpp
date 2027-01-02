@@ -7,6 +7,7 @@
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/common/RotatedRect.hpp"
 #include "depthai/common/optional.hpp"
+#include "depthai/config/config.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/pipeline/datatype/Transformable.hpp"
 #include "depthai/utility/ProtoSerializable.hpp"
@@ -35,7 +36,6 @@ class SegmentationMask : public Buffer, public ProtoSerializable, public Transfo
      */
     void transformToInternal(const ImgTransformation& target) override;
 
-    // Optimization option: if network is bottleneck, implement RLE compression for the mask data
    private:
     size_t width = 0;
     size_t height = 0;
@@ -197,8 +197,8 @@ class SegmentationMask : public Buffer, public ProtoSerializable, public Transfo
      */
     cv::Mat getCvMaskByIndex(uint8_t index, cv::MatAllocator* allocator = nullptr);
     /**
-     * Calls the opencv findContours function and filters the results based on the provided index. Returns filtered contour as a vector of vectors of
-     * non-normalized points. If mask data is not set, returns an empty vector.
+     * Finds the outer contours of the regions with the provided index (as OpenCV findContours with RETR_EXTERNAL and CHAIN_APPROX_SIMPLE). Returns
+     * the contours as a vector of vectors of non-normalized points. If mask data is not set, returns an empty vector.
      * @param index class index
      */
     std::vector<std::vector<dai::Point2f>> getContour(uint8_t index);
@@ -213,27 +213,12 @@ class SegmentationMask : public Buffer, public ProtoSerializable, public Transfo
 #endif
 
 #ifdef DEPTHAI_ENABLE_PROTOBUF
-    /**
-     * Serialize message to proto buffer
-     *
-     * @returns serialized message
-     */
     std::vector<std::uint8_t> serializeProto(bool = false) const override;
-
-    /**
-     * @brief Set from a deserialized protobuf message of this object
-     */
     void deserializeProto(const std::vector<std::uint8_t>& bytes) override;
-
-    /**
-     * Serialize schema to proto buffer
-     *
-     * @returns serialized schema
-     */
     ProtoSerializable::SchemaPair serializeSchema() const override;
 #endif
 
-    DEPTHAI_SERIALIZE(SegmentationMask, ts, tsDevice, tsSystem, sequenceNum, transformation, width, height, labels);
+    DEPTHAI_SERIALIZE_DECL(SegmentationMask, ts, tsDevice, tsSystem, sequenceNum, transformation, width, height, labels);
 };
 
 }  // namespace dai

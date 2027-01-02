@@ -10,10 +10,6 @@
 namespace dai {
 namespace node {
 
-//--------------------------------------------------------------------
-// Base Detection Network Class
-//--------------------------------------------------------------------
-
 SpatialDetectionNetwork::SpatialDetectionNetwork(const std::shared_ptr<Device>& device)
     : DeviceNodeGroup(device, std::make_unique<Properties>(), false),
       properties(static_cast<Properties&>(*propertiesHolder))
@@ -101,10 +97,8 @@ SpatialDetectionNetwork::SpatialDetectionNetwork(const std::shared_ptr<Device>& 
 };
 
 void SpatialDetectionNetwork::buildInternal() {
-    // Default confidence threshold
     detectionParser->setConfidenceThreshold(0.5f);
 
-    // Mirror SpatialDetectionNetwork properties onto the SpatialLocationCalculator initial config
     auto& initialConfig = *spatialLocationCalculator->initialConfig;
     initialConfig.setDepthThresholds(properties.depthThresholds.lowerThreshold, properties.depthThresholds.upperThreshold);
     initialConfig.setCalculationAlgorithm(properties.calculationAlgorithm);
@@ -113,8 +107,7 @@ void SpatialDetectionNetwork::buildInternal() {
     neuralNetwork->out.link(detectionParser->input);
     detectionParser->out.link(spatialLocationCalculator->inputDetections);
 
-    // No "internal" buffering to keep interface similar to monolithic nodes
-    detectionParser->input.setBlocking(true);
+    detectionParser->input.setBlocking(true);  // No internal buffering, to behave like the monolithic nodes
     detectionParser->input.setMaxSize(1);
     spatialLocationCalculator->inputDetections.setBlocking(true);
     spatialLocationCalculator->inputDetections.setMaxSize(1);
@@ -134,7 +127,7 @@ std::shared_ptr<SpatialDetectionNetwork> SpatialDetectionNetwork::build(const st
     } else {
         cap.resizeMode = archive.getInputResizeMode().value_or(ImgResizeMode::CROP);
     }
-    cap.enableUndistortion = true;  // default for SpatialDetectionNetwork
+    cap.enableUndistortion = true;
     neuralNetwork->build(inputRgb, archive, cap);
     auto nnArchive = neuralNetwork->getNNArchive();
     DAI_CHECK(nnArchive.has_value(), "NeuralNetwork NNArchive is not set after build.");
@@ -158,7 +151,6 @@ std::shared_ptr<SpatialDetectionNetwork> SpatialDetectionNetwork::build(const st
 }
 
 NNArchive SpatialDetectionNetwork::createNNArchive(NNModelDescription& modelDesc) {
-    // Download model from zoo
     if(modelDesc.platform.empty()) {
         DAI_CHECK(getDevice() != nullptr, "Device is not set.");
         modelDesc.platform = getDevice()->getPlatformAsString();
@@ -227,7 +219,7 @@ void SpatialDetectionNetwork::alignDepthImpl(const std::shared_ptr<StereoDepth>&
 }
 
 void SpatialDetectionNetwork::alignDepthImpl(const std::shared_ptr<NeuralDepth>& neuralDepth, const std::shared_ptr<Camera>& camera) {
-    (void)camera;  // make compiler happy
+    (void)camera;
     auto device = getDevice();
     DAI_CHECK_V(device, "Device is not set.");
     DAI_CHECK_V(device->getPlatform() == Platform::RVC4, "NeuralDepth with SpatialDetectionNetwork is only supported on RVC4 platforms");
@@ -239,14 +231,10 @@ void SpatialDetectionNetwork::alignDepthImpl(const std::shared_ptr<NeuralDepth>&
 }
 
 void SpatialDetectionNetwork::alignDepthImpl(const std::shared_ptr<ToF>& tof, const std::shared_ptr<Camera>& camera) {
-    (void)camera;  // make compiler happy
-    (void)tof;     // make compiler happy
+    (void)camera;
+    (void)tof;
     throw std::runtime_error("ToF with SpatialDetectionNetwork is not supported yet.");
 }
-
-// -------------------------------------------------------------------
-// Neural Network API
-// -------------------------------------------------------------------
 
 void SpatialDetectionNetwork::setNNArchive(const NNArchive& nnArchive) {
     constexpr int DEFAULT_SUPERBLOB_NUM_SHAVES = 8;
@@ -285,7 +273,6 @@ void SpatialDetectionNetwork::setNNArchive(const NNArchive& nnArchive, int numSh
 }
 
 void SpatialDetectionNetwork::setFromModelZoo(NNModelDescription description, bool useCached) {
-    // Download model from zoo
     if(description.platform.empty()) {
         DAI_CHECK(getDevice() != nullptr, "Device is not set. Use setDevice(...) first.");
         description.platform = getDevice()->getPlatformAsString();
@@ -296,20 +283,17 @@ void SpatialDetectionNetwork::setFromModelZoo(NNModelDescription description, bo
 
 void SpatialDetectionNetwork::setNNArchiveBlob(const NNArchive& nnArchive) {
     DAI_CHECK_V(nnArchive.getModelType() == dai::model::ModelType::BLOB, "NNArchive type is not BLOB");
-    detectionParser->setNNArchive(nnArchive);
-    neuralNetwork->setNNArchive(nnArchive);
+    detectionParser->setNNArchiveAndNetwork(nnArchive, [&]() { neuralNetwork->setNNArchive(nnArchive); });
 }
 
 void SpatialDetectionNetwork::setNNArchiveSuperblob(const NNArchive& nnArchive, int numShaves) {
     DAI_CHECK_V(nnArchive.getModelType() == dai::model::ModelType::SUPERBLOB, "NNArchive type is not SUPERBLOB");
-    detectionParser->setNNArchive(nnArchive);
-    neuralNetwork->setNNArchive(nnArchive, numShaves);
+    detectionParser->setNNArchiveAndNetwork(nnArchive, [&]() { neuralNetwork->setNNArchive(nnArchive, numShaves); });
 }
 
 void SpatialDetectionNetwork::setNNArchiveOther(const NNArchive& nnArchive) {
     DAI_CHECK_V(nnArchive.getModelType() == model::ModelType::DLC || nnArchive.getModelType() == model::ModelType::OTHER, "NNArchive type is not DLC or OTHER");
-    detectionParser->setNNArchive(nnArchive);
-    neuralNetwork->setNNArchive(nnArchive);
+    detectionParser->setNNArchiveAndNetwork(nnArchive, [&]() { neuralNetwork->setNNArchive(nnArchive); });
 }
 
 void SpatialDetectionNetwork::setBlobPath(const std::filesystem::path& path) {
@@ -374,24 +358,25 @@ void SpatialDetectionNetwork::setBoundingBoxScaleFactor(float scaleFactor) {
 }
 
 void SpatialDetectionNetwork::setDepthLowerThreshold(uint32_t lowerThreshold) {
+    const uint32_t currentUpper = spatialLocationCalculator->initialConfig->globalUpperThreshold;
+    spatialLocationCalculator->initialConfig->setDepthThresholds(lowerThreshold, currentUpper);
     properties.depthThresholds.lowerThreshold = lowerThreshold;
-    spatialLocationCalculator->initialConfig->setDepthThresholds(lowerThreshold);
 }
 
 void SpatialDetectionNetwork::setDepthUpperThreshold(uint32_t upperThreshold) {
-    properties.depthThresholds.upperThreshold = upperThreshold;
-    uint32_t currentLower = spatialLocationCalculator->initialConfig->getDepthThresholds().first;
+    const uint32_t currentLower = spatialLocationCalculator->initialConfig->globalLowerThreshold;
     spatialLocationCalculator->initialConfig->setDepthThresholds(currentLower, upperThreshold);
+    properties.depthThresholds.upperThreshold = upperThreshold;
 }
 
 void SpatialDetectionNetwork::setSpatialCalculationAlgorithm(dai::SpatialLocationCalculatorAlgorithm calculationAlgorithm) {
-    properties.calculationAlgorithm = calculationAlgorithm;
     spatialLocationCalculator->initialConfig->setCalculationAlgorithm(calculationAlgorithm);
+    properties.calculationAlgorithm = calculationAlgorithm;
 }
 
 void SpatialDetectionNetwork::setSpatialCalculationStepSize(int stepSize) {
-    properties.stepSize = stepSize;
     spatialLocationCalculator->initialConfig->setStepSize(stepSize);
+    properties.stepSize = stepSize;
 }
 
 std::optional<std::vector<std::string>> SpatialDetectionNetwork::getClasses() const {

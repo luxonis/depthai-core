@@ -1,19 +1,17 @@
 #pragma once
 
-// std
-#include <condition_variable>
 #include <memory>
 #include <utility>
 #include <vector>
 
-// project
 #include "depthai/pipeline/datatype/ADatatype.hpp"
 #include "depthai/utility/LockingQueue.hpp"
 #include "depthai/utility/PipelineEventDispatcherInterface.hpp"
 #include "depthai/utility/WaitAnyNotifier.hpp"
 
-// shared
 namespace dai {
+
+struct MessageQueueAccess;
 
 /**
  * Thread safe queue to send messages between nodes
@@ -34,62 +32,35 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
     LockingQueue<std::shared_ptr<ADatatype>> queue;
     std::string name;
 
-    std::mutex notifierMtx;
+    mutable std::mutex notifierMtx;
     std::unordered_map<CallbackId, std::shared_ptr<utility::WaitAnyNotifier>> notifiers;
     CallbackId uniqueNotifierId{0};
 
    public:
-    std::mutex callbacksMtx;                                                                                 // Only public for the Python bindings
-    std::unordered_map<CallbackId, std::function<void(std::string, std::shared_ptr<ADatatype>)>> callbacks;  // Only public for the Python bindings
+    using Callback = std::function<void(std::string, std::shared_ptr<ADatatype>)>;
+    mutable std::recursive_mutex callbacksMtx;                                  // Only public for the Python bindings
+    std::unordered_map<CallbackId, std::shared_ptr<const Callback>> callbacks;  // Only public for the Python bindings
     CallbackId uniqueCallbackId{0};
 
    private:
+    friend struct MessageQueueAccess;
+
     void callCallbacks(const std::shared_ptr<ADatatype>& msg);
     void notifyListeners();
+    bool sendWithoutCallbacks(const std::shared_ptr<ADatatype>& msg, std::chrono::milliseconds timeout);
     utility::PipelineEventDispatcherInterface* pipelineEventDispatcher = nullptr;
 
    public:
-    // DataOutputQueue constructor
     explicit MessageQueue(unsigned int maxSize = 16, bool blocking = true);
     explicit MessageQueue(std::string name,
                           unsigned int maxSize = 16,
                           bool blocking = true,
                           utility::PipelineEventDispatcherInterface* pipelineEventDispatcher = nullptr);
 
-    MessageQueue(const MessageQueue& c)
-        : enable_shared_from_this(c),
-          queue(c.queue),
-          name(c.name),
-          callbacks(c.callbacks),
-          uniqueCallbackId(c.uniqueCallbackId),
-          pipelineEventDispatcher(c.pipelineEventDispatcher){};
-    MessageQueue(MessageQueue&& m) noexcept
-        : enable_shared_from_this(m),
-          queue(std::move(m.queue)),
-          name(std::move(m.name)),
-          callbacks(std::move(m.callbacks)),
-          uniqueCallbackId(m.uniqueCallbackId),
-          pipelineEventDispatcher(m.pipelineEventDispatcher){};
-
-    MessageQueue& operator=(const MessageQueue& c) {
-        queue = c.queue;
-        name = c.name;
-        callbacks = c.callbacks;
-        uniqueCallbackId = c.uniqueCallbackId;
-        pipelineEventDispatcher = c.pipelineEventDispatcher;
-        return *this;
-    }
-
-    MessageQueue& operator=(MessageQueue&& m) noexcept {
-        queue = std::move(m.queue);
-        name = std::move(m.name);
-        callbacks = std::move(m.callbacks);
-        notifiers = std::move(m.notifiers);
-        uniqueCallbackId = m.uniqueCallbackId;
-        uniqueNotifierId = m.uniqueNotifierId;
-        pipelineEventDispatcher = m.pipelineEventDispatcher;
-        return *this;
-    }
+    MessageQueue(const MessageQueue& c);
+    MessageQueue(MessageQueue&& m) noexcept;
+    MessageQueue& operator=(const MessageQueue& c);
+    MessageQueue& operator=(MessageQueue&& m) noexcept;
 
     /**
      * Blocks until any of the queues contains a message, all queues are closed, or the timeout expires
@@ -199,7 +170,8 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
     unsigned int isFull() const;
 
     /**
-     * Adds a callback on message received
+     * Adds a callback that runs once for each send call, before the message is queued.
+     * It also runs if the message is then not queued, because trySend finds the queue full or the send timeout expires.
      *
      * @param callback Callback function with queue name and message pointer
      * @returns Callback id
@@ -207,7 +179,8 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
     CallbackId addCallback(std::function<void(std::string, std::shared_ptr<ADatatype>)>);
 
     /**
-     * Adds a callback on message received
+     * Adds a callback that runs once for each send call, before the message is queued.
+     * It also runs if the message is then not queued, because trySend finds the queue full or the send timeout expires.
      *
      * @param callback Callback function with message pointer
      * @returns Callback id
@@ -215,7 +188,8 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
     CallbackId addCallback(const std::function<void(std::shared_ptr<ADatatype>)>&);
 
     /**
-     * Adds a callback on message received
+     * Adds a callback that runs once for each send call, before the message is queued.
+     * It also runs if the message is then not queued, because trySend finds the queue full or the send timeout expires.
      *
      * @param callback Callback function without any parameters
      * @returns Callback id
@@ -231,7 +205,7 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
     CallbackId addNotifier(std::shared_ptr<utility::WaitAnyNotifier> notifier);
 
     /**
-     * Removes a callback
+     * Removes a callback. A callback can remove itself. A call from another thread waits until the running callbacks have finished.
      *
      * @param callbackId Id of callback to be removed
      * @returns True if callback was removed, false otherwise
@@ -381,7 +355,6 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
             std::shared_ptr<ADatatype> val = nullptr;
             if(!this->queue.tryWaitAndPop(val, timeout)) {
                 hasTimedout = true;
-                // Check again after the timeout
                 if(this->queue.isDestroyed()) {
                     throw QueueException(CLOSED_QUEUE_MESSAGE);
                 }
@@ -427,11 +400,7 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
         }
         auto getInput = [this]() -> std::vector<std::shared_ptr<T>> {
             std::vector<std::shared_ptr<T>> messages;
-            this->queue.consumeAll([&messages](std::shared_ptr<ADatatype>& msg) {
-                // dynamic pointer cast may return nullptr
-                // in which case that message in vector will be nullptr
-                messages.push_back(std::dynamic_pointer_cast<T>(std::move(msg)));
-            });
+            this->queue.consumeAll([&messages](std::shared_ptr<ADatatype>& msg) { messages.push_back(std::dynamic_pointer_cast<T>(std::move(msg))); });
             return messages;
         };
         if(pipelineEventDispatcher && pipelineEventDispatcher->sendEvents) {
@@ -466,11 +435,8 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
     std::vector<std::shared_ptr<T>> getAll() {
         std::vector<std::shared_ptr<T>> messages;
         auto getInput = [this, &messages]() {
-            bool notDestructed = this->queue.waitAndConsumeAll([&messages](std::shared_ptr<ADatatype>& msg) {
-                // dynamic pointer cast may return nullptr
-                // in which case that message in vector will be nullptr
-                messages.push_back(std::dynamic_pointer_cast<T>(std::move(msg)));
-            });
+            bool notDestructed = this->queue.waitAndConsumeAll(
+                [&messages](std::shared_ptr<ADatatype>& msg) { messages.push_back(std::dynamic_pointer_cast<T>(std::move(msg))); });
             if(!notDestructed) {
                 throw QueueException(CLOSED_QUEUE_MESSAGE);
             }
@@ -510,12 +476,7 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
         auto getInput = [&, this]() -> std::vector<std::shared_ptr<T>> {
             std::vector<std::shared_ptr<T>> messages;
             hasTimedout = !this->queue.waitAndConsumeAll(
-                [&messages](std::shared_ptr<ADatatype>& msg) {
-                    // dynamic pointer cast may return nullptr
-                    // in which case that message in vector will be nullptr
-                    messages.push_back(std::dynamic_pointer_cast<T>(std::move(msg)));
-                },
-                timeout);
+                [&messages](std::shared_ptr<ADatatype>& msg) { messages.push_back(std::dynamic_pointer_cast<T>(std::move(msg))); }, timeout);
 
             return messages;
         };

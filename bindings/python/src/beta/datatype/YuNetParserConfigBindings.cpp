@@ -1,17 +1,13 @@
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/YuNetParserConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_beta_yunetparserconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     auto betaModule = m.def_submodule("beta", "Experimental APIs");
-    py::class_<beta::YuNetParserConfig, Py<beta::YuNetParserConfig>, Buffer, std::shared_ptr<beta::YuNetParserConfig>> config(
+    py::class_<beta::YuNetParserConfig, Py<beta::YuNetParserConfig>, Buffer, py::smart_holder> config(
         betaModule, "YuNetParserConfig", DOC(dai, beta, YuNetParserConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     config.def(py::init<>())
         .def("__repr__", &beta::YuNetParserConfig::str)

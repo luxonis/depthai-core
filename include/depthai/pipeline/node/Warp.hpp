@@ -1,10 +1,7 @@
 #pragma once
 
-#include <depthai/pipeline/DeviceNode.hpp>
-// #include <depthai/pipeline/datatype/WarpConfig.hpp>
-
-// shared
 #include <depthai/common/Point2f.hpp>
+#include <depthai/pipeline/DeviceNode.hpp>
 #include <depthai/properties/WarpProperties.hpp>
 
 namespace dai {
@@ -17,6 +14,7 @@ class Warp : public DeviceNodeCRTP<DeviceNode, Warp, WarpProperties> {
    public:
     constexpr static const char* NAME = "Warp";
     using DeviceNodeCRTP::DeviceNodeCRTP;
+    ~Warp() override;
 
    private:
     void setWarpMesh(const float* meshData, int numMeshPoints, int width, int height);
@@ -30,11 +28,13 @@ class Warp : public DeviceNodeCRTP<DeviceNode, Warp, WarpProperties> {
 
     /**
      * Outputs ImgFrame message that carries warped image.
+     * On RVC4 the input must be GRAY8, RAW8, NV12 or YUV420p; for NV12 and YUV420p the output is the warped Y plane as GRAY8.
+     * On RVC4 the node needs a mesh (setWarpMesh); without one it stops with an error.
      */
     Output out{*this, {"out", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, true}}}}};
 
     /**
-     * Sets output frame size in pixels
+     * Sets output frame size in pixels. A width or height of 0 gives the size of the input frame.
      *
      * @param size width and height in pixels
      */
@@ -44,8 +44,9 @@ class Warp : public DeviceNodeCRTP<DeviceNode, Warp, WarpProperties> {
     /**
      * Set a custom warp mesh
      * @param meshData 2D plane of mesh points, starting from top left to bottom right
-     * @param width Width of mesh
-     * @param height Height of mesh
+     * @param width Width of mesh, at least 2
+     * @param height Height of mesh, at least 2
+     * @throws std::invalid_argument if width or height is less than 2, or if meshData has fewer than width * height points
      */
     void setWarpMesh(const std::vector<Point2f>& meshData, int width, int height);
     void setWarpMesh(const std::vector<std::pair<float, float>>& meshData, int width, int height);
@@ -71,7 +72,8 @@ class Warp : public DeviceNodeCRTP<DeviceNode, Warp, WarpProperties> {
     std::vector<int> getHwIds() const;
 
     /**
-     * Specify which interpolation method to use
+     * Specify which interpolation method to use. Default: AUTO.
+     * RVC4 supports AUTO (bilinear), BILINEAR and BICUBIC; NEAREST_NEIGHBOR fails at pipeline start.
      * @param interpolation type of interpolation
      */
     void setInterpolation(dai::Interpolation interpolation);

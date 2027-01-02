@@ -16,13 +16,10 @@
 #include "pipeline/datatype/NNData.hpp"
 #include "pipeline/datatype/SegmentationMask.hpp"
 #include "pipeline/datatype/SegmentationParserConfig.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "pipeline/utilities/SegmentationParser/SegmentationParserUtils.hpp"
 #include "properties/Properties.hpp"
 #include "utility/ErrorMacros.hpp"
-
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-    #include <opencv2/imgproc.hpp>
-#endif
 
 namespace dai {
 namespace node {
@@ -49,7 +46,6 @@ SegmentationParser::Properties& SegmentationParser::getProperties() {
 }
 
 NNArchive SegmentationParser::createNNArchive(NNModelDescription& modelDesc) {
-    // Download model from zoo
     if(modelDesc.platform.empty()) {
         DAI_CHECK(getDevice() != nullptr, "Device is not set.");
         modelDesc.platform = getDevice()->getPlatformAsString();
@@ -102,33 +98,16 @@ std::shared_ptr<SegmentationParser> SegmentationParser::build(Node::Output& nnIn
 
 void SegmentationParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
     archiveConfig = config;
-
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int segmentationHeads = 0;
-    auto segHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == "SegmentationParser") {
-            segmentationHeads++;
-            segHead = head;
-        }
-    }
-
-    DAI_CHECK_V(segmentationHeads > 0, "NNArchive does not contain a segmentation head.");
-    DAI_CHECK_V(segmentationHeads == 1, "NNArchive contains {} segmentation heads. Please build with a specific head.", segmentationHeads);
-
-    setConfig(segHead);
+    setConfig(utilities::findSingleHead(config, "SegmentationParser", "a", "segmentation"));
 }
 
 void SegmentationParser::setConfig(const dai::nn_archive::v1::Head& head) {
     DAI_CHECK_V(head.parser == "SegmentationParser", "The provided head is not a SegmentationParser head.");
 
-    if(head.outputs->empty()) {
+    if(!head.outputs || head.outputs->empty()) {
         properties.networkOutputName = "";
     } else {
-        std::vector<std::string> networkOutputs = *head.outputs;
+        const std::vector<std::string>& networkOutputs = *head.outputs;
         DAI_CHECK_V(networkOutputs.size() <= 1, "SegmentationParser supports only a single output.");
         properties.networkOutputName = networkOutputs[0];
     }
@@ -226,6 +205,7 @@ void SegmentationParser::run() {
         inConfig = initialConfig;
     }
     DAI_CHECK_V(inConfig, "SegmentationParser config is not initialized.");
+    bool warnedBackgroundClass = false;
 
     while(mainLoop()) {
         auto tAbsoluteBeginning = steady_clock::now();
@@ -249,24 +229,31 @@ void SegmentationParser::run() {
 
         std::string networkOutputName = checkTensorName(*sharedNNData, preferredTensorName, logger);
         auto tensorInfo = sharedNNData->getTensorInfo(networkOutputName);
+        DAI_CHECK_V(tensorInfo.has_value(), "Tensor info for output layer is null.");
         validateTensor(tensorInfo);
 
-        if(properties.backgroundClass && tensorInfo->getChannels() <= 1) {
-            logger->warn("backgroundClass is set to true, but the output tensor has {} channel. Ignoring backgroundClass setting.", tensorInfo->getChannels());
-            properties.backgroundClass = false;
+        bool backgroundClass = properties.backgroundClass;
+        if(backgroundClass && tensorInfo->getChannels() <= 1) {
+            if(!warnedBackgroundClass) {
+                logger->warn("backgroundClass is set to true, but the output tensor has {} channel. Ignoring backgroundClass setting.",
+                             tensorInfo->getChannels());
+                warnedBackgroundClass = true;
+            }
+            backgroundClass = false;
         }
+
+        auto effectiveConfig = *inConfig;
+        DAI_CHECK_V(effectiveConfig.stepSize > 0, "SegmentationParser: stepSize must be greater than 0.");
 
         auto outMask = std::make_shared<dai::SegmentationMask>();
         if(!classesInSingleLayer) {
-            // Handle single-channel foreground score outputs, with no threshold configuration.
-            if(tensorInfo->getChannels() == 1 && !properties.backgroundClass && inConfig->getConfidenceThreshold() == -1.0f) {
-                inConfig->setConfidenceThreshold(0.0f);
+            if(tensorInfo->getChannels() == 1 && !backgroundClass && effectiveConfig.getConfidenceThreshold() == -1.0f) {
+                effectiveConfig.setConfidenceThreshold(0.0f);
             }
-            utilities::SegmentationParserUtils::computeSegmentationMask(*outMask, *sharedNNData, *tensorInfo, *inConfig, properties.backgroundClass, logger);
+            utilities::SegmentationParserUtils::computeSegmentationMask(*outMask, *sharedNNData, *tensorInfo, effectiveConfig, backgroundClass, logger);
         } else {
-            // assume data is stored as INT in shape N x H x W  with N = 1
             DAI_CHECK_V(tensorInfo->dataType == dai::TensorInfo::DataType::INT, "When classes_in_one_layer is true, only INT data type is supported.");
-            utilities::SegmentationParserUtils::copySingleLayerMaskData(*outMask, *sharedNNData, *tensorInfo, *inConfig, logger);
+            utilities::SegmentationParserUtils::copySingleLayerMaskData(*outMask, *sharedNNData, *tensorInfo, effectiveConfig, logger);
         }
 
         auto tBeforeSend = steady_clock::now();
@@ -275,9 +262,12 @@ void SegmentationParser::run() {
         }
         outMask->setBufferMetadataFrom(sharedNNData);
         outMask->transformation = sharedNNData->transformation;
-        const float invStep = 1.0f / static_cast<float>(inConfig->stepSize);
-        outMask->transformation->addScale(invStep, invStep);
-        outMask->transformation->setSize(outMask->getWidth(), outMask->getHeight());
+        auto& maskTransformation = outMask->transformation;
+        if(maskTransformation.has_value()) {
+            const float invStep = 1.0f / static_cast<float>(effectiveConfig.stepSize);
+            maskTransformation->addScale(invStep, invStep);
+            maskTransformation->setSize(outMask->getWidth(), outMask->getHeight());
+        }
 
         {
             auto blockEvent = this->outputBlockEvent();

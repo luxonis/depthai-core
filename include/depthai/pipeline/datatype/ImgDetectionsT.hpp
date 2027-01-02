@@ -5,6 +5,7 @@
 
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/common/optional.hpp"
+#include "depthai/config/config.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/datatype/Transformable.hpp"
@@ -13,8 +14,6 @@
     #include <opencv2/core/mat.hpp>
     #include <opencv2/opencv.hpp>
 #endif
-
-// Template for ImgDetections
 
 namespace dai {
 
@@ -29,10 +28,6 @@ class ImgDetectionsT : public Buffer {
 
     ImgDetectionsT() = default;
     ~ImgDetectionsT() override = default;
-
-    /*
-     * Common API
-     */
 
     /**
      * Returns the width of the segmentation mask.
@@ -66,7 +61,6 @@ class ImgDetectionsT : public Buffer {
      */
     std::optional<dai::ImgFrame> getSegmentationMask() const;
 
-// Optional - OpenCV support
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     /**
      * @note This API only available if OpenCV support is enabled
@@ -87,14 +81,15 @@ class ImgDetectionsT : public Buffer {
     std::optional<cv::Mat> getCvSegmentationMask(cv::MatAllocator* allocator = nullptr);
 
     /**
-     * Returns a binary mask where pixels belonging to the instance index are set to 1, others to 0. If mask data is not set, returns std::nullopt.
+     * Returns a binary mask where pixels belonging to the instance index are set to 0, others to 255. If mask data is not set, returns std::nullopt.
      * @param index Instance index
      * @param allocator Allows callers to supply a custom cv::MatAllocator for zero-copy/custom memory management; nullptr uses OpenCV’s default.
      */
     std::optional<cv::Mat> getCvSegmentationMaskByIndex(uint8_t index, cv::MatAllocator* allocator = nullptr);
 
     /**
-     * Retrieves data by the semantic class. If no mask data is not set, returns std::nullopt.
+     * Returns a binary mask where pixels belonging to detections of the semantic class are set to 0, others to 255. If mask data is not set, returns
+     * std::nullopt.
      * @param semanticClass Semantic class index
      * @param allocator Allows callers to supply a custom cv::MatAllocator for zero-copy/custom memory management; nullptr uses OpenCV’s default.
      */

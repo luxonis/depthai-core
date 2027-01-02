@@ -1,5 +1,3 @@
-#include <pybind11/stl.h>
-
 #include "depthai/beta/node/HRNetParser.hpp"
 #include "pipeline/node/Common.hpp"
 
@@ -11,13 +9,7 @@ void bind_beta_hrnetparser(pybind11::module& m, void* pCallstack) {
     py::class_<beta::HRNetParserProperties> properties(betaModule, "HRNetParserProperties");
     auto hrnetParser = ADD_BETA_NODE_DERIVED(HRNetParser, dai::DeviceNode);
 
-    ///////////////////////////////////////////////////////////////////////
-    // Callstack handling
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
-    ///////////////////////////////////////////////////////////////////////
+    bindNext(m, pCallstack);
 
     properties.def_readwrite("initialConfig", &beta::HRNetParserProperties::initialConfig)
         .def_readwrite("outputLayerName", &beta::HRNetParserProperties::outputLayerName)
@@ -49,8 +41,8 @@ void bind_beta_hrnetparser(pybind11::module& m, void* pCallstack) {
         .def("getLabelNames", &HRNetParser::getLabelNames, DOC(dai, beta, node, HRNetParser, getLabelNames))
         .def("setEdges", &HRNetParser::setEdges, py::arg("edges"), DOC(dai, beta, node, HRNetParser, setEdges))
         .def("getEdges", &HRNetParser::getEdges, DOC(dai, beta, node, HRNetParser, getEdges))
-        .def("setRunOnHost", &HRNetParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, HRNetParser, setRunOnHost))
-        .def("runOnHost", &HRNetParser::runOnHost, DOC(dai, beta, node, HRNetParser, runOnHost));
+        .def("setRunOnHost", &HRNetParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &HRNetParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     hrnetParser.attr("Properties") = properties;
 }

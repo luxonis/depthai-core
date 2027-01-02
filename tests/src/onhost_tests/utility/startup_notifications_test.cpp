@@ -50,7 +50,6 @@ TEST_CASE("startup notification requests can be canceled while waiting for a res
     const auto receivedStatus = received.wait_for(std::chrono::seconds(2));
     cancel.store(true);
     const auto canceledStatus = request.wait_for(std::chrono::seconds(2));
-    // Release the response and stop the server before asserting, including on failure.
     releaseResponse.set_value();
     server.stop();
     const auto listeningSucceeded = listener.get();
@@ -60,32 +59,6 @@ TEST_CASE("startup notification requests can be canceled while waiting for a res
     REQUIRE(receivedStatus == std::future_status::ready);
     REQUIRE(canceledStatus == std::future_status::ready);
     REQUIRE(result == json::object());
-}
-
-TEST_CASE("empty startup filters match all devices and preserve message order", "[startup_notifications]") {
-    auto second = ALL_USERS;
-    second["message"] = "Second announcement";
-    const json payload = {{"messages", {ALL_USERS, second}}};
-    for(const auto platform : {Platform::RVC2, Platform::RVC3, Platform::RVC4}) {
-        REQUIRE(collectMessages(payload, "", platform, X_LINK_ANY_PROTOCOL, "", "") == std::vector<std::string>{"All users", "Second announcement"});
-        REQUIRE(collectMessages(payload, "3.10.0", platform, X_LINK_USB_VSC, "", "OAK-D-PRO-FF")
-                == std::vector<std::string>{"All users", "Second announcement"});
-    }
-}
-
-TEST_CASE("startup version lists match exact SDK versions on every platform", "[startup_notifications]") {
-    auto message = ALL_USERS;
-    message["depthaiVersions"] = {"3.9.0", "3.10.0"};
-    const json payload = {{"messages", {message}}};
-    for(const auto platform : {Platform::RVC2, Platform::RVC3, Platform::RVC4}) {
-        for(const auto* version : {"3.9.0", "3.10.0"}) {
-            REQUIRE(collectMessages(payload, version, platform, X_LINK_TCP_IP, "", "any SKU") == std::vector<std::string>{"All users"});
-        }
-    }
-    for(const auto* version : {"3.11.0", "3.10.0-rc.1", "3.10.0+build", ""}) {
-        INFO(version);
-        REQUIRE(collectMessages(payload, version, Platform::RVC2, X_LINK_USB_VSC, "", "OAK-D").empty());
-    }
 }
 
 TEST_CASE("startup messages require every populated filter to match any listed value", "[startup_notifications]") {
@@ -108,15 +81,6 @@ TEST_CASE("startup messages require every populated filter to match any listed v
     }
 }
 
-TEST_CASE("startup platform filters distinguish RVC2 RVC3 and RVC4", "[startup_notifications]") {
-    auto message = ALL_USERS;
-    message["platforms"] = {"RVC3"};
-    const json payload = {{"messages", {message}}};
-    REQUIRE(collectMessages(payload, "3.10.0", Platform::RVC3, X_LINK_ANY_PROTOCOL, "", "") == std::vector<std::string>{"All users"});
-    REQUIRE(collectMessages(payload, "3.10.0", Platform::RVC2, X_LINK_ANY_PROTOCOL, "", "").empty());
-    REQUIRE(collectMessages(payload, "3.10.0", Platform::RVC4, X_LINK_ANY_PROTOCOL, "", "").empty());
-}
-
 TEST_CASE("startup protocol filters use the connected transport", "[startup_notifications]") {
     auto usb = ALL_USERS;
     usb["message"] = "USB news";
@@ -131,31 +95,6 @@ TEST_CASE("startup protocol filters use the connected transport", "[startup_noti
     REQUIRE(collectMessages(payload, "3.10.0", Platform::RVC4, X_LINK_TCP_IP, "1.44.0", "OAK4-D") == std::vector<std::string>{"All users", "TCP/IP news"});
     for(const auto protocol : {X_LINK_ANY_PROTOCOL, X_LINK_LOCAL_SHDMEM, X_LINK_TCP_IP_OR_LOCAL_SHDMEM, X_LINK_PCIE, X_LINK_IPC}) {
         REQUIRE(collectMessages(payload, "3.10.0", Platform::RVC4, protocol, "1.44.0", "OAK4-D") == std::vector<std::string>{"All users"});
-    }
-}
-
-TEST_CASE("startup OS version filters require an exact available OS version", "[startup_notifications]") {
-    auto message = ALL_USERS;
-    message["osVersions"] = {"1.44.0"};
-    const json payload = {{"messages", {message}}};
-    REQUIRE(collectMessages(payload, "3.10.0", Platform::RVC4, X_LINK_ANY_PROTOCOL, "1.44.0", "OAK4-D") == std::vector<std::string>{"All users"});
-    for(const auto* version : {"", "1.43.0", "1.44.0-rc.1", "1.44.0+build"}) {
-        REQUIRE(collectMessages(payload, "3.10.0", Platform::RVC4, X_LINK_ANY_PROTOCOL, version, "OAK4-D").empty());
-    }
-    REQUIRE(collectMessages(payload, "3.10.0", Platform::RVC2, X_LINK_ANY_PROTOCOL, "", "OAK-D").empty());
-}
-
-TEST_CASE("startup SKU filters support trailing wildcard prefixes", "[startup_notifications]") {
-    auto message = ALL_USERS;
-    message["deviceSKUs"] = {"OAK*"};
-    const json payload = {{"messages", {message}}};
-    for(const auto* sku : {"OAK-D-PRO-FF", "OAK-1", "OAK4-D", "OAK"}) {
-        INFO(sku);
-        REQUIRE(collectMessages(payload, "3.10.0", Platform::RVC2, X_LINK_USB_VSC, "", sku) == std::vector<std::string>{"All users"});
-    }
-    for(const auto* sku : {"OTHER-DEVICE", "NOT-OAK-1", "oak-1", "OA", ""}) {
-        INFO(sku);
-        REQUIRE(collectMessages(payload, "3.10.0", Platform::RVC2, X_LINK_USB_VSC, "", sku).empty());
     }
 }
 

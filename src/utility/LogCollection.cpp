@@ -6,6 +6,8 @@
     #include <cpr/cpr.h>
 #endif
 
+#include <chrono>
+#include <cstdint>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <system_error>
@@ -96,9 +98,12 @@ std::string calculateSHA1(const std::string& input) {
 }
 
 #ifdef DEPTHAI_ENABLE_CURL
+constexpr std::chrono::milliseconds UPLOAD_CONNECT_TIMEOUT{std::chrono::seconds(10)};
+constexpr std::int32_t UPLOAD_LOW_SPEED_LIMIT_BYTES_PER_SEC = 1000;
+constexpr std::chrono::seconds UPLOAD_LOW_SPEED_TIME{30};
+
 bool sendLogsToServer(const std::optional<FileWithSHA1>& pipelineData, const std::optional<FileWithSHA1>& crashDumpData, const dai::DeviceInfo& deviceInfo) {
-    (void)deviceInfo;  // Unused for now
-    // At least one of the files must be present
+    (void)deviceInfo;
     if(!pipelineData && !crashDumpData) {
         logger::error("Incorrect usage of sendLogsToServer, at least one of the files must be present");
         return false;
@@ -122,7 +127,10 @@ bool sendLogsToServer(const std::optional<FileWithSHA1>& pipelineData, const std
     std::string daiVersion = fmt::format("{}-{}", build::VERSION, build::COMMIT);
     multipart.parts.emplace_back("depthAiVersion", std::move(daiVersion));
     multipart.parts.emplace_back("productId", deviceInfo.getDeviceId());
-    auto response = cpr::Post(cpr::Url{LOG_ENDPOINT}, multipart);
+    auto response = cpr::Post(cpr::Url{LOG_ENDPOINT},
+                              multipart,
+                              cpr::ConnectTimeout{UPLOAD_CONNECT_TIMEOUT},
+                              cpr::LowSpeed{UPLOAD_LOW_SPEED_LIMIT_BYTES_PER_SEC, UPLOAD_LOW_SPEED_TIME});
     if(response.status_code != 200) {
         logger::info("Failed to send logs, status code: {}, {}", response.status_code, response.text);
         return false;
@@ -145,7 +153,6 @@ void logCrashDump(const std::optional<PipelineSchema>& pipelineSchema, const Cra
         return;
     }
     namespace fs = std::filesystem;
-    // Check if the varialbe points to a directory
     std::string dirToStoreCrashDumps;
     if(!crashDumpEnvVar.empty()) {
         fs::path crashDumpPath(crashDumpEnvVar);
@@ -156,7 +163,6 @@ void logCrashDump(const std::optional<PipelineSchema>& pipelineSchema, const Cra
         }
     }
 
-    // Create the crash dump object
     FileWithSHA1 crashDumpData;
     auto bytes = crashDump.toBytes();
     crashDumpData.content = std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
@@ -181,9 +187,13 @@ void logCrashDump(const std::optional<PipelineSchema>& pipelineSchema, const Cra
         return;
     }
 
-    crashDump.toTar(crashDumpPathLocal);
-    logger::error(errorString);
-    // Send logs to the server if possible
+    try {
+        crashDump.toTar(crashDumpPathLocal);
+        logger::error(errorString);
+    } catch(const std::exception& ex) {
+        logger::error(
+            "Device with id {} has crashed. Failed to store crash dump logs at {}: {}", deviceInfo.getDeviceId(), crashDumpPathLocal.string(), ex.what());
+    }
 #ifdef DEPTHAI_ENABLE_CURL
 
     std::optional<FileWithSHA1> pipelineData;
@@ -195,14 +205,11 @@ void logCrashDump(const std::optional<PipelineSchema>& pipelineSchema, const Cra
         pipelineData->sha1Hash = std::move(pipelineSHA1);
     }
 
-    // Keep backward compatibility with the older global feedback switch while supporting
-    // the crashdump-specific switch introduced on this branch.
-    auto loggingDisabledLegacy = !utility::getEnvAs<std::string>("DEPTHAI_DISABLE_FEEDBACK", "").empty();
+    auto loggingDisabledLegacy = !utility::getEnvAs<std::string>("DEPTHAI_DISABLE_FEEDBACK", "").empty();  // Legacy switch, kept for compatibility
     auto loggingDisabledCrashdump = utility::getEnvAs<bool>("DEPTHAI_DISABLE_CRASHDUMP_COLLECTION", false);
     if(!loggingDisabledLegacy && !loggingDisabledCrashdump) {
         logger::info("Logging enabled");
         if(!sendLogsToServer(pipelineData, crashDumpData, deviceInfo)) {
-            // Keep at info level to not spam in case of no internet connection
             logger::warn("Failed to send crash dump logs to the server.");
         } else {
             logger::info("Crash dump logs sent to server");

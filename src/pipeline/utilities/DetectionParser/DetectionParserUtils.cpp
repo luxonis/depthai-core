@@ -7,15 +7,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
-
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-    #include <opencv2/core.hpp>
-    #include <opencv2/core/base.hpp>
-    #include <opencv2/core/mat.hpp>
-    #include <opencv2/opencv.hpp>
-#endif
 #include <optional>
 #include <string>
 #include <vector>
@@ -23,7 +17,6 @@
     #include <xtensor/core/xtensor_forward.hpp>
 #endif
 
-#include "DetectionParserUtils.hpp"
 #include "depthai/common/Keypoint.hpp"
 #include "depthai/common/KeypointsListT.hpp"
 #include "depthai/common/RotatedRect.hpp"
@@ -31,13 +24,23 @@
 #include "depthai/pipeline/datatype/ImgDetections.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
 #include "depthai/properties/DetectionParserProperties.hpp"
+#include "imgproc/Image.hpp"
+#include "imgproc/Resize.hpp"
 #include "pipeline/utilities/NNDataViewer.hpp"
 #include "utility/ErrorMacros.hpp"
 namespace dai {
 namespace utilities {
 namespace DetectionParserUtils {
 
-// YOLOv6 R1 predicts raw center/size values for each grid cell.
+namespace {
+
+std::pair<size_t, size_t> getInputSize(const dai::NNData& nnData) {
+    DAI_CHECK(nnData.transformation.has_value(), "NNData has no transformation, so the detection parser cannot get the input image size.");
+    return nnData.transformation->getSize();
+}
+
+}  // namespace
+
 void decodeR1AF(const dai::NNData& nnData,
                 dai::ImgDetections& outDetections,
                 DetectionParserProperties& properties,
@@ -57,7 +60,7 @@ void decodeR1AF(const dai::NNData& nnData,
 
     int inputWidth;
     int inputHeight;
-    std::tie(inputWidth, inputHeight) = nnData.transformation->getSize();
+    std::tie(inputWidth, inputHeight) = getInputSize(nnData);
 
     DAI_CHECK_V(inputHeight > 0 && inputWidth > 0, "Invalid input dimensions: width={}, height={}", inputWidth, inputHeight);
     std::vector<DetectionCandidate> detectionCandidates;
@@ -165,9 +168,6 @@ void decodeR1AF(const dai::NNData& nnData,
     }
 }
 
-/*
-Decode anchor based yolo v3 and v3-Tiny
-*/
 void decodeV3AB(const dai::NNData& nnData,
                 dai::ImgDetections& outDetections,
                 DetectionParserProperties& properties,
@@ -186,7 +186,7 @@ void decodeV3AB(const dai::NNData& nnData,
     const int numClasses = properties.parser.classes;
     int inputWidth;
     int inputHeight;
-    std::tie(inputWidth, inputHeight) = nnData.transformation->getSize();
+    std::tie(inputWidth, inputHeight) = getInputSize(nnData);
     DAI_CHECK_V(
         inputWidth > 0 && inputHeight > 0, "Invalid input dimensions retrieved from NNData transformation. Width: {}, Height: {}", inputWidth, inputHeight);
 
@@ -242,7 +242,7 @@ void decodeV3AB(const dai::NNData& nnData,
                     if(obj < confidenceThr) continue;
 
                     int bestC = 0;
-                    float clsLogit = 0.0f;
+                    float clsLogit = -std::numeric_limits<float>::infinity();
                     for(int c = 0; c < numClasses; ++c) {
                         const float candidateLogit = outputData.get(ch0 + 5 + c, row, col);
                         if(candidateLogit > clsLogit) {
@@ -253,7 +253,6 @@ void decodeV3AB(const dai::NNData& nnData,
                     const float conf = obj * sigmoid(clsLogit);
                     if(conf < confidenceThr) continue;
 
-                    // YOLOv3 decode
                     const float cx = (static_cast<float>(col) + tx) * static_cast<float>(stride);
                     const float cy = (static_cast<float>(row) + ty) * static_cast<float>(stride);
                     const float w_exp = std::exp(tw);
@@ -309,13 +308,8 @@ void decodeV3AB(const dai::NNData& nnData,
         logger->trace("Keypoints decoding.");
         keypointDecode(nnData, keepCandidates, outDetections, properties, logger);
     }
-
-    //
 }
 
-/*
-Decode anchor based networks, e.g., yolo v5, v7, P
-*/
 void decodeV5AB(const dai::NNData& nnData,
                 dai::ImgDetections& outDetections,
                 DetectionParserProperties& properties,
@@ -333,7 +327,7 @@ void decodeV5AB(const dai::NNData& nnData,
     const int numClasses = properties.parser.classes;
     int inputWidth;
     int inputHeight;
-    std::tie(inputWidth, inputHeight) = nnData.transformation->getSize();
+    std::tie(inputWidth, inputHeight) = getInputSize(nnData);
 
     DAI_CHECK_V(
         inputWidth > 0 && inputHeight > 0, "Invalid input dimensions retrieved from NNData transformation. Width: {}, Height: {}", inputWidth, inputHeight);
@@ -401,7 +395,6 @@ void decodeV5AB(const dai::NNData& nnData,
                     const float conf = obj * bestConf;
                     if(conf < confidenceThr) continue;
 
-                    // YOLOv5 decode
                     const float cx = ((tx * 2.0f - 0.5f) + static_cast<float>(col)) * static_cast<float>(stride);
                     const float cy = ((ty * 2.0f - 0.5f) + static_cast<float>(row)) * static_cast<float>(stride);
 
@@ -457,9 +450,6 @@ void decodeV5AB(const dai::NNData& nnData,
     }
 }
 
-/*
-Decode TLBR (top left bottom right) style networks, e.g., yolo v6r2, v8, v10, v11
-*/
 void decodeTLBR(const dai::NNData& nnData,
                 dai::ImgDetections& outDetections,
                 DetectionParserProperties& properties,
@@ -478,7 +468,7 @@ void decodeTLBR(const dai::NNData& nnData,
     int channelSize = numClasses + properties.parser.coordinates + 1;
     int inputWidth;
     int inputHeight;
-    std::tie(inputWidth, inputHeight) = nnData.transformation->getSize();
+    std::tie(inputWidth, inputHeight) = getInputSize(nnData);
     DAI_CHECK_V(
         inputWidth > 0 && inputHeight > 0, "Invalid input dimensions retrieved from NNData transformation. Width: {}, Height: {}", inputWidth, inputHeight);
 
@@ -570,7 +560,6 @@ void decodeTLBR(const dai::NNData& nnData,
     }
 }
 
-// End to end models that directly output TLBR boxes without any anchor, e.g., YOLO26
 void decodeEndToEnd(const dai::NNData& nnData,
                     dai::ImgDetections& outDetections,
                     DetectionParserProperties& properties,
@@ -587,7 +576,7 @@ void decodeEndToEnd(const dai::NNData& nnData,
     int channelSize = numClasses + properties.parser.coordinates + 1;
     int inputWidth;
     int inputHeight;
-    std::tie(inputWidth, inputHeight) = nnData.transformation->getSize();
+    std::tie(inputWidth, inputHeight) = getInputSize(nnData);
 
     DAI_CHECK_V(inputWidth > 0 && inputHeight > 0, "Invalid input dimensions retrieved from NNData transformation.");
 
@@ -745,7 +734,7 @@ bool isTensorOrderValid(dai::TensorInfo& tensorInfo, uint32_t channelSize, std::
     switch(tensorInfo.order) {
         case dai::TensorInfo::StorageOrder::CHW:
             return checkAndFix3DTensorOrder(tensorInfo, 0, channelSize, logger);
-        case dai::TensorInfo::StorageOrder::HWC:  // need to do the same but different ordering
+        case dai::TensorInfo::StorageOrder::HWC:
             return checkAndFix3DTensorOrder(tensorInfo, 2, channelSize, logger);
         case dai::TensorInfo::StorageOrder::HCW:
             return checkAndFix3DTensorOrder(tensorInfo, 1, channelSize, logger);
@@ -833,7 +822,7 @@ void createImgDetections(const std::vector<DetectionCandidate>& detectionCandida
     for(const auto& det : detectionCandidates) {
         dai::ImgDetection detection;
         dai::RotatedRect rotatedRect(dai::Rect(dai::Point2f(det.xmin, det.ymin), dai::Point2f(det.xmax, det.ymax)), 0.0f);
-        detection.setBoundingBox(rotatedRect.normalize(width, height));
+        detection.setBoundingBox(rotatedRect.normalize(width, height), width, height);
         detection.confidence = det.score;
         detection.label = det.label;
         if(det.labelName) {
@@ -849,14 +838,15 @@ void segmentationDecode(const dai::NNData& nnData,
                         dai::ImgDetections& outDetections,
                         DetectionParserProperties& properties,
                         std::shared_ptr<spdlog::async_logger>& logger) {
-    std::pair<int, int> inputSize = nnData.transformation->getSize();
+    std::pair<int, int> inputSize = getInputSize(nnData);
     int inputWidth = inputSize.first;
     int inputHeight = inputSize.second;
 
-    cv::Mat indexMask(inputHeight, inputWidth, CV_8U, cv::Scalar(255));
+    constexpr uint8_t unassigned = 255;  // mask value of pixels without a detection, so at most 255 instances
+    std::vector<std::uint8_t> indexMask(static_cast<size_t>(inputWidth) * static_cast<size_t>(inputHeight), unassigned);
 
     if(detectionCandidates.size() == 0) {
-        outDetections.setCvSegmentationMask(indexMask);
+        outDetections.setSegmentationMask(indexMask, inputWidth, inputHeight);
         return;
     }
 
@@ -873,13 +863,18 @@ void segmentationDecode(const dai::NNData& nnData,
         return;
     }
 
-    NNDataViewer protoValues = NNDataViewer(*nnData.getTensorInfo(protoLayerNames[0]), nnData.data, logger);
+    const std::optional<TensorInfo> protoTensorInfo = nnData.getTensorInfo(protoLayerNames[0]);
+    if(!protoTensorInfo.has_value()) {
+        logger->error("Proto output layer {} has no tensor info. Skipping segmentation decoding.", protoLayerNames[0]);
+        return;
+    }
+    NNDataViewer protoValues = NNDataViewer(*protoTensorInfo, nnData.data, logger);
     if(!protoValues.build()) {
         logger->error("Failed to build NNDataViewer for proto layer {}. Skipping segmentation decoding.", protoLayerNames[0]);
         return;
     }
 
-    TensorInfo protoInfo = *nnData.getTensorInfo(protoLayerNames[0]);
+    TensorInfo protoInfo = *protoTensorInfo;
     int protoWidth = protoInfo.getWidth();
     int protoHeight = protoInfo.getHeight();
     int protoChannels = protoInfo.getChannels();
@@ -887,11 +882,7 @@ void segmentationDecode(const dai::NNData& nnData,
         logger->error("Invalid proto tensor dimensions: channels {}, height {}, width {}.", protoChannels, protoHeight, protoWidth);
         return;
     }
-    int protoWidthScaleFactor = inputWidth / protoWidth;
-    int protoHeightScaleFactor = inputHeight / protoHeight;
-
-    cv::Mat maskUp;
-    cv::Mat maskLow(protoHeight, protoWidth, CV_32F);
+    imgproc::Image maskLow(protoWidth, protoHeight, imgproc::Elem::F32, 1);
 
     dai::NNData& nnDataNonConst = const_cast<dai::NNData&>(nnData);
     xt::xarray<float> protoData = nnDataNonConst.getTensor<float>(protoLayerNames[0], true);
@@ -906,16 +897,18 @@ void segmentationDecode(const dai::NNData& nnData,
     auto maskFromCoeffs = [logger, protoHeight, protoWidth, &maskLow](const Eigen::MatrixXf& protos2d, const Eigen::RowVectorXf& coeffs) -> void {
         DAI_CHECK_V(protos2d.rows() == coeffs.size(), "Mask coefficients size does not match proto channels.");
 
-        Eigen::Map<Eigen::RowVectorXf> logits(maskLow.ptr<float>(), protoHeight * protoWidth);
+        Eigen::Map<Eigen::RowVectorXf> logits(maskLow.view().row<float>(0), protoHeight * protoWidth);
         logits.noalias() = coeffs * protos2d;
-
-        // no need to do sigmoid
-        // logits = (1.0f / (1.0f + (-logits.array()).exp())).matrix();
     };
 
     std::map<int, NNDataViewer> maskValues;
     for(int strideIdx = 0; strideIdx < static_cast<int>(maskLayerNames.size()); ++strideIdx) {
-        auto tensorInfo = *nnData.getTensorInfo(maskLayerNames[strideIdx]);
+        const std::optional<TensorInfo> maskTensorInfo = nnData.getTensorInfo(maskLayerNames[strideIdx]);
+        if(!maskTensorInfo.has_value()) {
+            logger->error("Mask output layer {} has no tensor info. Skipping segmentation decoding.", maskLayerNames[strideIdx]);
+            return;
+        }
+        auto tensorInfo = *maskTensorInfo;
         if(!isTensorOrderValid(tensorInfo, protoChannels, logger)) {
             logger->error(
                 "Mask output layer channels ({}) do not match proto channels ({}). Skipping segmentation decoding.", tensorInfo.getChannels(), protoChannels);
@@ -928,50 +921,46 @@ void segmentationDecode(const dai::NNData& nnData,
         }
     }
 
-    for(size_t i = 0; i < detectionCandidates.size(); ++i) {  // loop over all detections
+    if(detectionCandidates.size() > unassigned) {
+        logger->warn("Segmentation mask holds at most {} instances; the {} lowest-scoring detections (index {} and later) get no mask pixels.",
+                     unassigned,
+                     detectionCandidates.size() - unassigned,
+                     unassigned);
+    }
+    const auto indexView =
+        imgproc::ImageView::wrap(indexMask.data(), indexMask.size(), inputWidth, inputHeight, static_cast<std::int64_t>(inputWidth), imgproc::Elem::U8, 1);
+    imgproc::ResizePlan plan;
+    const size_t maskedCount = std::min<size_t>(detectionCandidates.size(), unassigned);
+    for(size_t i = 0; i < maskedCount; ++i) {
         const auto& c = detectionCandidates[i];
-        const int detIdx = static_cast<int>(i);  // index in outDetections list
 
         NNDataViewer& mask = maskValues.at(c.headIndex);
         for(int ch = 0; ch < protoChannels; ++ch) {
             coeffs(ch) = mask.get(ch, c.rowIndex, c.columnIndex);
         }
         // TODO (aljaz) perform operations on ROI only instead of the full resolution
-        // Eigen::MatrixXf roiMatrix = protoMatrix.block(0, y0 * protoWidth + x0, protoChannels, (y1 - y0) * (x1 - x0));
 
         maskFromCoeffs(protoMatrix, coeffs);
 
-        int x0 = std::clamp(static_cast<int>(std::floor(c.xmin)), 0, inputWidth - 1);
-        int y0 = std::clamp(static_cast<int>(std::floor(c.ymin)), 0, inputHeight - 1);
+        int x0 = std::clamp(static_cast<int>(std::floor(c.xmin)), 0, inputWidth);
+        int y0 = std::clamp(static_cast<int>(std::floor(c.ymin)), 0, inputHeight);
         int x1 = std::clamp(static_cast<int>(std::ceil(c.xmax)), 0, inputWidth);
         int y1 = std::clamp(static_cast<int>(std::ceil(c.ymax)), 0, inputHeight);
 
         if(x1 <= x0 || y1 <= y0) continue;
-        const cv::Rect roi(x0, y0, x1 - x0, y1 - y0);
+        const imgproc::RectI roi{x0, y0, x1 - x0, y1 - y0};
 
-        int protoX0 = x0 / protoWidthScaleFactor;
-        int protoY0 = y0 / protoHeightScaleFactor;
-        int protoX1 = x1 / protoWidthScaleFactor;
-        int protoY1 = y1 / protoHeightScaleFactor;
-        const cv::Rect protoROI(protoX0, protoY0, protoX1 - protoX0, protoY1 - protoY0);
+        int protoX0 = x0 * protoWidth / inputWidth;
+        int protoY0 = y0 * protoHeight / inputHeight;
+        int protoX1 = std::max(x1 * protoWidth / inputWidth, protoX0 + 1);  // a box inside one proto cell still reads that cell
+        int protoY1 = std::max(y1 * protoHeight / inputHeight, protoY0 + 1);
+        const imgproc::RectI protoROI{protoX0, protoY0, protoX1 - protoX0, protoY1 - protoY0};
 
-        cv::Mat roiProb;
-        cv::resize(maskLow(protoROI), roiProb, roi.size(), 0, 0, cv::INTER_LINEAR);
-
-        // Threshold & paint only unassigned pixels
-        cv::Mat roiBin;
-        cv::compare(roiProb, 0.0, roiBin, cv::CMP_GT);
-        cv::Mat roiOut = indexMask(roi);
-        cv::Mat unassigned;
-        cv::compare(roiOut, 255, unassigned, cv::CMP_EQ);
-        cv::Mat paintMask;
-        cv::bitwise_and(roiBin, unassigned, paintMask);
-
-        const uint8_t value = static_cast<uint8_t>(std::min(detIdx, 254));
-        roiOut.setTo(value, paintMask);
+        plan.prepare(protoROI.size(), roi.size(), imgproc::Elem::F32, 1, imgproc::Interp::Linear);
+        imgproc::paintMask(plan, maskLow.view().roi(protoROI), indexView.roi(roi), unassigned, static_cast<uint8_t>(i));
     }
 
-    outDetections.setCvSegmentationMask(indexMask);
+    outDetections.setSegmentationMask(indexMask, inputWidth, inputHeight);
 }
 #endif
 
@@ -985,7 +974,7 @@ void keypointDecode(const dai::NNData& nnData,
 
     int inputWidth;
     int inputHeight;
-    std::tie(inputWidth, inputHeight) = nnData.transformation->getSize();
+    std::tie(inputWidth, inputHeight) = getInputSize(nnData);
 
     auto yoloLayerNames = resolveLayerNames(nnData, properties.parser.outputNamesToUse, "_yolo");
 
@@ -1008,7 +997,7 @@ void keypointDecode(const dai::NNData& nnData,
     std::map<int, NNDataViewer> keypointValues;
     for(int strideIdx = 0; strideIdx < static_cast<int>(kptsLayerNames.size()); ++strideIdx) {
         auto tensorInfo = *nnData.getTensorInfo(kptsLayerNames[strideIdx]);
-        if(!isTensorOrderValid(tensorInfo, nKeypoints * 3, logger)) {  // each keypoint has x, y, conf
+        if(!isTensorOrderValid(tensorInfo, nKeypoints * 3, logger)) {
             logger->error(
                 "Keypoint output layer has channel dimension size {} but expected size is 3 * number of keypoints ({}) because each keypoint has x, y, and "
                 "confidence values. Skipping keypoints decoding.",
@@ -1036,10 +1025,6 @@ void keypointDecode(const dai::NNData& nnData,
         for(int k = 0; k < nKeypoints; ++k) {
             int base = 3 * k;
 
-            // keypointValues tensor storage order HWC
-            //  H == 0
-            //  W == flattened spatial dimensions of row x col of the feature map
-            //  C == 51 == 17 * 3 (x, y, conf for each keypoint)
             float x = std::clamp(keypointMask.get(base + 0, 0, flattenedIndex) / inputWidth, 0.0f, 1.0f);
             float y = std::clamp(keypointMask.get(base + 1, 0, flattenedIndex) / inputHeight, 0.0f, 1.0f);
             float conf = 1.f / (1.f + std::exp(-(keypointMask.get(base + 2, 0, flattenedIndex))));

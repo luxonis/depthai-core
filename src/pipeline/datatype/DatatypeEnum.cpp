@@ -1,8 +1,6 @@
 #include "pipeline/datatype/DatatypeEnum.hpp"
 
-#include <functional>
 #include <stdexcept>
-#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -27,6 +25,7 @@ const std::unordered_map<DatatypeEnum, std::vector<DatatypeEnum>> hierarchy = {
          DatatypeEnum::SpatialLocationCalculatorConfig,
          DatatypeEnum::SegmentationParserConfig,
          DatatypeEnum::DetectionParserConfig,
+         DatatypeEnum::SyncConfig,
          DatatypeEnum::SpatialLocationCalculatorData,
          DatatypeEnum::EdgeDetectorConfig,
          DatatypeEnum::Tracklets,
@@ -86,6 +85,8 @@ const std::unordered_map<DatatypeEnum, std::vector<DatatypeEnum>> hierarchy = {
          DatatypeEnum::XFeatMonoParserConfig,
          DatatypeEnum::XFeatStereoParserConfig,
          DatatypeEnum::Odometry,
+         DatatypeEnum::RecordControl,
+         DatatypeEnum::RecordStatus,
      }},
     {DatatypeEnum::Buffer,
      {
@@ -105,6 +106,7 @@ const std::unordered_map<DatatypeEnum, std::vector<DatatypeEnum>> hierarchy = {
          DatatypeEnum::SpatialLocationCalculatorConfig,
          DatatypeEnum::SegmentationParserConfig,
          DatatypeEnum::DetectionParserConfig,
+         DatatypeEnum::SyncConfig,
          DatatypeEnum::SpatialLocationCalculatorData,
          DatatypeEnum::EdgeDetectorConfig,
          DatatypeEnum::Tracklets,
@@ -165,6 +167,8 @@ const std::unordered_map<DatatypeEnum, std::vector<DatatypeEnum>> hierarchy = {
          DatatypeEnum::XFeatMonoParserConfig,
          DatatypeEnum::XFeatStereoParserConfig,
          DatatypeEnum::Odometry,
+         DatatypeEnum::RecordControl,
+         DatatypeEnum::RecordStatus,
      }},
     {DatatypeEnum::Transformable,
      {
@@ -197,6 +201,7 @@ const std::unordered_map<DatatypeEnum, std::vector<DatatypeEnum>> hierarchy = {
     {DatatypeEnum::SpatialLocationCalculatorData, {}},
     {DatatypeEnum::SegmentationParserConfig, {}},
     {DatatypeEnum::DetectionParserConfig, {}},
+    {DatatypeEnum::SyncConfig, {}},
     {DatatypeEnum::EdgeDetectorConfig, {}},
     {DatatypeEnum::Tracklets, {}},
     {DatatypeEnum::IMUData, {}},
@@ -256,10 +261,11 @@ const std::unordered_map<DatatypeEnum, std::vector<DatatypeEnum>> hierarchy = {
     {DatatypeEnum::MapOutputParserConfig, {}},
     {DatatypeEnum::XFeatMonoParserConfig, {}},
     {DatatypeEnum::XFeatStereoParserConfig, {}},
+    {DatatypeEnum::RecordControl, {}},
+    {DatatypeEnum::RecordStatus, {}},
 };
 
 bool isDatatypeSubclassOf(DatatypeEnum parent, DatatypeEnum children) {
-    // Check if parent is in hierarchy
     if(hierarchy.find(parent) == hierarchy.end()) {
         throw std::invalid_argument("Parent datatype not found in hierarchy");
     }

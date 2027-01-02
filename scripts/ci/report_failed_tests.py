@@ -30,27 +30,22 @@ def getGithubRefUrl(ref: str) -> str:
     if clean_ref.upper() == "HEAD":
         return ""
 
-    # 1. Handle Pull Requests (refs/pull/<pr_number>/merge or /head)
     pr_match = re.match(r"^refs/pull/(\d+)/(?:merge|head)$", ref)
     if pr_match:
         pr_number = pr_match.group(1)
         return f"pull/{pr_number}"
 
-    # Helper function to match quote(s, safe='') in JavaScript's encodeURIComponent
     def encode_ref_path(path: str) -> str:
         return "/".join(quote(segment, safe="") for segment in path.split("/"))
 
-    # 2. Handle standard branch refs (refs/heads/<branch_name>)
     if ref.startswith("refs/heads/"):
         branch_name = ref[len("refs/heads/") :]
         return f"tree/{encode_ref_path(branch_name)}"
 
-    # 3. Handle tag refs (refs/tags/<tag_name>)
     if ref.startswith("refs/tags/"):
         tag_name = ref[len("refs/tags/") :]
         return f"releases/tag/{encode_ref_path(tag_name)}"
 
-    # 4. Fallback for Commit SHAs or un-prefixed custom refs
     return encode_ref_path(ref)
 
 def statusToEmoji(status):
@@ -94,7 +89,22 @@ join(
     history = list(map(lambda r: r.records, got))
     return history
 
-def writeTestHistory(history):
+def hasTestResults(ref) -> bool:
+    got = read_api.query(f'''
+from(bucket: "{bucket}")
+    |> range(start: 0, stop: time(v: "2262-01-01T01:01:01.999Z"))
+    |> filter(fn: (r) =>
+        r._measurement == "test" and
+        r._field == "status" and
+        r.GITHUB_REF == "{ref}" and
+        r.workflow == "{GITHUB_WORKFLOW}" and
+        r.GITHUB_RUN_ID == "{GITHUB_RUN_ID}"
+    )
+    |> group()
+    |> limit(n: 1)''', org=org)
+    return any(len(r.records) > 0 for r in got)
+
+def writeTestHistory(history, hasResults, jobResults):
     tableBlock = {
         "type": "section",
         "text": {
@@ -102,9 +112,13 @@ def writeTestHistory(history):
             "text": "All test passed! :white_check_mark:"
         }
     }
-    allPassed = True
+    nonSucceededJobs = [
+        (name, result)
+        for name, result in jobResults.items()
+        if result and result != "success"
+    ]
+    allPassed = len(history) == 0 and hasResults and len(nonSucceededJobs) == 0
     if len(history) > 0:
-        allPassed = False
         tableRows = []
         headerRow: list[dict] = []
         columnsDict = {}
@@ -168,6 +182,20 @@ def writeTestHistory(history):
             "type": "table",
             "rows": tableRows
         }
+    elif not allPassed:
+        lines = []
+        if not hasResults:
+            lines.append("No test results were recorded for this run.")
+        if nonSucceededJobs:
+            lines.append("Jobs that did not succeed:")
+            lines.extend(f"- `{name}`: {result}" for name, result in nonSucceededJobs)
+        tableBlock = {
+            "type": "section",
+            "text": {
+                "type": "mrkdwn",
+                "text": "\n".join(lines)
+            }
+        }
     titleBlock = {
         "type": "header",
         "text": {
@@ -194,4 +222,6 @@ Run: <https://github.com/luxonis/depthai-core/actions/runs/{GITHUB_RUN_ID}|{GITH
     return json.dump(ret, fp=open(sys.argv[1], mode='w'))
 
 history = getTestHistory(GITHUB_REF)
-writeTestHistory(history)
+hasResults = len(history) > 0 or hasTestResults(GITHUB_REF)
+jobResults = json.loads(os.getenv("JOB_RESULTS") or "{}")
+writeTestHistory(history, hasResults, jobResults)

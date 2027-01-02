@@ -10,7 +10,6 @@ namespace dai {
 
 class ThreadedNode : public Node {
     friend class PipelineImpl;
-    friend class utility::PipelineImplHelper;
 
    private:
     JoiningThread thread;
@@ -40,15 +39,12 @@ class ThreadedNode : public Node {
      */
     virtual void onStop() {}
 
-    // override the following methods
     void start() override;
     void wait() override;
     void stop() override;
 
-    // virtual 'run' method
     virtual void run() = 0;
 
-    // check if still running
     bool isRunning() const;
 
     bool mainLoop();

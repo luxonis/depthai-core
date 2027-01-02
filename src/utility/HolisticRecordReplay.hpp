@@ -1,3 +1,5 @@
+#pragma once
+
 #include <filesystem>
 #include <string>
 
@@ -22,8 +24,9 @@ bool setupHolisticReplay(Pipeline pipeline,
                          std::filesystem::path replayPath,
                          const std::string& deviceId,
                          RecordConfig& recordConfig,
-                         std::unordered_map<std::string, std::filesystem::path>& outFilenames,
-                         bool legacy = false);
+                         std::filesystem::path& scratch,
+                         bool legacy = false,
+                         std::optional<HolisticReplayOnEnd> onEnd = std::nullopt);
 #endif
 
 }  // namespace utility

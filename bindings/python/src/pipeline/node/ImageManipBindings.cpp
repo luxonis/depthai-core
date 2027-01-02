@@ -1,36 +1,21 @@
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/ImageManip.hpp"
 
 void bind_imagemanip(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     using namespace dai::node;
 
-    // Node and Properties declare upfront
     py::class_<ImageManipProperties, std::shared_ptr<ImageManipProperties>> imageManipProperties(m, "ImageManipProperties", DOC(dai, ImageManipProperties));
     auto imageManip = ADD_NODE(ImageManip);
+    py::enum_<ImageManipProperties::Backend> backend(imageManipProperties, "Backend");
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
+    bindNext(m, pCallstack);
 
-    // Properties
     py::enum_<ImageManipProperties::PerformanceMode> perfMode(imageManipProperties, "PerformanceMode");
     perfMode.value("BALANCED", ImageManipProperties::PerformanceMode::BALANCED)
         .value("PERFORMANCE", ImageManipProperties::PerformanceMode::PERFORMANCE)
         .value("LOW_POWER", ImageManipProperties::PerformanceMode::LOW_POWER);
 
-    py::enum_<ImageManipProperties::Backend> backend(imageManipProperties, "Backend");
     backend.value("HW", ImageManipProperties::Backend::HW)
         .value("CPU", ImageManipProperties::Backend::CPU)
         .value("GPU", ImageManipProperties::Backend::GPU)
@@ -46,7 +31,6 @@ void bind_imagemanip(pybind11::module& m, void* pCallstack) {
     imageManip.attr("PerformanceMode") = perfMode;
     imageManip.attr("Backend") = backend;
 
-    // ImageManip Node
     imageManip.def_readonly("inputConfig", &ImageManip::inputConfig, DOC(dai, node, ImageManip, inputConfig))
         .def_readonly("inputImage", &ImageManip::inputImage, DOC(dai, node, ImageManip, inputImage))
         .def_readonly("out", &ImageManip::out, DOC(dai, node, ImageManip, out))
@@ -58,6 +42,5 @@ void bind_imagemanip(pybind11::module& m, void* pCallstack) {
         .def("setMaxOutputFrameSize", &ImageManip::setMaxOutputFrameSize, DOC(dai, node, ImageManip, setMaxOutputFrameSize))
         .def("setMaxPoolSize", &ImageManip::setMaxPoolSize, DOC(dai, node, ImageManip, setMaxPoolSize));
 
-    // Properties alias
     daiNodeModule.attr("ImageManip").attr("Properties") = imageManipProperties;
 }

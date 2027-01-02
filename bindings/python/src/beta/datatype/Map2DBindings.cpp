@@ -1,26 +1,15 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-#include <pybind11/stl.h>
-
 #include <cstring>
 
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/Map2D.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_beta_map2d(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
     auto betaModule = m.def_submodule("beta", "Experimental APIs");
-    py::class_<beta::Map2D, Py<beta::Map2D>, Buffer, Transformable, std::shared_ptr<beta::Map2D>> map2D(betaModule, "Map2D", DOC(dai, beta, Map2D));
+    py::class_<beta::Map2D, Py<beta::Map2D>, Buffer, Transformable, py::smart_holder> map2D(betaModule, "Map2D", DOC(dai, beta, Map2D));
 
-    ///////////////////////////////////////////////////////////////////////
-    // Callstack handling
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
-    ///////////////////////////////////////////////////////////////////////
+    bindNext(m, pCallstack);
 
     map2D.def(py::init<>())
         .def("__repr__", &beta::Map2D::str)

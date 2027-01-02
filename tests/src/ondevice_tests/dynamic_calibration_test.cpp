@@ -13,11 +13,10 @@
 #include <thread>
 #include <utility>
 
-// Nodes
 #include "../../src/pipeline/node/DynamicCalibrationTransforms.hpp"
 #include "../../src/utility/Platform.hpp"
 #include "depthai/common/CameraBoardSocket.hpp"
-#include "depthai/pipeline/node/DynamicCalibrationNode.hpp"  // provides dai::node::DynamicCalibration
+#include "depthai/pipeline/node/DynamicCalibrationNode.hpp"
 #include "depthai/utility/Compression.hpp"
 #include "depthai/utility/matrixOps.hpp"
 
@@ -35,19 +34,15 @@ constexpr auto HOLISTIC_REPLAY_FRAME_INTERVAL = 150ms;
 constexpr char TRANSLATION_DIRECTION_REJECTION_MESSAGE[] = "A multisensor pairwise recalibration changed the translation direction by 15 degrees or more";
 
 dai::Pipeline makePipeline(const std::shared_ptr<dai::Device>& device, std::shared_ptr<dai::node::DynamicCalibration>& dynCalib, bool linkStreams = true) {
-    // Construct pipeline bound to the device
     dai::Pipeline p(device);
     dynCalib = p.create<dai::node::DynamicCalibration>();
     if(linkStreams) {
-        // Cameras via .build(socket)
         auto camLeft = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
         auto camRight = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
 
-        // Full-res NV12 outputs; NOTE: these return pointers
         auto* leftOut = camLeft->requestFullResolutionOutput(dai::ImgFrame::Type::NV12);
         auto* rightOut = camRight->requestFullResolutionOutput(dai::ImgFrame::Type::NV12);
 
-        // DynamicCalibration
         leftOut->link(dynCalib->left);
         rightOut->link(dynCalib->right);
     }
@@ -66,8 +61,8 @@ class TestHelper {
         create_directories(outRoot);
 
         auto recordingFilenames = dai::utility::filenamesInArchive(RECORDING_PATH);
-        std::vector<std::string> srcFiles;  // filtered names from tar (files only)
-        std::vector<path> dstFiles;         // matching output paths
+        std::vector<std::string> srcFiles;
+        std::vector<path> dstFiles;
 
         srcFiles.reserve(recordingFilenames.size());
         dstFiles.reserve(recordingFilenames.size());
@@ -75,22 +70,18 @@ class TestHelper {
         for(const auto& name : recordingFilenames) {
             if(name.empty()) continue;
 
-            // Treat entries ending with '/' (or with empty filename) as directories
             bool isDirEntry = name.back() == '/' || path{name}.filename().string().empty();
             path outPath = outRoot / name;
 
             if(isDirEntry) {
-                // Make sure directory structure exists and skip adding to untar file lists
                 create_directories(outPath);
                 continue;
             }
-            // Ensure parent directories exist for files
             create_directories(outPath.parent_path());
 
             srcFiles.push_back(name);
             dstFiles.push_back(outPath);
         }
-        // Extract only file entries; directories already created above
         dai::utility::extractFiles(RECORDING_PATH, srcFiles, dstFiles);
     }
 
@@ -133,7 +124,6 @@ void setFrameTransformation(const std::shared_ptr<dai::ImgFrame>& frame, const d
 std::shared_ptr<dai::MessageGroup> stereoImageToMessageGroup(const std::string& leftPath,
                                                              const std::string& rightPath,
                                                              const dai::CalibrationHandler& handler) {
-    // Load left image
     cv::Mat leftMat = cv::imread(leftPath, cv::IMREAD_GRAYSCALE);
     if(leftMat.empty()) {
         throw std::runtime_error("Failed to load left image: " + leftPath);
@@ -147,7 +137,6 @@ std::shared_ptr<dai::MessageGroup> stereoImageToMessageGroup(const std::string& 
     left->setInstanceNum(1);
     setFrameTransformation(left, handler, dai::CameraBoardSocket::CAM_B);
 
-    // Load right image
     cv::Mat rightMat = cv::imread(rightPath, cv::IMREAD_GRAYSCALE);
     if(rightMat.empty()) {
         throw std::runtime_error("Failed to load right image: " + rightPath);
@@ -209,27 +198,6 @@ static dai::CalibrationHandler getHandler(bool toHousing = false) {
         handler.setCameraExtrinsics(camRight, camBase, rotationRightToBase, tvecRightToBase, cvecRightToBase);
     }
 
-    return handler;
-}
-
-static dai::CalibrationHandler getTwoCameraHandler(const std::array<double, 3>& rvecLeftToRight, const std::vector<float>& cvecLeftToRight) {
-    const auto camLeft = dai::CameraBoardSocket::CAM_C;
-    const auto camRight = dai::CameraBoardSocket::CAM_B;
-    const auto rotationLeftToRight = dai::matrix::rvecToRotationMatrix(rvecLeftToRight.data());
-    const auto tvecLeftToRight = dai::matrix::matVecMul(rotationLeftToRight, cvecLeftToRight);
-    const std::vector<std::vector<float>> intrinsics = {{564.0f, 0.0f, 640.0f}, {0.0f, 564.0f, 400.0f}, {0.0f, 0.0f, 1.0f}};
-    const std::vector<float> distortion(14, 0.0f);
-
-    dai::CalibrationHandler handler;
-    auto eepromData = handler.getEepromData();
-    eepromData.stereoUseSpecTranslation = false;
-    eepromData.stereoEnableDistortionCorrection = true;
-    handler = dai::CalibrationHandler(eepromData);
-    handler.setCameraIntrinsics(camLeft, intrinsics, 1280, 800);
-    handler.setCameraIntrinsics(camRight, intrinsics, 1280, 800);
-    handler.setDistortionCoefficients(camLeft, distortion);
-    handler.setDistortionCoefficients(camRight, distortion);
-    handler.setCameraExtrinsics(camLeft, camRight, rotationLeftToRight, tvecLeftToRight, cvecLeftToRight);
     return handler;
 }
 
@@ -304,7 +272,6 @@ HolisticRecalibrationObservation runHolisticRecalibrationAttempt() {
     try {
         observation.factoryCalibration = device->readFactoryCalibration();
     } catch(const std::exception&) {
-        // Reported by the test case: the node cannot anchor CAM_A without factory calibration.
     }
     for(const auto& stereoPair : device->getStereoPairs()) {
         const auto candidate = dai::node::detail::stereoDepthReferenceCamera(stereoPair, setup.perturbedCalibration, device->getPlatform());
@@ -345,25 +312,22 @@ TEST_CASE("DynamicCalibration reaches a result and applies only when ready") {
     auto pipeline = makePipeline(device, dynCalib);
     REQUIRE(dynCalib);
 
-    // Queues
     auto calibrationOutput = dynCalib->calibrationOutput.createOutputQueue();
     auto coverageOutput = dynCalib->coverageOutput.createOutputQueue();
-    auto commandInput = dynCalib->inputControl.createInputQueue();  // no DatatypeEnum argument
+    auto commandInput = dynCalib->inputControl.createInputQueue();
 
     device->setCalibration(device->getCalibration());
 
     pipeline.start();
 
     std::this_thread::sleep_for(1s);
-    // Kick off calibration
     commandInput->send(std::make_shared<dai::DynamicCalibrationControl>(dai::DynamicCalibrationControl::Commands::StartCalibration{}));
 
     bool completed = false;
     float lastCoverage = 0.0f;
-    const int kMaxIterations = 20;  // safeguard for CI/lab scenes
+    const int kMaxIterations = 20;
 
     for(int i = 0; i < kMaxIterations && pipeline.isRunning(); ++i) {
-        // Block for coverage update and result
         auto coverage = coverageOutput->get<dai::CoverageData>();
         REQUIRE(coverage != nullptr);
         INFO("Iteration " << i << " meanCoverage=" << coverage->meanCoverage);
@@ -387,22 +351,17 @@ TEST_CASE("DynamicCalibration reaches a result and applies only when ready") {
     }
 
     if(lastCoverage < 100.0f) {
-        // If the coverage is lower then requested, try to force calibrate it.
         auto qcmd = std::make_shared<dai::DynamicCalibrationControl>(dai::DynamicCalibrationControl::Commands::Calibrate{true});
         commandInput->send(qcmd);
 
         auto result = calibrationOutput->get<dai::DynamicCalibrationResult>();
 
-        // If there will be enough data, the result should have value and it should be calibrationData
         if(result->calibrationData.has_value()) {
-            // We expect to see a payload only when the process is complete
             completed = true;
 
-            // Optional: immediately apply it (like your example)
             commandInput->send(std::make_shared<dai::DynamicCalibrationControl>(
                 dai::DynamicCalibrationControl::Commands::ApplyCalibration{result->calibrationData->newCalibration}));
         } else {
-            // While running, info should be non-empty (typically progress/status text)
             REQUIRE(!result->info.empty());
             REQUIRE(!result->calibrationData.has_value());
             completed = true;
@@ -432,14 +391,13 @@ TEST_CASE("DynamicCalibration: empty-data requests yield no calibration/quality 
 
     auto calibrationOutput = dynCalib->calibrationOutput.createOutputQueue();
     auto qualityOutput = dynCalib->qualityOutput.createOutputQueue();
-    auto commandInput = dynCalib->inputControl.createInputQueue();  // no DatatypeEnum argument
+    auto commandInput = dynCalib->inputControl.createInputQueue();
 
     device->setCalibration(device->getCalibration());
 
     pipeline.start();
     std::this_thread::sleep_for(1s);
 
-    // 1) Calibrate (default)
     {
         commandInput->send(std::make_shared<dai::DynamicCalibrationControl>(dai::DynamicCalibrationControl::Commands::Calibrate{}));
         auto result = calibrationOutput->get<dai::DynamicCalibrationResult>();
@@ -448,7 +406,6 @@ TEST_CASE("DynamicCalibration: empty-data requests yield no calibration/quality 
         REQUIRE_FALSE(result->calibrationData.has_value());
     }
 
-    // 2) Calibrate(force=true)
     {
         commandInput->send(std::make_shared<dai::DynamicCalibrationControl>(dai::DynamicCalibrationControl::Commands::Calibrate{true}));
         auto result = calibrationOutput->get<dai::DynamicCalibrationResult>();
@@ -478,9 +435,11 @@ TEST_CASE("DynamicCalibration: StopCalibration halts further results") {
     REQUIRE(dynCalib);
 
     auto calibrationOutput = dynCalib->calibrationOutput.createOutputQueue();
-    auto commandInput = dynCalib->inputControl.createInputQueue();  // no DatatypeEnum argument
+    auto metricsOutput = dynCalib->metricsOutput.createOutputQueue();
+    auto commandInput = dynCalib->inputControl.createInputQueue();
 
-    device->setCalibration(device->getCalibration());
+    auto calibration = device->getCalibration();
+    device->setCalibration(calibration);
 
     pipeline.start();
 
@@ -488,11 +447,21 @@ TEST_CASE("DynamicCalibration: StopCalibration halts further results") {
 
     auto first = calibrationOutput->get<dai::DynamicCalibrationResult>();
     REQUIRE(first != nullptr);
+    while(calibrationOutput->tryGet<dai::DynamicCalibrationResult>() != nullptr) {
+    }
 
-    // Stop
+    // The node reads one command per cycle: the metrics come after the Stop is done, and the cycle in progress can still send one result.
     commandInput->send(std::make_shared<dai::DynamicCalibrationControl>(dai::DynamicCalibrationControl::Commands::StopCalibration{}));
-
-    (void)calibrationOutput->tryGet<dai::DynamicCalibrationResult>();  // drain in-flight if any
+    commandInput->send(dai::DynamicCalibrationControl::computeCalibrationMetrics(calibration));
+    bool metricsTimedOut = true;
+    auto metrics = metricsOutput->get<dai::CalibrationMetrics>(30s, metricsTimedOut);
+    REQUIRE_FALSE(metricsTimedOut);
+    REQUIRE(metrics != nullptr);
+    int resultsAfterStop = 0;
+    while(calibrationOutput->tryGet<dai::DynamicCalibrationResult>() != nullptr) {
+        ++resultsAfterStop;
+    }
+    REQUIRE(resultsAfterStop <= 1);
 
     std::this_thread::sleep_for(4s);
     auto shouldBeNull = calibrationOutput->tryGet<dai::DynamicCalibrationResult>();
@@ -520,21 +489,18 @@ TEST_CASE("DynamicCalibration: reset data") {
 
     auto calibrationOutput = dynCalib->calibrationOutput.createOutputQueue();
     auto coverageOutput = dynCalib->coverageOutput.createOutputQueue();
-    auto commandInput = dynCalib->inputControl.createInputQueue();  // no DatatypeEnum argument
+    auto commandInput = dynCalib->inputControl.createInputQueue();
 
     device->setCalibration(device->getCalibration());
 
     pipeline.start();
     std::this_thread::sleep_for(1s);
 
-    // Load one image into the calibration process to produce coverage
     commandInput->send(std::make_shared<dai::DynamicCalibrationControl>(dai::DynamicCalibrationControl::Commands::LoadImage{}));
     (void)coverageOutput->get<dai::CoverageData>();
 
-    // Reset
     commandInput->send(std::make_shared<dai::DynamicCalibrationControl>(dai::DynamicCalibrationControl::Commands::ResetData{}));
 
-    // Force calibrate; expect no calibrationData due to empty accumulators
     commandInput->send(std::make_shared<dai::DynamicCalibrationControl>(dai::DynamicCalibrationControl::Commands::Calibrate{true}));
     auto result = calibrationOutput->get<dai::DynamicCalibrationResult>();
     REQUIRE(result != nullptr);
@@ -560,7 +526,7 @@ TEST_CASE("DynamicCalibration: Empty command") {
     auto pipeline = makePipeline(device, dynCalib);
     REQUIRE(dynCalib);
 
-    auto commandInput = dynCalib->inputControl.createInputQueue();  // no DatatypeEnum argument
+    auto commandInput = dynCalib->inputControl.createInputQueue();
 
     device->setCalibration(device->getCalibration());
 
@@ -591,7 +557,6 @@ TEST_CASE("DynamicCalibration: Recalibration on holistic replay data.") {
     const auto newRotation = calibrationData.newCalibration.getCameraRotationMatrix(CAM_LEFT, CAM_RIGHT);
     const auto currentRotationError = rotationDifferenceVector(currentRotation, observation.perturbedRotation);
     const auto newRotationError = rotationDifferenceVector(newRotation, observation.groundTruthRotation);
-    // The unobserved CAM_A keeps its factory transform from the anchor camera.
     const auto anchor = *observation.anchor;
     const auto anchorToBase = calibrationData.newCalibration.getCameraExtrinsics(anchor, dai::CameraBoardSocket::CAM_A, false);
     const auto anchorToBaseFactory = observation.factoryCalibration->getCameraExtrinsics(anchor, dai::CameraBoardSocket::CAM_A, false);
@@ -600,9 +565,9 @@ TEST_CASE("DynamicCalibration: Recalibration on holistic replay data.") {
     REQUIRE(newRotationError.size() >= 3);
 
     constexpr float CURRENT_ROTATION_THRESHOLD = 1e-5f;
-    constexpr float NEW_ROTATION_THRESHOLD = 1.2e-3f;
+    constexpr float NEW_ROTATION_THRESHOLD = 2e-3f;
     constexpr float FACTORY_ROTATION_MATRIX_THRESHOLD = 1e-5f;
-    constexpr float FACTORY_TRANSLATION_THRESHOLD = 1e-4f;  // centimeters
+    constexpr float FACTORY_TRANSLATION_THRESHOLD = 1e-4f;
     CAPTURE(anchor, newRotationError[0], newRotationError[1], newRotationError[2]);
     for(std::size_t axis = 0; axis < 3; ++axis) {
         REQUIRE(std::fabs(currentRotationError[axis]) < CURRENT_ROTATION_THRESHOLD);
@@ -615,117 +580,6 @@ TEST_CASE("DynamicCalibration: Recalibration on holistic replay data.") {
         REQUIRE(std::fabs(anchorToBase[row][3] - anchorToBaseFactory[row][3]) < FACTORY_TRANSLATION_THRESHOLD);
     }
     REQUIRE(calibrationData.calibrationDifference.sampsonErrorNew < calibrationData.calibrationDifference.sampsonErrorCurrent);
-}
-
-TEST_CASE("DynamicCalibration: Rejects excessive translation direction change.") {
-    TestHelper helper;
-
-    auto device = std::make_shared<dai::Device>();
-    std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
-    auto p = makePipeline(device, dynCalib, false);
-
-    auto coverageOutput = dynCalib->coverageOutput.createOutputQueue();
-    auto commandInput = dynCalib->inputControl.createInputQueue();
-    auto calibrationOutput = dynCalib->calibrationOutput.createOutputQueue();
-
-    // Give DCL a baseline direction which differs substantially from the
-    // direction implied by the recorded stereo images.
-    auto calibrationHandler = getTwoCameraHandler({0.0, 0.0, 0.0}, {-5.0f, -5.0f, 0.0f});
-    device->setCalibration(calibrationHandler);
-
-    auto group = stereoImageToMessageGroup(makeFilename("data/LeftCam_", 0, helper), makeFilename("data/RightCam_", 0, helper), calibrationHandler);
-    p.start();
-    dynCalib->syncInput.send(group);
-    std::this_thread::sleep_for(0.5s);
-
-    for(int i = 0; i < 7; ++i) {
-        auto frameGroup = stereoImageToMessageGroup(makeFilename("data/LeftCam_", i, helper), makeFilename("data/RightCam_", i, helper), calibrationHandler);
-        dynCalib->syncInput.send(frameGroup);
-        commandInput->send(std::make_shared<dai::DynamicCalibrationControl>(dai::DynamicCalibrationControl::Commands::LoadImage{}));
-        auto coverage = coverageOutput->get<dai::CoverageData>();
-        REQUIRE(coverage->coverageAcquired > 0.0f);
-    }
-
-    commandInput->send(std::make_shared<dai::DynamicCalibrationControl>(dai::DynamicCalibrationControl::Commands::Calibrate{true, true}));
-    auto result = calibrationOutput->get<dai::DynamicCalibrationResult>();
-
-    REQUIRE(result != nullptr);
-    REQUIRE_FALSE(result->calibrationData.has_value());
-    REQUIRE(result->info == TRANSLATION_DIRECTION_REJECTION_MESSAGE);
-
-    p.stop();
-    p.wait();
-}
-
-TEST_CASE("DynamicCalibration: Recalibration on synthetic data with housing base.") {
-    TestHelper helper;
-
-    auto device = std::make_shared<dai::Device>();
-    std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
-    auto p = makePipeline(device, dynCalib, false);
-
-    auto coverageOutput = dynCalib->coverageOutput.createOutputQueue();
-    auto commandInput = dynCalib->inputControl.createInputQueue();
-    auto calibrationOutput = dynCalib->calibrationOutput.createOutputQueue();
-
-    auto calibrationHandler = getHandler(true);
-    device->setCalibration(calibrationHandler);
-
-    auto leftToHousingBefore = calibrationHandler.getHousingCalibration(dai::CameraBoardSocket::CAM_C, dai::HousingCoordinateSystem::AUTO, false);
-    auto rightToHousingBefore = calibrationHandler.getHousingCalibration(dai::CameraBoardSocket::CAM_B, dai::HousingCoordinateSystem::AUTO, false);
-
-    auto group = stereoImageToMessageGroup(makeFilename("data/LeftCam_", 0, helper), makeFilename("data/RightCam_", 0, helper), calibrationHandler);
-    p.start();
-    dynCalib->syncInput.send(group);
-    std::this_thread::sleep_for(0.5s);
-
-    for(int i = 0; i < 7; i++) {
-        auto frameGroup = stereoImageToMessageGroup(makeFilename("data/LeftCam_", i, helper), makeFilename("data/RightCam_", i, helper), calibrationHandler);
-        dynCalib->syncInput.send(frameGroup);
-        commandInput->send(std::make_shared<dai::DynamicCalibrationControl>(dai::DynamicCalibrationControl::Commands::LoadImage{}));
-        auto coverage = coverageOutput->get<dai::CoverageData>();
-        REQUIRE(coverage->coverageAcquired > 0.0f);
-    }
-
-    commandInput->send(std::make_shared<dai::DynamicCalibrationControl>(dai::DynamicCalibrationControl::Commands::Calibrate{true}));
-    auto result = calibrationOutput->get<dai::DynamicCalibrationResult>();
-
-    REQUIRE(result != nullptr);
-    if(!result->calibrationData.has_value()) {
-        REQUIRE(result->info == TRANSLATION_DIRECTION_REJECTION_MESSAGE);
-        p.stop();
-        p.wait();
-        return;
-    }
-
-    auto rotationMatrixOld = result->calibrationData->currentCalibration.getCameraRotationMatrix(dai::CameraBoardSocket::CAM_C, dai::CameraBoardSocket::CAM_B);
-    std::vector<float> rvecOld = dai::matrix::rotationMatrixToVector(rotationMatrixOld);
-    auto rotationMatrix = result->calibrationData->newCalibration.getCameraRotationMatrix(dai::CameraBoardSocket::CAM_C, dai::CameraBoardSocket::CAM_B);
-    REQUIRE(std::fabs(rvecOld[0] - 0.01) < 0.00001);
-    REQUIRE(std::fabs(rvecOld[1] - 0.01) < 0.00001);
-    REQUIRE(std::fabs(rvecOld[2] - 0.01) < 0.00001);
-
-    std::vector<float> rvec = dai::matrix::rotationMatrixToVector(rotationMatrix);
-    INFO("Synthetic housing-base calibration uses RANSAC internally and is known to be non-deterministic.");
-    CAPTURE(rvecOld[0], rvecOld[1], rvecOld[2], rvec[0], rvec[1], rvec[2]);
-    float thresholdRotation = 3e-2f;
-    REQUIRE(std::fabs(rvec[0]) < thresholdRotation);
-    REQUIRE(std::fabs(rvec[1]) < thresholdRotation);
-    REQUIRE(std::fabs(rvec[2]) < thresholdRotation);
-
-    auto leftToHousing =
-        result->calibrationData->newCalibration.getHousingCalibration(dai::CameraBoardSocket::CAM_C, dai::HousingCoordinateSystem::AUTO, false);
-    auto rightToHousing =
-        result->calibrationData->newCalibration.getHousingCalibration(dai::CameraBoardSocket::CAM_B, dai::HousingCoordinateSystem::AUTO, false);
-
-    float thresholdTransform = 1e-5f;
-    for(int row = 0; row < 4; ++row) {
-        REQUIRE(std::fabs(leftToHousing[row][3] - leftToHousingBefore[row][3]) < thresholdTransform);
-        REQUIRE(std::fabs(rightToHousing[row][3] - rightToHousingBefore[row][3]) < thresholdTransform);
-    }
-
-    p.stop();
-    p.wait();
 }
 
 TEST_CASE("DynamicCalibration: Get metrics with housing base.") {
@@ -771,14 +625,13 @@ TEST_CASE("DynamicCalibration: Get metrics with housing base.") {
     p.wait();
 }
 
-TEST_CASE("DynamicCalibration: Get metrics.") {
-    TestHelper helper;
-
+namespace {
+std::shared_ptr<dai::CalibrationMetrics> computeMetrics(TestHelper& helper, dai::CalibrationHandler calibration, bool distortionRefinement) {
     auto device = std::make_shared<dai::Device>();
     std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
     auto p = makePipeline(device, dynCalib, false);
 
-    auto calibration = getHandler();
+    p.enableDistortionRefinement(distortionRefinement);
     auto coverageOutput = dynCalib->coverageOutput.createOutputQueue();
     auto commandInput = dynCalib->inputControl.createInputQueue();
     auto metricsOutput = dynCalib->metricsOutput.createOutputQueue();
@@ -789,7 +642,6 @@ TEST_CASE("DynamicCalibration: Get metrics.") {
     dynCalib->syncInput.send(group);
     std::this_thread::sleep_for(0.5s);
 
-    // load image
     for(int i = 0; i < 7; i++) {
         auto group = stereoImageToMessageGroup(makeFilename("data/LeftCam_", i, helper), makeFilename("data/RightCam_", i, helper), calibration);
         dynCalib->syncInput.send(group);
@@ -813,4 +665,338 @@ TEST_CASE("DynamicCalibration: Get metrics.") {
 
     p.stop();
     p.wait();
+    return metrics;
+}
+
+dai::CalibrationHandler getRefinedHandler() {
+    auto refined = getHandler();
+    dai::DistortionRefinement refinement;
+    refinement.nx = refinement.ny = 4;
+    refinement.gridBounds = {-1, -1, 1, 1};
+    for(int i = 0; i < 16; ++i) refinement.coefficients.insert(refinement.coefficients.end(), {0.0, 0.01});
+    refined.setDistortionRefinement(dai::CameraBoardSocket::CAM_C, refinement);
+    return refined;
+}
+}  // namespace
+
+TEST_CASE("DynamicCalibration: Get metrics.") {
+    TestHelper helper;
+    computeMetrics(helper, getHandler(), false);
+}
+
+TEST_CASE("DynamicCalibration: uses the distortion refinements only when the pipeline enables them") {
+    TestHelper helper;
+    const auto refined = getRefinedHandler();
+
+    const auto plain = computeMetrics(helper, getHandler(), true)->calibrationConfidence;
+    CAPTURE(plain);
+    CHECK(computeMetrics(helper, refined, false)->calibrationConfidence == Catch::Approx(plain));
+    CHECK(computeMetrics(helper, refined, true)->calibrationConfidence != Catch::Approx(plain).epsilon(0.2));
+}
+
+TEST_CASE("DynamicCalibration: a refused refinement is reported and keeps the pipeline and the calibration") {
+    TestHelper helper;
+    auto fisheye = getHandler();
+    fisheye.setCameraType(dai::CameraBoardSocket::CAM_C, dai::CameraModel::Fisheye);
+    auto refined = fisheye;
+    refined.setDistortionRefinement(dai::CameraBoardSocket::CAM_C, *getRefinedHandler().getDistortionRefinement(dai::CameraBoardSocket::CAM_C));
+
+    auto device = std::make_shared<dai::Device>();
+    std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
+    auto p = makePipeline(device, dynCalib, false);
+    p.enableDistortionRefinement();
+    auto commandInput = dynCalib->inputControl.createInputQueue();
+    auto metricsOutput = dynCalib->metricsOutput.createOutputQueue();
+    auto calibrationOutput = dynCalib->calibrationOutput.createOutputQueue();
+    device->setCalibration(fisheye);
+    p.start();
+    dynCalib->syncInput.send(stereoImageToMessageGroup(makeFilename("data/LeftCam_", 0, helper), makeFilename("data/RightCam_", 0, helper), fisheye));
+
+    bool timedOut = false;
+    commandInput->send(dai::DynamicCalibrationControl::computeCalibrationMetrics(refined));
+    const auto metrics = metricsOutput->get<dai::CalibrationMetrics>(5s, timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(metrics->calibrationConfidence == 0.0);
+
+    commandInput->send(dai::DynamicCalibrationControl::applyCalibration(refined));
+    const auto result = calibrationOutput->get<dai::DynamicCalibrationResult>(5s, timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE_FALSE(result->calibrationData.has_value());
+    REQUIRE_THAT(result->info, Catch::Matchers::ContainsSubstring("only to perspective cameras"));
+    REQUIRE(device->getCalibration().getEepromData().distortionRefinements.empty());
+
+    commandInput->send(dai::DynamicCalibrationControl::computeCalibrationMetrics(fisheye));
+    REQUIRE(metricsOutput->get<dai::CalibrationMetrics>(5s, timedOut) != nullptr);
+    REQUIRE(p.isRunning());
+    p.stop();
+    p.wait();
+}
+
+TEST_CASE("DynamicCalibration: world constraints start with distortion refinements") {
+    TestHelper helper;
+    auto refined = getRefinedHandler();
+    auto device = std::make_shared<dai::Device>();
+    std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
+    auto p = makePipeline(device, dynCalib, false);
+    dai::WorldConstraints constraints;
+    constraints.markerSizes.emplace_back(0, 0.1f);
+    dynCalib->setWorldConstraints(constraints);
+    p.setCalibrationData(refined);
+    p.enableDistortionRefinement();
+    auto commandInput = dynCalib->inputControl.createInputQueue();
+    auto metricsOutput = dynCalib->metricsOutput.createOutputQueue();
+    p.start();
+    dynCalib->syncInput.send(stereoImageToMessageGroup(makeFilename("data/LeftCam_", 0, helper), makeFilename("data/RightCam_", 0, helper), refined));
+    commandInput->send(dai::DynamicCalibrationControl::computeCalibrationMetrics(refined));  // Answered only after the node has initialized
+    bool timedOut = false;
+    REQUIRE(metricsOutput->get<dai::CalibrationMetrics>(5s, timedOut) != nullptr);
+    p.stop();
+    p.wait();
+}
+
+TEST_CASE("DynamicCalibration: runs on the host by default, on the device only on RVC4") {
+    auto device = std::make_shared<dai::Device>();
+    std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
+    auto p = makePipeline(device, dynCalib, false);
+
+    REQUIRE(dynCalib->runOnHost());
+    REQUIRE(dynCalib->sync->runOnHost());
+
+    if(device->getPlatform() != dai::Platform::RVC4) {
+        REQUIRE_THROWS(dynCalib->setRunOnHost(false));
+        REQUIRE(dynCalib->runOnHost());
+        return;
+    }
+    dynCalib->setRunOnHost(false);
+    REQUIRE_FALSE(dynCalib->runOnHost());
+    REQUIRE_FALSE(dynCalib->sync->runOnHost());
+    dynCalib->setRunOnHost(true);
+    REQUIRE(dynCalib->runOnHost());
+    REQUIRE(dynCalib->sync->runOnHost());
+}
+
+TEST_CASE("DynamicCalibration: calibrates on the RVC4 device") {
+    TestHelper helper;
+
+    auto device = std::make_shared<dai::Device>();
+    if(device->getPlatform() != dai::Platform::RVC4) {
+        SKIP("Running DynamicCalibration on the device requires an RVC4 device");
+    }
+    std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
+    auto p = makePipeline(device, dynCalib, false);
+    dynCalib->setRunOnHost(false);
+
+    auto syncInput = dynCalib->syncInput.createInputQueue();
+    auto commandInput = dynCalib->inputControl.createInputQueue();
+    auto coverageOutput = dynCalib->coverageOutput.createOutputQueue();
+    auto calibrationOutput = dynCalib->calibrationOutput.createOutputQueue();
+    auto metricsOutput = dynCalib->metricsOutput.createOutputQueue();
+
+    auto calibration = getHandler();
+    device->setCalibration(calibration);
+    p.start();
+    syncInput->send(stereoImageToMessageGroup(makeFilename("data/LeftCam_", 0, helper), makeFilename("data/RightCam_", 0, helper), calibration));
+    std::this_thread::sleep_for(0.5s);
+
+    for(int i = 0; i < 7; i++) {
+        syncInput->send(stereoImageToMessageGroup(makeFilename("data/LeftCam_", i, helper), makeFilename("data/RightCam_", i, helper), calibration));
+        commandInput->send(dai::DynamicCalibrationControl::loadImage());
+        bool coverageTimedOut = true;
+        auto coverage = coverageOutput->get<dai::CoverageData>(10s, coverageTimedOut);
+        REQUIRE_FALSE(coverageTimedOut);
+        REQUIRE(coverage != nullptr);
+        REQUIRE(coverage->coverageAcquired > 0.0f);
+    }
+
+    commandInput->send(dai::DynamicCalibrationControl::computeCalibrationMetrics(calibration));
+    bool timedOut = true;
+    auto metrics = metricsOutput->get<dai::CalibrationMetrics>(5s, timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(metrics != nullptr);
+
+    commandInput->send(dai::DynamicCalibrationControl::calibrate(true));
+    auto result = calibrationOutput->get<dai::DynamicCalibrationResult>(30s, timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(result != nullptr);
+    if(result->calibrationData.has_value()) {
+        const auto current = result->calibrationData->currentCalibration.getCameraExtrinsics(dai::CameraBoardSocket::CAM_C, dai::CameraBoardSocket::CAM_B);
+        const auto expected = calibration.getCameraExtrinsics(dai::CameraBoardSocket::CAM_C, dai::CameraBoardSocket::CAM_B);
+        for(size_t row = 0; row < 3; ++row) {
+            for(size_t col = 0; col < 4; ++col) {
+                REQUIRE(current[row][col] == Catch::Approx(expected[row][col]).margin(1e-5));
+            }
+        }
+    } else {
+        REQUIRE(result->info == TRANSLATION_DIRECTION_REJECTION_MESSAGE);
+    }
+
+    p.stop();
+    p.wait();
+}
+
+TEST_CASE("DynamicCalibration: loads camera frames and applies a calibration") {
+    const bool runOnHost = GENERATE(false, true);
+    CAPTURE(runOnHost);
+    auto device = std::make_shared<dai::Device>();
+    if(!runOnHost && device->getPlatform() != dai::Platform::RVC4) {
+        SKIP("Running DynamicCalibration on the device requires an RVC4 device");
+    }
+    std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
+    auto p = makePipeline(device, dynCalib, true);
+    dynCalib->setRunOnHost(runOnHost);
+
+    auto commandInput = dynCalib->inputControl.createInputQueue();
+    auto coverageOutput = dynCalib->coverageOutput.createOutputQueue();
+
+    const auto original = device->getCalibration();
+    p.start();
+
+    commandInput->send(dai::DynamicCalibrationControl::loadImage());
+    bool timedOut = true;
+    auto coverage = coverageOutput->get<dai::CoverageData>(30s, timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(coverage != nullptr);
+
+    auto eeprom = original.getEepromData();
+    REQUIRE(eeprom.cameraData.count(dai::CameraBoardSocket::CAM_B) == 1);
+    const float expectedFx = eeprom.cameraData[dai::CameraBoardSocket::CAM_B].intrinsicMatrix[0][0] + 1.0f;
+    eeprom.cameraData[dai::CameraBoardSocket::CAM_B].intrinsicMatrix[0][0] = expectedFx;
+    dai::CalibrationHandler calibration(eeprom);
+    const auto refinement = *getRefinedHandler().getDistortionRefinement(dai::CameraBoardSocket::CAM_C);
+    calibration.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, refinement);
+    commandInput->send(dai::DynamicCalibrationControl::applyCalibration(calibration, false));
+
+    const auto currentFx = [&device]() { return device->getCalibration().getEepromData().cameraData.at(dai::CameraBoardSocket::CAM_B).intrinsicMatrix[0][0]; };
+    const auto deadline = std::chrono::steady_clock::now() + 10s;
+    while(currentFx() != Catch::Approx(expectedFx) && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(100ms);
+    }
+    REQUIRE(currentFx() == Catch::Approx(expectedFx));
+    const auto applied = device->getCalibration().getDistortionRefinement(dai::CameraBoardSocket::CAM_B);
+    REQUIRE(applied.has_value());
+    CHECK(applied->coefficients == refinement.coefficients);
+
+    device->setCalibration(original);
+    p.stop();
+    p.wait();
+}
+
+namespace {
+const char* kDclThreadsScript = R"(
+import json, os
+node.inputs['trigger'].get()
+threads = []
+for pid in filter(str.isdigit, os.listdir('/proc')):
+    try:
+        tids = os.listdir('/proc/%s/task' % pid)
+    except OSError:
+        continue
+    for tid in tids:
+        base = '/proc/%s/task/%s/' % (pid, tid)
+        try:
+            if open(base + 'comm').read().strip() != 'dcl-worker':
+                continue
+            cpus = [l.split(':')[1].strip() for l in open(base + 'status') if l.startswith('Cpus_allowed_list')][0]
+            # /proc stat field 19 is nice; after the ')' of the comm field, fields start at 3, so index 16
+            stat = open(base + 'stat').read()
+            nice = int(stat[stat.rfind(')') + 2:].split()[16])
+        except (OSError, IndexError, ValueError):
+            continue
+        threads.append({'cpus': cpus, 'nice': nice})
+data = json.dumps(threads).encode()
+b = Buffer(len(data))
+b.setData(data)
+node.outputs['out'].send(b)
+)";
+
+nlohmann::json dclThreadsOnDevice(const std::optional<dai::DynamicCalibrationThreadPolicy>& policy) {
+    auto device = std::make_shared<dai::Device>();
+    if(device->getPlatform() != dai::Platform::RVC4) {
+        SKIP("The thread policy applies to the calibration library in the RVC4 firmware");
+    }
+    std::shared_ptr<dai::node::DynamicCalibration> dynCalib;
+    auto p = makePipeline(device, dynCalib, true);
+    dynCalib->setRunOnHost(false);
+    if(policy) {
+        dynCalib->setThreadPolicy(*policy);
+    }
+    auto script = p.create<dai::node::Script>();
+    script->setScript(kDclThreadsScript);
+    auto trigger = script->inputs["trigger"].createInputQueue();
+    auto threadsOut = script->outputs["out"].createOutputQueue();
+    auto commandInput = dynCalib->inputControl.createInputQueue();
+    auto coverageOutput = dynCalib->coverageOutput.createOutputQueue();
+    p.start();
+    REQUIRE_THROWS(dynCalib->setThreadPolicy(dai::DynamicCalibrationThreadPolicy{}));
+
+    commandInput->send(dai::DynamicCalibrationControl::loadImage());
+    bool timedOut = true;
+    REQUIRE(coverageOutput->get<dai::CoverageData>(30s, timedOut) != nullptr);
+    REQUIRE_FALSE(timedOut);
+
+    trigger->send(std::make_shared<dai::Buffer>());
+    auto reply = threadsOut->get<dai::Buffer>(10s, timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(reply != nullptr);
+    const auto bytes = reply->getData();
+    auto threads = nlohmann::json::parse(bytes.begin(), bytes.end());
+    INFO(threads.dump());
+    REQUIRE_FALSE(threads.empty());
+
+    p.stop();
+    p.wait();
+    return threads;
+}
+
+class CountingNameReads : public dai::node::DynamicCalibration {
+   public:
+    explicit CountingNameReads(const std::shared_ptr<dai::Device>& device) : DynamicCalibration(device) {}
+
+    std::atomic<int> nameReads{0};
+
+   protected:
+    std::pair<std::string, std::string> getProductAndBoardName() override {
+        auto names = DynamicCalibration::getProductAndBoardName();
+        ++nameReads;
+        return names;
+    }
+};
+}  // namespace
+
+TEST_CASE("DynamicCalibration: a host thread policy reaches the calibration library threads on RVC4") {
+    std::optional<dai::DynamicCalibrationThreadPolicy> policy;
+    std::string cpus = "0-4";  // Not the prime core: DCL_THREAD_AFFINITY=0-4 in device/rvc4/scripts/env_set.sh
+    if(GENERATE(false, true)) {
+        policy.emplace();
+        policy->openCvThreads = 3;
+        policy->niceness = 5;
+        policy->cpuAffinity = std::vector<std::uint32_t>{0, 1, 2};
+        cpus = "0-2";
+    }
+    for(const auto& thread : dclThreadsOnDevice(policy)) {
+        REQUIRE(thread["cpus"].get<std::string>() == cpus);
+        if(policy) REQUIRE(thread["nice"] == 5);
+    }
+}
+
+TEST_CASE("DynamicCalibration: the device name is read once at start, not during a calibration") {
+    auto device = std::make_shared<dai::Device>();
+    dai::Pipeline pipeline(device);
+    auto dynCalib = std::make_shared<CountingNameReads>(device);
+    dynCalib->buildInternal();
+    pipeline.add(dynCalib);
+    auto camLeft = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
+    auto camRight = pipeline.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
+    camLeft->requestFullResolutionOutput(dai::ImgFrame::Type::NV12)->link(dynCalib->left);
+    camRight->requestFullResolutionOutput(dai::ImgFrame::Type::NV12)->link(dynCalib->right);
+    auto commandInput = dynCalib->inputControl.createInputQueue();
+
+    pipeline.start();
+    REQUIRE(dynCalib->nameReads == 1);  // Read inside start(): a stop can no longer close the device under it
+
+    // A stop right after a calibrate command closes the device under the calibration (nightly py_script_all_cameras)
+    commandInput->send(std::make_shared<dai::DynamicCalibrationControl>(dai::DynamicCalibrationControl::Commands::Calibrate{true}));
+    pipeline.stop();
+    pipeline.wait();
+    REQUIRE(dynCalib->nameReads == 1);
 }

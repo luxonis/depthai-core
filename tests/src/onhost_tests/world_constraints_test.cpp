@@ -1,0 +1,372 @@
+#include <array>
+#include <catch2/catch_all.hpp>
+#include <cmath>
+#include <depthai/depthai.hpp>
+#include <deque>
+#include <limits>
+#include <map>
+#include <memory>
+#include <string>
+
+#include "../../../src/pipeline/node/DynamicCalibrationTransforms.hpp"
+#include "../../../src/pipeline/node/DynamicCalibrationUtils.hpp"
+#include "../../../src/pipeline/node/WorldConstraintsValidation.hpp"
+
+// After the depthai headers: the DCL headers define macros that collide with depthai enumerators.
+#include <DynamicCalibration.hpp>
+
+namespace {
+using Socket = dai::CameraBoardSocket;
+
+const char* kWorldJson = R"({
+    "markerType": "ARUCO",
+    "arucoDictionary": "DICT_4X4_50",
+    "markerDistances": [{"markers": [37, 43], "distance": 0.84}],
+    "socketDistances": [{"marker": 37, "socket": "CAM_A", "distance": 1.68}],
+    "markerSizes": [{"marker": 43, "size": 0.15}]
+})";
+
+std::shared_ptr<dcl::CameraCalibrationHandle> dclCalibration(double x) {
+    const dcl::scalar_t rotation[3] = {0.0, 0.0, 0.0};
+    const dcl::scalar_t translation[3] = {x, 0.0, 0.0};
+    const dcl::scalar_t cameraMatrix[9] = {500.0, 0.0, 320.0, 0.0, 500.0, 240.0, 0.0, 0.0, 1.0};
+    dcl::scalar_t distortion[14] = {0.0};
+    return std::make_shared<dcl::CameraCalibrationHandle>(rotation, translation, cameraMatrix, dcl::PerspectiveDistortion::fromArray(distortion));
+}
+}  // namespace
+
+#ifdef DEPTHAI_TEST_WORLD_CONSTRAINTS_RECONSTRUCTION
+TEST_CASE("DynamicCalibration compares world constraints with the reconstructed scene", "[WorldConstraints]") {
+    namespace validation = dai::node::detail;
+    const std::vector<std::vector<float>> intrinsics = {{500.f, 0.f, 640.f}, {0.f, 500.f, 400.f}, {0.f, 0.f, 1.f}};
+    const std::vector<std::vector<float>> identity = {{1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f, 1.f}};
+    const std::map<Socket, float> positions = {{Socket::CAM_B, 0.f}, {Socket::CAM_C, 0.075f}, {Socket::CAM_A, 0.0375f}};
+    const validation::ObservationCamera observed{intrinsics, std::vector<float>(14, 0.f), dai::CameraModel::Perspective};
+    const std::map<Socket, validation::ObservationCamera> cameras = {{Socket::CAM_B, observed}, {Socket::CAM_C, observed}};
+    dai::CalibrationHandler calibration;
+    for(const auto& [socket, x] : positions) {
+        calibration.setCameraIntrinsics(socket, intrinsics, 1280, 800);
+        calibration.setDistortionCoefficients(socket, std::vector<float>(14, 0.f));
+        calibration.setCameraType(socket, dai::CameraModel::Perspective);
+    }
+    calibration.setCameraExtrinsics(Socket::CAM_B, Socket::CAM_C, identity, {-7.5f, 0.f, 0.f});
+    calibration.setCameraExtrinsics(Socket::CAM_C, Socket::CAM_A, identity, {3.75f, 0.f, 0.f});
+    const auto project = [&](Socket socket, const std::array<double, 3>& point) {
+        const double x = point[0] - positions.at(socket);
+        return std::array<float, 2>{static_cast<float>(500.0 * x / point[2] + 640.0), static_cast<float>(500.0 * point[1] / point[2] + 400.0)};
+    };
+    const std::array<double, 3> marker1{-0.25, 0.0, 2.0};
+    const std::array<double, 3> marker2{0.25, 0.0, 2.0};
+    std::deque<dai::MarkerObservationSet> sets(3);
+    for(auto& set : sets) {
+        for(const auto socket : {Socket::CAM_B, Socket::CAM_C}) {
+            set.centers[1][socket] = project(socket, marker1);
+            set.centers[2][socket] = project(socket, marker2);
+            for(const auto& [dx, dy] : std::vector<std::pair<double, double>>{{-0.05, -0.05}, {0.05, -0.05}, {0.05, 0.05}, {-0.05, 0.05}}) {
+                set.outlines[1][socket].corners.push_back(project(socket, {marker1[0] + dx, marker1[1] + dy, marker1[2]}));
+            }
+        }
+    }
+    dai::WorldConstraints constraints;
+    constraints.markerDistances = {{1, 2, 0.5f}};
+    constraints.socketDistances = {{2, Socket::CAM_A, static_cast<float>(std::hypot(0.25 - 0.0375, 2.0))}};
+    constraints.markerSizes = {{1, 0.10f}};
+    auto residuals = validation::worldConstraintResiduals(constraints, sets, calibration, Socket::CAM_B, cameras);
+    REQUIRE(residuals.size() == 3);
+    for(const auto& residual : residuals) {
+        REQUIRE(residual.measured.has_value());
+        INFO(residual.what << ": configured " << residual.configured << ", measured " << *residual.measured);
+        REQUIRE(residual.fits());
+        REQUIRE(*residual.measured == Catch::Approx(residual.configured).epsilon(0.01));
+    }
+    {
+        // An even number of frame sets: the median is the mean of the two middle values, 0.4 m and 0.6 m here.
+        std::deque<dai::MarkerObservationSet> twoSets(2);
+        const std::array<double, 2> marker2X = {0.15, 0.35};
+        for(size_t idx = 0; idx < twoSets.size(); ++idx) {
+            for(const auto socket : {Socket::CAM_B, Socket::CAM_C}) {
+                twoSets[idx].centers[1][socket] = project(socket, marker1);
+                twoSets[idx].centers[2][socket] = project(socket, {marker2X[idx], 0.0, 2.0});
+            }
+        }
+        dai::WorldConstraints distanceOnly;
+        distanceOnly.markerDistances = {{1, 2, 0.5f}};
+        const auto evenResiduals = validation::worldConstraintResiduals(distanceOnly, twoSets, calibration, Socket::CAM_B, cameras);
+        REQUIRE(evenResiduals.size() == 1);
+        REQUIRE(evenResiduals.front().measured.has_value());
+        REQUIRE(*evenResiduals.front().measured == Catch::Approx(0.5).epsilon(0.01));
+    }
+    auto factory = calibration;
+    factory.updateCameraExtrinsics(Socket::CAM_C, Socket::CAM_A, identity, {200.f, 0.f, 0.f});
+    const std::map<Socket, std::vector<std::vector<float>>> calibratedPoses = {
+        {Socket::CAM_B, calibration.getCameraExtrinsics(Socket::CAM_B, Socket::CAM_B, false, dai::LengthUnit::METER)},
+        {Socket::CAM_C, calibration.getCameraExtrinsics(Socket::CAM_B, Socket::CAM_C, false, dai::LengthUnit::METER)}};
+    const auto assembled = validation::assembleDynamicCalibration(
+        calibration, factory, {Socket::CAM_B, Socket::CAM_C, Socket::CAM_A}, calibratedPoses, false, {{Socket::CAM_B, Socket::CAM_C}}, dai::Platform::RVC2);
+    const auto assembledResiduals = validation::worldConstraintResiduals(constraints, sets, assembled, Socket::CAM_B, cameras);
+    REQUIRE(assembledResiduals[0].fits());
+    REQUIRE(assembledResiduals[1].measured.has_value());
+    REQUIRE(*assembledResiduals[1].measured == Catch::Approx(std::hypot(0.25 + 1.925, 2.0)).epsilon(0.01));
+    REQUIRE_FALSE(assembledResiduals[1].fits());
+    REQUIRE(assembledResiduals[2].fits());
+    const auto otherBase = validation::worldConstraintResiduals(constraints, sets, calibration, Socket::CAM_C, cameras);
+    for(size_t i = 0; i < residuals.size(); ++i) REQUIRE(*otherBase[i].measured == Catch::Approx(*residuals[i].measured));
+    auto croppedSets = sets;
+    for(auto& set : croppedSets) {
+        for(auto& [id, centers] : set.centers)
+            for(auto& [socket, center] : centers) {
+                center[0] -= 200.f;
+                center[1] -= 100.f;
+            }
+        for(auto& [id, outlines] : set.outlines)
+            for(auto& [socket, outline] : outlines)
+                for(auto& corner : outline.corners) {
+                    corner[0] -= 200.f;
+                    corner[1] -= 100.f;
+                }
+    }
+    auto croppedCameras = cameras;
+    for(auto& [socket, camera] : croppedCameras) {
+        camera.intrinsics[0][2] -= 200.f;
+        camera.intrinsics[1][2] -= 100.f;
+    }
+    const auto croppedResiduals = validation::worldConstraintResiduals(constraints, croppedSets, calibration, Socket::CAM_B, croppedCameras);
+    for(size_t i = 0; i < residuals.size(); ++i) REQUIRE(*croppedResiduals[i].measured == Catch::Approx(*residuals[i].measured));
+    constraints.markerDistances = {{1, 2, 50.f}};
+    constraints.markerSizes = {{1, 0.15f}};
+    residuals = validation::worldConstraintResiduals(constraints, sets, calibration, Socket::CAM_B, cameras);
+    REQUIRE(residuals.size() == 3);
+    REQUIRE(residuals[0].what == "the distance between markers 1 and 2");
+    REQUIRE(*residuals[0].measured == Catch::Approx(0.5).epsilon(0.01));
+    REQUIRE_FALSE(residuals[0].fits());
+    REQUIRE(residuals[1].fits());
+    REQUIRE(*residuals[2].measured == Catch::Approx(0.10).epsilon(0.01));
+    REQUIRE_FALSE(residuals[2].fits());
+    REQUIRE(validation::ConstraintResidual{"", 0.05, 0.058}.fits());
+    REQUIRE_FALSE(validation::ConstraintResidual{"", 0.05, 0.062}.fits());
+    REQUIRE(validation::ConstraintResidual{"", 1.0, 1.14}.fits());
+    REQUIRE_FALSE(validation::ConstraintResidual{"", 1.0, 0.84}.fits());
+    constraints.markerSizes = {{7, 0.10f}};
+    residuals = validation::worldConstraintResiduals(constraints, sets, calibration, Socket::CAM_B, cameras);
+    REQUIRE(residuals.size() == 3);
+    REQUIRE_FALSE(residuals[2].measured.has_value());
+    REQUIRE_FALSE(residuals[2].fits());
+    auto singleView = sets;
+    for(auto& set : singleView)
+        for(auto& [id, centers] : set.centers) centers.erase(Socket::CAM_C);
+    const auto unavailable = validation::worldConstraintResiduals(constraints, singleView, calibration, Socket::CAM_B, cameras);
+    REQUIRE(unavailable.size() == 3);
+    for(const auto& residual : unavailable) {
+        REQUIRE_FALSE(residual.measured.has_value());
+        REQUIRE_FALSE(residual.fits());
+    }
+    REQUIRE_FALSE(validation::ConstraintResidual{"", 1.0, std::numeric_limits<double>::quiet_NaN()}.fits());
+    REQUIRE_FALSE(validation::ConstraintResidual{"", 1.0, std::numeric_limits<double>::infinity()}.fits());
+
+    {
+        auto ringSets = sets;
+        for(auto& set : ringSets) {
+            for(const auto socket : {Socket::CAM_B, Socket::CAM_C}) {
+                auto& outline = set.outlines[1][socket];
+                outline.corners.clear();
+                for(int step = 0; step < 32; ++step) {
+                    const double angle = 2.0 * std::acos(-1.0) * step / 32.0;
+                    outline.outerEdge.push_back(project(socket, {marker1[0] + 0.05 * std::cos(angle), marker1[1] + 0.05 * std::sin(angle), marker1[2]}));
+                }
+            }
+        }
+        dai::WorldConstraints ring;
+        ring.markerType = dai::MarkerType::LUXONIS;
+        ring.markerSizes = {{1, 0.10f}};
+        auto ringResiduals = validation::worldConstraintResiduals(ring, ringSets, calibration, Socket::CAM_B, cameras);
+        REQUIRE(ringResiduals.size() == 1);
+        REQUIRE(ringResiduals[0].measured.has_value());
+        REQUIRE(*ringResiduals[0].measured == Catch::Approx(0.10).epsilon(0.02));
+        REQUIRE(ringResiduals[0].fits());
+        ring.markerSizes = {{1, 0.15f}};
+        ringResiduals = validation::worldConstraintResiduals(ring, ringSets, calibration, Socket::CAM_B, cameras);
+        REQUIRE_FALSE(ringResiduals[0].fits());
+    }
+
+    REQUIRE_FALSE(validation::epipolarErrorContradictsConstraints(0.22, 0.23));
+    REQUIRE_FALSE(validation::epipolarErrorContradictsConstraints(3.0, 0.6));
+    REQUIRE_FALSE(validation::epipolarErrorContradictsConstraints(0.1, 0.4));
+    REQUIRE(validation::epipolarErrorContradictsConstraints(0.22, 1.26));
+    REQUIRE(validation::epipolarErrorContradictsConstraints(0.22, std::numeric_limits<double>::quiet_NaN()));
+    REQUIRE(validation::epipolarErrorContradictsConstraints(std::numeric_limits<double>::infinity(), 0.22));
+}
+#endif
+
+TEST_CASE("DynamicCalibration assembles world constraints from marker observations", "[WorldConstraints]") {
+    using dai::node::DclUtils;
+    const auto constraints = dai::WorldConstraints::fromJsonString(kWorldJson);
+
+    dcl::DynamicCalibration dcl;
+    auto device = dcl.addDevice();
+    const dcl::resolution_t resolution{1280, 800};
+    std::map<Socket, std::shared_ptr<const dcl::CameraSensorHandle>> sensors;
+    sensors[Socket::CAM_B] = dcl.addSensor(device, dclCalibration(0.0), resolution, 1);
+    sensors[Socket::CAM_C] = dcl.addSensor(device, dclCalibration(-0.075), resolution, 2);
+    sensors[Socket::CAM_A] = dcl.addSensor(device, dclCalibration(0.0375), resolution, 0);
+    const auto sensorForSocket = [&](Socket socket) -> std::shared_ptr<const dcl::CameraSensorHandle> {
+        const auto it = sensors.find(socket);
+        return it == sensors.end() ? nullptr : it->second;
+    };
+
+    std::deque<dai::MarkerObservationSet> sets(3);
+    sets[0].centers[37] = {{Socket::CAM_B, {100.f, 200.f}}, {Socket::CAM_C, {80.f, 201.f}}};
+    sets[0].centers[43] = {{Socket::CAM_B, {600.f, 210.f}}, {Socket::CAM_C, {578.f, 211.f}}};
+    sets[1].centers[37] = {{Socket::CAM_B, {101.f, 200.f}}, {Socket::CAM_C, {81.f, 201.f}}};
+    sets[1].centers[43] = {{Socket::CAM_B, {600.f, 210.f}}};
+    sets[2].centers[43] = {{Socket::CAM_B, {600.f, 210.f}}, {Socket::CAM_C, {578.f, 211.f}}};
+
+    DclUtils::WorldConstraintsSummary summary;
+    const auto world = DclUtils::buildWorldConstraints(constraints, sets, sensorForSocket, &summary);
+    REQUIRE(world.points.size() == 4);
+    REQUIRE(world.pointDistances.size() == 1);
+    REQUIRE(world.sensorDistances.size() == 2);
+    REQUIRE(summary.observationSets == 3);
+    REQUIRE(summary.points == 4);
+    REQUIRE(world.pointDistances[0].pointIndexA == 0);
+    REQUIRE(world.pointDistances[0].pointIndexB == 1);
+    REQUIRE(world.pointDistances[0].distanceMeters == Catch::Approx(0.84));
+    REQUIRE(world.sensorDistances[0].pointIndex == 0);
+    REQUIRE(world.sensorDistances[0].sensor == sensors[Socket::CAM_A]);
+    REQUIRE(world.sensorDistances[0].distanceMeters == Catch::Approx(1.68));
+    REQUIRE(world.sensorDistances[1].pointIndex == 2);
+    REQUIRE(world.points[0].observations.size() == 2);
+    REQUIRE(world.points[0].observations[0].pixel[0] == Catch::Approx(100.0));
+    REQUIRE_FALSE(world.empty());
+
+    sensors.erase(Socket::CAM_A);
+    const auto withoutAuxiliary = DclUtils::buildWorldConstraints(constraints, sets, sensorForSocket);
+    REQUIRE(withoutAuxiliary.pointDistances.size() == 1);
+    REQUIRE(withoutAuxiliary.sensorDistances.empty());
+
+    auto toImageInput = constraints;
+    toImageInput.socketDistances = {{37, Socket::CAM_C, 1.2f}};
+    const auto withImageInput = DclUtils::buildWorldConstraints(toImageInput, sets, sensorForSocket);
+    REQUIRE(withImageInput.sensorDistances.size() == 2);
+    REQUIRE(withImageInput.sensorDistances[0].sensor == sensors[Socket::CAM_C]);
+    REQUIRE(withImageInput.sensorDistances[0].distanceMeters == Catch::Approx(1.2));
+
+    auto sized = constraints;
+    sized.markerDistances.clear();
+    sized.socketDistances.clear();
+    sized.markerSizes = {{43, 0.2f}};
+    auto outlined = sets;
+    dai::MarkerOutline outline;
+    outline.corners = {{{1.f, 2.f}}, {{3.f, 2.f}}, {{3.f, 4.f}}, {{1.f, 4.f}}};
+    outlined[0].outlines[43] = {{Socket::CAM_B, outline}, {Socket::CAM_C, outline}};
+    outlined[1].outlines[43] = {{Socket::CAM_B, outline}};
+    DclUtils::WorldConstraintsSummary sizedSummary;
+    const auto withSizes = DclUtils::buildWorldConstraints(sized, outlined, sensorForSocket, &sizedSummary);
+    REQUIRE(sizedSummary.markerSizes == 2);
+    REQUIRE(withSizes.markerSizes.size() == 2);
+    REQUIRE(withSizes.markerSizes[0].pointIndex == 1);
+    REQUIRE(withSizes.markerSizes[0].sensor == sensors[Socket::CAM_B]);
+    REQUIRE(withSizes.markerSizes[1].sensor == sensors[Socket::CAM_C]);
+    REQUIRE(withSizes.markerSizes[0].type == dcl::MarkerType::ARUCO);
+    REQUIRE(withSizes.markerSizes[0].sizeMeters == Catch::Approx(0.2));
+    REQUIRE(withSizes.markerSizes[0].detection.center[0] == Catch::Approx(600.0));
+    REQUIRE(withSizes.markerSizes[0].detection.corners.size() == 4);
+    REQUIRE(withSizes.markerSizes[0].detection.corners[2][1] == Catch::Approx(4.0));
+    REQUIRE_FALSE(withSizes.empty());
+    REQUIRE(DclUtils::buildWorldConstraints(sized, sets, sensorForSocket).markerSizes.empty());
+
+    std::deque<dai::MarkerObservationSet> single(1);
+    single[0].centers[37] = {{Socket::CAM_B, {100.f, 200.f}}};
+    REQUIRE(DclUtils::buildWorldConstraints(constraints, single, sensorForSocket).empty());
+}
+
+namespace {
+// DICT_4X4_50 marker 37 with its one-cell black border, one character per cell ('1' = white).
+constexpr std::array<const char*, 6> kMarker37 = {"000000", "000000", "001000", "011110", "011110", "000000"};
+
+dcl::ImageData whiteImage(int width, int height) {
+    dcl::ImageData image;
+    image.width = width;
+    image.height = height;
+    image.format = dcl::DCL_8UC1;
+    image.data.assign(static_cast<size_t>(width) * height, 255);
+    return image;
+}
+
+void drawMarker37(dcl::ImageData& image, int x, int y, int cell) {
+    for(int row = 0; row < 6; ++row) {
+        for(int col = 0; col < 6; ++col) {
+            const uint8_t value = kMarker37[row][col] == '1' ? 255 : 0;
+            for(int dy = 0; dy < cell; ++dy) {
+                for(int dx = 0; dx < cell; ++dx) {
+                    image.data[static_cast<size_t>(y + row * cell + dy) * image.width + (x + col * cell + dx)] = value;
+                }
+            }
+        }
+    }
+}
+
+std::map<int32_t, std::array<float, 2>> markerCenters(const dcl::ImageData& image, const dai::WorldConstraints& constraints) {
+    auto detected = dai::node::DclUtils::detectConfiguredMarkers(image, constraints);
+    REQUIRE(detected.passed());
+    std::map<int32_t, std::array<float, 2>> centers;
+    for(const auto& [id, detection] : detected.value) {
+        centers[id] = {static_cast<float>(detection.center[0]), static_cast<float>(detection.center[1])};
+    }
+    return centers;
+}
+}  // namespace
+
+TEST_CASE("DynamicCalibration detects marker centers through DCL", "[WorldConstraints]") {
+    const auto constraints = dai::WorldConstraints::fromJsonString(kWorldJson);
+
+    // Marker 37 drawn at 16 px per cell with its top-left corner at (40, 40): the center is the middle of the 96 px
+    // square, i.e. 40 + 48 - 0.5 in pixel-center coordinates.
+    auto image = whiteImage(320, 240);
+    drawMarker37(image, 40, 40, 16);
+    const auto centers = markerCenters(image, constraints);
+    REQUIRE(centers.size() == 1);
+    REQUIRE(centers.count(37) == 1);
+    REQUIRE(centers.at(37)[0] == Catch::Approx(87.5).margin(0.75));
+    REQUIRE(centers.at(37)[1] == Catch::Approx(87.5).margin(0.75));
+
+    auto others = constraints;
+    others.markerDistances.clear();
+    others.socketDistances = {{43, Socket::CAM_A, 1.0f}};
+    REQUIRE(markerCenters(image, others).empty());
+}
+
+TEST_CASE("DynamicCalibration detects Luxonis Marker centers through DCL", "[WorldConstraints]") {
+    using dai::node::DclUtils;
+    auto constraints = dai::WorldConstraints::fromJsonString(
+        R"({"markerType": "LUXONIS", "markerDistances": [{"markers": [0, 4], "distance": 0.6}], "socketDistances": [{"marker": 2, "socket": "CAM_A", "distance": 1.5}]})");
+
+    // Three Luxonis Markers (ids 0, 2, 4; outer radius 40 px, 128 px tiles) pasted on a 640x480 grey canvas; the
+    // raster centre is the middle of the square tile, i.e. x0 + n / 2 - 0.5 in pixel-center coordinates.
+    auto image = whiteImage(640, 480);
+    std::fill(image.data.begin(), image.data.end(), static_cast<uint8_t>(190));
+    const std::array<std::pair<int, std::pair<int, int>>, 3> placements = {{{0, {30, 40}}, {2, {250, 60}}, {4, {400, 250}}}};
+    std::map<int, std::array<float, 2>> truth;
+    for(const auto& [id, origin] : placements) {
+        const auto tile = dcl::drawLuxonisMarker(id, 40.0);
+        for(unsigned y = 0; y < tile.height; ++y) {
+            for(unsigned x = 0; x < tile.width; ++x) {
+                image.data[(origin.second + y) * image.width + origin.first + x] = tile.data[y * tile.width + x];
+            }
+        }
+        truth[id] = {origin.first + tile.width / 2.0f - 0.5f, origin.second + tile.height / 2.0f - 0.5f};
+    }
+    const auto centers = markerCenters(image, constraints);
+    REQUIRE(centers.size() == 3);
+    const auto outline = DclUtils::toMarkerOutline(DclUtils::detectConfiguredMarkers(image, constraints).value.at(0));
+    REQUIRE(outline.corners.size() == 4);
+    REQUIRE_FALSE(outline.outerEdge.empty());
+    REQUIRE_FALSE(outline.innerEdge.empty());
+    for(const auto& [id, uv] : truth) {
+        REQUIRE(centers.count(id) == 1);
+        REQUIRE(centers.at(id)[0] == Catch::Approx(uv[0]).margin(0.3));
+        REQUIRE(centers.at(id)[1] == Catch::Approx(uv[1]).margin(0.3));
+    }
+    constraints.socketDistances.clear();
+    constraints.markerDistances = {{0, 4, 0.6f}};
+    REQUIRE(markerCenters(image, constraints).size() == 2);
+}

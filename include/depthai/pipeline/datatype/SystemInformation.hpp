@@ -1,7 +1,5 @@
 #pragma once
 
-#include <chrono>
-#include <unordered_map>
 #include <vector>
 
 #include "depthai/common/ChipTemperature.hpp"
@@ -37,7 +35,7 @@ class SystemInformation : public Buffer {
         return DatatypeEnum::SystemInformation;
     }
 
-    DEPTHAI_SERIALIZE(
+    DEPTHAI_SERIALIZE_DECL(
         SystemInformation, ddrMemoryUsage, cmxMemoryUsage, leonCssMemoryUsage, leonMssMemoryUsage, leonCssCpuUsage, leonMssCpuUsage, chipTemperature);
 };
 

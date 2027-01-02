@@ -6,10 +6,12 @@
 #include <opencv2/opencv.hpp>
 
 #include "depthai/pipeline/Pipeline.hpp"
+#include "imgproc/Contour.hpp"
+#include "utility/CvMatViews.hpp"
+
 namespace dai {
 namespace node {
 
-// Create a window of 30 frames and calculate the FPS
 class FPSCounter {
    public:
     void update() {
@@ -35,7 +37,18 @@ class FPSCounter {
 
 Display::Display(std::string name) : name(std::move(name)) {}
 
+Display& Display::setWindowName(std::string windowName) {
+    if(isRunning()) throw std::runtime_error("Display: setWindowName must be called before the pipeline starts");
+    name = std::move(windowName);
+    return *this;
+}
+
+std::string Display::getWindowName() const {
+    return name;
+}
+
 void Display::run() {
+    const auto windowName = name;  // stop() clears isRunning() before this thread exits, so a setter call then must not race with imshow
     auto fpsCounter = FPSCounter();
     while(mainLoop()) {
         std::shared_ptr<dai::ImgFrame> imgFrame = nullptr;
@@ -49,12 +62,14 @@ void Display::run() {
             using namespace std::chrono;
             auto latencyMs = duration_cast<milliseconds>(steady_clock::now() - imgFrame->getTimestamp());
             auto frame = imgFrame->getCvFrame();
-            cv::putText(frame, fmt::format("FPS: {:.2f}", fps), cv::Point(10, 30), cv::FONT_HERSHEY_SIMPLEX, 1, cv::Scalar(0, 255, 0), 2);
-            cv::putText(frame, fmt::format("Latency: {}ms", latencyMs.count()), cv::Point(10, 60), cv::FONT_HERSHEY_SIMPLEX, 1, cv::Scalar(0, 255, 0), 2);
-            cv::imshow(name, frame);
+            if(!frame.empty()) {
+                const auto view = utility::mutableView(frame);
+                imgproc::putText(view, fmt::format("FPS: {:.2f}", fps), {10, 30}, {0.0, 255.0, 0.0, 0.0});
+                imgproc::putText(view, fmt::format("Latency: {}ms", latencyMs.count()), {10, 60}, {0.0, 255.0, 0.0, 0.0});
+            }
+            cv::imshow(windowName, frame);
             auto key = cv::waitKey(1);
             if(key == 'q') {
-                // Get the parent pipeline and stop it
                 stopPipeline();
                 break;
             }

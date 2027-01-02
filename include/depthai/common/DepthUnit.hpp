@@ -13,7 +13,6 @@ enum class LengthUnit : int32_t { METER, CENTIMETER, MILLIMETER, INCH, FOOT, CUS
  * Measurement unit for angular quantities stored in radians.
  */
 enum class AngleUnit : int32_t { RADIAN, DEGREE };
-// Backward-compatible aliases.
 using DepthUnit = LengthUnit;
 
 constexpr float getSIPrefixMultiplier(SIPrefix unit);
@@ -32,7 +31,7 @@ constexpr float getLengthUnitMultiplier(LengthUnit unit) {
         case LengthUnit::FOOT:
             return 3.28084f;
         case LengthUnit::CUSTOM:
-            return 1.0f;  // CUSTOM multiplier should be handled separately
+            return 1.0f;
         default:
             return 1.0f;
     }

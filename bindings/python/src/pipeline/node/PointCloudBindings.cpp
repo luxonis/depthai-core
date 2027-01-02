@@ -1,31 +1,15 @@
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/PointCloud.hpp"
 
 void bind_pointcloud(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     using namespace dai::node;
 
-    // Node and Properties declare upfront
     py::class_<PointCloudProperties> properties(m, "PointCloudProperties", DOC(dai, PointCloudProperties));
     auto node = ADD_NODE(PointCloud);
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
-    // Actual bindings
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
+    bindNext(m, pCallstack);
 
-    // Properties
     py::enum_<PointCloudProperties::ComputeMethod>(properties, "ComputeMethod", DOC(dai, PointCloudProperties, ComputeMethod))
         .value("CPU", PointCloudProperties::ComputeMethod::CPU)
         .value("CPU_MT", PointCloudProperties::ComputeMethod::CPU_MT)
@@ -41,17 +25,14 @@ void bind_pointcloud(pybind11::module& m, void* pCallstack) {
         .def_readwrite("numThreads", &PointCloudProperties::numThreads, DOC(dai, PointCloudProperties, numThreads))
         .def_readwrite("gpuDevice", &PointCloudProperties::gpuDevice, DOC(dai, PointCloudProperties, gpuDevice));
 
-    // Node
     node.def_readonly("inputConfig", &PointCloud::inputConfig, DOC(dai, node, PointCloud, inputConfig), DOC(dai, node, PointCloud, inputConfig))
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
         .def("getColorInput",
              py::overload_cast<>(&PointCloud::getColorInput),
              py::return_value_policy::reference_internal,
              DOC(dai, node, PointCloud, getColorInput))
-        .def_property_readonly(
-            "inputDepth", [](PointCloud& node) -> Node::Input* { return &node.inputDepth; }, py::return_value_policy::reference_internal)
-        .def_property_readonly(
-            "inputColor", [](PointCloud& node) -> Node::Input* { return &node.getColorInput(); }, py::return_value_policy::reference_internal)
+        .def_property_readonly("inputDepth", [](PointCloud& node) -> Node::Input* { return &node.inputDepth; })
+        .def_property_readonly("inputColor", [](PointCloud& node) -> Node::Input* { return &node.getColorInput(); })
         .def(
             "getDepthInput",
             [](PointCloud& node, const std::string& name) -> Node::Input* { return &node.getDepthInput(name); },
@@ -69,7 +50,7 @@ void bind_pointcloud(pybind11::module& m, void* pCallstack) {
         .def_static("getDepthInputKey", &PointCloud::getDepthInputKey, py::arg("name"), DOC(dai, node, PointCloud, getDepthInputKey))
         .def_static("getColorInputKey", &PointCloud::getColorInputKey, py::arg("name"), DOC(dai, node, PointCloud, getColorInputKey))
         .def_property_readonly(
-            "sync", [](PointCloud& node) { return &(*node.sync); }, py::return_value_policy::reference_internal, DOC(dai, node, PointCloud, sync))
+            "sync", [](PointCloud& node) { return &(*node.sync); }, DOC(dai, node, PointCloud, sync))
         .def_readonly(
             "outputPointCloud", &PointCloud::outputPointCloud, DOC(dai, node, PointCloud, outputPointCloud), DOC(dai, node, PointCloud, outputPointCloud))
         .def_readonly(
@@ -122,6 +103,5 @@ void bind_pointcloud(pybind11::module& m, void* pCallstack) {
              py::arg("useSpecTranslation"),
              "**Deprecated:** Use setTargetCoordinateSystem(housingCS) instead.");
 
-    // ALIAS
     daiNodeModule.attr("PointCloud").attr("Properties") = properties;
 }

@@ -3,7 +3,6 @@
 import cv2
 import depthai as dai
 import numpy as np
-from pathlib import Path
 
 color = (255, 255, 255)
 
@@ -57,9 +56,6 @@ with pipeline:
             xmax = int(roi.bottomRight().x)
             ymax = int(roi.bottomRight().y)
 
-            depthMin = depthData.depthMin
-            depthMax = depthData.depthMax
-
             fontType = cv2.FONT_HERSHEY_TRIPLEX
             cv2.rectangle(depthFrameColor, (xmin, ymin), (xmax, ymax), color, cv2.FONT_HERSHEY_SCRIPT_SIMPLEX)
             cv2.putText(depthFrameColor, f"X: {int(depthData.spatialCoordinates.x)} mm", (xmin + 10, ymin + 20), fontType, 0.5, color)
@@ -70,10 +66,7 @@ with pipeline:
 
         key = cv2.waitKey(1)
         if key == ord('q'):
-            pipeline.stop()
             break
-
-        stepSize = 0.05
 
         newConfig = False
 
@@ -126,4 +119,3 @@ with pipeline:
             cfg = dai.SpatialLocationCalculatorConfig()
             cfg.addROI(config)
             inputConfigQueue.send(cfg)
-            newConfig = False

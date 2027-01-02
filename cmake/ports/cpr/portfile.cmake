@@ -1,13 +1,10 @@
-vcpkg_check_linkage(ONLY_STATIC_LIBRARY)
-
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO libcpr/cpr
-    REF ${VERSION}
-    SHA512 c314fc576fb8be36bf43326a8a2d8b22d6b2fbb3b494695b84dd8077fc0401981e49890172fc2229d1c68292be2820cd4231d58bcb64326cbe4b73933c092d76
+    REF "${VERSION}"
+    SHA512 e27a0afe02a8a1ff2fdad5d5cda6d4d422c49f4dc76067cc7551979b5f48f8da53950c89442394d4f2ccfe0f87ecb71e375b01bdac20f80d5dab21cc4451b25c
     HEAD_REF master
     PATCHES
-        disable_werror.patch
         multi_cert.patch
 )
 
@@ -21,6 +18,7 @@ vcpkg_cmake_configure(
     OPTIONS
         -DCPR_BUILD_TESTS=OFF
         -DCPR_USE_SYSTEM_CURL=ON
+        -DCPR_WARNINGS_AS_ERRORS=OFF
         ${FEATURE_OPTIONS}
         # skip test for unused sanitizer flags
         -DTHREAD_SANITIZER_AVAILABLE=OFF

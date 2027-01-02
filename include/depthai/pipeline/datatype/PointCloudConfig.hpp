@@ -15,9 +15,7 @@ namespace dai {
  * PointCloudConfig message. Carries point cloud output settings.
  */
 class PointCloudConfig : public Buffer {
-    // false = filter to valid (z > 0) points only (default)
-    // true  = keep all width*height points (organized)
-    bool organized = false;
+    bool organized = false;  // false: only valid (z > 0) points; true: all width*height points
 
     std::array<std::array<float, 4>, 4> transformationMatrix = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
 
@@ -35,10 +33,29 @@ class PointCloudConfig : public Buffer {
     CameraBoardSocket targetCameraSocket = CameraBoardSocket::AUTO;
     HousingCoordinateSystem targetHousingCS = HousingCoordinateSystem::AUTO;
     bool useSpecTranslation = false;
-    // Device owning the target camera socket / housing. Empty: the device owning the reference camera of the depth frame.
-    std::string targetDeviceId;
+    std::string targetDeviceId;  // Empty = the device of the depth frame's reference camera
+
+    float minDistance = 0;
+    float maxDistance = 0;
+    float voxelSize = 0;
 
    public:
+    /** Inclusive minimum camera Z before transformation. In the configured length unit, zero disables this setting. */
+    PointCloudConfig& setMinDistance(float value);
+    /** Return the configured minDistance in the output length unit. */
+    float getMinDistance() const;
+
+    /** Inclusive maximum camera Z before transformation. In the configured length unit, zero disables this setting. */
+    PointCloudConfig& setMaxDistance(float value);
+    /** Return the configured maxDistance in the output length unit. */
+    float getMaxDistance() const;
+
+    /** Voxel edge in the output frame. Unorganized clouds emit one centroid with mean RGB per occupied cell across all streams. Ignored for organized clouds.
+     * In the configured length unit, zero disables this setting. */
+    PointCloudConfig& setVoxelSize(float value);
+    /** Return the configured voxelSize in the output length unit. */
+    float getVoxelSize() const;
+
     PointCloudConfig() = default;
     virtual ~PointCloudConfig();
 
@@ -160,19 +177,22 @@ class PointCloudConfig : public Buffer {
 
     void serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& datatype) const override;
 
-    DEPTHAI_SERIALIZE(PointCloudConfig,
-                      Buffer::sequenceNum,
-                      Buffer::ts,
-                      Buffer::tsDevice,
-                      Buffer::tsSystem,
-                      organized,
-                      transformationMatrix,
-                      lengthUnit,
-                      coordSystemType,
-                      targetCameraSocket,
-                      targetHousingCS,
-                      useSpecTranslation,
-                      targetDeviceId);
+    DEPTHAI_SERIALIZE_DECL(PointCloudConfig,
+                           Buffer::sequenceNum,
+                           Buffer::ts,
+                           Buffer::tsDevice,
+                           Buffer::tsSystem,
+                           organized,
+                           transformationMatrix,
+                           lengthUnit,
+                           coordSystemType,
+                           targetCameraSocket,
+                           targetHousingCS,
+                           useSpecTranslation,
+                           targetDeviceId,
+                           minDistance,
+                           maxDistance,
+                           voxelSize);
 };
 
 }  // namespace dai

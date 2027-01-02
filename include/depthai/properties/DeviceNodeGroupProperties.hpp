@@ -9,12 +9,13 @@ namespace dai {
  *
  */
 struct DeviceNodeGroupProperties : PropertiesSerializable<Properties, DeviceNodeGroupProperties> {
-    // Dummy property
     int dummy = 0;
 
     ~DeviceNodeGroupProperties() override;
 };
 
-DEPTHAI_SERIALIZE_EXT(DeviceNodeGroupProperties, dummy);
+DEPTHAI_SERIALIZE_EXT_DECL(DeviceNodeGroupProperties, dummy);
 
 }  // namespace dai
+
+extern template struct dai::PropertiesSerializable<dai::Properties, dai::DeviceNodeGroupProperties>;

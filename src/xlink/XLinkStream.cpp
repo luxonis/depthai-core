@@ -1,16 +1,12 @@
 #include "depthai/xlink/XLinkStream.hpp"
 
-// libraries
 #include "XLink/XLink.h"
-#include "spdlog/fmt/fmt.h"
-
-// project
 #include "depthai/utility/SharedMemory.hpp"
 #include "depthai/xlink/XLinkConnection.hpp"
+#include "spdlog/fmt/fmt.h"
 
 namespace dai {
 
-// static
 constexpr std::chrono::milliseconds XLinkStream::WAIT_FOR_STREAM_RETRY;
 constexpr int XLinkStream::STREAM_OPEN_RETRIES;
 
@@ -23,7 +19,6 @@ XLinkStream::XLinkStream(const std::shared_ptr<XLinkConnection>& conn, const std
     for(int retryCount = 0; retryCount < STREAM_OPEN_RETRIES; retryCount++) {
         streamId = XLinkOpenStream(connection->getLinkId(), streamName.c_str(), static_cast<int>(maxWriteSize));
         if(streamId == INVALID_STREAM_ID) {
-            // Give some time before continuing
             std::this_thread::sleep_for(WAIT_FOR_STREAM_RETRY);
         } else {
             break;
@@ -33,14 +28,14 @@ XLinkStream::XLinkStream(const std::shared_ptr<XLinkConnection>& conn, const std
     if(streamId == INVALID_STREAM_ID) throw std::runtime_error("Couldn't open stream");
 }
 
-// Move constructor
 XLinkStream::XLinkStream(XLinkStream&& other)
-    : connection(std::move(other.connection)), streamName(std::exchange(other.streamName, {})), streamId(std::exchange(other.streamId, INVALID_STREAM_ID)) {
-    // Set other's streamId to INVALID_STREAM_ID to prevent closing
-}
+    : connection(std::move(other.connection)), streamName(std::exchange(other.streamName, {})), streamId(std::exchange(other.streamId, INVALID_STREAM_ID)) {}
 
 XLinkStream& XLinkStream::operator=(XLinkStream&& other) {
     if(this != &other) {
+        if(streamId != INVALID_STREAM_ID && (streamId != other.streamId || connection != other.connection)) {
+            XLinkCloseStream(streamId);
+        }
         connection = std::move(other.connection);
         streamId = std::exchange(other.streamId, INVALID_STREAM_ID);
         streamName = std::exchange(other.streamName, {});
@@ -49,7 +44,6 @@ XLinkStream& XLinkStream::operator=(XLinkStream&& other) {
 }
 
 XLinkStream::~XLinkStream() {
-    // If streamId != invalid (eg. wasn't moved to another XLinkStream)
     if(streamId != INVALID_STREAM_ID) {
         XLinkCloseStream(streamId);
     }
@@ -59,10 +53,14 @@ StreamPacketDesc::StreamPacketDesc(StreamPacketDesc&& other) noexcept
     : streamPacketDesc_t{other.data, other.length, other.fd, other.tRemoteSent, other.tReceived} {
     other.data = nullptr;
     other.length = 0;
+    other.fd = -1;
+    other.tRemoteSent = {};
+    other.tReceived = {};
 }
 
 StreamPacketDesc& StreamPacketDesc::operator=(StreamPacketDesc&& other) noexcept {
     if(this != &other) {
+        XLinkDeallocateMoveData(data, length);
         data = std::exchange(other.data, nullptr);
         length = std::exchange(other.length, 0);
         fd = std::exchange(other.fd, -1);
@@ -98,10 +96,6 @@ void StreamPacketMemory::setSize(size_t size) {
     }
     this->size = size;
 }
-
-////////////////////
-// BLOCKING VERSIONS
-////////////////////
 
 void XLinkStream::write(span<const uint8_t> data, span<const uint8_t> data2) const {
     auto status = XLinkWriteData2(streamId, data.data(), static_cast<int>(data.size()), data2.data(), data2.size());
@@ -146,10 +140,23 @@ void XLinkStream::read(std::vector<std::uint8_t>& data, XLinkTimespec& timestamp
     read(data, fd, timestampReceived);
 
     if(fd >= 0) {
-        SharedMemory mem = SharedMemory(fd);
-        uint8_t* memoryData = (uint8_t*)mem.getData().data();
-        std::size_t memoryLength = mem.getData().size();
-        data.insert(data.end(), &memoryData[0], &memoryData[memoryLength - 1]);
+        try {
+            SharedMemory mem(fd);
+            const std::size_t expectedLength = mem.getSize();
+            if(expectedLength > 0) {
+                const auto memorySpan = mem.getData();
+                const auto* memoryData = memorySpan.data();
+                const std::size_t memoryLength = memorySpan.size();
+                if(memoryData == nullptr || memoryLength < expectedLength) {
+                    throw XLinkReadError(X_LINK_ERROR, streamName);
+                }
+                data.insert(data.end(), memoryData, memoryData + memoryLength);
+            }
+        } catch(const XLinkReadError&) {
+            throw;
+        } catch(const std::runtime_error&) {
+            throw XLinkReadError(X_LINK_ERROR, streamName);
+        }
     }
 }
 
@@ -190,23 +197,6 @@ StreamPacketDesc XLinkStream::readMove() const {
     return packet;
 }
 
-// USE ONLY WHEN COPYING DATA AT LATER STAGES
-streamPacketDesc_t* XLinkStream::readRaw() const {
-    streamPacketDesc_t* pPacket = nullptr;
-    auto status = XLinkReadData(streamId, &pPacket);
-    if(status != X_LINK_SUCCESS) {
-        throw XLinkReadError(status, streamName);
-    }
-    return pPacket;
-}
-
-// USE ONLY WHEN COPYING DATA AT LATER STAGES
-void XLinkStream::readRawRelease() const {
-    XLinkError_t status;
-    if((status = XLinkReleaseData(streamId)) != X_LINK_SUCCESS) throw XLinkReadError(status, streamName);
-}
-
-// SPLIT HELPER
 void XLinkStream::writeSplit(const void* d, std::size_t size, std::size_t split) const {
     const uint8_t* data = (const uint8_t*)d;
     std::size_t currentOffset = 0;
@@ -223,14 +213,6 @@ void XLinkStream::writeSplit(const void* d, std::size_t size, std::size_t split)
         remaining = size - currentOffset;
     }
 }
-
-void XLinkStream::writeSplit(const std::vector<uint8_t>& data, std::size_t split) const {
-    writeSplit(data.data(), data.size(), split);
-}
-
-///////////////////////
-// Timeout versions //
-//////////////////////
 
 bool XLinkStream::write(const std::uint8_t* data, std::size_t size, std::chrono::milliseconds timeout) const {
     auto status = XLinkWriteDataWithTimeout(streamId, data, static_cast<int>(size), static_cast<unsigned int>(timeout.count()));
@@ -270,32 +252,6 @@ bool XLinkStream::read(std::vector<std::uint8_t>& data, std::chrono::millisecond
     } else {
         throw XLinkReadError(status, streamName);
     }
-}
-
-bool XLinkStream::readMove(StreamPacketDesc& packet, const std::chrono::milliseconds timeout) const {
-    const auto status = XLinkReadMoveDataWithTimeout(streamId, &packet, static_cast<unsigned int>(timeout.count()));
-    if(status == X_LINK_SUCCESS) {
-        return true;
-    } else if(status == X_LINK_TIMEOUT) {
-        return false;
-    } else {
-        throw XLinkReadError(status, streamName);
-    }
-}
-
-bool XLinkStream::readRaw(streamPacketDesc_t*& pPacket, std::chrono::milliseconds timeout) const {
-    auto status = XLinkReadDataWithTimeout(streamId, &pPacket, static_cast<unsigned int>(timeout.count()));
-    if(status == X_LINK_SUCCESS) {
-        return true;
-    } else if(status == X_LINK_TIMEOUT) {
-        return false;
-    } else {
-        throw XLinkReadError(status, streamName);
-    }
-}
-
-streamId_t XLinkStream::getStreamId() const {
-    return streamId;
 }
 
 std::string XLinkStream::getStreamName() const {

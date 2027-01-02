@@ -1,19 +1,15 @@
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/FastSAMParserConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_beta_fastsamparserconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
     auto betaModule = m.def_submodule("beta", "Experimental APIs");
-    py::class_<beta::FastSAMParserConfig, Py<beta::FastSAMParserConfig>, Buffer, std::shared_ptr<beta::FastSAMParserConfig>> config(
+    py::class_<beta::FastSAMParserConfig, Py<beta::FastSAMParserConfig>, Buffer, py::smart_holder> config(
         betaModule, "FastSAMParserConfig", DOC(dai, beta, FastSAMParserConfig));
     py::enum_<beta::FastSAMParserConfig::Prompt> prompt(config, "Prompt", DOC(dai, beta, FastSAMParserConfig, Prompt));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     prompt.value("EVERYTHING", beta::FastSAMParserConfig::Prompt::EVERYTHING, DOC(dai, beta, FastSAMParserConfig, Prompt, EVERYTHING))
         .value("POINT", beta::FastSAMParserConfig::Prompt::POINT, DOC(dai, beta, FastSAMParserConfig, Prompt, POINT))

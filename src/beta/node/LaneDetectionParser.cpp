@@ -11,53 +11,18 @@
 
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "beta/utilities/LaneDetection/LaneDetectionUtils.hpp"
-#include "depthai/common/ModelType.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
 namespace beta {
 
-LaneDetectionParserProperties::~LaneDetectionParserProperties() = default;
-
 namespace node {
 
-NNArchive LaneDetectionParser::createNNArchive(NNModelDescription& modelDesc) {
-    // Download model from zoo
-    if(modelDesc.platform.empty()) {
-        auto device = getParentPipeline().getDefaultDevice();
-        DAI_CHECK(device != nullptr, "Device is not set. Specify the platform in the NNModelDescription when building without a device.");
-        modelDesc.platform = device->getPlatformAsString();
-    }
-    auto path = getModelFromZoo(modelDesc);
-    auto modelType = model::readModelType(path);
-    DAI_CHECK(modelType == model::ModelType::NNARCHIVE, "Model from zoo must be an NNArchive to use the build function");
-    auto nnArchive = NNArchive(path);
-    return nnArchive;
-}
-
-NNArchive LaneDetectionParser::decodeModel(const Model& model) {
-    std::optional<NNArchive> nnArchive;
-
-    if(const auto* s = std::get_if<std::string>(&model)) {
-        NNModelDescription description;
-        description.model = *s;
-        nnArchive = createNNArchive(description);
-    } else if(const auto* desc = std::get_if<NNModelDescription>(&model)) {
-        NNModelDescription tmpDesc = *desc;
-        nnArchive = createNNArchive(tmpDesc);
-    } else if(const auto* archive = std::get_if<NNArchive>(&model)) {
-        nnArchive = *archive;
-    }
-
-    DAI_CHECK_V(nnArchive.has_value(), "Unsupported model type passed to LaneDetectionParser::build");
-    return *nnArchive;
-}
-
 std::shared_ptr<LaneDetectionParser> LaneDetectionParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = decodeModel(model);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<LaneDetectionParser>(shared_from_this());
@@ -78,26 +43,9 @@ void LaneDetectionParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head
 }
 
 void LaneDetectionParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
+    setConfig(dai::utilities::findSingleHead(config, NAME, "a"));
+
     const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int laneDetectionHeads = 0;
-    auto laneDetectionHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            laneDetectionHeads++;
-            laneDetectionHead = head;
-        }
-    }
-
-    DAI_CHECK_V(laneDetectionHeads > 0, "NNArchive does not contain a LaneDetectionParser head.");
-    DAI_CHECK_V(laneDetectionHeads == 1, "NNArchive contains {} LaneDetectionParser heads. Please build with a specific head.", laneDetectionHeads);
-
-    setConfig(laneDetectionHead);
-
-    // The input size is derived from the model input's declared shape and layout. A head carries
-    // no model input metadata, so this is only possible on the full-archive path.
     DAI_CHECK_V(configV1.model.inputs.size() == 1, "Only one input supported for LaneDetectionParser, got {} inputs.", configV1.model.inputs.size());
     const auto& modelInput = configV1.model.inputs.front();
     const std::string layout = modelInput.layout.value_or("");
@@ -117,12 +65,9 @@ void LaneDetectionParser::setConfig(const dai::nn_archive::v1::Head& head) {
     DAI_CHECK_V(head.parser == NAME, "The provided head is not a LaneDetectionParser head, got '{}'.", head.parser);
 
     const std::size_t numOutputs = head.outputs.has_value() ? head.outputs->size() : 0;
-    DAI_CHECK_V(numOutputs == 1, "Only one output layer supported for LaneDetectionParser, got {} layers.", numOutputs);
+    DAI_CHECK_V(head.outputs.has_value() && numOutputs == 1, "Only one output layer supported for LaneDetectionParser, got {} layers.", numOutputs);
     setOutputLayerName(head.outputs->front());
 
-    // The lane-detection-specific keys without typed metadata fields live in the head metadata
-    // extra parameters. Missing keys keep the already configured values, mirroring the source
-    // parser behavior.
     const auto& extraParams = head.metadata.extraParams;
 
     if(extraParams.is_object() && extraParams.contains("row_anchors") && !extraParams.at("row_anchors").is_null()) {
@@ -192,14 +137,6 @@ std::optional<std::pair<std::uint32_t, std::uint32_t>> LaneDetectionParser::getI
     return properties.inputSize;
 }
 
-void LaneDetectionParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool LaneDetectionParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void LaneDetectionParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
@@ -213,8 +150,6 @@ void LaneDetectionParser::run() {
                 *properties.clsNumPerLane,
                 properties.rowAnchors.size());
 
-    // The resolved layer name persists across messages once auto-selected from a
-    // single-tensor NNData, mirroring the source parser behavior.
     std::string resolvedOutputLayerName = properties.outputLayerName;
 
     while(mainLoop()) {
@@ -229,7 +164,6 @@ void LaneDetectionParser::run() {
         }
         auto tGotInput = std::chrono::steady_clock::now();
 
-        // Extract
         const auto layerNames = nnData->getAllLayerNames();
         if(resolvedOutputLayerName.empty()) {
             DAI_CHECK_V(layerNames.size() == 1,
@@ -238,11 +172,8 @@ void LaneDetectionParser::run() {
             resolvedOutputLayerName = layerNames.front();
         }
 
-        // The tensor is read in its stored order, matching the source parser's
-        // output.getTensor(name, dequantize=True) with the default storage order.
         auto tensor = utilities::ClassificationUtils::getShapedTensorData(*nnData, resolvedOutputLayerName);
 
-        // Compute. The number of lanes is derived from the tensor's last dimension.
         auto points = utilities::LaneDetectionUtils::decodeUfld(tensor.values,
                                                                 tensor.dims,
                                                                 properties.rowAnchors,
@@ -251,11 +182,10 @@ void LaneDetectionParser::run() {
                                                                 properties.inputSize->first,
                                                                 properties.inputSize->second);
 
-        // Emit. Every lane produces one cluster, including empty lanes, labeled sequentially
-        // from 0.
         auto message = utilities::LaneDetectionUtils::createClustersMessage(points);
-        if(nnData->transformation.has_value()) {
-            message->setTransformation(*nnData->transformation);
+        const auto& transformation = nnData->transformation;
+        if(transformation.has_value()) {
+            message->setTransformation(*transformation);
         }
         message->setBufferMetadataFrom(nnData);
 

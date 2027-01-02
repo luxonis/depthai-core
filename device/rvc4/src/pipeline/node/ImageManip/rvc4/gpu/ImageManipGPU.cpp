@@ -1,0 +1,140 @@
+#include "ImageManipGPU.hpp"
+
+#include <limits>
+#include <sstream>
+
+#include "camera/HalBufferMemory.hpp"
+#include "utilities/AcceleratorMemory.hpp"
+#include "utilities/DmaHeapMemory.hpp"
+#include "utilities/GpuAvailability.hpp"
+
+namespace dai::gate::utility {
+
+#if defined(CL_MEM_EXT_HOST_PTR_QCOM) && (defined(CL_MEM_ION_HOST_PTR_QCOM) || defined(CL_MEM_DMABUF_HOST_PTR_QCOM))
+std::optional<ExternalMemoryInfo> getExternalMemoryInfo(const std::shared_ptr<OffsetMemory>& memory) {
+    if(memory == nullptr) {
+        return std::nullopt;
+    }
+
+    ExternalMemoryInfo info;
+    info.hostPtr = memory->getData().data();
+    if(info.hostPtr == nullptr) {
+        return std::nullopt;
+    }
+
+    const auto source = ConvertedOffsetMemory::cast<Memory>(memory);
+    if(source == nullptr || std::dynamic_pointer_cast<AcceleratorMemory>(source) != nullptr) return std::nullopt;
+    info.dmaBufFd = AcceleratorMemory::dmaBufFd(*source);
+    if(info.dmaBufFd < 0) return std::nullopt;
+    if(const auto dmaHeapMemory = std::dynamic_pointer_cast<DmaHeapMemory>(source)) {
+        info.allocationOwner = dmaHeapMemory->getAllocationOwner();
+    } else if(const auto halMemory = std::dynamic_pointer_cast<HalBufferMemory>(source)) {
+        info.allocationOwner = halMemory->pool;
+    } else {
+        info.allocationOwner = source;
+    }
+    return info;
+}
+#endif
+
+std::size_t getMaxBufferSize(cl_device_id device) {
+    cl_ulong maxAllocBytes = 0;
+    checkStatus(clGetDeviceInfo(device, CL_DEVICE_MAX_MEM_ALLOC_SIZE, sizeof(maxAllocBytes), &maxAllocBytes, nullptr),
+                "clGetDeviceInfo(CL_DEVICE_MAX_MEM_ALLOC_SIZE)");
+    if(maxAllocBytes > static_cast<cl_ulong>(std::numeric_limits<std::size_t>::max())) {
+        return std::numeric_limits<std::size_t>::max();
+    }
+    return static_cast<std::size_t>(maxAllocBytes);
+}
+
+void validateBufferSize(cl_device_id device, std::size_t sizeBytes, const char* what) {
+    if(sizeBytes == 0) {
+        std::ostringstream stream;
+        stream << what << " size is 0 bytes";
+        throw ClExecutionError(stream.str());
+    }
+
+    const std::size_t maxBufferSize = getMaxBufferSize(device);
+    if(sizeBytes > maxBufferSize) {
+        std::ostringstream stream;
+        stream << what << " too large: requested " << sizeBytes << " bytes, max " << maxBufferSize << " bytes";
+        throw ClExecutionError(stream.str());
+    }
+}
+
+void checkStatus(cl_int status, const char* what) {
+    if(status != CL_SUCCESS) {
+        std::ostringstream stream;
+        stream << what << " failed with OpenCL error " << status;
+        throw ClExecutionError(stream.str());
+    }
+}
+
+std::string getDeviceExtensions(cl_device_id device) {
+    size_t extensionsSize = 0;
+    checkStatus(clGetDeviceInfo(device, CL_DEVICE_EXTENSIONS, 0, nullptr, &extensionsSize), "clGetDeviceInfo(CL_DEVICE_EXTENSIONS:size)");
+    if(extensionsSize == 0) {
+        return {};
+    }
+
+    std::string extensions(extensionsSize, '\0');
+    checkStatus(clGetDeviceInfo(device, CL_DEVICE_EXTENSIONS, extensionsSize, extensions.data(), nullptr), "clGetDeviceInfo(CL_DEVICE_EXTENSIONS)");
+    if(!extensions.empty() && extensions.back() == '\0') {
+        extensions.pop_back();
+    }
+    return extensions;
+}
+
+bool hasExtensionToken(const std::string& extensionList, const char* extension) {
+    if(extension == nullptr || extension[0] == '\0') {
+        return false;
+    }
+
+    const std::string needle(extension);
+    std::size_t pos = 0;
+    while((pos = extensionList.find(needle, pos)) != std::string::npos) {
+        const bool isTokenStart = pos == 0 || extensionList[pos - 1] == ' ';
+        const std::size_t end = pos + needle.size();
+        const bool isTokenEnd = end == extensionList.size() || extensionList[end] == ' ';
+        if(isTokenStart && isTokenEnd) {
+            return true;
+        }
+        pos = end;
+    }
+
+    return false;
+}
+
+std::string getBuildLog(cl_program builtProgram, cl_device_id builtDevice) {
+    size_t logSize = 0;
+    cl_int status = clGetProgramBuildInfo(builtProgram, builtDevice, CL_PROGRAM_BUILD_LOG, 0, nullptr, &logSize);
+    if(status != CL_SUCCESS || logSize == 0) {
+        return {};
+    }
+
+    std::string log(logSize, '\0');
+    status = clGetProgramBuildInfo(builtProgram, builtDevice, CL_PROGRAM_BUILD_LOG, logSize, log.data(), nullptr);
+    if(status != CL_SUCCESS) {
+        return {};
+    }
+    return log;
+}
+
+}  // namespace dai::gate::utility
+
+namespace dai::gate::gpu {
+
+bool ready() {
+    static const bool ok = utils::hasGPU() && imgproc::gpu::available();
+    return ok;
+}
+
+std::shared_ptr<const imgproc::gpu::Buffer> importOf(imgproc::gpu::ImportCache& cache, const std::shared_ptr<OffsetMemory>& memory) {
+    if(!ready()) return nullptr;
+    const auto info = utility::getExternalMemoryInfo(memory);
+    if(!info) return nullptr;
+    auto buffer = cache.get(info->allocationOwner, info->dmaBufFd, info->hostPtr, memory->getData().size());
+    return buffer->empty() ? nullptr : buffer;
+}
+
+}  // namespace dai::gate::gpu

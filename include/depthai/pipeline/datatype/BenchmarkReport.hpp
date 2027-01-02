@@ -15,7 +15,6 @@ class BenchmarkReport : public Buffer {
     float numMessagesReceived = 0;
     float averageLatency = 0.0f;  // seconds
 
-    // Only filled if measureIndividualLatencies is set to true
     std::vector<float> latencies;
 
     ~BenchmarkReport() override;
@@ -25,7 +24,7 @@ class BenchmarkReport : public Buffer {
         return DatatypeEnum::BenchmarkReport;
     }
 
-    DEPTHAI_SERIALIZE(
+    DEPTHAI_SERIALIZE_DECL(
         BenchmarkReport, Buffer::sequenceNum, Buffer::ts, Buffer::tsDevice, Buffer::tsSystem, fps, timeTotal, numMessagesReceived, averageLatency, latencies);
 };
 

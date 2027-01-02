@@ -1,6 +1,13 @@
 #include "Logging.hpp"
 
+#include <new>
+
+#if defined(__unix__) || defined(__APPLE__)
+    #include <pthread.h>
+#endif
+
 #include "Environment.hpp"
+#include "spdlog/details/console_globals.h"
 
 namespace dai {
 
@@ -47,24 +54,47 @@ spdlog::level::level_enum logLevelToSpdlogLevel(LogLevel level, spdlog::level::l
     }
 }
 
-Logging::Logging() : logger("depthai", {std::make_shared<spdlog::sinks::stdout_color_sink_mt>()}) {
-    // Default global logging level set to WARN; override with ENV variable 'DEPTHAI_LEVEL'
-    // Taken from spdlog, to replace with DEPTHAI_LEVEL instead of SPDLOG_LEVEL
-    // spdlog::cfg::load_env_levels();
+int LogCallbackSink::addCallback(Callback callback) {
+    return callbacks.add(std::move(callback));
+}
+
+bool LogCallbackSink::removeCallback(int id) {
+    return callbacks.remove(id);
+}
+
+void LogCallbackSink::resetInForkChild() {
+    callbacks.resetInForkChild();
+}
+
+#if defined(__unix__) || defined(__APPLE__)
+[[maybe_unused]] static const int logCallbackForkHandlers = pthread_atfork(nullptr, nullptr, [] {
+    new(&spdlog::details::console_mutex::mutex()) std::mutex();  // not locked in prepare: a stdout write blocked on a full pipe would stall fork()
+    Logging::getInstance().callbackSink->resetInForkChild();
+});
+#endif
+
+void LogCallbackSink::log(const spdlog::details::log_msg& msg) {
+    if(decltype(callbacks)::callingOnThisThread()) return;
+    callbacks.forEach([&](const Callback& callback) {
+        try {
+            callback(msg);
+        } catch(...) {
+        }
+    });
+}
+
+Logging::Logging() : logger("depthai", {callbackSink, std::make_shared<spdlog::sinks::stdout_color_sink_mt>()}) {
     auto level = spdlog::level::warn;
-    // Set the logging level to warn by default, so it doesn't spam the consol with the env checks.
-    logger.set_level(level);
+    logger.set_level(level);  // Before the env reads, so their logs do not spam the console
     auto envLevel = utility::getEnvAs<std::string>("DEPTHAI_LEVEL", "", logger);
     if(!envLevel.empty()) {
         level = parseLevel(envLevel);
     }
 
-    // Set the logging level to the parsed level
     logger.set_level(level);
 
     auto debugStr = utility::getEnvAs<std::string>("DEPTHAI_DEBUG", "", logger);
     if(!debugStr.empty()) {
-        // Try parsing the string as a number
         try {
             int debug{std::stoi(debugStr)};
             if(debug && (level > spdlog::level::debug)) {

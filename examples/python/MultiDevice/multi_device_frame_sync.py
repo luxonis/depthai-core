@@ -62,15 +62,20 @@ with dai.Pipeline(False) as pipeline:
 
         role = None
         if args.external_sync:
+            # Before a role is applied, the role read does not check the FSYNC pin
+            applied, reason = device.setExternalFrameSyncRole(dai.ExternalFrameSyncRole.AUTO_DETECT)
+            if not applied:
+                raise RuntimeError(reason)
             role = device.getExternalFrameSyncRole()
             if role == dai.ExternalFrameSyncRole.MASTER:
                 device.setExternalStrobeEnable(True)
 
-        if not args.external_sync or role == dai.ExternalFrameSyncRole.MASTER:
-            cam = pipeline.create(dai.node.Camera, device).build(dai.CameraBoardSocket.CAM_A, sensorFps=args.fps)
-        else:
+        if role == dai.ExternalFrameSyncRole.SLAVE:
             # FSYNC slaves lock to the master's strobe
             cam = pipeline.create(dai.node.Camera, device).build(dai.CameraBoardSocket.CAM_A)
+        else:
+            # MASTER, ISOLATED, and devices without external sync set their own FPS
+            cam = pipeline.create(dai.node.Camera, device).build(dai.CameraBoardSocket.CAM_A, sensorFps=args.fps)
         if args.ptp_sync:
             cam.initialControl.setFrameSyncMode(dai.CameraControl.FrameSyncMode.TIME_PTP)
         name = device.getDeviceId()

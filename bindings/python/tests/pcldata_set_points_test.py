@@ -4,7 +4,6 @@ import numpy as np
 def test_pcldata_set_points():
     pointCloudData = dai.PointCloudData()
 
-    # Points
     points = np.random.rand(1000, 3).astype(np.float32)
     pointCloudData.setPoints(points)
 
@@ -13,8 +12,7 @@ def test_pcldata_set_points():
     assert(pointCloudData.getPoints().dtype == points.dtype)
     assert(np.array_equal(pointCloudData.getPoints(), points))
 
-    # RGB Points
-    colors = np.random.rand(1000, 4).astype(np.uint8)
+    colors = np.random.randint(0, 256, (1000, 4), dtype=np.uint8)
     pointCloudData.setPointsRGB(points, colors)
 
     assert(pointCloudData.isColor() == True)

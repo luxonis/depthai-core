@@ -1,28 +1,17 @@
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/Gate.hpp"
 
 void bind_gate(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     using namespace dai::node;
-    using namespace pybind11::literals;
 
     py::class_<GateProperties> gateProperties(m, "GateProperties", DOC(dai, GateProperties));
     auto gate = ADD_NODE(Gate);
 
-    ///////////////////////////////////////////////////////////////////////
-    // Callstack handling
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
     gateProperties.def(py::init<>());
 
     gateProperties.def_readwrite("initialConfig", &dai::GateProperties::initialConfig, DOC(dai, GateProperties, initialConfig));
-
-    ///////////////////////////////////////////////////////////////////////
 
     gate.def_readonly("input", &Gate::input, DOC(dai, node, Gate, input))
 

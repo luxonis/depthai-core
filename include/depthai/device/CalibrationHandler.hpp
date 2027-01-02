@@ -44,7 +44,7 @@ class CalibrationHandler {
      * eeprom json file created from calibration procedure.
      *
      * @param eepromDataPath takes the full path to the json file containing the calibration and device info.
-     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references.
+     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references, and for invalid distortion refinements.
      */
     explicit CalibrationHandler(std::filesystem::path eepromDataPath, std::optional<bool> validateCalibration = std::nullopt);
 
@@ -54,7 +54,7 @@ class CalibrationHandler {
      *
      * @param calibrationDataPath Full Path to the .calib binary file from the gen1 calibration. (Supports only Version 5)
      * @param boardConfigPath Full Path to the board config json file containing device information.
-     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references.
+     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references, and for invalid distortion refinements.
      */
     CalibrationHandler(std::filesystem::path calibrationDataPath,
                        std::filesystem::path boardConfigPath,
@@ -64,7 +64,7 @@ class CalibrationHandler {
      * Construct a new Calibration Handler object from EepromData object.
      *
      * @param eepromData EepromData data structure containing the calibration data.
-     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references.
+     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references, and for invalid distortion refinements.
      */
     explicit CalibrationHandler(const EepromData& eepromData, std::optional<bool> validateCalibration = std::nullopt);
 
@@ -72,7 +72,7 @@ class CalibrationHandler {
      * Construct a new Calibration Handler object from JSON EepromData.
      *
      * @param eepromDataJson EepromData as JSON
-     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references.
+     * @param validateCalibration Enable internal check for extrinsics cycling links or dangling references, and for invalid distortion refinements.
      */
     static CalibrationHandler fromJson(const nlohmann::json& eepromDataJson, std::optional<bool> validateCalibration = std::nullopt);
 
@@ -471,6 +471,33 @@ class CalibrationHandler {
     dai::ImuCalibrationParams getImuParameters() const;
 
     /**
+     * Set the distortion refinement of a camera (experimental): the lens error that the camera's OpenCV model (intrinsic
+     * matrix and distortion) leaves over, fitted against that model. See DistortionRefinement. The OpenCV model and extrinsics
+     * stay the calibration. Changing the camera's intrinsics, distortion coefficients, or camera model automatically clears
+     * the refinement so it cannot go stale; refit and set it again afterwards. flashCalibration stores refinements on RVC4
+     * (next to the EEPROM data) and refuses them on RVC2; there, pass them with Pipeline::setCalibrationData.
+     *
+     * @param cameraId Camera the refinement belongs to
+     * @param refinement Validated before it is set
+     */
+    void setDistortionRefinement(CameraBoardSocket cameraId, const DistortionRefinement& refinement);
+
+    /**
+     * Get the distortion refinement of a camera. It applies to every scaled or cropped image of the camera.
+     *
+     * @param cameraId Camera to look up
+     * @return The distortion refinement of the camera, if one is set
+     */
+    std::optional<DistortionRefinement> getDistortionRefinement(CameraBoardSocket cameraId) const;
+
+    /**
+     * Remove the distortion refinement of a camera. The other calibration data is unchanged.
+     *
+     * @param cameraId Camera whose refinement is removed
+     */
+    void clearDistortionRefinement(CameraBoardSocket cameraId);
+
+    /**
      * Write raw calibration/board data to json file.
      *
      * @param destPath  Full path to the json file in which raw calibration data will be stored
@@ -502,7 +529,7 @@ class CalibrationHandler {
      * @param boardRev Sets board revision id.
      * @param boardConf Sets board configuration id.
      * @param hardwareConf Sets hardware configuration id.
-     * @param batchName Sets batch name.
+     * @param batchName Deprecated and ignored. Pass an empty string; a nonempty value logs a warning.
      * @param batchTime Sets batch time (unix timestamp).
      * @param boardCustom Sets a custom board (Default empty string).
      */
@@ -525,7 +552,7 @@ class CalibrationHandler {
      * @param boardRev Sets board revision id.
      * @param boardConf Sets board configuration id.
      * @param hardwareConf Sets hardware configuration id.
-     * @param batchName Sets batch name. Not supported anymore
+     * @param batchName Deprecated and ignored. Pass an empty string; a nonempty value logs a warning.
      * @param batchTime Sets batch time (unix timestamp).
      * @param boardCustom Sets a custom board (Default empty string).
      */
@@ -611,7 +638,7 @@ class CalibrationHandler {
      * Sets the distortion Coefficients obtained from camera calibration
      *
      * @param cameraId Camera Id of the camera for which distortion coefficients are computed
-     * @param distortionCoefficients Distortion Coefficients of the respective Camera.
+     * @param distortionCoefficients Distortion Coefficients of the respective Camera. At most 14; fewer are padded with zeros to 14.
      */
     void setDistortionCoefficients(CameraBoardSocket cameraId, std::vector<float> distortionCoefficients);
 
@@ -764,14 +791,6 @@ class CalibrationHandler {
     std::vector<std::vector<float>> getExtrinsicsToOrigin(CameraBoardSocket cameraId, bool useSpecTranslation, CameraBoardSocket& originSocket) const;
 
    private:
-    /** when the user is writing extrinsics do we validate if
-     * the connection between all the cameras exists ?
-     * Some users might not need that connection so they might ignore adding
-     * that in that case if the user calls the extrinsics betwwn those cameras it
-     * fails We can provide an appropriate error that connection doesn't exist between the requested camera id's..
-     * And other option is making sure the connection exists all the time by validating the links.
-     */
-    // bool isCameraArrayConnected;
     dai::EepromData eepromData;
     std::vector<std::vector<float>> computeExtrinsicMatrix(CameraBoardSocket srcCamera, CameraBoardSocket dstCamera, bool useSpecTranslation = false) const;
     bool checkExtrinsicsLink(CameraBoardSocket srcCamera, CameraBoardSocket dstCamera) const;
@@ -789,11 +808,7 @@ class CalibrationHandler {
                                                                         CameraBoardSocket& originSocket,
                                                                         LengthUnit unit = LengthUnit::CENTIMETER) const;
 
-    void setHousingToHousingOriginExtrinsics(std::vector<std::vector<float>> rotationMatrix,
-                                             std::vector<float> translation,
-                                             LengthUnit unit = LengthUnit::CENTIMETER);
-
-    DEPTHAI_SERIALIZE(CalibrationHandler, eepromData);
+    DEPTHAI_SERIALIZE_DECL(CalibrationHandler, eepromData);
     void scaleTranslationInPlace(std::vector<std::vector<float>>& mat, LengthUnit unit) const;
     void validateIntrinsicsMatrix(CameraBoardSocket cameraId) const;
     friend dai::node::DclUtils;

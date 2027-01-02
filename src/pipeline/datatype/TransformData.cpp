@@ -1,10 +1,7 @@
 #include "depthai/pipeline/datatype/TransformData.hpp"
-#define _USE_MATH_DEFINES
-#include <math.h>
 
-#ifndef M_PI
-    #define M_PI 3.14159265358979323846
-#endif
+#include <cmath>
+#include <stdexcept>
 
 namespace dai {
 
@@ -12,8 +9,11 @@ TransformData::TransformData() {}
 TransformData::TransformData(const Transform& transform) : transform(transform) {}
 TransformData::TransformData(const std::array<std::array<double, 4>, 4>& data) : transform({data}) {}
 TransformData::TransformData(double x, double y, double z, double qx, double qy, double qz, double qw) {
-    // x,y,z,qx,qy,qz,qw to homography matrix
-    double n = 1.0 / sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+    const double normSq = qx * qx + qy * qy + qz * qz + qw * qw;
+    if(!(normSq > 0.0) || !std::isfinite(normSq)) {
+        throw std::invalid_argument("Quaternion norm must be positive and finite");
+    }
+    const double n = 1.0 / std::sqrt(normSq);
     qx *= n;
     qy *= n;
     qz *= n;
@@ -24,7 +24,6 @@ TransformData::TransformData(double x, double y, double z, double qx, double qy,
                          {0.0, 0.0, 0.0, 1.0}}};
 }
 TransformData::TransformData(double x, double y, double z, double roll, double pitch, double yaw) {
-    // x,y,z,r,p,yw to homography matrix
     double cr = cos(roll), sr = sin(roll);
     double cp = cos(pitch), sp = sin(pitch);
     double cy = cos(yaw), sy = sin(yaw);
@@ -41,16 +40,12 @@ Point3d TransformData::getTranslation() const {
     return Point3d(x, y, z);
 }
 Point3d TransformData::getRotationEuler() const {
-    double r, p, yw;
-    p = -asin(transform.matrix[2][0]);
-    if(fabs(p) < M_PI / 2) {
-        r = atan2(transform.matrix[2][1], transform.matrix[2][2]);
-        yw = atan2(transform.matrix[1][0], transform.matrix[0][0]);
-    } else {
-        r = atan2(-transform.matrix[0][1], transform.matrix[1][1]);
-        yw = 0;
-    }
-    return Point3d(r, p, yw);
+    const auto& m = transform.matrix;
+    const double pitch = std::atan2(-m[2][0], std::hypot(m[0][0], m[1][0]));
+    const double yaw = std::atan2(m[1][0], m[0][0]);
+    const double cy = std::cos(yaw), sy = std::sin(yaw);
+    const double roll = std::atan2(sy * m[0][2] - cy * m[1][2], cy * m[1][1] - sy * m[0][1]);
+    return Point3d(roll, pitch, yaw);
 }
 Quaterniond TransformData::getQuaternion() const {
     double qx, qy, qz, qw;

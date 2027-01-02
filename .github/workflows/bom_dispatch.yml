@@ -4,16 +4,17 @@ name: BOM tests dispatch
 # link to that run in the job summary. It does not wait for the result: a BOM run can take longer than the
 # 6 h job limit of GitHub-hosted runners (6 h 51 min on 2026-10-22, with 84 min in the queue). The BOM
 # tests install the wheels that upload-wheels-to-ak (python-main.yml) published, so call it only after that
-# job passed. Callers:
-#   - python-main.yml, for pushes to main, release branches and tags.
-#   - hil_testing_nightly.yml, for the nightly develop build, at the same time as the HIL tests.
+# job passed (in the same run or in an earlier run of the same commit). Callers:
+#   - python-main.yml, for pushes to main, release branches and tags, and for the nightly develop build
+#     (hil_testing_nightly.yml with build_and_bom) when all wheels are uploaded.
+#   - hil_testing_nightly.yml with bom, for a night without a new develop commit (its wheels are uploaded already).
 
 on:
   workflow_call:
 
 jobs:
   dispatch-bom-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
 
@@ -28,10 +29,21 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             VERSION=$(cd bindings/python && python -c "import find_version as v; print(v.get_package_version())")
           else
-            VERSION=$(cd bindings/python && python -c "import find_version as v; print(v.get_package_dev_version('$GITHUB_SHA'))")
+            VERSION=$(cd bindings/python && python -c "import os, find_version as v; print(v.get_package_dev_version(os.environ['GITHUB_SHA']))")
           fi
+          WORKFLOW_INPUTS=$(jq -nc \
+            --arg depthai "$GITHUB_REF_NAME" \
+            --arg depthai_version_dependencies "$VERSION" \
+            '{
+              depthai: $depthai,
+              depthai_version_dependencies: $depthai_version_dependencies,
+              depthai_nodes: "latest",
+              luxonis_os: "latest",
+              test_experiments: "true"
+            }')
           echo "VERSION=$VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "workflow_inputs=$WORKFLOW_INPUTS" >> "$GITHUB_OUTPUT"
 
       - name: Dispatch action and get run ID
         uses: codex-/return-dispatch@v4.0.1
@@ -42,7 +54,7 @@ jobs:
           repo: "luxonis-bom"
           owner: "luxonis"
           workflow: "dispatch_main.yml"
-          workflow_inputs: '{"depthai": "${{ github.ref_name }}", "depthai_version_dependencies": "${{ steps.get_version.outputs.version }}", "depthai_nodes": "latest", "luxonis_os": "latest", "test_experiments": "true" }'
+          workflow_inputs: ${{ steps.get_version.outputs.workflow_inputs }}
 
       - name: Link the BOM run
         env:

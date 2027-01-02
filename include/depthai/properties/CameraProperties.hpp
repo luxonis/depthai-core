@@ -88,20 +88,20 @@ struct CameraProperties : PropertiesSerializable<Properties, CameraProperties> {
 
     /** Raw pool */
     int numFramesPoolRaw = 3;
-    int maxSizePoolRaw = 1024 * 1024 * 10;  // 10MB
+    int maxSizePoolRaw = 1024 * 1024 * 10;
 
     /** Isp pool */
     int numFramesPoolIsp = 3;
-    int maxSizePoolIsp = 1024 * 1024 * 10;  // 10MB
+    int maxSizePoolIsp = 1024 * 1024 * 10;
 
     /** Video pool */
-    int numFramesPoolVideo = 4;  // No max size in bytes for video pool, used in mono and color cameras only, those are deprecated
+    int numFramesPoolVideo = 4;
 
     /** Preview pool */
-    int numFramesPoolPreview = 4;  // No max size in bytes for preview pool, used in mono and color cameras only, those are deprecated
+    int numFramesPoolPreview = 4;
 
     /** Still pool */
-    int numFramesPoolStill = 4;  // No max size in bytes for still pool, used in mono and color cameras only, those are deprecated
+    int numFramesPoolStill = 4;
 
     /** Outputs frame pools */
     std::optional<int> numFramesPoolOutputs;
@@ -110,28 +110,30 @@ struct CameraProperties : PropertiesSerializable<Properties, CameraProperties> {
     ~CameraProperties() override;
 };
 
-DEPTHAI_SERIALIZE_EXT(CameraProperties,
-                      initialControl,
-                      boardSocket,
-                      sensorType,
-                      cameraName,
-                      imageOrientation,
-                      resolutionWidth,
-                      resolutionHeight,
-                      mockIspWidth,
-                      mockIspHeight,
-                      mockIspFps,
-                      fps,
-                      isp3aFps,
-                      numFramesPoolRaw,
-                      maxSizePoolRaw,
-                      numFramesPoolIsp,
-                      maxSizePoolIsp,
-                      numFramesPoolVideo,
-                      numFramesPoolPreview,
-                      numFramesPoolStill,
-                      numFramesPoolOutputs,
-                      maxSizePoolOutputs,
-                      outputRequests);
+DEPTHAI_SERIALIZE_EXT_DECL(CameraProperties,
+                           initialControl,
+                           boardSocket,
+                           sensorType,
+                           cameraName,
+                           imageOrientation,
+                           resolutionWidth,
+                           resolutionHeight,
+                           mockIspWidth,
+                           mockIspHeight,
+                           mockIspFps,
+                           fps,
+                           isp3aFps,
+                           numFramesPoolRaw,
+                           maxSizePoolRaw,
+                           numFramesPoolIsp,
+                           maxSizePoolIsp,
+                           numFramesPoolVideo,
+                           numFramesPoolPreview,
+                           numFramesPoolStill,
+                           numFramesPoolOutputs,
+                           maxSizePoolOutputs,
+                           outputRequests);
 
 }  // namespace dai
+
+extern template struct dai::PropertiesSerializable<dai::Properties, dai::CameraProperties>;

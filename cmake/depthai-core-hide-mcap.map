@@ -1,0 +1,8 @@
+/* Keeps the embedded MCAP (src/utility/McapImpl.cpp) out of the dynamic symbol table, so it cannot bind to an
+   application's own MCAP build of another version or configuration (#1396). Matches every mangled name that
+   mentions the mcap namespace, including std:: templates instantiated with MCAP types. Everything else stays
+   exported. */
+{
+    local:
+        *4mcap*;
+};

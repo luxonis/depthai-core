@@ -18,7 +18,6 @@ void ImgFrame::serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& data
 }
 
 ImgFrame::ImgFrame() {
-    // Set timestamp to now
     setTimestamp(std::chrono::steady_clock::now());
 }
 
@@ -231,7 +230,7 @@ ImgFrame& ImgFrame::setTransformation(const ImgTransformation& transformation) {
 ImgFrame& ImgFrame::setMetadata(const ImgFrame& sourceFrame) {
     auto tmpData = this->data;
     *this = sourceFrame;
-    this->data = tmpData;  // Keep the original data
+    this->data = tmpData;
     return *this;
 }
 

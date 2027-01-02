@@ -10,6 +10,7 @@
 #include <variant>
 #include <vector>
 
+#include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
 
 namespace dai {
@@ -57,7 +58,7 @@ class DynamicCalibrationControl : public Buffer {
             explicit Calibrate(bool force = false, bool keepCameraCenters = true) : force(force), keepCameraCenters(keepCameraCenters) {}
             bool force = false;             ///< Force calibration even when unnecessary.
             bool keepCameraCenters = true;  ///< Keep the position of the cameras.
-            DEPTHAI_SERIALIZE(Calibrate, force, keepCameraCenters);
+            DEPTHAI_SERIALIZE_DECL(Calibrate, force, keepCameraCenters);
         };
 
         /**
@@ -65,9 +66,10 @@ class DynamicCalibrationControl : public Buffer {
          * * Evaluates the provided calibration data and computes relevant quality metrics.
          */
         struct ComputeCalibrationMetrics {
+            ComputeCalibrationMetrics() = default;
             explicit ComputeCalibrationMetrics(dai::CalibrationHandler& calibration) : calibration(calibration) {}
             dai::CalibrationHandler calibration;
-            DEPTHAI_SERIALIZE(ComputeCalibrationMetrics, calibration);
+            DEPTHAI_SERIALIZE_DECL(ComputeCalibrationMetrics, calibration);
         };
 
         /**
@@ -76,7 +78,7 @@ class DynamicCalibrationControl : public Buffer {
         struct CalibrationQuality {
             explicit CalibrationQuality(bool force = false) : force(force) {}
             bool force = false;  ///< Force check even if previous quality is valid.
-            DEPTHAI_SERIALIZE(CalibrationQuality, force);
+            DEPTHAI_SERIALIZE_DECL(CalibrationQuality, force);
         };
 
         /**
@@ -93,37 +95,44 @@ class DynamicCalibrationControl : public Buffer {
             float calibrationPeriod = 5.0f;  ///< Seconds between calibration cycles.
             bool keepCameraCenters = true;   ///< Keep the position of the cameras.
 
-            DEPTHAI_SERIALIZE(StartCalibration, loadImagePeriod, calibrationPeriod, keepCameraCenters);
+            DEPTHAI_SERIALIZE_DECL(StartCalibration, loadImagePeriod, calibrationPeriod, keepCameraCenters);
         };
 
         /**
          * @brief Command to stop a running dynamic calibration process.
          */
-        struct StopCalibration {};
+        struct StopCalibration {
+            DEPTHAI_SERIALIZE_EMPTY(StopCalibration);
+        };
 
         /**
          * @brief Command to load a single image for calibration.
          *
          * Useful for manual step-by-step calibration sequences.
          */
-        struct LoadImage {};
+        struct LoadImage {
+            DEPTHAI_SERIALIZE_EMPTY(LoadImage);
+        };
 
         /**
          * @brief Command to apply a new calibration to the device.
+         * On RVC2, calibrations with distortion refinements are applied at runtime only, even when flashing is requested.
          */
         struct ApplyCalibration {
             ApplyCalibration() = default;
             explicit ApplyCalibration(const CalibrationHandler& calibration, bool flash = false) : calibration(calibration), flash(flash) {}
 
             CalibrationHandler calibration;  ///< Calibration data to apply.
-            bool flash;
-            DEPTHAI_SERIALIZE(ApplyCalibration, calibration, flash);
+            bool flash = false;
+            DEPTHAI_SERIALIZE_DECL(ApplyCalibration, calibration, flash);
         };
 
         /**
          * @brief Command to reset accumulated calibration and quality data.
          */
-        struct ResetData {};
+        struct ResetData {
+            DEPTHAI_SERIALIZE_EMPTY(ResetData);
+        };
 
         /**
          * @brief Command to select the calibration performance mode.
@@ -133,7 +142,7 @@ class DynamicCalibrationControl : public Buffer {
             explicit SetPerformanceMode(PerformanceMode performanceMode) : performanceMode(performanceMode) {}
 
             PerformanceMode performanceMode;  ///< Desired performance mode.
-            DEPTHAI_SERIALIZE(SetPerformanceMode, performanceMode);
+            DEPTHAI_SERIALIZE_DECL(SetPerformanceMode, performanceMode);
         };
     };
 
@@ -143,17 +152,16 @@ class DynamicCalibrationControl : public Buffer {
      * Only one command may be active at any time. If no command is present,
      * the variant contains `std::monostate`.
      */
-    using Command = std::variant<std::monostate,                      ///< No command
-                                 Commands::Calibrate,                 ///< Run calibration
-                                 Commands::CalibrationQuality,        ///< Run calibration quality check
-                                 Commands::StartCalibration,          ///< Start periodic calibration
-                                 Commands::StopCalibration,           ///< Stop calibration
-                                 Commands::LoadImage,                 ///< Load an image
-                                 Commands::ApplyCalibration,          ///< Apply calibration data
-                                 Commands::ResetData,                 ///< Reset calibration data
-                                 Commands::SetPerformanceMode,        ///< Set performance mode
-                                 Commands::ComputeCalibrationMetrics  ///< Compute reprojection errot and confidence
-                                 >;
+    using Command = std::variant<std::monostate,
+                                 Commands::Calibrate,
+                                 Commands::CalibrationQuality,
+                                 Commands::StartCalibration,
+                                 Commands::StopCalibration,
+                                 Commands::LoadImage,
+                                 Commands::ApplyCalibration,
+                                 Commands::ResetData,
+                                 Commands::SetPerformanceMode,
+                                 Commands::ComputeCalibrationMetrics>;
 
     Command command{};
 
@@ -163,7 +171,6 @@ class DynamicCalibrationControl : public Buffer {
 
     ~DynamicCalibrationControl() override;
 
-    // ---------- Named constructors that return shared_ptr ----------
     /**
      * @brief Create a command that triggers a full calibration run.
      *
@@ -233,6 +240,7 @@ class DynamicCalibrationControl : public Buffer {
      * @brief Apply a new calibration to the system.
      *
      * @param calibration Calibration data to apply.
+     * @param flash Request EEPROM persistence. On RVC2, calibrations with distortion refinements are applied at runtime only.
      * @return Shared pointer to a DynamicCalibrationControl command.
      */
     [[nodiscard]] static std::shared_ptr<DynamicCalibrationControl> applyCalibration(const CalibrationHandler& calibration, bool flash = false) {
@@ -258,14 +266,13 @@ class DynamicCalibrationControl : public Buffer {
         return std::make_shared<DynamicCalibrationControl>(Commands::SetPerformanceMode{mode});
     }
 
-    void serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& datatype) const override {
-        metadata = utility::serialize(*this);
-        datatype = this->getDatatype();
-    }
+    void serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& datatype) const override;
 
     DatatypeEnum getDatatype() const override {
         return DatatypeEnum::DynamicCalibrationControl;
     }
+
+    DEPTHAI_SERIALIZE_DECL(DynamicCalibrationControl, Buffer::sequenceNum, Buffer::ts, Buffer::tsDevice, Buffer::tsSystem, command);
 };
 
 inline std::string toString(DynamicCalibrationControl::PerformanceMode mode) {

@@ -1,5 +1,3 @@
-#include <pybind11/stl.h>
-
 #include "depthai/beta/node/MPPalmDetectionParser.hpp"
 #include "pipeline/node/Common.hpp"
 
@@ -11,13 +9,7 @@ void bind_beta_mppalmdetectionparser(pybind11::module& m, void* pCallstack) {
     py::class_<beta::MPPalmDetectionParserProperties> mpPalmDetectionParserProperties(betaModule, "MPPalmDetectionParserProperties");
     auto mpPalmDetectionParser = ADD_BETA_NODE_DERIVED(MPPalmDetectionParser, dai::DeviceNode);
 
-    ///////////////////////////////////////////////////////////////////////
-    // Callstack handling
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
-    ///////////////////////////////////////////////////////////////////////
+    bindNext(m, pCallstack);
 
     mpPalmDetectionParserProperties.def_readwrite("initialConfig", &beta::MPPalmDetectionParserProperties::initialConfig)
         .def_readwrite("outputLayerNames", &beta::MPPalmDetectionParserProperties::outputLayerNames)
@@ -62,8 +54,8 @@ void bind_beta_mppalmdetectionparser(pybind11::module& m, void* pCallstack) {
         .def("getScale", &MPPalmDetectionParser::getScale, DOC(dai, beta, node, MPPalmDetectionParser, getScale))
         .def("setLabelNames", &MPPalmDetectionParser::setLabelNames, py::arg("labelNames"), DOC(dai, beta, node, MPPalmDetectionParser, setLabelNames))
         .def("getLabelNames", &MPPalmDetectionParser::getLabelNames, DOC(dai, beta, node, MPPalmDetectionParser, getLabelNames))
-        .def("setRunOnHost", &MPPalmDetectionParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, MPPalmDetectionParser, setRunOnHost))
-        .def("runOnHost", &MPPalmDetectionParser::runOnHost, DOC(dai, beta, node, MPPalmDetectionParser, runOnHost));
+        .def("setRunOnHost", &MPPalmDetectionParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &MPPalmDetectionParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     mpPalmDetectionParser.attr("Properties") = mpPalmDetectionParserProperties;
 }

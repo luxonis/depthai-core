@@ -1,0 +1,142 @@
+#pragma once
+#include <stdint.h>
+
+#include "depthai/common/CameraBoardSocket.hpp"
+#include "depthai/common/Timestamp.hpp"
+#include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "depthai/pipeline/node/StereoDepth.hpp"
+#include "depthai/properties/Properties.hpp"
+#include "depthai/properties/StereoDepthProperties.hpp"
+#include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/node/StereoDepth/PyrImgDispatcher.hpp"
+#include "pipeline/node/StereoDepth/rvc4/StereoDepthDispatcherRvc4.hpp"
+#include "pipeline/node/Warp/rvc4/WarpDispatcherRvc4.hpp"
+#include "pipeline/utilities/Alignment/FrameRemap.hpp"
+#include "pipeline/utilities/Alignment/StereoMatrices.hpp"
+#include "utilities/AcceleratorMemory.hpp"
+
+namespace dai {
+namespace gate {
+
+class WorkerScope;
+
+class StereoDepth : public dai::node::StereoDepth {
+   public:
+    std::shared_ptr<spdlog::async_logger>& logger = ThreadedNode::pimpl->logger;
+
+    constexpr static const char* NAME = dai::node::StereoDepth::NAME;
+
+   public:
+    StereoDepth() : StereoDepth(std::make_unique<dai::node::StereoDepth::Properties>()) {}
+    StereoDepth(std::unique_ptr<Properties> props) : dai::node::StereoDepth(std::move(props)) {}
+    bool runOnHost() const override {
+        return true;
+    }
+
+    void buildStage1() override;
+    void run() override;
+
+   private:
+    StereoDepthDispatcher stereoDepth;
+    StereoDepthDispatcher stereoDepthDs;
+    PyrImgDispatcher pyrImg;
+    WarpDispatcher warp;
+    bool warpInitialized = false;
+
+    std::vector<std::shared_ptr<dai::ImgFrame> > outLeftPyrFrames;
+    std::vector<std::shared_ptr<dai::ImgFrame> > outRightPyrFrames;
+    std::shared_ptr<StereoDepthConfig> latestConfig;
+
+    bool disparityConnected;
+    bool depthConnected;
+
+    bool debugDispLrCheckIt1Connected;
+    bool debugDispLrCheckIt2Connected;
+    bool debugExtDispLrCheckIt1Connected;
+    bool debugExtDispLrCheckIt2Connected;
+    bool debugDispCostDumpConnected;
+    bool confidenceMapConnected;
+
+    bool enableRectification = false;
+    dai::CameraBoardSocket leftSocket, rightSocket, alignedSocket;
+
+    uint32_t outDisparityFrameSize;
+    uint32_t outConfidenceFrameSize;
+
+    uint32_t outRectifiedFrameSize;
+    bool lazyLoad = true;
+    std::shared_ptr<dai::ImgFrame> _leftIn, _rightIn;
+
+    uint32_t inWarpWidth;
+    uint32_t inWarpHeight;
+    uint32_t outFrameWidth;
+    uint32_t outFrameHeight;
+
+    void _ThreadWarp(const WorkerScope& workers);
+    void _ThreadStereo(const WorkerScope& workers);
+    void _ThreadPostProcessing(const WorkerScope& workers);
+
+    void initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, const std::shared_ptr<const dai::ImgFrame>& rightIn);
+    struct RectifiedModel {
+        detail::Matrix3x3f rotation{};
+        detail::Matrix3x3f intrinsics{};
+    };
+    void setRectifiedTransformations(dai::ImgTransformation& transformation, const std::optional<RectifiedModel>& model) const;
+
+    std::vector<double> leftRawGridX, leftRawGridY;
+    std::vector<double> rightRawGridX, rightRawGridY;
+    int stepWidth, stepHeight, meshWidth, meshHeight, meshSize;
+
+    struct PerformanceMetrics {
+        std::chrono::time_point<std::chrono::steady_clock> tStartSync, tEndSync;
+        std::chrono::time_point<std::chrono::steady_clock> tWarpAllocationStart, tWarpAllocationEnd;
+        std::chrono::time_point<std::chrono::steady_clock> tStartWarp, tEndWarp;
+        std::chrono::time_point<std::chrono::steady_clock> tWarpPushStart;
+        std::chrono::time_point<std::chrono::steady_clock> tStereoPop;
+        std::chrono::time_point<std::chrono::steady_clock> tStereoAllocationStart, tStereoAllocationEnd;
+        std::chrono::time_point<std::chrono::steady_clock> tStartStereo, tEndStereo;
+        std::chrono::time_point<std::chrono::steady_clock> tStereoPushStart;
+
+        std::chrono::time_point<std::chrono::steady_clock> tPostProcessingPop;
+        std::chrono::time_point<std::chrono::steady_clock> tPostProcessingAllocationStart, tPostProcessingAllocationEnd;
+        std::chrono::time_point<std::chrono::steady_clock> tStartPostProcessing, tEndPostProcessing;
+    };
+
+    struct WarpOut {
+        std::shared_ptr<const dai::ImgFrame> leftIn;
+        std::shared_ptr<const dai::ImgFrame> rightIn;
+        std::shared_ptr<const dai::ImgFrame> rectifiedLeftFrame;
+        std::shared_ptr<const dai::ImgFrame> rectifiedRightFrame;
+
+        PerformanceMetrics performanceMetrics;
+    };
+
+    struct StereoOut {
+        WarpOut warpPassthrough;
+        std::shared_ptr<dai::ImgFrame> disparityFrame;
+        std::shared_ptr<dai::ImgFrame> confidenceFrame;
+
+        std::shared_ptr<StereoDepthConfig> stereoConfig;
+        bool newConfig = false;
+        int maxDisparity = 63;
+        bool runPostProcessingOnCPU = true;
+    };
+
+    dai::LockingQueue<WarpOut> warpOut;
+    dai::LockingQueue<StereoOut> stereoOut;
+
+    void combineDispMaps(std::shared_ptr<dai::ImgFrame>& disparityFrame, std::shared_ptr<dai::ImgFrame>& disparityFrameDs, uint16_t maxDisp);
+
+    void disparityToDepth(std::shared_ptr<dai::ImgFrame>& disparityFrame, std::shared_ptr<dai::ImgFrame>& depthFrame, int scaleFactor);
+    std::vector<uint16_t> depthTable;
+    std::pair<float, int> depthTableKey{0.f, 0};
+
+    std::shared_ptr<detail::FrameMap> reverseMap;
+    std::optional<RectifiedModel> rectifiedLeftModel, rectifiedRightModel;
+    float fixedNumerator = 0;
+    bool extendedMode = false;
+    dai::StereoDepthConfig::AlgorithmControl::DepthAlign autoAlignment = dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_LEFT;
+};
+
+}  // namespace gate
+}  // namespace dai

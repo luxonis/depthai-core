@@ -1,16 +1,15 @@
 #pragma once
 
-#include <unordered_map>
 #include <vector>
 
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/common/Point3f.hpp"
 #include "depthai/common/Point3fRGBA.hpp"
+#include "depthai/config/config.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/pipeline/datatype/Transformable.hpp"
 #include "depthai/utility/ProtoSerializable.hpp"
 
-// optional
 #ifdef DEPTHAI_HAVE_PCL_SUPPORT
     #include <pcl/point_cloud.h>
     #include <pcl/point_types.h>
@@ -31,9 +30,9 @@ class PointCloudData : public Buffer, public ProtoSerializable, public Transform
      */
     void transformToInternal(const ImgTransformation& target) override;
 
-    unsigned int width = 0;    // width in pixels (for organized) or number of points (for unorganized)
-    unsigned int height = 0;   // height in pixels (for organized) or 1 (for unorganized)
-    uint32_t instanceNum = 0;  // Which source created this frame
+    unsigned int width = 0;   // width in pixels (for organized) or number of points (for unorganized)
+    unsigned int height = 0;  // height in pixels (for organized) or 1 (for unorganized)
+    uint32_t instanceNum = 0;
     float minx = 0, miny = 0, minz = 0;
     float maxx = 0, maxy = 0, maxz = 0;
 
@@ -257,23 +256,8 @@ class PointCloudData : public Buffer, public ProtoSerializable, public Transform
     PointCloudData& updateBoundingBox();
 
 #ifdef DEPTHAI_ENABLE_PROTOBUF
-    /**
-     * Serialize message to proto buffer
-     *
-     * @returns serialized message
-     */
     std::vector<std::uint8_t> serializeProto(bool metadataOnly = false) const override;
-
-    /**
-     * @brief Set from a deserialized protobuf message of this object
-     */
     void deserializeProto(const std::vector<std::uint8_t>& bytes) override;
-
-    /**
-     * Serialize schema to proto buffer
-     *
-     * @returns serialized schema
-     */
     ProtoSerializable::SchemaPair serializeSchema() const override;
 #endif
 
@@ -306,7 +290,7 @@ class PointCloudData : public Buffer, public ProtoSerializable, public Transform
         return DatatypeEnum::PointCloudData;
     }
 
-    DEPTHAI_SERIALIZE(
+    DEPTHAI_SERIALIZE_DECL(
         PointCloudData, width, height, minx, miny, minz, maxx, maxy, maxz, instanceNum, color, transformation, ts, tsDevice, tsSystem, sequenceNum);
 };
 

@@ -7,11 +7,11 @@ on:
         description: 'run identifier'
         required: false
       reservation_name:
-          description: 'Reservation name - usually usually unique identifier of root CI run'
+          description: 'Reservation name - usually unique identifier of root CI run. Used only on attempt 1, a re-run reserves under its own run'
           required: false
           type: string
       hold_reservation:
-        description: 'If this is set to true testbed will stay reserved after process is done - reccomended for CI use'
+        description: 'If this is set to true testbed will stay reserved after process is done - reccomended for CI use. Only on attempt 1, a re-run frees the testbed'
         required: false
         type: boolean
       depthai:
@@ -36,11 +36,13 @@ on:
 jobs:
   id:
     name: Workflow ID Provider
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: github.event_name == 'workflow_dispatch'
     steps:
       - name: echo distinct ID ${{ github.event.inputs.distinct_id }}
-        run: echo ${{ github.event.inputs.distinct_id }}
+        env:
+          DISTINCT_ID: ${{ github.event.inputs.distinct_id }}
+        run: printf '%s\n' "$DISTINCT_ID"
 
 
   build_docker_container:
@@ -56,8 +58,30 @@ jobs:
             ref: ${{ github.event.inputs.depthai }}
             path: depthai-core
 
+    - name: Download the RVC4 firmware package of that commit
+      run: |
+        pin=$(sed -n 's/^set(DEPTHAI_DEVICE_RVC4_VERSION "\([^"]*\)".*/\1/p' depthai-core/cmake/Depthai/DepthaiDeviceRVC4Config.cmake)
+        if [ -z "$pin" ]; then
+          version=$(ci/device-rvc4-fwp-ak.sh version depthai-core)
+          # The ref is a branch: its newest commit can still be in the publish workflow
+          for attempt in $(seq 24); do
+            status=0
+            ci/device-rvc4-fwp-ak.sh download "$version" rvc4 depthai-core/rvc4-fwp || status=$?
+            [ "$status" = 2 ] || break
+            echo "No RVC4 firmware package $version on Artifact Keeper yet (attempt $attempt of 24)"
+            [ "$attempt" = 24 ] || sleep 300
+          done
+          if [ "$status" = 2 ]; then
+            echo "::error::No RVC4 firmware package $version on Artifact Keeper. The workflow 'RVC4 firmware package publish' makes it for each push to develop, main and release branches. For another commit, start that workflow on it."
+          fi
+          exit "$status"
+        fi
+
     - name: Build and push
       id: build_and_push
+      env:
+        INPUT_DEPTHAI: ${{ github.event.inputs.depthai }}
+        CONTAINER_REGISTRY: ${{ secrets.CONTAINER_REGISTRY }}
       run: |
         cp -n scripts/hil/build_and_push.sh depthai-core/scripts/hil/build_and_push.sh
         rm depthai-core/tests/Dockerfile
@@ -69,9 +93,9 @@ jobs:
 
         TAG="vanilla_$COMMIT_SHA"
 
-        echo "tag=$TAG" >> $GITHUB_OUTPUT
-        echo "Using branch: $BRANCH_NAME"
-        scripts/hil/build_and_push.sh "vanilla" "${{ github.event.inputs.depthai }}" "${{ secrets.CONTAINER_REGISTRY }}" "$COMMIT_SHA" "$PARALLEL_JOBS" "false" "$TAG"
+        echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+        echo "Using branch: $INPUT_DEPTHAI"
+        scripts/hil/build_and_push.sh "vanilla" "$INPUT_DEPTHAI" "$CONTAINER_REGISTRY" "$COMMIT_SHA" "$PARALLEL_JOBS" "false" "$TAG"
 
   # Testing
   rvc4_test_bom:
@@ -90,30 +114,45 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Configure, Build and Test
+        env:
+          HIL_PAT_TOKEN: ${{ secrets.HIL_PAT_TOKEN }}
+          CONTAINER_REGISTRY: ${{ secrets.CONTAINER_REGISTRY }}
+          CI_TELEMETRY_URL: ${{ secrets.CI_TELEMETRY_URL }}
+          CI_TELEMETRY_API_KEY: ${{ secrets.CI_TELEMETRY_API_KEY }}
+          IMAGE_TAG: ${{ needs.build_docker_container.outputs.tag }}
+          INPUT_RESERVATION_NAME: ${{ github.event.inputs.reservation_name }}
+          INPUT_HOLD_RESERVATION: ${{ github.event.inputs.hold_reservation }}
+          INPUT_ADDITIONAL_OPTIONS: ${{ github.event.inputs.additional_options }}
+          INPUT_DEVICE: ${{ github.event.inputs.device }}
+          INPUT_USB_TEST: ${{ github.event.inputs.usb_test }}
         run: |
-          source scripts/hil/prepare_hil_framework.sh ${{ secrets.HIL_PAT_TOKEN }}
-          if [[ -n "${{ github.event.inputs.reservation_name }}" ]]; then
-            RESERVATION_OPTION="--reservation-name ${{ github.event.inputs.reservation_name }}"
+          source scripts/hil/prepare_hil_framework.sh "$HIL_PAT_TOKEN"
+          if [[ -n "$INPUT_RESERVATION_NAME" && "$GITHUB_RUN_ATTEMPT" == 1 ]]; then
+            RESERVATION_ARGS=(--reservation-name "$INPUT_RESERVATION_NAME")
           else
             export RESERVATION_NAME="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#rvc4-depthai-bom"
-            RESERVATION_OPTION="--reservation-name $RESERVATION_NAME"
+            RESERVATION_ARGS=(--reservation-name "$RESERVATION_NAME")
           fi
 
-          if [[ "${{ github.event.inputs.hold_reservation }}" == 'true' ]]; then
-            HOLD_RESERVATION="--hold-reservation"
+          HOLD_RESERVATION_ARGS=()
+          if [[ "$INPUT_HOLD_RESERVATION" == 'true' && "$GITHUB_RUN_ATTEMPT" == 1 ]]; then
+            HOLD_RESERVATION_ARGS=(--hold-reservation)
           fi
 
-          if [[ -n "${{ github.event.inputs.additional_options }}" ]]; then
-            ADDITIONAL_OPTIONS="${{ github.event.inputs.additional_options }}"
+          ADDITIONAL_OPTIONS_ARGS=()
+          if [[ -n "$INPUT_ADDITIONAL_OPTIONS" ]]; then
+            read -r -a ADDITIONAL_OPTIONS_ARGS <<< "$INPUT_ADDITIONAL_OPTIONS"
           fi
 
-          if [[ "${{ github.event.inputs.device }}" == 'stereo' ]]; then
+          RGB=""
+          if [[ "$INPUT_DEVICE" == 'stereo' ]]; then
             MODELS="oak4_pro or oak4_d or oak4_lite_usb or oak4_lite_poe"
           else
             MODELS="oak4_s"
             RGB="rgb"
           fi
-          if [[ "${{ github.event.inputs.usb_test }}" == 'true' ]]; then
+          USB_TEST=""
+          if [[ "$INPUT_USB_TEST" == 'true' ]]; then
             USB_TEST="usb" #TODO: this is a bit of a hack to pass the USB testing argument, can be refactored when more test arguments are needed
           fi
-          exec hil $HOLD_RESERVATION --models "$MODELS" $RESERVATION_OPTION --wait $ADDITIONAL_OPTIONS --docker-image ${{ secrets.CONTAINER_REGISTRY }}/depthai-core-hil:${{ needs.build_docker_container.outputs.tag }} --commands "export DEPTHAI_TELEMETRY_URL='${{ secrets.CI_TELEMETRY_URL }}'; export DEPTHAI_TELEMETRY_API_KEY='${{ secrets.CI_TELEMETRY_API_KEY }}'; ./tests/run_tests_entrypoint.sh rvc4$RGB$USB_TEST"
+          exec hil "${HOLD_RESERVATION_ARGS[@]}" --models "$MODELS" "${RESERVATION_ARGS[@]}" --wait "${ADDITIONAL_OPTIONS_ARGS[@]}" --docker-image "$CONTAINER_REGISTRY/depthai-core-hil:$IMAGE_TAG" --commands "export DEPTHAI_TELEMETRY_URL='$CI_TELEMETRY_URL'; export DEPTHAI_TELEMETRY_API_KEY='$CI_TELEMETRY_API_KEY'; ./tests/run_tests_entrypoint.sh rvc4$RGB$USB_TEST"

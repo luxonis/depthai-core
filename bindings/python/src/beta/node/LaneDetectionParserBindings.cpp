@@ -1,5 +1,3 @@
-#include <pybind11/stl.h>
-
 #include "depthai/beta/node/LaneDetectionParser.hpp"
 #include "pipeline/node/Common.hpp"
 
@@ -9,13 +7,7 @@ void bind_beta_lanedetectionparser(pybind11::module& m, void* pCallstack) {
 
     auto laneDetectionParser = ADD_BETA_NODE_DERIVED(LaneDetectionParser, dai::DeviceNode);
 
-    ///////////////////////////////////////////////////////////////////////
-    // Callstack handling
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
-    ///////////////////////////////////////////////////////////////////////
+    bindNext(m, pCallstack);
 
     laneDetectionParser.def_readonly("input", &LaneDetectionParser::input, DOC(dai, beta, node, LaneDetectionParser, input))
         .def_readonly("out", &LaneDetectionParser::out, DOC(dai, beta, node, LaneDetectionParser, out))
@@ -45,6 +37,6 @@ void bind_beta_lanedetectionparser(pybind11::module& m, void* pCallstack) {
         .def("getClsNumPerLane", &LaneDetectionParser::getClsNumPerLane, DOC(dai, beta, node, LaneDetectionParser, getClsNumPerLane))
         .def("setInputSize", &LaneDetectionParser::setInputSize, py::arg("width"), py::arg("height"), DOC(dai, beta, node, LaneDetectionParser, setInputSize))
         .def("getInputSize", &LaneDetectionParser::getInputSize, DOC(dai, beta, node, LaneDetectionParser, getInputSize))
-        .def("setRunOnHost", &LaneDetectionParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, LaneDetectionParser, setRunOnHost))
-        .def("runOnHost", &LaneDetectionParser::runOnHost, DOC(dai, beta, node, LaneDetectionParser, runOnHost));
+        .def("setRunOnHost", &LaneDetectionParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &LaneDetectionParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 }

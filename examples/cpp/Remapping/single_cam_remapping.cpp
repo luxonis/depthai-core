@@ -142,7 +142,6 @@ int main() {
 
         const int key = cv::waitKey(1);
         if(key == 'q') {
-            pipeline.stop();
             break;
         }
         if(key == 'c') {

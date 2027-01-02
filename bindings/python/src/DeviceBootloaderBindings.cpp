@@ -1,12 +1,10 @@
 #include "DeviceBootloaderBindings.hpp"
 
-// depthai
 #include "depthai/device/DeviceBootloader.hpp"
 
 void DeviceBootloaderBindings::bind(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    // Type definitions
     py::class_<DeviceBootloader> deviceBootloader(m, "DeviceBootloader", DOC(dai, DeviceBootloader));
     py::enum_<DeviceBootloader::Type> deviceBootloaderType(deviceBootloader, "Type");
     py::enum_<DeviceBootloader::Memory> deviceBootloaderMemory(deviceBootloader, "Memory");
@@ -17,19 +15,8 @@ void DeviceBootloaderBindings::bind(pybind11::module& m, void* pCallstack) {
     py::class_<DeviceBootloader::ApplicationInfo> deviceBootloderApplicationInfo(deviceBootloader, "ApplicationInfo");
     py::class_<DeviceBootloader::MemoryInfo> deviceBootloderMemoryInfo(deviceBootloader, "MemoryInfo");
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
+    bindNext(m, pCallstack);
 
-    // Bind DeviceBootloader
     deviceBootloaderType.value("AUTO", DeviceBootloader::Type::AUTO)
         .value("USB", DeviceBootloader::Type::USB)
         .value("NETWORK", DeviceBootloader::Type::NETWORK);
@@ -114,9 +101,7 @@ void DeviceBootloaderBindings::bind(pybind11::module& m, void* pCallstack) {
              DOC(dai, DeviceBootloader, DeviceBootloader, 6))
         .def("isClosed", &dai::DeviceBootloader::isClosed, DOC(dai, DeviceBootloader, isClosed));
 
-    deviceBootloader
-        // Python only methods
-        .def("__enter__", [](DeviceBootloader& d) -> DeviceBootloader& { return d; })
+    deviceBootloader.def("__enter__", [](DeviceBootloader& d) -> DeviceBootloader& { return d; })
         .def("__exit__", [](DeviceBootloader& bl, py::object type, py::object value, py::object traceback) { bl.close(); })
         .def("close",
              &DeviceBootloader::close,
@@ -130,14 +115,11 @@ void DeviceBootloaderBindings::bind(pybind11::module& m, void* pCallstack) {
                     py::arg("type") = DeviceBootloader::DEFAULT_TYPE,
                     DOC(dai, DeviceBootloader, getEmbeddedBootloaderBinary))
 
-        .def(
-            "readApplicationInfo",
-            [](DeviceBootloader& db, DeviceBootloader::Memory mem) {
-                py::gil_scoped_release release;
-                return db.readApplicationInfo(mem);
-            },
-            py::arg("memory"),
-            DOC(dai, DeviceBootloader, readApplicationInfo))
+        .def("readApplicationInfo",
+             &DeviceBootloader::readApplicationInfo,
+             py::arg("memory"),
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBootloader, readApplicationInfo))
         .def(
             "getMemoryInfo",
             [](DeviceBootloader& db, DeviceBootloader::Memory memory) {
@@ -160,106 +142,69 @@ void DeviceBootloaderBindings::bind(pybind11::module& m, void* pCallstack) {
             },
             DOC(dai, DeviceBootloader, isUserBootloaderSupported))
 
-        .def(
-            "flashBootloader",
-            [](DeviceBootloader& db, std::function<void(float)> progressCallback, const std::filesystem::path& path) {
-                py::gil_scoped_release release;
-                return db.flashBootloader(progressCallback, path);
-            },
-            py::arg("progressCallback"),
-            py::arg("path") = "",
-            DOC(dai, DeviceBootloader, flashBootloader))
-        .def(
-            "flashBootloader",
-            [](DeviceBootloader& db,
-               DeviceBootloader::Memory memory,
-               DeviceBootloader::Type type,
-               std::function<void(float)> progressCallback,
-               std::filesystem::path path) {
-                py::gil_scoped_release release;
-                return db.flashBootloader(memory, type, progressCallback, path);
-            },
-            py::arg("memory"),
-            py::arg("type"),
-            py::arg("progressCallback"),
-            py::arg("path") = "",
-            DOC(dai, DeviceBootloader, flashBootloader, 2))
-        .def(
-            "flashUserBootloader",
-            [](DeviceBootloader& db, std::function<void(float)> progressCallback, const std::filesystem::path& path) {
-                py::gil_scoped_release release;
-                return db.flashUserBootloader(progressCallback, path);
-            },
-            py::arg("progressCallback"),
-            py::arg("path") = "",
-            DOC(dai, DeviceBootloader, flashUserBootloader))
+        .def("flashBootloader",
+             py::overload_cast<const std::function<void(float)>&, const std::filesystem::path&>(&DeviceBootloader::flashBootloader),
+             py::arg("progressCallback"),
+             py::arg("path") = "",
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBootloader, flashBootloader))
+        .def("flashBootloader",
+             py::overload_cast<DeviceBootloader::Memory, DeviceBootloader::Type, std::function<void(float)>, const std::filesystem::path&>(
+                 &DeviceBootloader::flashBootloader),
+             py::arg("memory"),
+             py::arg("type"),
+             py::arg("progressCallback"),
+             py::arg("path") = "",
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBootloader, flashBootloader, 2))
+        .def("flashUserBootloader",
+             &DeviceBootloader::flashUserBootloader,
+             py::arg("progressCallback"),
+             py::arg("path") = "",
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBootloader, flashUserBootloader))
 
-        .def(
-            "readConfigData",
-            [](DeviceBootloader& db, DeviceBootloader::Memory memory, DeviceBootloader::Type type) {
-                py::gil_scoped_release release;
-                return db.readConfigData(memory, type);
-            },
-            py::arg("memory") = DeviceBootloader::Memory::AUTO,
-            py::arg("type") = DeviceBootloader::Type::AUTO,
-            DOC(dai, DeviceBootloader, readConfigData))
-        .def(
-            "flashConfigData",
-            [](DeviceBootloader& db, nlohmann::json configData, DeviceBootloader::Memory memory, DeviceBootloader::Type type) {
-                py::gil_scoped_release release;
-                return db.flashConfigData(configData, memory, type);
-            },
-            py::arg("configData"),
-            py::arg("memory") = DeviceBootloader::Memory::AUTO,
-            py::arg("type") = DeviceBootloader::Type::AUTO,
-            DOC(dai, DeviceBootloader, flashConfigData))
-        .def(
-            "flashConfigFile",
-            [](DeviceBootloader& db, std::filesystem::path configPath, DeviceBootloader::Memory memory, DeviceBootloader::Type type) {
-                py::gil_scoped_release release;
-                return db.flashConfigFile(configPath, memory, type);
-            },
-            py::arg("configData"),
-            py::arg("memory") = DeviceBootloader::Memory::AUTO,
-            py::arg("type") = DeviceBootloader::Type::AUTO,
-            DOC(dai, DeviceBootloader, flashConfigFile))
-        .def(
-            "flashConfigClear",
-            [](DeviceBootloader& db, DeviceBootloader::Memory memory, DeviceBootloader::Type type) {
-                py::gil_scoped_release release;
-                return db.flashConfigClear(memory, type);
-            },
-            py::arg("memory") = DeviceBootloader::Memory::AUTO,
-            py::arg("type") = DeviceBootloader::Type::AUTO,
-            DOC(dai, DeviceBootloader, flashConfigClear))
-        .def(
-            "readConfig",
-            [](DeviceBootloader& db, DeviceBootloader::Memory memory, DeviceBootloader::Type type) {
-                py::gil_scoped_release release;
-                return db.readConfig(memory, type);
-            },
-            py::arg("memory") = DeviceBootloader::Memory::AUTO,
-            py::arg("type") = DeviceBootloader::Type::AUTO,
-            DOC(dai, DeviceBootloader, readConfig))
-        .def(
-            "flashConfig",
-            [](DeviceBootloader& db, const DeviceBootloader::Config& config, DeviceBootloader::Memory memory, DeviceBootloader::Type type) {
-                py::gil_scoped_release release;
-                return db.flashConfig(config, memory, type);
-            },
-            py::arg("config"),
-            py::arg("memory") = DeviceBootloader::Memory::AUTO,
-            py::arg("type") = DeviceBootloader::Type::AUTO,
-            DOC(dai, DeviceBootloader, flashConfig))
+        .def("readConfigData",
+             &DeviceBootloader::readConfigData,
+             py::arg("memory") = DeviceBootloader::Memory::AUTO,
+             py::arg("type") = DeviceBootloader::Type::AUTO,
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBootloader, readConfigData))
+        .def("flashConfigData",
+             &DeviceBootloader::flashConfigData,
+             py::arg("configData"),
+             py::arg("memory") = DeviceBootloader::Memory::AUTO,
+             py::arg("type") = DeviceBootloader::Type::AUTO,
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBootloader, flashConfigData))
+        .def("flashConfigFile",
+             &DeviceBootloader::flashConfigFile,
+             py::arg("configData"),
+             py::arg("memory") = DeviceBootloader::Memory::AUTO,
+             py::arg("type") = DeviceBootloader::Type::AUTO,
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBootloader, flashConfigFile))
+        .def("flashConfigClear",
+             &DeviceBootloader::flashConfigClear,
+             py::arg("memory") = DeviceBootloader::Memory::AUTO,
+             py::arg("type") = DeviceBootloader::Type::AUTO,
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBootloader, flashConfigClear))
+        .def("readConfig",
+             &DeviceBootloader::readConfig,
+             py::arg("memory") = DeviceBootloader::Memory::AUTO,
+             py::arg("type") = DeviceBootloader::Type::AUTO,
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBootloader, readConfig))
+        .def("flashConfig",
+             &DeviceBootloader::flashConfig,
+             py::arg("config"),
+             py::arg("memory") = DeviceBootloader::Memory::AUTO,
+             py::arg("type") = DeviceBootloader::Type::AUTO,
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBootloader, flashConfig))
 
-        .def(
-            "bootMemory",
-            [](DeviceBootloader& db, const std::vector<uint8_t>& fw) {
-                py::gil_scoped_release release;
-                return db.bootMemory(fw);
-            },
-            py::arg("fw"),
-            DOC(dai, DeviceBootloader, bootMemory))
+        .def("bootMemory", &DeviceBootloader::bootMemory, py::arg("fw"), py::call_guard<py::gil_scoped_release>(), DOC(dai, DeviceBootloader, bootMemory))
         .def(
             "bootUsbRomBootloader",
             [](DeviceBootloader& db) {
@@ -268,8 +213,6 @@ void DeviceBootloaderBindings::bind(pybind11::module& m, void* pCallstack) {
             },
             DOC(dai, DeviceBootloader, bootUsbRomBootloader))
 
-        //.def("flashCustom", &DeviceBootloader::flashCustom, py::arg("memory"), py::arg("offset"), py::arg("progressCallback"), py::arg("data"), DOC(dai,
-        // DeviceBootloader, flashCustom))
         .def(
             "getVersion",
             [](DeviceBootloader& db) {
@@ -277,103 +220,78 @@ void DeviceBootloaderBindings::bind(pybind11::module& m, void* pCallstack) {
                 return db.getVersion();
             },
             DOC(dai, DeviceBootloader, getVersion))
+        .def("getFlashedVersion", &DeviceBootloader::getFlashedVersion, DOC(dai, DeviceBootloader, getFlashedVersion))
 
         .def("isEmbeddedVersion", &DeviceBootloader::isEmbeddedVersion, DOC(dai, DeviceBootloader, isEmbeddedVersion))
         .def("getType", &DeviceBootloader::getType, DOC(dai, DeviceBootloader, getType))
         .def("isAllowedFlashingBootloader", &DeviceBootloader::isAllowedFlashingBootloader, DOC(dai, DeviceBootloader, isAllowedFlashingBootloader))
 
-        .def(
-            "flashClear",
-            [](DeviceBootloader& db, DeviceBootloader::Memory memory) {
-                py::gil_scoped_release release;
-                return db.flashClear(memory);
-            },
-            py::arg("memory") = DeviceBootloader::Memory::AUTO,
-            DOC(dai, DeviceBootloader, flashClear))
-        .def(
-            "flashGpioModeBootHeader",
-            [](DeviceBootloader& db, DeviceBootloader::Memory memory, int mode) {
-                py::gil_scoped_release release;
-                return db.flashGpioModeBootHeader(memory, mode);
-            },
-            py::arg("memory"),
-            py::arg("mode"),
-            DOC(dai, DeviceBootloader, flashGpioModeBootHeader))
-        .def(
-            "flashUsbRecoveryBootHeader",
-            [](DeviceBootloader& db, DeviceBootloader::Memory memory) {
-                py::gil_scoped_release release;
-                return db.flashUsbRecoveryBootHeader(memory);
-            },
-            py::arg("memory"),
-            DOC(dai, DeviceBootloader, flashUsbRecoveryBootHeader))
-        .def(
-            "flashBootHeader",
-            [](DeviceBootloader& db, DeviceBootloader::Memory memory, int32_t frequency, int64_t location, int32_t dummyCycles, int64_t offset) {
-                py::gil_scoped_release release;
-                return db.flashBootHeader(memory, frequency, location, dummyCycles, offset);
-            },
-            py::arg("memory"),
-            py::arg("frequency") = -1,
-            py::arg("location") = -1,
-            py::arg("dummyCycles") = -1,
-            py::arg("offset") = -1,
-            DOC(dai, DeviceBootloader, flashBootHeader))
-        .def(
-            "flashFastBootHeader",
-            [](DeviceBootloader& db, DeviceBootloader::Memory memory, int32_t frequency, int64_t location, int32_t dummyCycles, int64_t offset) {
-                py::gil_scoped_release release;
-                return db.flashFastBootHeader(memory, frequency, location, dummyCycles, offset);
-            },
-            py::arg("memory"),
-            py::arg("frequency") = -1,
-            py::arg("location") = -1,
-            py::arg("dummyCycles") = -1,
-            py::arg("offset") = -1,
-            DOC(dai, DeviceBootloader, flashFastBootHeader))
+        .def("flashClear",
+             &DeviceBootloader::flashClear,
+             py::arg("memory") = DeviceBootloader::Memory::AUTO,
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBootloader, flashClear))
+        .def("flashGpioModeBootHeader",
+             &DeviceBootloader::flashGpioModeBootHeader,
+             py::arg("memory"),
+             py::arg("mode"),
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBootloader, flashGpioModeBootHeader))
+        .def("flashUsbRecoveryBootHeader",
+             &DeviceBootloader::flashUsbRecoveryBootHeader,
+             py::arg("memory"),
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBootloader, flashUsbRecoveryBootHeader))
+        .def("flashBootHeader",
+             &DeviceBootloader::flashBootHeader,
+             py::arg("memory"),
+             py::arg("frequency") = -1,
+             py::arg("location") = -1,
+             py::arg("dummyCycles") = -1,
+             py::arg("offset") = -1,
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBootloader, flashBootHeader))
+        .def("flashFastBootHeader",
+             &DeviceBootloader::flashFastBootHeader,
+             py::arg("memory"),
+             py::arg("frequency") = -1,
+             py::arg("location") = -1,
+             py::arg("dummyCycles") = -1,
+             py::arg("offset") = -1,
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBootloader, flashFastBootHeader))
         .def(
             "flashCustom",
-            [](DeviceBootloader& db, DeviceBootloader::Memory memory, size_t offset, const std::vector<uint8_t>& data, std::function<void(float)> progressCb) {
-                py::gil_scoped_release release;
-                return db.flashCustom(memory, offset, data, progressCb);
-            },
+            py::overload_cast<DeviceBootloader::Memory, size_t, const std::vector<uint8_t>&, const std::function<void(float)>&>(&DeviceBootloader::flashCustom),
             py::arg("memory"),
             py::arg("offset"),
             py::arg("data"),
             py::arg("progressCallback") = nullptr,
+            py::call_guard<py::gil_scoped_release>(),
             DOC(dai, DeviceBootloader, flashCustom))
-        .def(
-            "flashCustom",
-            [](DeviceBootloader& db, DeviceBootloader::Memory memory, size_t offset, std::string filename, std::function<void(float)> progressCb) {
-                py::gil_scoped_release release;
-                return db.flashCustom(memory, offset, filename, progressCb);
-            },
-            py::arg("memory"),
-            py::arg("offset"),
-            py::arg("filename"),
-            py::arg("progressCallback") = nullptr,
-            DOC(dai, DeviceBootloader, flashCustom))
-        .def(
-            "readCustom",
-            [](DeviceBootloader& db, DeviceBootloader::Memory memory, size_t offset, size_t size, std::string filename, std::function<void(float)> progressCb) {
-                py::gil_scoped_release release;
-                return db.readCustom(memory, offset, size, filename, progressCb);
-            },
-            py::arg("memory"),
-            py::arg("offset"),
-            py::arg("size"),
-            py::arg("filename"),
-            py::arg("progressCallback") = nullptr,
-            DOC(dai, DeviceBootloader, readCustom))
-        .def(
-            "readCustom",
-            [](DeviceBootloader& db, DeviceBootloader::Memory memory, size_t offset, size_t size, std::function<void(float)> progressCb) {
-                py::gil_scoped_release release;
-                return db.readCustom(memory, offset, size, progressCb);
-            },
-            py::arg("memory"),
-            py::arg("offset"),
-            py::arg("size"),
-            py::arg("progressCallback") = nullptr,
-            DOC(dai, DeviceBootloader, readCustom));
+        .def("flashCustom",
+             py::overload_cast<DeviceBootloader::Memory, size_t, const std::string&, const std::function<void(float)>&>(&DeviceBootloader::flashCustom),
+             py::arg("memory"),
+             py::arg("offset"),
+             py::arg("filename"),
+             py::arg("progressCallback") = nullptr,
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBootloader, flashCustom))
+        .def("readCustom",
+             py::overload_cast<DeviceBootloader::Memory, size_t, size_t, const std::string&, const std::function<void(float)>&>(&DeviceBootloader::readCustom),
+             py::arg("memory"),
+             py::arg("offset"),
+             py::arg("size"),
+             py::arg("filename"),
+             py::arg("progressCallback") = nullptr,
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBootloader, readCustom))
+        .def("readCustom",
+             py::overload_cast<DeviceBootloader::Memory, size_t, size_t, const std::function<void(float)>&>(&DeviceBootloader::readCustom),
+             py::arg("memory"),
+             py::arg("offset"),
+             py::arg("size"),
+             py::arg("progressCallback") = nullptr,
+             py::call_guard<py::gil_scoped_release>(),
+             DOC(dai, DeviceBootloader, readCustom));
 }

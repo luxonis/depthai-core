@@ -16,16 +16,16 @@ import depthai as dai
 # Print helpers
 # ---------------------------------------------------------------------------
 def printHeader(title: str) -> None:
-    print("\n╔══════════════════════════════════════════════╗")
-    print(f"║  {title:<44s}║")
-    print("╚══════════════════════════════════════════════╝")
+    print("\n+" + "=" * 46 + "+")
+    print(f"|  {title:<44s}|")
+    print("+" + "=" * 46 + "+")
 
 
 def printPointCloudInfo(pcd: dai.PointCloudData, frameNum: int) -> None:
     points = pcd.getPoints()
     print(f"\n--- Frame {frameNum} ---")
     print(f"  Points       : {len(points)}")
-    print(f"  Width×Height : {pcd.getWidth()} × {pcd.getHeight()}")
+    print(f"  WidthxHeight : {pcd.getWidth()} x {pcd.getHeight()}")
     print(f"  Organized    : {'yes' if pcd.isOrganized() else 'no'}")
     print(f"  Color        : {'yes' if pcd.isColor() else 'no'}")
     print(f"  Bounding box :"
@@ -169,12 +169,12 @@ def main() -> None:
 
     # 4 ── Custom transform + passthrough depth
     printHeader("4. Custom transform matrix + passthrough")
-    print("  Config: 90° Z rotation via initialConfig")
+    print("  Config: 90 deg Z rotation via initialConfig")
     if len(customFrames) != len(depthFrames):
         raise RuntimeError("customFrames and depthFrames must have the same length")
     for i, (pcd, depth) in enumerate(zip(customFrames, depthFrames)):
         printPointCloudInfo(pcd, i)
-        print(f"  Depth frame  : {depth.getWidth()} × {depth.getHeight()}")
+        print(f"  Depth frame  : {depth.getWidth()} x {depth.getHeight()}")
 
     # 5 ── Colorized point cloud
     printHeader("5. Colorized point cloud (RGB)")

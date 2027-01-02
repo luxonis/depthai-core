@@ -407,6 +407,14 @@ def test_system_information_rvc4_binding_roundtrip():
     system_information.processCpuAvgUsage = expected_process_cpu_avg
     system_information.cpuUsages = expected_cpu_usages
     system_information.chipTemperature = expected_chip_temperature
+    system_information.gpuUtilizationPercent = 23.5
+    system_information.dspHvxActivityPercent = 10.25
+    system_information.dspHmxActivityPercent = 4.75
+    system_information.dspQ6LoadKcps = 321.0
+    system_information.powerSystemWatts = 2.1
+    system_information.powerProcessorWatts = 1.2
+    system_information.powerPoeWatts = 0.7
+    system_information.powerTofWatts = 0.3
 
     assert normalize(system_information.ddrMemoryUsage) == normalize(expected_ddr)
     assert system_information.processMemoryUsage == 123456789
@@ -414,6 +422,14 @@ def test_system_information_rvc4_binding_roundtrip():
     assert normalize(system_information.processCpuAvgUsage) == normalize(expected_process_cpu_avg)
     assert normalize(system_information.cpuUsages) == normalize(expected_cpu_usages)
     assert normalize(system_information.chipTemperature) == normalize(expected_chip_temperature)
+    assert system_information.gpuUtilizationPercent == pytest.approx(23.5)
+    assert system_information.dspHvxActivityPercent == pytest.approx(10.25)
+    assert system_information.dspHmxActivityPercent == pytest.approx(4.75)
+    assert system_information.dspQ6LoadKcps == pytest.approx(321.0)
+    assert system_information.powerSystemWatts == pytest.approx(2.1)
+    assert system_information.powerProcessorWatts == pytest.approx(1.2)
+    assert system_information.powerPoeWatts == pytest.approx(0.7)
+    assert system_information.powerTofWatts == pytest.approx(0.3)
 
 
 def test_tracked_features_binding_roundtrip():
@@ -463,3 +479,49 @@ def test_tracklets_binding_roundtrip():
     tracklets.tracklets = expected_tracklets
 
     assert normalize(tracklets.tracklets) == normalize(expected_tracklets)
+
+
+WIDTH, HEIGHT = 800, 500
+
+
+def pixel_rect(width, height, angle, cx=400.0, cy=250.0):
+    return dai.RotatedRect(dai.Point2f(cx, cy, False), dai.Size2f(width, height, False), angle)
+
+
+def assert_bounds(bounds, expected, scale=(1, 1, 1, 1), margin=1e-3):
+    for value, expected_value, factor in zip(bounds, expected, scale):
+        assert value * factor == pytest.approx(expected_value, abs=margin)
+
+
+def test_set_bounding_box_with_frame_size():
+    pixels = pixel_rect(200, 100, 30)
+    expected = pixels.getOuterRect()
+    assert_bounds(pixels.normalize(WIDTH, HEIGHT).getOuterRectInFrame(WIDTH, HEIGHT), expected, (WIDTH, HEIGHT, WIDTH, HEIGHT))
+    for detection in (dai.ImgDetection(), dai.SpatialImgDetection()):
+        detection.setBoundingBox(pixels.normalize(WIDTH, HEIGHT), WIDTH, HEIGHT)
+        assert_bounds(detection.getOuterBoundingBox(), expected, (WIDTH, HEIGHT, WIDTH, HEIGHT))
+        detection.setBoundingBox(pixels)
+        assert_bounds(detection.getOuterBoundingBox(), expected)
+
+
+def test_spatial_get_outer_bounding_box():
+    rect = dai.RotatedRect(dai.Point2f(0.4, 0.6, True), dai.Size2f(0.2, 0.3, True), 0)
+    spatial = dai.SpatialImgDetection()
+    with pytest.raises(RuntimeError):
+        spatial.getOuterBoundingBox()
+    spatial.boundingBox = rect
+    assert_bounds(spatial.getOuterBoundingBox(), rect.getOuterRect(), margin=1e-6)
+    assert_bounds(spatial.getImgDetection().getOuterBoundingBox(), rect.getOuterRect(), margin=1e-6)
+
+
+def test_legacy_bounds_have_explicit_units():
+    normalized = dai.ImgDetection()
+    normalized.xmin, normalized.ymin, normalized.xmax, normalized.ymax = 0.2, 0.3, 0.6, 0.7
+    assert normalized.getBoundingBox().isNormalized()
+
+    pixels = dai.ImgDetection()
+    pixels.xmin, pixels.ymin, pixels.xmax, pixels.ymax = 100, 50, 300, 250
+    assert not pixels.getBoundingBox().isNormalized()
+
+    with pytest.raises(RuntimeError):
+        dai.ImgDetection().getBoundingBox()

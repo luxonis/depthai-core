@@ -24,8 +24,6 @@ client = influxdb_client.InfluxDBClient(
    token=token,
    org=org
 )
-#client.delete_api().delete("2020-01-01T00:00:00.000Z", "2028-01-01T00:00:00.000Z", "", bucket, org)
-# exit(0)
 write_api = client.write_api(write_options=SYNCHRONOUS)
 read_api = client.query_api()
 def getPrevFailures(config):
@@ -40,7 +38,6 @@ def getPrevFailures(config):
     ''', org=org)
     if (len(got) < 1): return []
     fails = list(map(lambda r: r['testName'], got[0].records))
-    # print(fails)
     return fails
 
 def writeTestsuite(
@@ -164,7 +161,6 @@ def parseTestSummary():
             name = prop.get('name')
             match name:
                 case 'ctest.summary':
-                    #presumed format: Passed=n, Failed=m, Total=nm
                     summary = prop.get('value')
                     if (type(summary) != str):
                         print("Invalid ctest.summary, skipping!")
@@ -184,10 +180,10 @@ def parseTestSummary():
             failure = testcase.find("failure")
             if failure is not None:
                 broken = False
-                if (prevFailureList.count(testname) == 0): #not present means it just broke
+                if (prevFailureList.count(testname) == 0):
                     broken = True
                     brokenCt += 1
-                else: prevFailureList.remove(testname) #means it's been broken
+                else: prevFailureList.remove(testname)
                 logs = ''
                 for t in failure.itertext():
                     s = t.strip()
@@ -205,7 +201,7 @@ def parseTestSummary():
                     testname=testname, status="passed", logs=None
                 )
                 continue
-            if testcase.find("skip") is not None:
+            if testcase.find("skipped") is not None or testcase.find("skip") is not None:
                 writeSingleTest(
                     labels=labels, platform=platform, protocol=protocol, context=context, config=config, testbed=testbedId,
                     testname=testname, status="skipped", logs=None

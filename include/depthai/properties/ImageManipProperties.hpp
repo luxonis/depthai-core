@@ -22,12 +22,7 @@ struct ImageManipProperties : PropertiesSerializable<Properties, ImageManipPrope
      */
     enum class Backend : uint8_t { CPU, HW, GPU, AUTO };
     /**
-     * Set performance mode for ImageManip with a tradeoff between performance and power consumption. Only applied on RVC4.
-     * This only affects scaling NV12 and GRAY images.
-     *  - PERFORMANCE: High performance, high power consumption. Uses the OpenCV backend.
-     *  - BALANCED: Balanced performance and power consumption. Uses the FastCV backend configured for high performance where possible with a fallback to
-     * OpenCV.
-     *  - LOW_POWER: Low performance, low power consumption. Uses the FastCV backend configured for low power where possible with a fallback to OpenCV.
+     * Performance mode of ImageManip. It has no effect: all modes give the same result in the same way.
      */
     enum class PerformanceMode : uint8_t { PERFORMANCE, BALANCED, LOW_POWER };
 
@@ -46,12 +41,14 @@ struct ImageManipProperties : PropertiesSerializable<Properties, ImageManipPrope
     /// Backend preference for ImageManip. Only applied on RVC4.
     Backend backend = Backend::AUTO;
 
-    /// Performance mode for ImageManip. Only applied on RVC4.
+    /// Performance mode for ImageManip. It has no effect.
     PerformanceMode performanceMode = PerformanceMode::PERFORMANCE;
 
     ~ImageManipProperties() override;
 };
 
-DEPTHAI_SERIALIZE_EXT(ImageManipProperties, initialConfig, outputFrameSize, numFramesPool, maxPoolSize, backend, performanceMode);
+DEPTHAI_SERIALIZE_EXT_DECL(ImageManipProperties, initialConfig, outputFrameSize, numFramesPool, maxPoolSize, backend, performanceMode);
 
 }  // namespace dai
+
+extern template struct dai::PropertiesSerializable<dai::Properties, dai::ImageManipProperties>;

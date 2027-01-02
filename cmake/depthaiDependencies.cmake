@@ -5,13 +5,11 @@ if(CONFIG_MODE)
     set(_DEPTHAI_FIND_ROOT_PATH_MODE_PACKAGE_ORIGINAL ${CMAKE_FIND_ROOT_PATH_MODE_PACKAGE})
     # Fixes Android NDK build, where prefix path is ignored as its not inside sysroot
     set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE "BOTH")
-    # Sets where to search for packages about to follow
     set(CMAKE_PREFIX_PATH "${CMAKE_CURRENT_LIST_DIR}/${_IMPORT_PREFIX}" ${CMAKE_PREFIX_PATH})
     set(_QUIET "QUIET")
 else()
     set(DEPTHAI_SHARED_LIBS ${BUILD_SHARED_LIBS})
 endif()
-# If library was build as static, find all dependencies
 if(NOT CONFIG_MODE OR (CONFIG_MODE AND NOT DEPTHAI_SHARED_LIBS))
 
     if(DEPTHAI_BUILD_PYTHON)
@@ -28,11 +26,15 @@ if(NOT CONFIG_MODE OR (CONFIG_MODE AND NOT DEPTHAI_SHARED_LIBS))
 
         if(DEPTHAI_PYTHON_EMBEDDED_MODULE)
             find_package(Python COMPONENTS Interpreter Development.Embed REQUIRED)
+        elseif(CMAKE_VERSION VERSION_GREATER_EQUAL 3.26)
+            find_package(Python COMPONENTS Interpreter Development.Module OPTIONAL_COMPONENTS Development.SABIModule REQUIRED)
         else()
             find_package(Python COMPONENTS Interpreter Development.Module REQUIRED)
         endif()
+        if(NOT PYTHON_EXECUTABLE AND Python_EXECUTABLE)
+            set(PYTHON_EXECUTABLE "${Python_EXECUTABLE}")
+        endif()
         find_package(pybind11 CONFIG REQUIRED)
-        # Print out the pybind11 version that was found
         message(STATUS "Found pybind11 v${pybind11_VERSION}")
     endif()
     # BZip2 (for bspatch)
@@ -47,18 +49,32 @@ if(NOT CONFIG_MODE OR (CONFIG_MODE AND NOT DEPTHAI_SHARED_LIBS))
     endif()
     # libarchive for firmware packages
     find_package(LibArchive ${_QUIET}  REQUIRED)
+    if(WIN32 AND TARGET LibArchive::LibArchive)
+        set_property(TARGET LibArchive::LibArchive APPEND PROPERTY INTERFACE_LINK_LIBRARIES bcrypt)
+    endif()
     find_package(liblzma ${_QUIET} CONFIG REQUIRED)
     # httplib for Gate communication
     find_package(httplib ${_QUIET} CONFIG REQUIRED)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        include(CheckFunctionExists)
+        include(CheckLibraryExists)
+        check_function_exists(getaddrinfo_a DEPTHAI_LIBC_HAS_GETADDRINFO_A)
+        if(NOT DEPTHAI_LIBC_HAS_GETADDRINFO_A)
+            check_library_exists(anl getaddrinfo_a "" DEPTHAI_LIBANL_HAS_GETADDRINFO_A)
+            if(DEPTHAI_LIBANL_HAS_GETADDRINFO_A)
+                set_property(TARGET httplib::httplib APPEND PROPERTY INTERFACE_LINK_LIBRARIES anl)
+            endif()
+        endif()
+    endif()
     find_package(Eigen3 ${_QUIET} CONFIG REQUIRED)
 
-    # spdlog for library and device logging
     find_package(spdlog ${_QUIET} CONFIG REQUIRED)
 
-    if(DEPTHAI_ENABLE_CURL OR DEPTHAI_ENABLE_REMOTE_CONNECTION)
+    # Replay directory hashing uses libcrypto. Curl and remote connection use it too.
+    # The RVC4 firmware compiles the same source and does not link libcrypto.
+    if(NOT DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4 OR DEPTHAI_ENABLE_CURL OR DEPTHAI_ENABLE_REMOTE_CONNECTION)
         find_package(OpenSSL REQUIRED)
     endif()
-    # Log collection dependencies
     if(DEPTHAI_ENABLE_CURL)
         find_package(CURL ${_QUIET} CONFIG REQUIRED)
         find_package(cpr ${_QUIET} CONFIG REQUIRED)
@@ -74,7 +90,6 @@ if(NOT CONFIG_MODE OR (CONFIG_MODE AND NOT DEPTHAI_SHARED_LIBS))
         find_package(RTABMap ${_QUIET} CONFIG REQUIRED COMPONENTS core utilite)
     endif()
 
-    # Backward
     if(DEPTHAI_ENABLE_BACKWARD)
         # Disable automatic check for additional stack unwinding libraries
         # Just use the default compiler one
@@ -90,7 +105,6 @@ if(NOT CONFIG_MODE OR (CONFIG_MODE AND NOT DEPTHAI_SHARED_LIBS))
     find_package(magic_enum ${_QUIET} CONFIG REQUIRED)
 endif()
 
-# Xtensor
 if(DEPTHAI_XTENSOR_SUPPORT)
     if(NOT DEPTHAI_XTENSOR_EXTERNAL)
         FetchContent_Declare(
@@ -121,7 +135,6 @@ if(DEPTHAI_ENABLE_REMOTE_CONNECTION)
     add_subdirectory("${PARENT_DIRECTORY}/3rdparty/foxglove/ws-protocol/cpp/foxglove-websocket" foxglove-websocket)
 endif()
 
-# Add threads (c++)
 find_package(Threads ${_QUIET} REQUIRED)
 
 if(NOT DEPTHAI_JSON_EXTERNAL)
@@ -136,7 +149,7 @@ if(NOT DEPTHAI_JSON_EXTERNAL)
     FetchContent_MakeAvailable(nlohmann_json)
     list(APPEND targets_to_export nlohmann_json)
 else()
-    find_package(nlohmann_json CONFIG REQUIRED)
+    find_package(nlohmann_json 3.9.0 CONFIG REQUIRED)
 endif()
 
 if(NOT DEPTHAI_LIBNOP_EXTERNAL)
@@ -187,18 +200,20 @@ else()
     FetchContent_Declare(
         XLink
         GIT_REPOSITORY https://github.com/luxonis/XLink.git
-        GIT_TAG        08075368b78cca82116a605fdbe253bc1d50ecc0
+        GIT_TAG        0a39cd8828762d51462fd70f5f3c5a802ca35af2
     )
 
     FetchContent_MakeAvailable(
         XLink
     )
 endif()
+if(NOT CONFIG_MODE)
+    target_compile_definitions(XLinkPublic INTERFACE XLINK_MAX_STREAM_RES=64)
+endif()
 set(BUILD_SHARED_LIBS "${_BUILD_SHARED_LIBS_SAVED}")
 unset(_BUILD_SHARED_LIBS_SAVED)
 list(APPEND targets_to_export XLinkPublic)
 
-# OpenCV 4 - (optional)
 message("DEPTHAI_OPENCV_SUPPORT: ${DEPTHAI_OPENCV_SUPPORT}")
 if(DEPTHAI_OPENCV_SUPPORT)
     find_package(OpenCV 4 ${_QUIET} CONFIG REQUIRED)
@@ -213,7 +228,6 @@ if(DEPTHAI_PCL_SUPPORT)
     find_package(PCL CONFIG COMPONENTS common)
 endif()
 
-# include optional dependency cmake
 if(DEPTHAI_DEPENDENCY_INCLUDE)
     include(${DEPTHAI_DEPENDENCY_INCLUDE} OPTIONAL)
 endif()
@@ -269,8 +283,6 @@ if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
     set(DYNAMIC_CALIBRATION_DIR ${dynamic_calibration_SOURCE_DIR})
 
     if(WIN32)
-        # On Windows, find both .lib (import libraries) and .dll (runtime libraries)
-        # Search for the import libraries (.lib files)
         find_library(DYNAMIC_CALIBRATION_RELEASE_LIB dynamic_calibration
             PATHS ${DYNAMIC_CALIBRATION_DIR}/lib
             NO_DEFAULT_PATH
@@ -280,7 +292,6 @@ if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
             NO_DEFAULT_PATH
         )
 
-        # Search for the runtime libraries (.dll files)
         find_file(DYNAMIC_CALIBRATION_RELEASE_DLL dynamic_calibration.dll
             PATHS ${DYNAMIC_CALIBRATION_DIR}/bin ${DYNAMIC_CALIBRATION_DIR}/lib
             NO_DEFAULT_PATH
@@ -298,18 +309,18 @@ if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
         endif()
     else()
         # On non-Windows platforms, search for the release version of the library
+        # NO_CMAKE_FIND_ROOT_PATH: the extracted package lives in the build tree, not in a cross-compile sysroot
         find_library(DYNAMIC_CALIBRATION_RELEASE dynamic_calibration
             PATHS ${DYNAMIC_CALIBRATION_DIR}/lib
             NO_DEFAULT_PATH
+            NO_CMAKE_FIND_ROOT_PATH
         )
         if(NOT DYNAMIC_CALIBRATION_RELEASE)
             message(FATAL_ERROR "Dynamic Calibration library not found, disable support by setting DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT to OFF")
         endif()
     endif()
 
-    # Set up legacy variables for backward compatibility
     if(WIN32)
-        # Set a generator expression to select the right one based on build type (import libraries)
         set(DYNAMIC_CALIBRATION_LIB
             $<$<CONFIG:Debug>:${DYNAMIC_CALIBRATION_DEBUG_LIB}>
             $<$<CONFIG:Release>:${DYNAMIC_CALIBRATION_RELEASE_LIB}>
@@ -320,7 +331,6 @@ if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
         set(DYNAMIC_CALIBRATION_LIB ${DYNAMIC_CALIBRATION_RELEASE})
     endif()
 
-    # Create imported target for runtime dependencies
     add_library(dynamic_calibration_imported SHARED IMPORTED)
     if(WIN32)
         set_target_properties(dynamic_calibration_imported PROPERTIES
@@ -332,7 +342,6 @@ if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
             INTERFACE_INCLUDE_DIRECTORIES "${DYNAMIC_CALIBRATION_DIR}/include"
         )
     else()
-        # On non-Windows platforms, use the release library for all configurations
         set_target_properties(dynamic_calibration_imported PROPERTIES
             IMPORTED_LOCATION_DEBUG "${DYNAMIC_CALIBRATION_RELEASE}"
             IMPORTED_LOCATION_RELEASE "${DYNAMIC_CALIBRATION_RELEASE}"
@@ -344,7 +353,6 @@ if(DEPTHAI_DYNAMIC_CALIBRATION_SUPPORT)
     endif()
 endif()
 
-# Cleanup
 if(CONFIG_MODE)
     set(CMAKE_PREFIX_PATH ${_DEPTHAI_PREFIX_PATH_ORIGINAL})
     set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ${_DEPTHAI_FIND_ROOT_PATH_MODE_PACKAGE_ORIGINAL})

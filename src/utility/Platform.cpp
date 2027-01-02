@@ -1,13 +1,14 @@
 #include "Platform.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
-#include <sstream>
+#include <random>
 #include <stdexcept>
 
-// Platform specific
 #if defined(_WIN32) || defined(__USE_W32_SOCKETS)
     #include <iphlpapi.h>
     #include <ws2tcpip.h>
@@ -21,8 +22,8 @@
     #endif
     #include <arpa/inet.h>
     #include <ifaddrs.h>
-
-    #include <cstring>
+    #include <net/if.h>
+    #include <sys/socket.h>
 #endif
 
 #ifdef __linux__
@@ -77,15 +78,14 @@ std::filesystem::path getHomePath() {
 uint32_t getIPv4AddressAsBinary(const std::string& address) {
     uint32_t binary = 0;
     if(address == "") {
-        // inet_addr returns 0xFFFFFFFF if addr is ""
-        return 0;
+        return 0;  // inet_addr returns 0xFFFFFFFF for an empty string
     }
 
 #if defined(_WIN32) || defined(__USE_W32_SOCKETS)
     #if(_WIN32_WINNT <= 0x0501)
-    binary = inet_addr(address.c_str());  // for XP
+    binary = inet_addr(address.c_str());
     #else
-    inet_pton(AF_INET, address.c_str(), &binary);  // for Vista or higher
+    inet_pton(AF_INET, address.c_str(), &binary);
     #endif
 #else
     inet_pton(AF_INET, address.c_str(), &binary);
@@ -107,51 +107,60 @@ std::string getIPv4AddressAsString(std::uint32_t binary) {
 }
 
 bool isIPv4Address(const std::string& address) {
-    if(address.empty()) {
-        return false;
+    int parts = 0;
+    size_t i = 0;
+    while(true) {
+        const size_t start = i;
+        int value = 0;
+        while(i < address.size() && i - start < 4 && std::isdigit(static_cast<unsigned char>(address[i])) != 0) {
+            value = value * 10 + (address[i++] - '0');
+        }
+        const size_t digits = i - start;
+        if(digits == 0 || digits > 3 || (digits > 1 && address[start] == '0') || value > 255) {
+            return false;
+        }
+        if(++parts == 4) {
+            return i == address.size();
+        }
+        if(i == address.size() || address[i] != '.') {
+            return false;
+        }
+        ++i;
     }
+}
 
-    uint32_t binary = 0;
-#if defined(_WIN32) || defined(__USE_W32_SOCKETS)
-    #if(_WIN32_WINNT <= 0x0501)
-    // for XP: inet_addr is the only parser available (it is not strict about leading zeros)
-    binary = inet_addr(address.c_str());
-    return binary != INADDR_NONE;
-    #else
-    return inet_pton(AF_INET, address.c_str(), &binary) == 1;  // for Vista or higher
-    #endif
-#else
-    return inet_pton(AF_INET, address.c_str(), &binary) == 1;
-#endif
+std::string selectLocalIpAddress(const std::vector<std::string>& candidates) {
+    auto isLinkLocal = [](const std::string& ip) { return ip.rfind("169.254.", 0) == 0; };
+    auto preferred = std::find_if_not(candidates.begin(), candidates.end(), isLinkLocal);
+    if(preferred != candidates.end()) {
+        return *preferred;
+    }
+    return candidates.empty() ? "127.0.0.1" : candidates.front();
 }
 
 std::string getLocalIpAddress() {
+    std::vector<std::string> candidates;
 #if defined(_WIN32) || defined(__USE_W32_SOCKETS)
-    std::string result = "127.0.0.1";
-
     ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
     ULONG outBufLen = 0;
 
-    // First call to get required buffer size
     GetAdaptersAddresses(AF_INET, flags, nullptr, nullptr, &outBufLen);
     if(outBufLen == 0) {
-        return result;
+        return selectLocalIpAddress(candidates);
     }
 
     std::unique_ptr<BYTE[]> buffer(new BYTE[outBufLen]);
     PIP_ADAPTER_ADDRESSES pAddresses = reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buffer.get());
 
     if(GetAdaptersAddresses(AF_INET, flags, nullptr, pAddresses, &outBufLen) != NO_ERROR) {
-        return result;
+        return selectLocalIpAddress(candidates);
     }
 
     for(auto* pCurrAddresses = pAddresses; pCurrAddresses; pCurrAddresses = pCurrAddresses->Next) {
-        // Skip adapters that are not up
         if(pCurrAddresses->OperStatus != IfOperStatusUp) {
             continue;
         }
 
-        // Skip loopback adapters
         if(pCurrAddresses->IfType == IF_TYPE_SOFTWARE_LOOPBACK) {
             continue;
         }
@@ -164,39 +173,34 @@ std::string getLocalIpAddress() {
                 InetNtopA(AF_INET, &(sa_in->sin_addr), ipStr, sizeof(ipStr));
                 std::string ip(ipStr);
                 if(ip != "127.0.0.1") {
-                    return ip;
+                    candidates.push_back(ip);
                 }
             }
         }
     }
-
-    return result;
 #else
     ifaddrs* ifaddr = nullptr;
     if(getifaddrs(&ifaddr) == -1) {
-        return "127.0.0.1";
+        return selectLocalIpAddress(candidates);
     }
 
-    std::string result = "127.0.0.1";
     for(auto* ifa = ifaddr; ifa; ifa = ifa->ifa_next) {
         if(!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) {
+            continue;
+        }
+        if((ifa->ifa_flags & IFF_LOOPBACK) != 0 || (ifa->ifa_flags & IFF_UP) == 0 || (ifa->ifa_flags & IFF_RUNNING) == 0) {
             continue;
         }
 
         auto* sin = reinterpret_cast<sockaddr_in*>(ifa->ifa_addr);
         char ipStr[INET_ADDRSTRLEN] = {0};
         inet_ntop(AF_INET, &(sin->sin_addr), ipStr, sizeof(ipStr));
-        std::string ip(ipStr);
-
-        if(ip != "127.0.0.1" && std::strncmp(ifa->ifa_name, "lo", 2) != 0) {
-            result = ip;
-            break;
-        }
+        candidates.emplace_back(ipStr);
     }
 
     freeifaddrs(ifaddr);
-    return result;
 #endif
+    return selectLocalIpAddress(candidates);
 }
 
 std::string getOSPlatform() {
@@ -301,23 +305,23 @@ void setThreadName(JoiningThread& thread, const std::string& name) {
     auto handle = thread.native_handle();
     pthread_setname_np(handle, name.c_str());
 #else
-    (void)thread;  // unused
-    (void)name;    // unused
+    (void)thread;
+    (void)name;
 #endif
     return;
 }
 
 std::filesystem::path getTempPath() {
 #if defined(_WIN32) || defined(__USE_W32_SOCKETS)
-    auto basePath = std::filesystem::temp_directory_path() / L"depthai_XXXXXX";
-    auto baseStr = basePath.wstring();
-    if(_wmktemp_s(baseStr.data(), baseStr.size() + 1) != 0 || !std::filesystem::create_directories(baseStr)) {
-        throw std::runtime_error("Failed to create a unique temporary directory");
-    }
-    return std::filesystem::path(baseStr);
+    std::random_device random;  // Not _wmktemp_s: it has only 26 names for each thread
+    std::filesystem::path path;
+    do {
+        path = std::filesystem::temp_directory_path() / ("depthai_" + std::to_string(random()));
+    } while(!std::filesystem::create_directory(path));
+    return path;
 #else
     char tmpTemplate[] = "/tmp/depthai_XXXXXX";
-    char* tmpName = mkdtemp(tmpTemplate);  // mkdtemp creates the directory automatically
+    char* tmpName = mkdtemp(tmpTemplate);
     if(tmpName == nullptr) {
         throw std::runtime_error("Failed to create a unique temporary directory");
     }
@@ -335,34 +339,22 @@ bool checkPathExists(const std::filesystem::path& path, bool directory) {
 
 bool checkWritePermissions(const std::filesystem::path& path) {
 #if defined(_WIN32) || defined(__USE_W32_SOCKETS)
-    // On Windows, using _waccess() checks for existence for directories, not read and write permissions.
-    // We check for write permission by creating a dummy file and deleting it.
-    if(std::filesystem::is_directory(path)) {
+    if(std::filesystem::is_directory(path)) {  // _waccess() on a directory checks only existence: probe with a temporary file
         std::string uniqueName = std::to_string(std::time(nullptr)) + "_random_name";
         std::filesystem::path probe = path / uniqueName;
 
-        HANDLE h = CreateFileW(probe.c_str(),
-                               GENERIC_WRITE,
-                               0,
-                               nullptr,
-                               CREATE_NEW,  // will fail if it already exists
-                               FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE,
-                               nullptr);
+        HANDLE h = CreateFileW(probe.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
 
-        // Check if the file was created
         if(h == INVALID_HANDLE_VALUE) {
             return false;
         }
 
-        // Close handle and delete the file
         CloseHandle(h);
         DeleteFileW(probe.c_str());
 
-        // All checks passed, folder has write permissions
         return true;
     }
-    // 2 = write permission
-    return (_waccess(path.c_str(), 2) == 0);
+    return (_waccess(path.c_str(), 2) == 0);  // 2 = write permission
 #else
     return (access(path.c_str(), W_OK) == 0);
 #endif
@@ -371,7 +363,6 @@ bool checkWritePermissions(const std::filesystem::path& path) {
 bool checkReadPermissions(const std::filesystem::path& path) {
 #if defined(_WIN32) || defined(__USE_W32_SOCKETS)
     if(std::filesystem::is_directory(path)) {
-        // Try to open the directory for listing
         HANDLE h = CreateFileW(path.c_str(),
                                FILE_LIST_DIRECTORY,
                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -380,18 +371,15 @@ bool checkReadPermissions(const std::filesystem::path& path) {
                                FILE_FLAG_BACKUP_SEMANTICS,
                                nullptr);
 
-        // Check for valid handle, otherwise, we don't have read permissions
         if(h == INVALID_HANDLE_VALUE) {
             return false;
         }
 
-        // properly close everything
         CloseHandle(h);
         return true;
     }
 
-    // 4 = read permission
-    return (_waccess(path.c_str(), 4) == 0);
+    return (_waccess(path.c_str(), 4) == 0);  // 4 = read permission
 #else
     return (access(path.c_str(), R_OK) == 0);
 #endif
@@ -406,7 +394,6 @@ FSLock::~FSLock() {
 }
 
 void FSLock::lock() {
-    // First acquire the thread lock
     threadLock.lock();
 
     lockPath = getLockPath(filename);
@@ -414,7 +401,7 @@ void FSLock::lock() {
 #ifdef _WIN32
     handle = CreateFileW(lockPath.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if(handle == INVALID_HANDLE_VALUE) {
-        threadLock.unlock();  // Release thread lock if file lock fails
+        threadLock.unlock();
         throw std::runtime_error("Failed to open file: " + lockPath.string());
     }
 
@@ -422,14 +409,14 @@ void FSLock::lock() {
     if(!LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &overlapped)) {
         CloseHandle(handle);
         handle = INVALID_HANDLE_VALUE;
-        threadLock.unlock();  // Release thread lock if file lock fails
+        threadLock.unlock();
         throw std::runtime_error("Failed to acquire lock on file: " + lockPath.string());
     }
 
 #else
     fd = open(lockPath.c_str(), O_RDWR | O_CREAT, 0666);
     if(fd == -1) {
-        threadLock.unlock();  // Release thread lock if file lock fails
+        threadLock.unlock();
         throw std::runtime_error("Failed to open file: " + lockPath.string());
     }
 
@@ -441,7 +428,7 @@ void FSLock::lock() {
     if(fcntl(fd, F_SETLKW, &fl) == -1) {
         close(fd);
         fd = -1;
-        threadLock.unlock();  // Release thread lock if file lock fails
+        threadLock.unlock();
         throw std::runtime_error("Failed to acquire lock on file: " + lockPath.string());
     }
 #endif
@@ -471,7 +458,7 @@ void FSLock::unlock() {
 #endif
 
     isLocked = false;
-    threadLock.unlock();  // Release the thread lock after file lock is released
+    threadLock.unlock();
 }
 
 bool FSLock::holding() const {
@@ -517,21 +504,18 @@ std::filesystem::path joinPaths(const std::filesystem::path& p1, const std::file
     return p1 / p2;
 }
 
-std::filesystem::path getDirFromPath(const std::filesystem::path& path) {
-    return std::filesystem::path(std::filesystem::absolute(path).parent_path());
+std::string pathToUtf8String(const std::filesystem::path& path) {
+#ifdef _WIN32
+    const auto utf8 = path.u8string();
+    return {reinterpret_cast<const char*>(utf8.data()), utf8.size()};
+#else
+    return path.string();
+#endif
 }
 
-std::vector<std::string> getFilenamesInDirectory(const std::filesystem::path& path) {
-    std::vector<std::string> filenames;
-    if(!std::filesystem::exists(path) || !std::filesystem::is_directory(path)) {
-        throw std::runtime_error("Path does not exist or is not a directory: " + path.string());
-    }
-    for(const auto& entry : std::filesystem::directory_iterator(path)) {
-        if(entry.is_regular_file()) {
-            filenames.push_back(entry.path().filename().string());
-        }
-    }
-    return filenames;
+std::string lowercase(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return value;
 }
 
 }  // namespace platform

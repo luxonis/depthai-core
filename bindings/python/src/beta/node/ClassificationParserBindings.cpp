@@ -1,5 +1,3 @@
-#include <pybind11/stl.h>
-
 #include "depthai/beta/node/ClassificationParser.hpp"
 #include "pipeline/node/Common.hpp"
 
@@ -9,13 +7,7 @@ void bind_beta_classificationparser(pybind11::module& m, void* pCallstack) {
 
     auto classificationParser = ADD_BETA_NODE_DERIVED(ClassificationParser, dai::DeviceNode);
 
-    ///////////////////////////////////////////////////////////////////////
-    // Callstack handling
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
-    ///////////////////////////////////////////////////////////////////////
+    bindNext(m, pCallstack);
 
     classificationParser.def_readonly("input", &ClassificationParser::input, DOC(dai, beta, node, ClassificationParser, input))
         .def_readonly("out", &ClassificationParser::out, DOC(dai, beta, node, ClassificationParser, out))
@@ -41,6 +33,6 @@ void bind_beta_classificationparser(pybind11::module& m, void* pCallstack) {
         .def("getClasses", &ClassificationParser::getClasses, DOC(dai, beta, node, ClassificationParser, getClasses))
         .def("setSoftmax", &ClassificationParser::setSoftmax, py::arg("isSoftmax"), DOC(dai, beta, node, ClassificationParser, setSoftmax))
         .def("getSoftmax", &ClassificationParser::getSoftmax, DOC(dai, beta, node, ClassificationParser, getSoftmax))
-        .def("setRunOnHost", &ClassificationParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, ClassificationParser, setRunOnHost))
-        .def("runOnHost", &ClassificationParser::runOnHost, DOC(dai, beta, node, ClassificationParser, runOnHost));
+        .def("setRunOnHost", &ClassificationParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &ClassificationParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 }

@@ -3,6 +3,7 @@
 #include <spdlog/async_logger.h>
 
 #include <depthai/utility/matrixOps.hpp>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -10,11 +11,7 @@ namespace {
 
 constexpr float kTiny = 1e-8f;
 
-/**
- * The panorama surfaces have no normalized image plane, so a point on them can neither be distorted nor undistorted, whatever the coefficients. Silently
- * treating them as a pinhole would misplace every projection.
- */
-std::invalid_argument unsupportedPanoramaModel(dai::CameraModel model) {
+std::invalid_argument unsupportedPanoramaModel(dai::CameraModel model) {  // Panorama surfaces have no normalized image plane: they cannot be (un)distorted
     return std::invalid_argument(std::string("Unsupported camera model for pinhole projection: ") + std::string(dai::toString(model)));
 }
 
@@ -26,6 +23,8 @@ std::array<std::array<float, 3>, 3> makeRotXY(float tauX, float tauY) {
 
     return {{{cTy, sTy * sTx, -sTy * cTx}, {0.0f, cTx, sTx}, {sTy, -cTy * sTx, cTy * cTx}}};
 }
+
+}  // namespace
 
 std::array<std::array<float, 3>, 3> makeTiltMatrix(float tauX, float tauY) {
     const auto rotXY = makeRotXY(tauX, tauY);
@@ -53,8 +52,6 @@ std::array<std::array<float, 3>, 3> makeInvTiltMatrix(float tauX, float tauY) {
     return dai::matrix::matMul(rotXYT, invProjZ);
 }
 
-}  // namespace
-
 std::array<float, 3> pixelToRay(dai::Point2f px, const dai::ImgTransformation& transformation) {
     std::array<float, 3> pxHomogeneous = {px.x, px.y, 1.0f};
     auto intrinsicMatrixInv = transformation.getSourceIntrinsicMatrixInv();
@@ -62,15 +59,34 @@ std::array<float, 3> pixelToRay(dai::Point2f px, const dai::ImgTransformation& t
     auto distortionCoeffs = transformation.getDistortionCoefficients();
 
     std::array<float, 3> pxSensor = dai::matrix::matVecMul(intrinsicMatrixInv, pxHomogeneous);
+    if(distortionModel == dai::CameraModel::Equirectangular || distortionModel == dai::CameraModel::Cylindrical) {
+        const float longitude = pxSensor[0] / pxSensor[2];
+        const float latitude = pxSensor[1] / pxSensor[2];
+        if(distortionModel == dai::CameraModel::Cylindrical) return {std::sin(longitude), latitude, std::cos(longitude)};
+        return {std::cos(latitude) * std::sin(longitude), std::sin(latitude), std::cos(latitude) * std::cos(longitude)};
+    }
     std::array<float, 3> undistortedRay = undistortPoint(pxSensor, distortionModel, distortionCoeffs);
     std::array<float, 3> ray = {undistortedRay[0] / undistortedRay[2], undistortedRay[1] / undistortedRay[2], 1.0f};
     return ray;
+}
+
+std::array<std::array<float, 3>, 3> pointCameraMatrix(const dai::ImgTransformation& transformation) {
+    return dai::matrix::matMul(transformation.getMatrix(), transformation.getSourceIntrinsicMatrix());
 }
 
 dai::Point2f rayToPixel(const std::array<float, 3>& ray, const dai::ImgTransformation& transformation) {
     auto distortionModel = transformation.getDistortionModel();
     auto distortionCoeffs = transformation.getDistortionCoefficients();
     auto intrinsicMatrix = transformation.getSourceIntrinsicMatrix();
+    if(distortionModel == dai::CameraModel::Equirectangular || distortionModel == dai::CameraModel::Cylindrical) {
+        const float radius = std::hypot(ray[0], ray[2]);
+        if(radius == 0) return {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN(), false};
+        const float longitude = std::atan2(ray[0], ray[2]);
+        const float latitude = distortionModel == dai::CameraModel::Cylindrical ? ray[1] / radius : std::atan2(ray[1], radius);
+        const auto pixel = dai::matrix::matVecMul(intrinsicMatrix, {longitude, latitude, 1.0f});
+        return {pixel[0] / pixel[2], pixel[1] / pixel[2], false};
+    }
+    if(ray[2] <= 0) return {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN(), false};
     std::array<float, 3> distortedRay = distortPoint(ray, distortionModel, distortionCoeffs);
 
     std::array<float, 3> rayHomogeneous = {distortedRay[0] / distortedRay[2], distortedRay[1] / distortedRay[2], 1.0f};
@@ -169,16 +185,7 @@ std::array<float, 3> distortPoint(std::array<float, 3> point, dai::CameraModel m
     throw std::invalid_argument("Unsupported distortion model.");
 }
 
-/////////////////////////////////////////// Undistortions ///////////////////////////////////////////
-
-/**
- * Based on the distortion inversion approach used in OpenCV's
- * undistortPointsInternal implementation:
- * https://github.com/opencv/opencv/blob/4.x/modules/calib3d/src/undistort.dispatch.cpp
- *
- * Reimplemented and adapted for this project.
- */
-std::array<float, 3> undistortPerspective(std::array<float, 3> point, const std::vector<float>& coeffs) {
+std::array<float, 3> undistortPerspective(std::array<float, 3> point, const std::vector<float>& coeffs) {  // Adapted from OpenCV undistortPointsInternal
     const float k1 = coeffAt(coeffs, 0);
     const float k2 = coeffAt(coeffs, 1);
     const float p1 = coeffAt(coeffs, 2);
@@ -218,7 +225,9 @@ std::array<float, 3> undistortPerspective(std::array<float, 3> point, const std:
         }
 
         float r2 = x * x + y * y;
-        const float icdist = (1.0f + ((k6 * r2 + k5) * r2 + k4) * r2) / (1.0f + ((k3 * r2 + k2) * r2 + k1) * r2);
+        const float numerator = 1.0f + ((k6 * r2 + k5) * r2 + k4) * r2;
+        const float denominator = 1.0f + ((k3 * r2 + k2) * r2 + k1) * r2;
+        const float icdist = denominator == 0.0f ? numerator * std::numeric_limits<float>::infinity() : numerator / denominator;
         if(icdist < 0.0f) {
             x = u;
             y = v;
@@ -248,11 +257,6 @@ std::array<float, 3> undistortPerspective(std::array<float, 3> point, const std:
         float xd = invProj * tilted[0];
         float yd = invProj * tilted[1];
 
-        // opencv project back to pixel coordinates and calculate error in pixel space
-        //  double x_proj = xd * fx + cx;
-        //  double y_proj = yd * fy + cy;
-        //  error = sqrt(pow(x_proj - u, 2) + pow(y_proj - v, 2));
-
         error = std::hypot(xd - u, yd - v);
 
         if(error > prevError) {
@@ -279,8 +283,6 @@ std::array<float, 3> undistortFisheye(std::array<float, 3> point, const std::vec
     const float k3 = coeffAt(coeffs, 2);
     const float k4 = coeffAt(coeffs, 3);
 
-    // Solve theta_d = theta * (1 + k1*theta^2 + k2*theta^4 + k3*theta^6 + k4*theta^8)
-    // with Newton iterations, then map back via r = tan(theta).
     float theta = rd;
     for(int i = 0; i < 40; ++i) {
         const float th2 = theta * theta;
@@ -317,8 +319,6 @@ std::array<float, 3> undistortPoint(std::array<float, 3> point, dai::CameraModel
     }
     throw std::invalid_argument("Unsupported distortion model");
 }
-
-/////////////////////////////////////////// general ////////////////////////////////////////////
 
 inline float coeffAt(const std::vector<float>& coeffs, size_t idx) {
     return idx < coeffs.size() ? coeffs[idx] : 0.0f;

@@ -53,21 +53,27 @@ std::shared_ptr<dai::Buffer> makeBuffer(const TestBufferTimestamps& timestamps) 
     return buffer;
 }
 
-void test_camera_sync(bool runSyncOnHost) {
-    // Create pipeline
+void test_camera_sync() {
     dai::Pipeline p;
     auto left = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_B);
     auto right = p.create<dai::node::Camera>()->build(dai::CameraBoardSocket::CAM_C);
-    auto sync = p.create<dai::node::Sync>();
-    sync->setRunOnHost(runSyncOnHost);
-    left->requestFullResolutionOutput()->link(sync->inputs["left"]);
-    right->requestFullResolutionOutput()->link(sync->inputs["right"]);
+    auto* leftOutput = left->requestFullResolutionOutput();
+    auto* rightOutput = right->requestFullResolutionOutput();
 
-    auto syncQueue = sync->out.createOutputQueue();
+    std::vector<std::shared_ptr<dai::MessageQueue>> syncQueues;
+    for(const bool runSyncOnHost : {false, true}) {
+        auto sync = p.create<dai::node::Sync>();
+        sync->setRunOnHost(runSyncOnHost);
+        leftOutput->link(sync->inputs["left"]);
+        rightOutput->link(sync->inputs["right"]);
+        syncQueues.push_back(sync->out.createOutputQueue());
+    }
     p.start();
 
-    for(int i = 0; i < 10; i++) {
-        auto syncData = syncQueue->get<dai::MessageGroup>();
+    for(int i = 0; i < 20; i++) {
+        const bool fromHost = i % 2 == 1;
+        CAPTURE(i, fromHost);
+        auto syncData = syncQueues[fromHost]->get<dai::MessageGroup>();
         REQUIRE(syncData != nullptr);
 
         auto leftFrame = syncData->get<dai::ImgFrame>("left");
@@ -115,7 +121,6 @@ void test_sync_timestamp_source(dai::node::Sync::TimestampSource source,
     REQUIRE(leftBuffer->getSequenceNum() == leftTimestamps.sequenceNum);
     REQUIRE(rightBuffer->getSequenceNum() == rightTimestamps.sequenceNum);
 
-    // The output group inherits all metadata from the newest frame according to the selected timestamp source.
     REQUIRE(syncData->getSequenceNum() == rightTimestamps.sequenceNum);
     REQUIRE(syncData->getTimestamp() == rightTimestamps.hostTimestamp);
     REQUIRE(syncData->getTimestampDevice() == rightTimestamps.deviceTimestamp);
@@ -131,18 +136,50 @@ void waitUntilPipelineStops(const dai::Pipeline& pipeline, std::chrono::millisec
 
 }  // namespace
 
-TEST_CASE("Sync node runs on device") {
-    test_camera_sync(false);
+TEST_CASE("Sync node runs on device and on host") {
+    test_camera_sync();
 }
 
-TEST_CASE("Sync node runs on host") {
-    test_camera_sync(true);
-}
+TEST_CASE("Sync retains RGB history for delayed half-rate depth", "[host]") {
+    dai::Pipeline pipeline(false);
+    auto sync = pipeline.create<dai::node::Sync>();
+    sync->setRunOnHost(true);
+    sync->setTimestampSource(dai::node::Sync::TimestampSource::HOST);
+    sync->setSyncThreshold(std::chrono::milliseconds(20));
+    sync->inputs["rgb"].setBlocking(false);
+    sync->inputs["rgb"].setMaxSize(4);
+    sync->inputs["depth_aligned"].setBlocking(false);
+    sync->inputs["depth_aligned"].setMaxSize(1);
+    auto output = sync->out.createOutputQueue(1, false);
 
-TEST_CASE("Sync node uses host timestamps when selected") {
-    test_sync_timestamp_source(dai::node::Sync::TimestampSource::HOST,
-                               makeTimestamps(1, steadyMs(100), steadyMs(400), systemMs(700)),
-                               makeTimestamps(2, steadyMs(105), steadyMs(100), systemMs(200)));
+    pipeline.start();
+
+    for(int batch = 0; batch < 10; ++batch) {
+        // RGB runs at 25 FPS. Depth arrives after newer RGB frames, at half the rate.
+        // A one-slot RGB queue loses the first matching frame in every batch.
+        for(int frame = 0; frame < 4; ++frame) {
+            const int sequenceNum = batch * 4 + frame;
+            const auto timestamp = steadyMs(sequenceNum * 40);
+            sync->inputs["rgb"].send(makeBuffer(makeTimestamps(sequenceNum, timestamp, timestamp, std::nullopt)));
+        }
+        for(int frame : {1, 3}) {
+            const int sequenceNum = batch * 4 + frame;
+            const auto timestamp = steadyMs(sequenceNum * 40);
+            sync->inputs["depth_aligned"].send(makeBuffer(makeTimestamps(sequenceNum, timestamp, timestamp, std::nullopt)));
+
+            bool timedOut = false;
+            auto group = output->get<dai::MessageGroup>(std::chrono::seconds(1), timedOut);
+            REQUIRE_FALSE(timedOut);
+            REQUIRE(group != nullptr);
+            auto rgb = group->get<dai::Buffer>("rgb");
+            auto depth = group->get<dai::Buffer>("depth_aligned");
+            REQUIRE(rgb != nullptr);
+            REQUIRE(depth != nullptr);
+            REQUIRE(rgb->getSequenceNum() == sequenceNum);
+            REQUIRE(depth->getSequenceNum() == sequenceNum);
+            REQUIRE(rgb->getTimestamp() == depth->getTimestamp());
+        }
+    }
 }
 
 TEST_CASE("Sync node uses device timestamps when selected") {

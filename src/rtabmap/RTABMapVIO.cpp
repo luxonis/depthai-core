@@ -1,5 +1,9 @@
 #include "depthai/rtabmap/RTABMapVIO.hpp"
 
+#include <mutex>
+#include <optional>
+#include <utility>
+
 #include "../utility/PimplImpl.hpp"
 #include "RTABMapConversions.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
@@ -21,6 +25,8 @@ class RTABMapVIO::Impl {
     std::map<std::string, std::string> rtabParams;
     std::map<double, cv::Vec3f> accBuffer;
     std::map<double, cv::Vec3f> gyroBuffer;
+    std::mutex resetMtx;
+    std::optional<rtabmap::Transform> pendingResetPose;
 };
 
 RTABMapVIO::RTABMapVIO() = default;
@@ -40,11 +46,6 @@ void RTABMapVIO::buildInternal() {
     rect.setMaxSize(1);
     depth.setBlocking(false);
     depth.setMaxSize(1);
-    if(useFeatures) {
-        features.setBlocking(false);
-        features.setMaxSize(1);
-        inputs[featuresInputName] = features;
-    }
     inSync.setMaxSize(1);
     inSync.setBlocking(false);
     imu.addCallback(std::bind(&RTABMapVIO::imuCB, this, std::placeholders::_1));
@@ -105,7 +106,6 @@ void RTABMapVIO::syncCB(std::shared_ptr<dai::ADatatype> data) {
 
             if(!pimplRtabmap->accBuffer.empty() && !pimplRtabmap->gyroBuffer.empty() && pimplRtabmap->accBuffer.rbegin()->first >= stamp
                && pimplRtabmap->gyroBuffer.rbegin()->first >= stamp) {
-                // acc
                 iterB = pimplRtabmap->accBuffer.lower_bound(stamp);
                 if(iterB != pimplRtabmap->accBuffer.end()) {
                     iterA = iterB;
@@ -119,7 +119,6 @@ void RTABMapVIO::syncCB(std::shared_ptr<dai::ADatatype> data) {
                     pimplRtabmap->accBuffer.erase(pimplRtabmap->accBuffer.begin(), iterB);
                 }
 
-                // gyro
                 iterB = pimplRtabmap->gyroBuffer.lower_bound(stamp);
                 if(iterB != pimplRtabmap->gyroBuffer.end()) {
                     iterA = iterB;
@@ -139,9 +138,7 @@ void RTABMapVIO::syncCB(std::shared_ptr<dai::ADatatype> data) {
 
             Point3d velocity;
             const auto& velocityGuess = pimplRtabmap->odom->getVelocityGuess();
-            if(!pose.isNull() && !velocityGuess.isNull()) {
-                // RTAB-Map reports velocity in the tracked body's local frame. Rotate it first
-                // into RTAB-Map's world frame and then into the published output frame.
+            if(!pose.isNull() && !velocityGuess.isNull()) {  // RTAB-Map velocity is in the body frame: rotate to world, then output frame
                 const float worldX = pose.r11() * velocityGuess.x() + pose.r12() * velocityGuess.y() + pose.r13() * velocityGuess.z();
                 const float worldY = pose.r21() * velocityGuess.x() + pose.r22() * velocityGuess.y() + pose.r23() * velocityGuess.z();
                 const float worldZ = pose.r31() * velocityGuess.x() + pose.r32() * velocityGuess.y() + pose.r33() * velocityGuess.z();
@@ -155,6 +152,8 @@ void RTABMapVIO::syncCB(std::shared_ptr<dai::ADatatype> data) {
 
             pose = pimplRtabmap->localTransform * pose * pimplRtabmap->localTransform.inverse();
             auto out = rtabmapToOdometry(pose, velocity);
+            out->setTimestamp(imgFrame->getTimestamp(dai::CameraExposureOffset::MIDDLE));
+            out->setTimestampDevice(imgFrame->getTimestampDevice(dai::CameraExposureOffset::MIDDLE));
             transform.send(out);
             passthroughRect.send(imgFrame);
             passthroughDepth.send(depthFrame);
@@ -175,6 +174,11 @@ void RTABMapVIO::run() {
 }
 
 void RTABMapVIO::reset(std::shared_ptr<TransformData> transform) {
+    std::lock_guard<std::mutex> lock(pimplRtabmap->resetMtx);
+    if(pimplRtabmap->odom == nullptr) {
+        pimplRtabmap->pendingResetPose = transform != nullptr ? getRTABMapTransform(transform->transform) : rtabmap::Transform::getIdentity();
+        return;
+    }
     if(transform != nullptr) {
         pimplRtabmap->odom->reset(getRTABMapTransform(transform->transform));
     } else {
@@ -209,9 +213,16 @@ void RTABMapVIO::initialize(dai::Pipeline& pipeline, int instanceNum, int width,
                                                          double(imuExtr[2][2]),
                                                          double(imuExtr[2][3]));
 
-    // First align IMU data via EEPROM extrinsics, then map RDF output frame to FLU.
-    pimplRtabmap->imuLocalTransform = pimplRtabmap->localTransform * pimplRtabmap->imuLocalTransform;
-    pimplRtabmap->odom.reset(rtabmap::Odometry::create(pimplRtabmap->rtabParams));
+    pimplRtabmap->imuLocalTransform = pimplRtabmap->localTransform * pimplRtabmap->imuLocalTransform;  // IMU extrinsics first, then RDF to FLU
+    auto odom = std::unique_ptr<rtabmap::Odometry>(rtabmap::Odometry::create(pimplRtabmap->rtabParams));
+    {
+        std::lock_guard<std::mutex> lock(pimplRtabmap->resetMtx);
+        if(odom != nullptr && pimplRtabmap->pendingResetPose.has_value()) {
+            odom->reset(*pimplRtabmap->pendingResetPose);
+            pimplRtabmap->pendingResetPose.reset();
+        }
+        pimplRtabmap->odom = std::move(odom);
+    }
     initialized = true;
 }
 }  // namespace node

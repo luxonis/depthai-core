@@ -116,6 +116,9 @@ int main(int argc, char** argv) {
 
         std::optional<dai::ExternalFrameSyncRole> role;
         if(parsed->externalSync) {
+            // Before a role is applied, the role read does not check the FSYNC pin
+            const auto [applied, reason] = device->setExternalFrameSyncRole(dai::ExternalFrameSyncRole::AUTO_DETECT);
+            if(!applied) throw std::runtime_error(reason);
             role = device->getExternalFrameSyncRole();
             if(role == dai::ExternalFrameSyncRole::MASTER) {
                 device->setExternalStrobeEnable(true);
@@ -123,11 +126,12 @@ int main(int argc, char** argv) {
         }
 
         std::shared_ptr<dai::node::Camera> cam;
-        if(!parsed->externalSync || role == dai::ExternalFrameSyncRole::MASTER) {
-            cam = pipeline.create<dai::node::Camera>(device)->build(dai::CameraBoardSocket::CAM_A, std::nullopt, parsed->targetFps);
-        } else {
+        if(role == dai::ExternalFrameSyncRole::SLAVE) {
             // FSYNC slaves lock to the master's strobe
             cam = pipeline.create<dai::node::Camera>(device)->build(dai::CameraBoardSocket::CAM_A, std::nullopt);
+        } else {
+            // MASTER, ISOLATED, and devices without external sync set their own FPS
+            cam = pipeline.create<dai::node::Camera>(device)->build(dai::CameraBoardSocket::CAM_A, std::nullopt, parsed->targetFps);
         }
         if(parsed->ptpSync) {
             cam->initialControl.setFrameSyncMode(dai::CameraControl::FrameSyncMode::TIME_PTP);

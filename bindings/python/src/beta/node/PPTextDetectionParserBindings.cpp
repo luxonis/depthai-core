@@ -1,5 +1,3 @@
-#include <pybind11/stl.h>
-
 #include "depthai/beta/node/PPTextDetectionParser.hpp"
 #include "pipeline/node/Common.hpp"
 
@@ -11,13 +9,7 @@ void bind_beta_pptextdetectionparser(pybind11::module& m, void* pCallstack) {
     py::class_<beta::PPTextDetectionParserProperties> ppTextDetectionParserProperties(betaModule, "PPTextDetectionParserProperties");
     auto ppTextDetectionParser = ADD_BETA_NODE_DERIVED(PPTextDetectionParser, dai::DeviceNode);
 
-    ///////////////////////////////////////////////////////////////////////
-    // Callstack handling
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
-    ///////////////////////////////////////////////////////////////////////
+    bindNext(m, pCallstack);
 
     ppTextDetectionParserProperties.def_readwrite("initialConfig", &beta::PPTextDetectionParserProperties::initialConfig)
         .def_readwrite("outputLayerName", &beta::PPTextDetectionParserProperties::outputLayerName);
@@ -59,8 +51,8 @@ void bind_beta_pptextdetectionparser(pybind11::module& m, void* pCallstack) {
              py::arg("maxDetections"),
              DOC(dai, beta, node, PPTextDetectionParser, setMaxDetections))
         .def("getMaxDetections", &PPTextDetectionParser::getMaxDetections, DOC(dai, beta, node, PPTextDetectionParser, getMaxDetections))
-        .def("setRunOnHost", &PPTextDetectionParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, PPTextDetectionParser, setRunOnHost))
-        .def("runOnHost", &PPTextDetectionParser::runOnHost, DOC(dai, beta, node, PPTextDetectionParser, runOnHost));
+        .def("setRunOnHost", &PPTextDetectionParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &PPTextDetectionParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     ppTextDetectionParser.attr("Properties") = ppTextDetectionParserProperties;
 }

@@ -1,16 +1,11 @@
 #pragma once
 #include <cstdint>
-#include <memory>
-#include <stdexcept>
 #include <vector>
 
 #include "depthai/pipeline/datatype/Buffer.hpp"
 
 namespace dai {
 
-/**
- * Represents a frame split into smaller packets, sent incrementally.
- */
 struct PacketizedData : public Buffer {
    public:
     PacketizedData() = default;

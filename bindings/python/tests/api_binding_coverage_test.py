@@ -43,6 +43,28 @@ def test_pipeline_and_state_json():
     assert dai.PipelineState().toJson() == {"nodeStates": []}
 
 
+def test_json_keeps_uint64_values_above_int64_max():
+    timing = dai.NodeState.Timing()
+    timing.durationStats.maxMicros = 1 << 63
+    node_state = dai.NodeState()
+    node_state.mainLoopTiming = timing
+    state = dai.PipelineState()
+    state.nodeStates = {7: node_state}
+
+    [[node_id, node_json]] = state.toJson()["nodeStates"]
+    stats = node_json["mainLoopTiming"]["durationStats"]
+    assert node_id == 7
+    assert stats["maxMicros"] == 1 << 63
+    assert stats["minMicros"] == 2**64 - 1
+
+
+def test_json_argument_with_circular_reference_is_rejected():
+    config = {}
+    config["self"] = config
+    with pytest.raises(TypeError):
+        dai.DeviceBootloader.Config.fromJson(config)
+
+
 def test_device_properties_copy():
     source = dai.DeviceProperties()
     source.xlinkChunkSize = 2048
@@ -91,6 +113,8 @@ def test_object_tracker_config_is_registered_and_mutable():
     (dai.ImgFrame, dai.DatatypeEnum.ImgFrame),
     (dai.EncodedFrame, dai.DatatypeEnum.EncodedFrame),
     (dai.GateControl, dai.DatatypeEnum.GateControl),
+    (dai.RecordControl, dai.DatatypeEnum.RecordControl),
+    (dai.RecordStatus, dai.DatatypeEnum.RecordStatus),
 ])
 def test_virtual_datatype_dispatch(factory, datatype):
     assert factory().getDatatype() == datatype
@@ -360,13 +384,16 @@ def test_image_coordinate_remapping():
     assert (restored.x, restored.y) == pytest.approx((160, 120))
     between = dai.ImgFrame.remapPointBetweenFrames(point, source, target)
     assert (between.x, between.y) == pytest.approx((80, 60))
+    rect = transform.transformRect(dai.RotatedRect(dai.Point2f(160, 120, False), dai.Size2f(80, 60, False), 0))
+    assert (rect.size.width, rect.size.height) == pytest.approx((40, 30))
 
 
 @pytest.mark.skipif(not hasattr(dai.node, "HostCamera"), reason="OpenCV support is disabled")
 def test_host_camera_and_display_connections():
     with dai.Pipeline(False) as pipeline:
         camera = pipeline.create(dai.node.HostCamera)
-        display = dai.node.Display("binding test")
+        display = pipeline.create(dai.node.Display)
+        display.setWindowName("binding test")
         camera.out.link(display.input)
         assert display.input.isConnected()
         assert len(pipeline.getConnections()) == 1
@@ -387,16 +414,24 @@ def test_record_configuration_enums():
     config = dai.RecordConfig()
     assert config.state == dai.RecordConfig.RecordReplayState.NONE
     assert config.compressionLevel == dai.RecordConfig.CompressionLevel.DEFAULT
+    assert config.replayOnEnd is None
     config.state = dai.RecordConfig.RecordReplayState.RECORD
     config.compressionLevel = dai.RecordConfig.CompressionLevel.FASTEST
+    config.replayOnEnd = dai.HolisticReplayOnEnd.STOP
     assert config.state == dai.RecordConfig.RecordReplayState.RECORD
     assert config.compressionLevel == dai.RecordConfig.CompressionLevel.FASTEST
+    assert config.replayOnEnd == dai.HolisticReplayOnEnd.STOP
+    assert dai.holisticReplayOnEndName(dai.HolisticReplayOnEnd.LOOP) == "loop"
+    assert dai.holisticReplayOnEndName(dai.HolisticReplayOnEnd.STOP) == "stop"
+    assert dai.holisticReplayOnEndName(dai.HolisticReplayOnEnd.NOTHING) == "nothing"
+    assert dai.holisticReplayOnEndFromString(" STOP ") == dai.HolisticReplayOnEnd.STOP
+    with pytest.raises(ValueError, match="loop, stop, or nothing"):
+        dai.holisticReplayOnEndFromString("sideways")
 
 
 def test_binary_asset_overloads():
     manager = dai.AssetManager()
     for value in ([1, 2, 3], b"\x01\x02\x03", bytearray([1, 2, 3])):
-        # The data keyword distinguishes bytes from existing byte-string paths.
         asset = manager.set("binary", data=value)
         assert bytes(asset.getData()) == b"\x01\x02\x03"
         asset.setData(value)
@@ -433,4 +468,143 @@ def test_camera_control_parameters():
     assert (control.afRegion.x, control.afRegion.y, control.afRegion.width, control.afRegion.height) == (1, 2, 30, 40)
     control.setAutoExposureRegion(5, 6, 70, 80)
     assert (control.aeRegion.x, control.aeRegion.y, control.aeRegion.width, control.aeRegion.height) == (5, 6, 70, 80)
+    binned = dai.ImgTransformation(8000, 6000)
+    binned.addScale(0.5, 0.5)
+    control.setAutoFocusRegion(dai.Rect(2179, 2096, 126, 226), binned)
+    assert (control.afRegion.x, control.afRegion.y, control.afRegion.width, control.afRegion.height) == (4358, 4192, 252, 452)
+    control.setAutoExposureRegion(dai.Rect(0.5, 0.5, 0.25, 0.25), binned)
+    assert (control.aeRegion.x, control.aeRegion.y, control.aeRegion.width, control.aeRegion.height) == (4000, 3000, 2000, 1500)
     control.setStrobeExternal(3, 1)
+
+
+def test_external_frame_sync_role_isolated():
+    assert dai.ExternalFrameSyncRole.ISOLATED.value == 2
+    assert dai.ExternalFrameSyncRole(2).name == "ISOLATED"
+
+
+def test_host_node_link_args_links_and_checks_types():
+    class FrameSink(dai.node.HostNode):
+        def build(self, frames):
+            return self.link_args(frames)
+
+        def process(self, frame: dai.ImgFrame):
+            pass
+
+    class NNDataSink(dai.node.HostNode):
+        def build(self, frames):
+            return self.link_args(frames)
+
+        def process(self, data: dai.NNData):
+            pass
+
+    with dai.Pipeline(False) as pipeline:
+        manip = pipeline.create(dai.node.ImageManip)
+        manip.setRunOnHost()
+        sink = pipeline.create(FrameSink)
+        assert sink.build(manip.out) is sink
+        assert sink.inputs["frame"].isConnected()
+        with pytest.raises(AssertionError, match="Number of arguments"):
+            sink.link_args(manip.out, manip.out)
+        with pytest.raises(TypeError, match="Input 'data' cannot be linked"):
+            pipeline.create(NNDataSink).build(manip.out)
+    assert "process" in dai.node.HostNode.link_args.__doc__
+
+
+def test_host_node_link_args_supports_all_bound_datatype_enum_classes():
+    class TypedSource(dai.node.ThreadedHostNode):
+        def __init__(self, dtype_enum):
+            super().__init__()
+            self.out = self.createOutput(possibleDatatypes=[dai.Node.DatatypeHierarchy(dtype_enum, True)])
+
+        def run(self):
+            pass
+
+    checked = []
+    beta_ns = getattr(dai, "beta", None)
+    for member_name, dtype_enum in dai.DatatypeEnum.__members__.items():
+        if dtype_enum == dai.DatatypeEnum.COUNT:
+            continue
+        msg_cls = getattr(dai, member_name, None)
+        if msg_cls is None and beta_ns is not None:
+            msg_cls = getattr(beta_ns, member_name, None)
+        if not isinstance(msg_cls, type) or not issubclass(msg_cls, dai.ADatatype):
+            continue
+        checked.append(member_name)
+
+        class Sink(dai.node.HostNode):
+            def build(self, src):
+                return self.link_args(src)
+
+            def process(self, msg: msg_cls):
+                pass
+
+        with dai.Pipeline(False) as pipeline:
+            source = pipeline.create(TypedSource, dtype_enum)
+            sink = pipeline.create(Sink)
+            assert sink.build(source.out) is sink
+            assert sink.inputs["msg"].isConnected()
+
+            incompatible_enum = (
+                dai.DatatypeEnum.NNData
+                if dtype_enum != dai.DatatypeEnum.NNData and not dai.isDatatypeSubclassOf(dtype_enum, dai.DatatypeEnum.NNData)
+                else dai.DatatypeEnum.ImgFrame
+            )
+            if not dai.isDatatypeSubclassOf(dtype_enum, incompatible_enum):
+                bad_source = pipeline.create(TypedSource, incompatible_enum)
+                with pytest.raises(TypeError, match="Input 'msg' cannot be linked"):
+                    pipeline.create(Sink).build(bad_source.out)
+
+    assert "SystemInformationRVC4" in checked
+    if beta_ns is not None and hasattr(beta_ns, "Map2D"):
+        assert "Map2D" in checked
+    assert len(checked) >= 20
+
+
+def test_host_node_link_args_rejects_invalid_annotations_and_empty_possible_datatypes():
+    class EmptySource(dai.node.ThreadedHostNode):
+        def __init__(self):
+            super().__init__()
+            self.out = self.createOutput(possibleDatatypes=[])
+
+        def run(self):
+            pass
+
+    class FrameSink(dai.node.HostNode):
+        def build(self, src):
+            return self.link_args(src)
+
+        def process(self, frame: dai.ImgFrame):
+            pass
+
+    AttrCollision = type("name", (), {})
+    CountSentinel = type("COUNT", (), {})
+
+    for bad_annotation in (int, AttrCollision, CountSentinel, "ImgFrame", 42):
+        class BadSink(dai.node.HostNode):
+            def build(self, src):
+                return self.link_args(src)
+
+            def process(self, msg: bad_annotation):
+                pass
+
+        with dai.Pipeline(False) as pipeline:
+            manip = pipeline.create(dai.node.ImageManip)
+            manip.setRunOnHost()
+            with pytest.raises(TypeError, match="unsupported message type annotation"):
+                pipeline.create(BadSink).build(manip.out)
+
+    with dai.Pipeline(False) as pipeline:
+        empty_source = pipeline.create(EmptySource)
+        with pytest.raises(TypeError, match="Input 'frame' cannot be linked"):
+            pipeline.create(FrameSink).build(empty_source.out)
+
+
+def test_auto_calibration_config_field_names_and_defaults():
+    cfg = dai.AutoCalibrationConfig()
+    assert cfg.mode == dai.AutoCalibrationConfig.Mode.ON_START
+    assert cfg.maxImagesPerRecalibration == 10
+    assert not hasattr(cfg, "maxImagesPerReacalibration")
+    cfg.mode = dai.AutoCalibrationConfig.Mode.CONTINUOUS
+    cfg.maxImagesPerRecalibration = 7
+    assert cfg.mode == dai.AutoCalibrationConfig.Mode.CONTINUOUS
+    assert cfg.maxImagesPerRecalibration == 7

@@ -1,5 +1,3 @@
-#include <pybind11/stl.h>
-
 #include "depthai/beta/node/RFDETRParser.hpp"
 #include "pipeline/node/Common.hpp"
 
@@ -11,13 +9,7 @@ void bind_beta_rfdetrparser(pybind11::module& m, void* pCallstack) {
     py::class_<beta::RFDETRParserProperties> rfdetrParserProperties(betaModule, "RFDETRParserProperties");
     auto rfdetrParser = ADD_BETA_NODE_DERIVED(RFDETRParser, dai::DeviceNode);
 
-    ///////////////////////////////////////////////////////////////////////
-    // Callstack handling
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
-    ///////////////////////////////////////////////////////////////////////
+    bindNext(m, pCallstack);
 
     rfdetrParserProperties.def_readwrite("initialConfig", &beta::RFDETRParserProperties::initialConfig)
         .def_readwrite("labelNames", &beta::RFDETRParserProperties::labelNames)
@@ -53,8 +45,8 @@ void bind_beta_rfdetrparser(pybind11::module& m, void* pCallstack) {
         .def("getOutputLayerNames", &RFDETRParser::getOutputLayerNames, DOC(dai, beta, node, RFDETRParser, getOutputLayerNames))
         .def("setInputSize", &RFDETRParser::setInputSize, py::arg("width"), py::arg("height"), DOC(dai, beta, node, RFDETRParser, setInputSize))
         .def("getInputSize", &RFDETRParser::getInputSize, DOC(dai, beta, node, RFDETRParser, getInputSize))
-        .def("setRunOnHost", &RFDETRParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, RFDETRParser, setRunOnHost))
-        .def("runOnHost", &RFDETRParser::runOnHost, DOC(dai, beta, node, RFDETRParser, runOnHost));
+        .def("setRunOnHost", &RFDETRParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &RFDETRParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     rfdetrParser.attr("Properties") = rfdetrParserProperties;
 }

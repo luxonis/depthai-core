@@ -1,5 +1,3 @@
-#include <pybind11/stl.h>
-
 #include "depthai/beta/node/MLSDParser.hpp"
 #include "pipeline/node/Common.hpp"
 
@@ -11,13 +9,7 @@ void bind_beta_mlsdparser(pybind11::module& m, void* pCallstack) {
     py::class_<beta::MLSDParserProperties> properties(betaModule, "MLSDParserProperties");
     auto mlsdParser = ADD_BETA_NODE_DERIVED(MLSDParser, dai::DeviceNode);
 
-    ///////////////////////////////////////////////////////////////////////
-    // Callstack handling
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
-    ///////////////////////////////////////////////////////////////////////
+    bindNext(m, pCallstack);
 
     properties.def_readwrite("initialConfig", &beta::MLSDParserProperties::initialConfig)
         .def_readwrite("outputLayerTPMap", &beta::MLSDParserProperties::outputLayerTPMap)
@@ -53,8 +45,8 @@ void bind_beta_mlsdparser(pybind11::module& m, void* pCallstack) {
         .def("getDistanceThreshold", &MLSDParser::getDistanceThreshold, DOC(dai, beta, node, MLSDParser, getDistanceThreshold))
         .def("setInputSize", &MLSDParser::setInputSize, py::arg("width"), py::arg("height"), DOC(dai, beta, node, MLSDParser, setInputSize))
         .def("getInputSize", &MLSDParser::getInputSize, DOC(dai, beta, node, MLSDParser, getInputSize))
-        .def("setRunOnHost", &MLSDParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, MLSDParser, setRunOnHost))
-        .def("runOnHost", &MLSDParser::runOnHost, DOC(dai, beta, node, MLSDParser, runOnHost));
+        .def("setRunOnHost", &MLSDParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &MLSDParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     mlsdParser.attr("Properties") = properties;
 }

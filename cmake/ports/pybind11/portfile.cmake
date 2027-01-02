@@ -1,9 +1,10 @@
+# Upstream snapshot including the shared_from_this lifetime fix (#6163) and stable ABI support (#6198).
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
-    REPO luxonis/pybind11
-    REF f760e2b984b66be2cfa202c93da9d341a557fb5d
-    SHA512 8baad5c326553075926901b9e2d5fcb574d298b382f17ba8ae0abf022fe3c92f4704b4a3fdce9b63d12ef31a436afc04d11a2050639f254be886a88d201a8b85
-    HEAD_REF luxonis-smart-holder
+    REPO pybind/pybind11
+    REF 84867069ea3dbd0fb5c3a5415a778e969ab66e69
+    SHA512 ad476df0f2e14efa8712b7fa6be309cddc7ccfa93b1bc8a7a5acd54dabc14818f73ce2694da5a98850fbfb9c8d2bc1a4be9e5e1923ce78855100fbb3f56e17a1
+    HEAD_REF master
 )
 vcpkg_cmake_configure(
     SOURCE_PATH "${SOURCE_PATH}"

@@ -1,19 +1,14 @@
-#include <pybind11/pybind11.h>
-
-#include <memory>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/MultiDeviceCalibrationControl.hpp"
 
 void bind_beta_multidevicecalibrationcontrol(pybind11::module& m, void* pCallstack) {
-    namespace py = pybind11;
     using namespace dai;
     using Control = beta::MultiDeviceCalibrationControl;
     using Commands = Control::Commands;
 
     auto betaModule = m.def_submodule("beta", "Experimental APIs");
     auto control =
-        py::class_<Control, Buffer, std::shared_ptr<Control>>(betaModule, "MultiDeviceCalibrationControl", DOC(dai, beta, MultiDeviceCalibrationControl));
+        py::class_<Control, Py<Control>, Buffer, py::smart_holder>(betaModule, "MultiDeviceCalibrationControl", DOC(dai, beta, MultiDeviceCalibrationControl));
     auto commands = py::class_<Commands>(control, "Commands");
     py::class_<Commands::Start>(commands, "Start").def(py::init<>());
     py::class_<Commands::Stop>(commands, "Stop").def(py::init<>());
@@ -27,8 +22,5 @@ void bind_beta_multidevicecalibrationcontrol(pybind11::module& m, void* pCallsta
         .def_static("stop", &Control::stop)
         .def_static("reset", &Control::reset);
 
-    auto* callstack = static_cast<Callstack*>(pCallstack);
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 }

@@ -9,23 +9,11 @@
 void CalibrationHandlerBindings::bind(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    // Type definitions
     py::class_<CalibrationHandler> calibrationHandler(m, "CalibrationHandler", DOC(dai, CalibrationHandler));
     py::class_<CBACalibrationHandler> cbaCalibrationHandler(m, "CBACalibrationHandler", DOC(dai, CBACalibrationHandler));
 
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    // Call the rest of the type defines, then perform the actual bindings
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////
+    bindNext(m, pCallstack);
 
-    // Bindings
     calibrationHandler.def(py::init<>(), DOC(dai, CalibrationHandler, CalibrationHandler))
         .def(py::init<std::filesystem::path, std::optional<bool>>(),
              py::arg("eepromDataPath"),
@@ -67,6 +55,17 @@ void CalibrationHandlerBindings::bind(pybind11::module& m, void* pCallstack) {
                     py::arg("validateExtrinsics") = std::nullopt,
                     DOC(dai, CalibrationHandler, fromJson))
 
+        .def("setDistortionRefinement",
+             &CalibrationHandler::setDistortionRefinement,
+             py::arg("cameraId"),
+             py::arg("refinement"),
+             DOC(dai, CalibrationHandler, setDistortionRefinement))
+        .def(
+            "getDistortionRefinement", &CalibrationHandler::getDistortionRefinement, py::arg("cameraId"), DOC(dai, CalibrationHandler, getDistortionRefinement))
+        .def("clearDistortionRefinement",
+             &CalibrationHandler::clearDistortionRefinement,
+             py::arg("cameraId"),
+             DOC(dai, CalibrationHandler, clearDistortionRefinement))
         .def("getEepromData", &CalibrationHandler::getEepromData, DOC(dai, CalibrationHandler, getEepromData))
         .def("hasCalibrationData", &CalibrationHandler::hasCalibrationData, DOC(dai, CalibrationHandler, hasCalibrationData))
         .def("hasCameraCalibration", &CalibrationHandler::hasCameraCalibration, py::arg("cameraId"), DOC(dai, CalibrationHandler, hasCameraCalibration))

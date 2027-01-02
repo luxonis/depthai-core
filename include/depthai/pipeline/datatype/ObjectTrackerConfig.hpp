@@ -1,6 +1,5 @@
 #pragma once
 
-#include <unordered_map>
 #include <vector>
 
 #include "depthai/pipeline/datatype/Buffer.hpp"
@@ -40,7 +39,7 @@ class ObjectTrackerConfig : public Buffer {
         return DatatypeEnum::ObjectTrackerConfig;
     }
 
-    DEPTHAI_SERIALIZE(ObjectTrackerConfig, Buffer::sequenceNum, Buffer::ts, Buffer::tsDevice, Buffer::tsSystem, trackletIdsToRemove);
+    DEPTHAI_SERIALIZE_DECL(ObjectTrackerConfig, Buffer::sequenceNum, Buffer::ts, Buffer::tsDevice, Buffer::tsSystem, trackletIdsToRemove);
 };
 
 }  // namespace dai

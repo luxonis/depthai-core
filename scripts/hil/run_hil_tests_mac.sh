@@ -29,6 +29,7 @@ fi
 
 pip install numpy pytest pytest-html  > /dev/null 2>&1
 export VCPKG_BINARY_SOURCES="files,/tmp/vcpkg_binaries,readwrite"
+export DEPTHAI_RUST_CACHE_DIR="${DEPTHAI_RUST_CACHE_DIR:-/tmp/depthai_rust_cache}"
 rm -rf build
 CMAKE_ARGS=(
   -S . -B build
@@ -38,6 +39,10 @@ CMAKE_ARGS=(
   -D DEPTHAI_BUILD_TESTS=ON
   -D CMAKE_SHARED_LINKER_FLAGS="-Wl,-w"
 )
+
+if [ -f rvc4-fwp/depthai-device-rvc4-fwp.tar.xz ]; then
+  CMAKE_ARGS+=(-D DEPTHAI_DEVICE_RVC4_FWP_PATH="$PWD/rvc4-fwp/depthai-device-rvc4-fwp.tar.xz")
+fi
 
 if [ "$PULL_REQUEST" = "false" ]; then
   CMAKE_ARGS+=(

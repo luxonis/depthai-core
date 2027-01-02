@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <depthai/common/variant.hpp>
 #include <depthai/pipeline/datatype/Buffer.hpp>
 #include <depthai/utility/Serialization.hpp>
 #include <memory>
@@ -20,9 +21,15 @@ namespace beta {
 class MultiDeviceCalibrationControl : public Buffer {
    public:
     struct Commands {
-        struct Start {};
-        struct Stop {};
-        struct Reset {};
+        struct Start {
+            DEPTHAI_SERIALIZE_EMPTY(Start);
+        };
+        struct Stop {
+            DEPTHAI_SERIALIZE_EMPTY(Stop);
+        };
+        struct Reset {
+            DEPTHAI_SERIALIZE_EMPTY(Reset);
+        };
     };
 
     using Command = std::variant<std::monostate, Commands::Start, Commands::Stop, Commands::Reset>;
@@ -45,14 +52,13 @@ class MultiDeviceCalibrationControl : public Buffer {
         return std::make_shared<MultiDeviceCalibrationControl>(Commands::Reset{});
     }
 
-    void serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& datatype) const override {
-        metadata = utility::serialize(*this);
-        datatype = getDatatype();
-    }
+    void serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& datatype) const override;
 
     DatatypeEnum getDatatype() const override {
         return DatatypeEnum::MultiDeviceCalibrationControl;
     }
+
+    DEPTHAI_SERIALIZE_DECL(MultiDeviceCalibrationControl, Buffer::sequenceNum, Buffer::ts, Buffer::tsDevice, Buffer::tsSystem, command);
 };
 
 }  // namespace beta

@@ -1,10 +1,16 @@
+#include <spdlog/common.h>
+
+#include <atomic>
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 #include "depthai/depthai.hpp"
+#include "depthai/log/LogCallback.hpp"
 #include "depthai/log/LogLevel.hpp"
 #include "depthai/pipeline/InputQueue.hpp"
 
@@ -65,7 +71,6 @@ TEST_CASE("63D IR shared power budget can be bypassed explicitly", "[.dangerous]
 
 class LoggingTestFixture {
    public:
-    // Book-keeping
     dai::Pipeline pipeline;
     std::shared_ptr<dai::node::Script> script;
     std::shared_ptr<dai::InputQueue> in;
@@ -103,7 +108,6 @@ class LoggingTestFixture {
 
         auto logLevelConverted = static_cast<typename std::underlying_type<dai::LogLevel>::type>(logLevel);
         auto callbackSink = [this, logLevelConverted, &expectedNodeIdName](dai::LogMessage message) {
-            // Accept logs only from our Script node
             if(message.nodeIdName != expectedNodeIdName) return;
 
             auto messageLevelConverted = static_cast<typename std::underlying_type<dai::LogLevel>::type>(message.level);
@@ -115,7 +119,6 @@ class LoggingTestFixture {
             }
         };
 
-        // Add callback function
         int callbackId = pipeline.getDefaultDevice()->addLogCallback(callbackSink);
 
         in->send(std::make_shared<dai::Buffer>());
@@ -124,7 +127,6 @@ class LoggingTestFixture {
         using namespace std::chrono;
         std::this_thread::sleep_for(milliseconds(200));
 
-        // Remove callback function
         pipeline.getDefaultDevice()->removeLogCallback(callbackId);
 
         for(int i = 0; i < arrivedLogs.size(); i++) {
@@ -143,48 +145,38 @@ void testDeviceLogLevel(dai::LogLevel logLevel) {
     LoggingTestFixture fixture;
     fixture.setupPipeline();
 
-    // Set log level before start
     fixture.device->setLogLevel(logLevel);
     fixture.device->setLogOutputLevel(logLevel);
 
-    // Make sure the log level was set correctly
     REQUIRE(fixture.device->getLogLevel() == logLevel);
     REQUIRE(fixture.script->getLogLevel() == logLevel);
     REQUIRE(fixture.device->getNodeLogLevel(fixture.script->id) == logLevel);
 
-    // Start pipeline
     fixture.pipeline.start();
 
-    // The log level should be set correctly after start
     REQUIRE(fixture.device->getLogLevel() == logLevel);
     REQUIRE(fixture.script->getLogLevel() == logLevel);
     REQUIRE(fixture.device->getNodeLogLevel(fixture.script->id) == logLevel);
 
-    // Verify longs
     fixture.verifyLogs(logLevel);
 
-    // Restore default log levels
     fixture.restoreLogLevels();
 }
 
 void testNodeLogLevel(dai::LogLevel logLevel, bool beforeStart) {
-    // Setup pipeline
     LoggingTestFixture fixture;
     fixture.setupPipeline();
     if(beforeStart) {
         fixture.pipeline.start();
     }
 
-    // Set log level to CRITICAL for the whole device
     fixture.device->setLogLevel(dai::LogLevel::CRITICAL);
     REQUIRE(fixture.device->getLogLevel() == dai::LogLevel::CRITICAL);
     REQUIRE(fixture.script->getLogLevel() == dai::LogLevel::CRITICAL);
 
-    // Set log level before start
     fixture.script->setLogLevel(logLevel);
     fixture.device->setLogOutputLevel(logLevel);
 
-    // Make sure the log level was set correctly
     REQUIRE(fixture.script->getLogLevel() == logLevel);
     REQUIRE(fixture.device->getNodeLogLevel(fixture.script->id) == logLevel);
     REQUIRE(fixture.device->getLogLevel() == dai::LogLevel::CRITICAL);
@@ -193,32 +185,24 @@ void testNodeLogLevel(dai::LogLevel logLevel, bool beforeStart) {
         fixture.pipeline.start();
     }
 
-    // The log level should be set correctly after start
     REQUIRE(fixture.script->getLogLevel() == logLevel);
     REQUIRE(fixture.device->getNodeLogLevel(fixture.script->id) == logLevel);
     REQUIRE(fixture.device->getLogLevel() == dai::LogLevel::CRITICAL);
 
-    // Verify logs
     fixture.verifyLogs(logLevel);
 
-    // Verify that we can set the log level dynamically = when the pipeline is running
     fixture.script->setLogLevel(dai::LogLevel::WARN);
     fixture.device->setLogOutputLevel(dai::LogLevel::WARN);
     fixture.verifyLogs(dai::LogLevel::WARN);
 
-    // Setting log back to ERROR should affect all nodes
     fixture.device->setLogLevel(dai::LogLevel::ERR);
     REQUIRE(fixture.device->getLogLevel() == dai::LogLevel::ERR);
     REQUIRE(fixture.script->getLogLevel() == dai::LogLevel::ERR);
     REQUIRE(fixture.device->getNodeLogLevel(fixture.script->id) == dai::LogLevel::ERR);
 
-    // Restore default log levels
     fixture.restoreLogLevels();
 }
 
-/**********************************************************************************************************/
-/**********************************************************************************************************/
-/**********************************************************************************************************/
 TEST_CASE("Device TRACE") {
     testDeviceLogLevel(dai::LogLevel::TRACE);
 }
@@ -247,9 +231,6 @@ TEST_CASE("Device OFF") {
     testDeviceLogLevel(dai::LogLevel::OFF);
 }
 
-/**********************************************************************************************************/
-/**********************************************************************************************************/
-/**********************************************************************************************************/
 TEST_CASE("Node TRACE") {
     testNodeLogLevel(dai::LogLevel::TRACE, true);
 }
@@ -276,4 +257,91 @@ TEST_CASE("Node CRITICAL") {
 
 TEST_CASE("Node OFF") {
     testNodeLogLevel(dai::LogLevel::OFF, true);
+}
+
+TEST_CASE("Device log messages reach the host log callback as they reach the device log callback") {
+    LoggingTestFixture fixture;
+    fixture.setupPipeline();
+    fixture.device->setLogLevel(dai::LogLevel::TRACE);
+    fixture.device->setLogOutputLevel(dai::LogLevel::TRACE);
+    const std::string scriptName = "Script(" + std::to_string(fixture.script->id) + ")";
+
+    std::mutex mtx;
+    std::vector<dai::LogMessage> fromDevice;
+    std::vector<dai::LogMessage> fromHost;
+    auto collect = [&](std::vector<dai::LogMessage>& into) {
+        return [&, scriptName](dai::LogMessage msg) {
+            if(msg.nodeIdName != scriptName) return;
+            std::lock_guard<std::mutex> l(mtx);
+            into.push_back(std::move(msg));
+        };
+    };
+    const int deviceCallbackId = fixture.device->addLogCallback(collect(fromDevice));
+    const int hostCallbackId = dai::addLogCallback(collect(fromHost));
+
+    std::atomic<bool> stop{false};
+    std::atomic<bool> calledAfterRemove{false};
+    std::atomic<bool> removeFailed{false};
+    std::atomic<int> churnCalls{0};
+    std::thread churn([&]() {
+        while(!stop) {
+            auto removed = std::make_shared<std::atomic<bool>>(false);
+            const int id = dai::addLogCallback([&, removed](dai::LogMessage) {
+                churnCalls++;
+                if(*removed) calledAfterRemove = true;
+            });
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+            if(!dai::removeLogCallback(id)) removeFailed = true;
+            *removed = true;
+        }
+    });
+    struct OnExit {
+        std::function<void()> run;
+        ~OnExit() {
+            run();
+        }
+    } cleanup{[&]() {
+        stop = true;
+        if(churn.joinable()) churn.join();
+        fixture.device->removeLogCallback(deviceCallbackId);
+        dai::removeLogCallback(hostCallbackId);
+    }};
+
+    fixture.pipeline.start();
+    constexpr size_t rounds = 200;
+    constexpr size_t messagesPerRound = 6;
+    for(size_t i = 0; i < rounds; i++) {
+        fixture.in->send(std::make_shared<dai::Buffer>());
+        fixture.out->get();
+    }
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while(std::chrono::steady_clock::now() < deadline) {
+        {
+            std::lock_guard<std::mutex> l(mtx);
+            if(fromDevice.size() >= rounds * messagesPerRound && fromHost.size() == fromDevice.size()) break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    stop = true;
+    churn.join();
+    REQUIRE(fixture.device->removeLogCallback(deviceCallbackId));
+    REQUIRE(dai::removeLogCallback(hostCallbackId));
+    fixture.restoreLogLevels();
+
+    REQUIRE_FALSE(removeFailed);
+    REQUIRE_FALSE(calledAfterRemove);
+    REQUIRE(churnCalls > 0);
+    REQUIRE(fromDevice.size() >= rounds * messagesPerRound);
+    REQUIRE(fromHost.size() == fromDevice.size());
+    for(size_t i = 0; i < fromHost.size(); i++) {
+        const auto& host = fromHost[i];
+        const auto& device = fromDevice[i];
+        REQUIRE(host.payload == device.payload);
+        REQUIRE(host.level == device.level);
+        REQUIRE(host.colorRangeStart == device.colorRangeStart);
+        REQUIRE(host.colorRangeEnd == device.colorRangeEnd);
+        const auto hostTime = std::chrono::seconds(host.time.sec) + std::chrono::nanoseconds(host.time.nsec);
+        const auto deviceTime = std::chrono::seconds(device.time.sec) + std::chrono::nanoseconds(device.time.nsec);
+        REQUIRE(hostTime == std::chrono::duration_cast<spdlog::log_clock::duration>(deviceTime));
+    }
 }

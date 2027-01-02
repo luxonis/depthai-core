@@ -1,23 +1,15 @@
 #!/usr/bin/env python3
 
-USE_OPENCV = False
-
 from datetime import timedelta
-import depthai as dai
-import tempfile
-import PySimpleGUI as sg
-import sys
-from typing import Dict
-import platform
+import ipaddress
 import os
-import numpy
+import platform
+import sys
+import tempfile
+from typing import Dict
 
-if USE_OPENCV:
-    # import cv2
-    pass
-else:
-    import io
-    from PIL import Image
+import depthai as dai
+import PySimpleGUI as sg
 
 SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
 
@@ -27,7 +19,6 @@ if platform.system() == 'Windows':
 else:
     PLATFORM_ICON_PATH = f'{SCRIPT_DIR}/assets/icon.png'
 
-# Apply icon globally
 sg.set_global_icon(PLATFORM_ICON_PATH)
 
 CONF_TEXT_POE = ['ipTypeText', 'ipText', 'maskText', 'gatewayText', 'dnsText', 'dnsAltText', 'networkTimeoutText', 'macText']
@@ -46,7 +37,6 @@ def PrintException():
 def Popup(msg, window):
     main_window_location = window.CurrentLocation()
     main_window_size = window.size
-    # Calculate the centered location for the new window
     centered_location = (main_window_location[0] + (main_window_size[0] - 50) // 2,
                          main_window_location[1] + (main_window_size[1] - 50) // 2)
     return sg.Popup(msg, location=centered_location)
@@ -54,14 +44,14 @@ def Popup(msg, window):
 def check_ip(window, s: str, req = True):
     if s == "":
         return not req
-    spl = s.split(".")
-    if len(spl) != 4:
+    if not isinstance(s, str):
         Popup("Wrong IP format.\nValue should be similar to 255.255.255.255", window=window)
         return False
-    for num in spl:
-        if 255 < int(num):
-            Popup("Wrong IP format.\nValues can not be above 255!", window=window)
-            return False
+    try:
+        ipaddress.IPv4Address(s)
+    except ValueError:
+        Popup("Wrong IP format.\nValue should be similar to 255.255.255.255", window=window)
+        return False
     return True
 
 def check_mac(window, s):
@@ -141,7 +131,6 @@ class SelectIP:
         main_window_location = window.CurrentLocation()
         main_window_size = window.size
         new_window_size = self.window.size
-        # Calculate the centered location for the new window
         centered_location = (main_window_location[0] + (main_window_size[0] - new_window_size[0]) // 2,
                          main_window_location[1] + (main_window_size[1] - new_window_size[1]) // 2)
         self.window.move(*centered_location)
@@ -159,17 +148,12 @@ class SearchDevice:
         layout = [
             [sg.Text("Select an OAK camera you would like to connect to.", font=('Arial', 10, 'bold'))],
             [sg.Table(values=[], headings=["DeviceId", "Name", "State"],
-                # col_widths=[25, 17, 17],
-                # def_col_width=25,
-                # max_col_width=200,
-                # background_color='light blue',
                 display_row_numbers=True,
                 justification='right',
                 num_rows=8,
                 alternating_row_color='lightyellow',
                 key='table',
                 row_height=35,
-                # size=(500, 300)
                 expand_x = True,
                 enable_events = True,
                 enable_click_events = True,
@@ -182,7 +166,6 @@ class SearchDevice:
         main_window_location = window.CurrentLocation()
         main_window_size = window.size
         new_window_size = self.window.size
-        # Calculate the centered location for the new window
         centered_location = (main_window_location[0] + (main_window_size[0] - new_window_size[0]) // 2,
                          main_window_location[1] + (main_window_size[1] - new_window_size[1]) // 2)
         self.window.move(*centered_location)
@@ -190,16 +173,10 @@ class SearchDevice:
         self.search_devices()
 
     def search_devices(self):
-        self.infos = dai.XLinkConnection.getAllConnectedDevices()
-        if not self.infos:
-            pass
-            # sg.Popup("No devices found.")
-        else:
-            rows = []
-            for info in self.infos:
-                if "GATE" in info.state.name: continue # Skip RVC4 devices
-                rows.append([info.getDeviceId(), info.name, deviceStateTxt(info.state)])
-            self.window['table'].update(values=rows)
+        all_infos = dai.XLinkConnection.getAllConnectedDevices() or []
+        self.infos = [info for info in all_infos if "GATE" not in info.state.name]
+        rows = [[info.getDeviceId(), info.name, deviceStateTxt(info.state)] for info in self.infos]
+        self.window['table'].update(values=rows)
 
     def wait(self) -> dai.DeviceInfo:
         while True:
@@ -210,9 +187,8 @@ class SearchDevice:
             elif str(event) == 'Search':
                 self.search_devices()
             elif len(event) == 3 and event[0] == "table" and event[1] == "+CLICKED+":
-                # User selected a device
                 deviceIndex = event[2][0]
-                if deviceIndex is not None:
+                if deviceIndex is not None and 0 <= deviceIndex < len(self.infos):
                     deviceSelected = self.infos[deviceIndex]
                     self.window.close()
                     return deviceSelected
@@ -230,8 +206,9 @@ Proceed with caution
             if AreYouSure(text=userBlWarningMessage).wait():
                 pr = Progress('Flashing...')
                 progress = lambda p : pr.update(p)
-                bl.flashUserBootloader(progress)
-                pr.finish("Flashed newest User Bootloader version.")
+                success, msg = bl.flashUserBootloader(progress)
+                msg = "Flashed newest User Bootloader version." if success else f"Flashing User Bootloader failed. Error: {msg}"
+                pr.finish(msg)
             else:
                 return False
         elif AreYouSure(text=factoryBlWarningMessage).wait():
@@ -241,8 +218,9 @@ Proceed with caution
             progress = lambda p : pr.update(p)
             if type == dai.DeviceBootloader.Type.AUTO:
                 type = bl.getType()
-            bl.flashBootloader(memory=dai.DeviceBootloader.Memory.FLASH, type=type, progressCallback=progress)
-            pr.finish("Flashed newest Factory Bootloader version.")
+            success, msg = bl.flashBootloader(memory=dai.DeviceBootloader.Memory.FLASH, type=type, progressCallback=progress)
+            msg = "Flashed newest Factory Bootloader version." if success else f"Flashing Factory Bootloader failed. Error: {msg}"
+            pr.finish(msg)
         else:
             return False
     except Exception as ex:
@@ -252,7 +230,6 @@ Proceed with caution
     return True
 
 
-# Danger
 def flashFactoryBootloader(device: dai.DeviceInfo, type: dai.DeviceBootloader.Type):
     try:
         pr = Progress('Connecting...')
@@ -260,8 +237,9 @@ def flashFactoryBootloader(device: dai.DeviceInfo, type: dai.DeviceBootloader.Ty
         progress = lambda p : pr.update(p)
         if type == dai.DeviceBootloader.Type.AUTO:
             type = bl.getType()
-        bl.flashBootloader(memory=dai.DeviceBootloader.Memory.FLASH, type=type, progressCallback=progress)
-        pr.finish("Flashed newest bootloader version.")
+        success, msg = bl.flashBootloader(memory=dai.DeviceBootloader.Memory.FLASH, type=type, progressCallback=progress)
+        msg = "Flashed newest bootloader version." if success else f"Flashing bootloader failed. Error: {msg}"
+        pr.finish(msg)
     except Exception as ex:
         PrintException()
         sg.Popup(f'{ex}')
@@ -278,15 +256,13 @@ def factoryReset(device: dai.DeviceInfo, type: dai.DeviceBootloader.Type):
         tmpBlFw = None
         try:
             blBinary = dai.DeviceBootloader.getEmbeddedBootloaderBinary(type)
-            # Clear 1 MiB for USB BL and 8 MiB for NETWORK BL
             mib = 1 if type == dai.DeviceBootloader.Type.USB else 8
             blBinary = blBinary + ([0xFF] * ((mib * 1024 * 1024 + 512) - len(blBinary)))
             tmpBlFw = tempfile.NamedTemporaryFile(delete=False)
             tmpBlFw.write(bytes(blBinary))
             tmpBlFw.flush()
             success, msg = bl.flashBootloader(progress, tmpBlFw.name)
-        except Exception as ex:
-            # In some depthai Python builds vector<uint8_t> return conversion is unavailable.
+        except Exception as ex:  # Some depthai Python builds cannot convert a vector<uint8_t> return value
             if "Unable to convert function return value to a Python type" in str(ex):
                 success, msg = bl.flashBootloader(
                     memory=dai.DeviceBootloader.Memory.FLASH,
@@ -298,6 +274,10 @@ def factoryReset(device: dai.DeviceInfo, type: dai.DeviceBootloader.Type):
         finally:
             if tmpBlFw is not None:
                 tmpBlFw.close()
+                try:
+                    os.unlink(tmpBlFw.name)
+                except OSError:
+                    pass
 
         msg = "Factory reset was successful." if success else f"Factory reset failed. Error: {msg}"
         pr.finish(msg)
@@ -325,11 +305,8 @@ def connectToDevice(device: dai.DeviceInfo) -> dai.DeviceBootloader:
 def deviceStateTxt(state: dai.XLinkDeviceState) -> str:
     return str(state).replace("XLinkDeviceState.X_LINK_", "")
 
-# Start defying layout
-
 sg.theme('LightGrey2')
 
-# layout for device tab
 aboutDeviceLayout = [
     [sg.Text("About device", size=(30, 1), font=('Arial', 30, 'bold'), text_color="black")],
     [sg.HSeparator()],
@@ -383,7 +360,6 @@ aboutDeviceLayout = [
     ]
 ]
 
-# layout for config tab
 deviceConfigLayout = [
     [sg.Text("Configuration settings", size=(20, 1), font=('Arial', 30, 'bold'), text_color="black")],
     [sg.HSeparator()],
@@ -446,7 +422,6 @@ deviceConfigLayout = [
     ],
 ]
 
-# layout for danger tab
 dangerLayout = [
     [sg.Text("Danger Zone", size=(20, 1), font=('Arial', 30, 'bold'), text_color="black")],
     [sg.HSeparator()],
@@ -472,7 +447,6 @@ dangerLayout = [
 ]
 
 
-# layout of whole GUI with closed tabs set to false
 layout = [
     [
         sg.Column(aboutDeviceLayout, key='-COL1-'),
@@ -491,12 +465,11 @@ class DeviceManager:
             icon=PLATFORM_ICON_PATH,
             layout=layout,
             size=(645, 380),
-            finalize=True # So we can do First search for devices
+            finalize=True
             )
 
         self.bl: dai.DeviceBootloader = None
 
-        # First device search
         self.getDevices()
 
     def isPoE(self) -> bool:
@@ -518,13 +491,8 @@ class DeviceManager:
 
             if event == "devices":
                 if dev != "Select device":
-                    # "allow flashing bootloader" boots latest bootloader first
-                    # which makes the information of current bootloader, etc.. not correct (can be checked by "isEmbeddedVersion")
-                    # So leave it to false, uncomment the isEmbeddedVersion below and only boot into latest bootlaoder upon the request to flash new bootloader
-                    # bl = dai.DeviceBootloader(devices[values['devices']], False)
-                    device = self.device
+                    device = self.device  # allowFlashingBootloader boots the newest BL: current BL info would be wrong
                     if deviceStateTxt(device.state) == "BOOTED":
-                        # device is already booted somewhere else
                         Popup("Device is already booted somewhere else!", self.window)
                     else:
                         self.resetGui()
@@ -533,14 +501,15 @@ class DeviceManager:
                         self.getConfigs()
                         self.unlockConfig()
                 else:
-                    self.window.Element('progress').update("No device selected.")
+                    self.closeDevice()
+                    self.resetGui()
             elif event == "Search":
-                self.getDevices() # Re-search devices for dropdown
+                self.getDevices()
                 selDev = SearchDevice(window=self.window)
                 di = selDev.wait()
                 if di is not None:
                     self.resetGui()
-                    self.addDeviceInfo(di)  # Add device info to devices, if it's not there yet
+                    self.addDeviceInfo(di)
                     self.window.Element('devices').update(di.getDeviceId())
                     _, self.values = self.window.read(1)
                     self.bl = connectToDevice(di)
@@ -556,19 +525,16 @@ class DeviceManager:
                     di = dai.DeviceInfo(ip)
                     di.state = dai.XLinkDeviceState.X_LINK_BOOTLOADER
                     di.protocol = dai.XLinkProtocol.X_LINK_TCP_IP
-                    self.devices[ip] = di # Add to devices dict
-                    self.window.Element('devices').update(ip) # Show to user
+                    self.devices[ip] = di
+                    self.window.Element('devices').update(ip)
                     _, self.values = self.window.read(1)
                     self.bl = connectToDevice(di)
                     if self.bl is None: continue
                     self.getConfigs()
                 self.unlockConfig()
 
-            # Danger
             elif event == "Update Bootloader":
-                # Use current type
                 if flashBootloader(self.bl, self.device, self.bl.getType()):
-                    # Device will reboot, close previous and reset GUI
                     self.closeDevice()
                     self.resetGui()
                     self.getDevices()
@@ -578,10 +544,8 @@ class DeviceManager:
                 sel = SelectBootloader(['AUTO', 'USB', 'NETWORK'], "Select bootloader type to flash.")
                 ok, type = sel.wait()
                 if ok:
-                    # We will reconnect, as we need to set allowFlashingBootloader to True
-                    self.closeDevice()
+                    self.closeDevice()  # Reconnect: flashing needs allowFlashingBootloader=True
                     flashFactoryBootloader(self.device, type)
-                    # Device will reboot, close previous and reset GUI
                     self.closeDevice()
                     self.resetGui()
                     self.getDevices()
@@ -592,10 +556,8 @@ class DeviceManager:
                 sel = SelectBootloader(['NETWORK', 'USB'], "Select bootloader type used for factory reset.")
                 ok, type = sel.wait()
                 if ok:
-                    # We will reconnect, as we need to set allowFlashingBootloader to True
-                    self.closeDevice()
+                    self.closeDevice()  # Reconnect: flashing needs allowFlashingBootloader=True
                     factoryReset(self.device, type)
-                    # Device will reboot, close previous and reset GUI
                     self.closeDevice()
                     self.resetGui()
                     self.getDevices()
@@ -654,12 +616,10 @@ class DeviceManager:
             elif event == "recoveryMode":
                 if recoveryMode(self.bl):
                     Popup(f'Device successfully put into USB recovery mode.', self.window)
-                # Device will reboot, close previous and reset GUI
                 self.closeDevice()
                 self.resetGui()
                 self.getDevices()
             elif event == "dynamicBut":
-                # Clear out IPv4 settings to default to
                 self.window.Element('ip').update('')
                 self.window.Element('mask').update('')
                 self.window.Element('gateway').update('')
@@ -676,14 +636,13 @@ class DeviceManager:
 
     def addDeviceInfo(self, deviceInfo: dai.DeviceInfo):
         if deviceInfo.getDeviceId() not in self.devices:
-            # Add the new deviceInfo
             self.devices[deviceInfo.getDeviceId()] = deviceInfo
 
     def getConfigs(self):
         device = self.device
         try:
             conf = self.bl.readConfig()
-        except:
+        except Exception:
             conf = dai.DeviceBootloader.Config()
 
         try:
@@ -730,11 +689,8 @@ class DeviceManager:
                 self.window.Element('usbSpeed').update(str(conf.getUsbMaxSpeed()).split('.')[1])
 
             self.window.Element('devName').update(device.name)
-            # self.window.Element('devNameConf').update(device.getDeviceId())
             self.window.Element('newBoot').update(dai.DeviceBootloader.getEmbeddedBootloaderVersion())
 
-            # The "isEmbeddedVersion" tells you whether BL had to be booted,
-            # or we connected to an already flashed Bootloader.
             if self.bl.isEmbeddedVersion():
                 self.window.Element('currBoot').update('Not Flashed')
             else:
@@ -802,14 +758,12 @@ class DeviceManager:
         self.window['recoveryMode'].update(disabled=True)
 
         self.window.Element('devName').update("-name-")
-        # self.window.Element('devNameConf').update("")
         self.window.Element('newBoot').update("-version-")
         self.window.Element('currBoot').update("-version-")
         self.window.Element('version').update("-version-")
         self.window.Element('commit').update("-version-")
         self.window.Element('devState').update("-state-")
 
-        # Move back to 'About' page
         self.window['-COL1-'].update(visible=True)
         self.window['-COL2-'].update(visible=False)
         self.window['-COL4-'].update(visible=False)
@@ -820,23 +774,21 @@ class DeviceManager:
         self.bl = None
 
     def getDevices(self):
-        self.closeDevice()  # If we are searching for new devices, first disconnect from the current one
+        self.closeDevice()
         try:
             listedDevices = []
             self.devices.clear()
             deviceInfos = dai.XLinkConnection.getAllConnectedDevices()
             if not deviceInfos:
                 self.window.Element('devices').update("No devices")
-                # sg.Popup("No devices found.")
             else:
                 for deviceInfo in deviceInfos:
                     deviceTxt = deviceInfo.getDeviceId()
                     print(deviceInfo.state.name)
-                    if "GATE" in deviceInfo.state.name: continue # Skip RVC4 devices
+                    if "GATE" in deviceInfo.state.name: continue
                     listedDevices.append(deviceTxt)
                     self.devices[deviceTxt] = deviceInfo
 
-            # Update the list regardless
             self.window.Element('devices').update("Select device", values=listedDevices)
         except Exception as ex:
             PrintException()
@@ -845,16 +797,21 @@ class DeviceManager:
     def flashConfig(self):
         values = self.values
 
-        # Read modify write instead of flashing over
-        # clearConfig can be used to start from scratch
-        conf = dai.DeviceBootloader.Config()
         try:
             conf = self.bl.readConfig()
-        except:
-            pass
+        except Exception as ex:
+            PrintException()
+            confirm_msg = (
+                f"Failed to read existing configuration: {ex}\n"
+                "This is normal on a new, factory-reset, or cleared device.\n"
+                "Flash a fresh configuration from scratch?"
+            )
+            if not AreYouSure(text=confirm_msg).wait():
+                return None
+            conf = dai.DeviceBootloader.Config()
 
         try:
-            if self.isPoE:
+            if self.isPoE():
                 if self.values['staticBut']:
                     if check_ip(self.window, values['ip']) and check_ip(self.window, values['mask']) and check_ip(self.window, values['gateway'], req=False):
                         conf.setStaticIPv4(values['ip'], values['mask'], values['gateway'])
@@ -910,5 +867,6 @@ class DeviceManager:
             Popup(f'{ex}', window=self.window)
 
 
-app = DeviceManager()
-app.run()
+if __name__ == "__main__":
+    app = DeviceManager()
+    app.run()

@@ -2,13 +2,13 @@
 import depthai as dai
 import asyncio
 import json
-import websockets
+import pytest
+websockets = pytest.importorskip("websockets")
 import struct
 import numpy as np
 
 uri = "ws://localhost:8765"
 async def call_service(ws, service_id):
-    # Call a service and return the response payload
     msg = bytearray([0x02])  # opcode
     msg.extend(struct.pack('<I', service_id))
     msg.extend(struct.pack('<I', 1))  # call_id
@@ -26,7 +26,6 @@ async def call_service(ws, service_id):
 
 
 async def call_binary_service(ws, service_id):
-    # Call a service and return the response payload
     msg = bytearray([0x02])  # opcode
     msg.extend(struct.pack('<I', service_id))
     msg.extend(struct.pack('<I', 1))  # call_id
@@ -54,8 +53,7 @@ async def get_available_services():
                 services = msg.get("services", [])
                 print(f"Available services: {[s['name'] for s in services]}")
                 break
-        
-        # Test each service
+
         results = {}
         for service in services:
             try:
@@ -73,20 +71,22 @@ def custom_service(input):
     return {"result": "custom_service_result"}
 
 def custom_binary_service(input_data):
-    # Input data is in bytes
     return input_data[::-1]
 
 
 def test_remote_connection_services():
     remoteConnection = dai.RemoteConnection()
-    remoteConnection.registerService("custom_service", custom_service)
-    remoteConnection.registerBinaryService("custom_binary_service", custom_binary_service)
+    try:
+        remoteConnection.registerService("custom_service", custom_service)
+        remoteConnection.registerBinaryService("custom_binary_service", custom_binary_service)
 
-    values = np.array([0x1234, 0x5678, 0x9ABC], dtype=np.uint16)
-    remoteConnection.registerBinaryService("typed_buffer", lambda _: values)
-    remoteConnection.registerBinaryService("strided_buffer", lambda _: memoryview(values[::-1]))
+        values = np.array([0x1234, 0x5678, 0x9ABC], dtype=np.uint16)
+        remoteConnection.registerBinaryService("typed_buffer", lambda _: values)
+        remoteConnection.registerBinaryService("strided_buffer", lambda _: memoryview(values[::-1]))
 
-    results = asyncio.run(get_available_services())
+        results = asyncio.run(get_available_services())
+    finally:
+        del remoteConnection
     assert(json.loads(results["custom_service"]) == {"result": "custom_service_result"})
     assert(results["libraryVersion"] in dai.__version__)
     assert(results["topicGroups"] == "{}")

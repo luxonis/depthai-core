@@ -1,12 +1,12 @@
 #pragma once
 
+#include "depthai/config/config.hpp"
+
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
 
-    // project
-    #include "depthai/pipeline/datatype/ImgFrame.hpp"
-
-    // opencv
     #include <opencv2/opencv.hpp>
+
+    #include "depthai/pipeline/datatype/ImgFrame.hpp"
 
 namespace dai {
 namespace utility {
@@ -50,4 +50,4 @@ cv::Mat colorizeDepthFrame(
 }  // namespace utility
 }  // namespace dai
 
-#endif  // DEPTHAI_HAVE_OPENCV_SUPPORT
+#endif

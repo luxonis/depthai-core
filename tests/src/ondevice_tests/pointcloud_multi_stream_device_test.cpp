@@ -10,10 +10,6 @@
 #include "depthai/pipeline/InputQueue.hpp"
 #include "depthai/pipeline/datatype/PointCloudData.hpp"
 
-// The multi-stream PointCloud node runs on an RVC4 device together with its Sync subnode. Only named depth streams are
-// linked (through input queues); the default inputDepth and a color input exist but are never linked. The device-side
-// Sync has to leave them out instead of waiting for them, and the unlinked inputs stay valid objects.
-
 namespace {
 
 constexpr unsigned W = 320, H = 200;
@@ -53,12 +49,11 @@ TEST_CASE("On-device PointCloud leaves never-linked inputs out of the synchroniz
     node->initialConfig->setOrganized(true);
     auto depthA = node->getDepthInput("a").createInputQueue();
     auto depthB = node->getDepthInput("b").createInputQueue();
-    node->getColorInput("a");  // created, never linked
+    node->getColorInput("a");
     auto out = node->outputPointCloud.createOutputQueue(4, false);
     REQUIRE(node->getDepthInputNames() == std::vector<std::string>{"", "a", "b"});
 
     pipeline.start();
-    // The unlinked inputs are still there after the build (no dangling references)
     REQUIRE(node->getDepthInputNames() == std::vector<std::string>{"", "a", "b"});
     REQUIRE(node->inputDepth.getName() == "depth");
     REQUIRE_FALSE(node->inputDepth.isConnected());
@@ -72,17 +67,15 @@ TEST_CASE("On-device PointCloud leaves never-linked inputs out of the synchroniz
         auto cloud = out->get<dai::PointCloudData>(OUTPUT_TIMEOUT, timedOut);
         REQUIRE_FALSE(timedOut);
         REQUIRE(cloud != nullptr);
-        // Organized output stacks the two streams row-wise
         REQUIRE(cloud->getWidth() == W);
         REQUIRE(cloud->getHeight() == 2 * H);
         const auto points = cloud->getPoints();
         REQUIRE(points.size() == 2 * W * H);
-        // Invalid pixels (every 7th) stay at z = 0 in both halves, valid ones carry the depth ramp
         REQUIRE(points[0].z == 0.f);
         REQUIRE(points[W * H].z == 0.f);
         REQUIRE(points[1].z > 0.f);
         REQUIRE(points[W * H + 1].z > 0.f);
-        REQUIRE(points[1].z != points[W * H + 1].z);  // different seeds, different frames
+        REQUIRE(points[1].z != points[W * H + 1].z);
     }
     pipeline.stop();
 }

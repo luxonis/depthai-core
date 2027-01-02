@@ -1,30 +1,26 @@
 // IWYU pragma: private, include "depthai/depthai.hpp"
 #pragma once
 
-// standard
-#include <chrono>
+#include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
-#include <thread>
+#include <stdexcept>
+#include <string>
 #include <type_traits>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
-// project
 #include "AssetManager.hpp"
 #include "DeviceNode.hpp"
 #include "Node.hpp"
 #include "PipelineStateApi.hpp"
+#include "depthai/common/CameraBoardSocket.hpp"
+#include "depthai/common/WorldConstraints.hpp"
+#include "depthai/device/BoardConfig.hpp"
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/device/Device.hpp"
 #include "depthai/openvino/OpenVINO.hpp"
-#include "depthai/pipeline/datatype/PipelineEventAggregationConfig.hpp"
-#include "depthai/utility/AtomicBool.hpp"
-
-// shared
-#include "depthai/common/CameraBoardSocket.hpp"
-#include "depthai/device/BoardConfig.hpp"
 #include "depthai/pipeline/InputQueue.hpp"
 #include "depthai/pipeline/PipelineSchema.hpp"
 #include "depthai/pipeline/datatype/PipelineState.hpp"
@@ -42,285 +38,27 @@ enum class PipelineAutoCalibrationMode : int {
     CONTINUOUS = 2,
 };
 
-class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
-    friend class Pipeline;
-    friend class Node;
-    friend class Node::Input;
-    friend class DeviceBase;
-    friend class utility::PipelineImplHelper;
+class PipelineImpl;
 
-   public:
-    PipelineImpl(bool createImplicitDevice = true) : assetManager("/pipeline/") {
-        if(createImplicitDevice) {
-            defaultDevice = std::make_shared<Device>();
-        } else {
-            hostProperties = DeviceProperties();
-            defaultDeviceProperties = &hostProperties.value();
-        }
-    }
-    PipelineImpl(std::shared_ptr<Device> device) : assetManager("/pipeline/"), defaultDevice{std::move(device)} {}
-    PipelineImpl(const PipelineImpl&) = delete;
-    PipelineImpl& operator=(const PipelineImpl&) = delete;
-    PipelineImpl(PipelineImpl&&) = delete;
-    PipelineImpl& operator=(PipelineImpl&&) = delete;
-    ~PipelineImpl();
+/**
+ * @brief Represents the pipeline, set of nodes and connections between them
+ */
+class Pipeline {
+    friend class PipelineImpl;
+    friend class Device;
 
-   protected:
-    // Record and Replay
-    RecordConfig recordConfig;
-    bool enableHolisticRecordReplay = false;
-    std::unordered_map<std::string, std::filesystem::path> recordReplayFilenames;
-    bool removeRecordReplayFiles = true;
-    std::string defaultDeviceId;
-    std::unordered_map<Node::Id, std::shared_ptr<Device>> bridgeHostDevices;
-    // Is the pipeline building on host? Some steps should be skipped when building on device
-    bool buildingOnHost = true;
+    struct Owner;
 
-    // Pipeline events
-    bool enablePipelineDebugging = false;
-    std::shared_ptr<MessageQueue> pipelineStateOut;
-    std::shared_ptr<InputQueue> pipelineStateRequest;
-    std::shared_ptr<MessageQueue> pipelineStateTraceOut;
-    std::shared_ptr<InputQueue> pipelineStateTraceRequest;
-
-    // Access to nodes
-    std::vector<std::shared_ptr<Node>> getAllNodes() const;
-    std::shared_ptr<Node> getNode(Node::Id id) const;
-    std::vector<std::shared_ptr<Node>> getSourceNodes();
-
-   private:
-    static std::string createTelemetryPipelineId();
-
-    // static functions
-    static bool isSamePipeline(const Node::Output& out, const Node::Input& in);
-    static bool canConnect(const Node::Output& out, const Node::Input& in);
-
-    // Functions
-    Node::Id getNextUniqueId();
-    PipelineSchema getPipelineSchema(SerializationType type = DEFAULT_SERIALIZATION_TYPE, bool includePipelineDebugging = true) const;
-    PipelineSchema getDevicePipelineSchema(SerializationType type = DEFAULT_SERIALIZATION_TYPE,
-                                           bool includePipelineDebugging = true,
-                                           std::optional<std::string> deviceId = std::nullopt) const;
-    Device::Config getDeviceConfig() const;
-    void setCameraTuningBlobPath(const fs::path& path);
-    void setCameraTuningBlobPath(CameraBoardSocket socket, const fs::path& path);
-    void setXLinkChunkSize(int sizeBytes);
-
-    // Per-device variants of the pipeline-level device setters/getters. The device
-    // must already be part of this pipeline; the no-device forms target the master.
-    std::shared_ptr<Device> resolvePipelineDevice(const std::shared_ptr<Device>& device) const;
-    Device::Config getDeviceConfig(const std::shared_ptr<Device>& device) const;
-    void setCameraTuningBlobPath(const std::shared_ptr<Device>& device, const fs::path& path);
-    void setCameraTuningBlobPath(const std::shared_ptr<Device>& device, CameraBoardSocket socket, const fs::path& path);
-    void setXLinkChunkSize(const std::shared_ptr<Device>& device, int sizeBytes);
-    void setSippBufferSize(const std::shared_ptr<Device>& device, int sizeBytes);
-    void setSippDmaBufferSize(const std::shared_ptr<Device>& device, int sizeBytes);
-    void setBoardConfig(const std::shared_ptr<Device>& device, const BoardConfig& boardCfg);
-    BoardConfig getBoardConfig(const std::shared_ptr<Device>& device) const;
-    void setCalibrationData(const std::shared_ptr<Device>& device, const CalibrationHandler& calibrationDataHandler);
-    bool isCalibrationDataAvailable(const std::shared_ptr<Device>& device) const;
-    CalibrationHandler getCalibrationData(const std::shared_ptr<Device>& device) const;
-    void setEepromData(const std::shared_ptr<Device>& device, const std::optional<EepromData>& eepromData);
-    std::optional<EepromData> getEepromData(const std::shared_ptr<Device>& device) const;
-    uint32_t getEepromId(const std::shared_ptr<Device>& device) const;
-    void setDeviceProperties(const std::shared_ptr<Device>& device, const DeviceProperties& deviceProperties);
-    DeviceProperties getDeviceProperties(const std::shared_ptr<Device>& device) const;
-
-    // Board configuration per non-master device; the master keeps using 'board'
-    std::unordered_map<const Device*, BoardConfig> deviceBoardConfigs;
-    GlobalProperties getGlobalProperties() const;
-    void setGlobalProperties(const GlobalProperties& globalProperties);
-    void setDefaultDeviceProperties(const DeviceProperties& deviceProperties);
-    void setDefaultDevicePropertiesRef(DeviceProperties* deviceProperties);
-    std::optional<DeviceProperties> getDefaultDeviceProperties() const;
-    void setSippBufferSize(int sizeBytes);
-    void setSippDmaBufferSize(int sizeBytes);
-    void setBoardConfig(const BoardConfig& board);
-    void setAutoCalibrationMode(PipelineAutoCalibrationMode mode);
-    std::pair<std::shared_ptr<dai::node::Camera>, std::shared_ptr<dai::node::Camera>> getStereoPair(const std::shared_ptr<Device>& device) const;
-    bool hasDynamicCalibration() const;
-    PipelineAutoCalibrationMode getAutoCalibrationMode() const;
-
-    BoardConfig getBoardConfig() const;
-
-    void serialize(PipelineSchema& schema,
-                   Assets& assets,
-                   std::vector<std::uint8_t>& assetStorage,
-                   SerializationType type = DEFAULT_SERIALIZATION_TYPE,
-                   std::optional<std::string> deviceId = std::nullopt) const;
-    nlohmann::json serializeToJson(bool includeAssets) const;
-    void remove(const std::shared_ptr<Node>& node);
-
-    std::vector<Node::Connection> getConnections() const;
-    std::vector<Node::ConnectionInternal> getConnectionsInternal() const;
-    void link(const Node::Output& out, const Node::Input& in);
-    void unlink(const Node::Output& out, const Node::Input& in);
-    void setCalibrationData(const CalibrationHandler& calibrationDataHandler);
-    bool isCalibrationDataAvailable() const;
-    CalibrationHandler getCalibrationData() const;
-    void setEepromData(const std::optional<EepromData>& eepromData);
-    std::optional<EepromData> getEepromData() const;
-    uint32_t getEepromId() const;
-    void setMultiDeviceCalibration(const std::vector<MultiDeviceExtrinsics>& graph);
-    std::optional<std::vector<MultiDeviceExtrinsics>> getMultiDeviceCalibration() const;
-    void clearMultiDeviceCalibration();
-    void applyMultiDeviceCalibration(const std::optional<std::vector<MultiDeviceExtrinsics>>& graph);
-    bool isHostOnly() const;
-    bool isDeviceOnly() const;
-    std::vector<std::shared_ptr<Device>> getAllAssignedDevices() const;
-
-    // Pipeline state getters
-    PipelineStateApi getPipelineState();
-
-    // Must be incremented and unique for each node
-    Node::Id latestId = 0;
-    // Pipeline asset manager
-    AssetManager assetManager;
-    // Optionally forced version
-    std::optional<OpenVINO::Version> forceRequiredOpenVINOVersion;
-    // Global pipeline properties
-    GlobalProperties globalProperties;
-    // // Optimized for adding, searching and removing connections
-    // using NodeMap = std::unordered_map<Node::Id, std::shared_ptr<Node>>;
-    // NodeMap nodeMap;
-    std::vector<std::shared_ptr<Node>> nodes;
-    std::vector<std::pair<int64_t, int64_t>> xlinkBridges;
-
-    // TODO(themarpe) - refactor, connections are now carried by nodes instead
-    using NodeConnectionMap = std::unordered_map<Node::Id, std::unordered_set<Node::ConnectionInternal, Node::ConnectionInternal::Hash>>;
-    // // Connection map, NodeId represents id of node connected TO (input)
-    // NodeConnectionMap nodeConnectionMap;
-    /// Get a reference to internal connection representation
-    NodeConnectionMap getConnectionMap() const;
-
-    // Board configuration
-    BoardConfig board;
-
-    // Build-time automatic calibration policy for implicit AutoCalibration node creation.
-    PipelineAutoCalibrationMode autoCalibrationMode = PipelineAutoCalibrationMode::ON_START;
-    bool autoCalibrationModeSetByApi = false;
-
-    // Output queues
-    std::vector<std::shared_ptr<MessageQueue>> outputQueues;
-
-    // is pipeline running - stays set until stop() has completed, so isRunning()/run()
-    // cover the whole teardown (device close included)
-    AtomicBool running{false};
-    // set for the duration of stop(): device state transitions reported while the devices
-    // are being closed must not re-trigger a stop or user callbacks
-    AtomicBool stopping{false};
-    // Thread stopping the pipeline after a device loss. It is spawned from the device's
-    // monitor thread (which stop() joins indirectly) and owns no reference to the pipeline;
-    // wait(), start() and the destructor join it.
-    std::thread deviceLossStopThread;
-    std::mutex deviceLossStopMtx;
-    void joinDeviceLossStop();
-    std::string telemetryPipelineId{createTelemetryPipelineId()};
-    std::optional<std::chrono::steady_clock::time_point> telemetryPipelineStartedAt;
-
-    // was pipeline built
-    AtomicBool isBuild{false};
-
-    // Add a mutex for any state change
-    std::mutex stateMtx;
-
-    // Calibration mutex
-    mutable std::mutex calibMtx;
-    // Serializes multi-device calibration updates (read previous, push to devices, rollback, store).
-    mutable std::mutex multiDeviceCalibMtx;
-
-    // DeviceBase for hybrid pipelines
-    std::shared_ptr<Device> defaultDevice;
-    std::optional<DeviceProperties> hostProperties;
-    DeviceProperties* defaultDeviceProperties = nullptr;
-
-    // Queue for tasks
-    LockingQueue<std::function<void()>> tasks;
-
-    // Devices that are part of this pipeline. Registered explicitly via addDevice
-    // or implicitly on first use (node created with an explicit device).
-    // defaultDevice is the master and is not necessarily contained here.
-    std::vector<std::shared_ptr<Device>> devices;
-
-    // Serializes concurrent per-device schema serialization (devices start in parallel)
-    mutable std::mutex serializeMtx;
-
-    // Input -> distinct source devices (nullptr entry = host), resolved from the user
-    // graph at build() before bridge insertion. See Node::Input::getSourceDevice.
-    std::unordered_map<const Node::Input*, std::vector<std::shared_ptr<Device>>> inputSourceDevices;
-
-    // Source device of an input: the device of the upstream node, nullptr if the
-    // upstream node runs on host. Uses the map above after build, resolves live before.
-    std::shared_ptr<Device> getInputSourceDevice(const Node::Input* input) const;
-
-    // Per-device pipeline state (guarded by deviceStateMtx)
-    mutable std::mutex deviceStateMtx;
-    std::unordered_map<const DeviceBase*, DeviceState> deviceStates;
-    std::function<void(std::shared_ptr<Device>, DeviceState)> deviceStateCallback;
-    // Devices that consume other devices' streams (B side of a relay feeding a device
-    // node); losing one of these for good stops the pipeline. Derived at build().
-    std::unordered_set<const Device*> fatalDevices;
-    // When set, losing any device that carries a node stops the pipeline (strict mode).
-    // Off by default: a lost device only idles its streams (permissive mode).
-    AtomicBool stopOnDeviceLoss{false};
-
-    // Called from a device's monitor thread on state transitions. On FAILED, idles the
-    // device's XLink host nodes and stops the pipeline when the device was fatal, the
-    // last one alive, or stopOnDeviceLoss is set.
-    void onDeviceStateChanged(DeviceBase* device, DeviceState state);
-
-    DeviceState getDeviceState(const std::shared_ptr<Device>& device) const;
-    void setDeviceStateCallback(std::function<void(std::shared_ptr<Device>, DeviceState)> callback);
-
-    // Register a device with this pipeline. The first registered device is promoted
-    // to master (default device) if none exists. Registering the same device twice is a no-op.
-    std::shared_ptr<Device> registerDevice(std::shared_ptr<Device> device);
-    // Make the device the master: binds the device nodes adopted without a device to it and
-    // carries over the settings parked in the host-side properties before there was a master
-    void promoteToMaster(const std::shared_ptr<Device>& device);
-
-    // All devices that are part of this pipeline: master (default device) first,
-    // then the rest in registration order.
-    std::vector<std::shared_ptr<Device>> getDevices() const;
-
-    void addTask(std::function<void()> task) {
-        tasks.push(std::move(task));
-    }
-
-    void processTasks(bool waitForTasks = false, double timeoutSeconds = -1.0) {
-        bool timeoutSet = timeoutSeconds >= 0.0;
-        if(waitForTasks) {
-            std::function<void()> task;
-            bool success;
-            if(timeoutSet) {
-                success = tasks.tryWaitAndPop(task, std::chrono::duration<double>(timeoutSeconds));
-            } else {
-                success = tasks.waitAndPop(task);
-            }
-            if(!success) {
-                return;
-            }
-            task();
-        }
-        // Regardless if we should wait or not, run all remaining tasks
-        while(!tasks.empty()) {
-            std::function<void()> task;
-            bool success = false;
-            success = tasks.tryPop(task);
-            if(!success) {
-                // No more tasks
-                break;
-            }
-            task();
-        }
-    }
+    std::shared_ptr<PipelineImpl> pimpl;
+    std::shared_ptr<void> owner;
 
     template <typename N>
     std::enable_if_t<std::is_base_of<DeviceNode, N>::value && !std::is_base_of<HostRunnable, N>::value, std::shared_ptr<N>> createNode() {
-        if(defaultDevice == nullptr) {
+        auto device = getDefaultDevice();
+        if(device == nullptr) {
             throw std::runtime_error("Pipeline is host only, cannot create device node");
         }
-        return N::create(defaultDevice);
+        return N::create(device);
     }
 
     template <typename N, typename... Rest>
@@ -337,19 +75,20 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
                          && !std::is_same_v<std::decay_t<First>, std::shared_ptr<Device>>,
                      std::shared_ptr<N>>
     createNode(First&& first, Rest&&... rest) {
-        if(defaultDevice == nullptr) {
+        auto device = getDefaultDevice();
+        if(device == nullptr) {
             throw std::runtime_error("Pipeline is host only, cannot create device node");
         }
-        return N::create(defaultDevice, std::forward<First>(first), std::forward<Rest>(rest)...);
+        return N::create(device, std::forward<First>(first), std::forward<Rest>(rest)...);
     }
 
     template <typename N>
     std::enable_if_t<std::is_base_of<DeviceNode, N>::value && std::is_base_of<HostRunnable, N>::value, std::shared_ptr<N>> createNode() {
-        if(defaultDevice == nullptr) {
+        auto device = getDefaultDevice();
+        if(device == nullptr) {
             return N::create();
-        } else {
-            return N::create(defaultDevice);
         }
+        return N::create(device);
     }
 
     template <typename N, typename... Rest>
@@ -366,10 +105,11 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
                          && !std::is_same_v<std::decay_t<First>, std::shared_ptr<Device>>,
                      std::shared_ptr<N>>
     createNode(First&& first, Rest&&... rest) {
-        if(defaultDevice == nullptr) {
+        auto device = getDefaultDevice();
+        if(device == nullptr) {
             return N::create(std::forward<First>(first), std::forward<Rest>(rest)...);
         }
-        return N::create(defaultDevice, std::forward<First>(first), std::forward<Rest>(rest)...);
+        return N::create(device, std::forward<First>(first), std::forward<Rest>(rest)...);
     }
 
     template <typename N, typename... Args>
@@ -377,74 +117,9 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
         return N::create(std::forward<Args>(args)...);
     }
 
-    // Template create function
-    template <class N, typename... Args>
-    std::shared_ptr<N> create(const std::shared_ptr<PipelineImpl>& itself, Args&&... args) {
-        (void)itself;
-        // Check that passed type 'N' is subclass of Node
-        static_assert(std::is_base_of<Node, N>::value, "Specified class is not a subclass of Node");
-        // Create and store the node in the map
-        auto node = createNode<N>(std::forward<Args>(args)...);
-        // std::shared_ptr<N> node = nullptr;
-        add(node);
-        // Return shared pointer to this node
-        return node;
-    }
-
-    template <class N, typename... Args>
-    std::enable_if_t<std::is_base_of<DeviceNode, N>::value, std::shared_ptr<N>> createWithDevice(const std::shared_ptr<PipelineImpl>& itself,
-                                                                                                 std::shared_ptr<Device> device,
-                                                                                                 Args&&... args) {
-        (void)itself;
-        static_assert(std::is_base_of<Node, N>::value, "Specified class is not a subclass of Node");
-        if(device == nullptr) {
-            throw std::runtime_error("Explicit device is null");
-        }
-        auto node = N::create(device, std::forward<Args>(args)...);
-        add(node);
-        return node;
-    }
-
-    // Add a node to nodeMap
-    void add(const std::shared_ptr<Node>& node);
-
-    /**
-     * Wire subtree into this pipeline (assign ids, parent weak_ptr, default device).
-     * Used when a node that is already in the pipeline gains new children (lazy subgraphs).
-     */
-    void adoptSubtree(std::shared_ptr<Node> root);
-
-    // Run only host side, if any device nodes are present, error out
-    bool isRunning() const;
-    bool isBuilt() const;
-    void build();
-    void start();
-    void wait();
-    void stop();
-    void run();
-
-    // Reset connections and re-send the pipeline; restricted to one device when given
-    void resetConnections(DeviceBase* device = nullptr);
-    // Make XLink host nodes of the given device (all when null) exit quietly
-    void disconnectXLinkHosts(DeviceBase* device = nullptr);
-
-   private:
-    // Resource
-    std::vector<uint8_t> loadResource(const fs::path& uri);
-    std::vector<uint8_t> loadResourceCwd(fs::path uri, fs::path cwd, bool moveAsset = false);
-};
-
-/**
- * @brief Represents the pipeline, set of nodes and connections between them
- */
-class Pipeline {
-    friend class PipelineImpl;
-    friend class Device;
-
-    std::shared_ptr<PipelineImpl> pimpl;
-
    public:
     using AutoCalibrationMode = PipelineAutoCalibrationMode;
+    using NodeConnectionMap = Node::PipelineConnectionMap;
 
     PipelineImpl* impl() {
         return pimpl.get();
@@ -453,9 +128,15 @@ class Pipeline {
         return pimpl.get();
     }
 
-    std::vector<std::shared_ptr<Node>> getSourceNodes() {
-        return impl()->getSourceNodes();
+    Pipeline(const Pipeline&) = default;
+    Pipeline& operator=(const Pipeline&) = default;
+    Pipeline(Pipeline&& other) noexcept : Pipeline(static_cast<const Pipeline&>(other)) {}
+    Pipeline& operator=(Pipeline&& other) noexcept {
+        return operator=(static_cast<const Pipeline&>(other));
     }
+    ~Pipeline() = default;
+
+    std::vector<std::shared_ptr<Node>> getSourceNodes();
 
     /**
      * Creates a pipeline
@@ -469,44 +150,50 @@ class Pipeline {
     explicit Pipeline(std::shared_ptr<Device> device);
 
     /**
-     * Creates a pipeline with specified device
+     * Creates a non-owning pipeline handle wrapping an existing implementation
      */
     explicit Pipeline(std::shared_ptr<PipelineImpl> pimpl);
 
     /**
      * @returns Global properties of current pipeline
      */
-    GlobalProperties getGlobalProperties() const {
-        return impl()->getGlobalProperties();
-    }
+    GlobalProperties getGlobalProperties() const;
 
     /**
      * Sets global properties of pipeline
      */
-    void setGlobalProperties(GlobalProperties globalProperties) {
-        impl()->setGlobalProperties(globalProperties);
-    }
+    void setGlobalProperties(GlobalProperties globalProperties);
+
+    /**
+     * Apply the distortion refinements of the calibration (see CalibrationHandler::setDistortionRefinement) when
+     * StereoDepth and Rectification rectify images, and when Camera (enableUndistortion) and ImageManip undistort them. Off by
+     * default. Raw images stay raw, and a camera without a refinement keeps using its OpenCV model. While on, the pipeline
+     * refuses to start when a refinement is invalid, or when the calibration has refinements and StereoDepth has a custom mesh
+     * or homography rectification. Align depth to an undistorted image, as without refinements.
+     * ImgTransformation and the nodes that read raw images, like VIO and ToF, use the OpenCV model alone.
+     * DynamicCalibration and AutoCalibration estimate the camera poses with the refinements, and keep them.
+     */
+    void enableDistortionRefinement(bool enable = true);
+
+    /**
+     * Whether the pipeline applies distortion refinements, see enableDistortionRefinement
+     */
+    bool isDistortionRefinementEnabled() const;
 
     /**
      * Sets default device properties
      */
-    void setDefaultDeviceProperties(DeviceProperties deviceProperties) {
-        impl()->setDefaultDeviceProperties(deviceProperties);
-    }
+    void setDefaultDeviceProperties(DeviceProperties deviceProperties);
 
     /**
      * Sets default device properties reference. The properties should live at least as long as the pipeline.
      */
-    void setDefaultDevicePropertiesRef(DeviceProperties* deviceProperties) {
-        impl()->setDefaultDevicePropertiesRef(deviceProperties);
-    }
+    void setDefaultDevicePropertiesRef(DeviceProperties* deviceProperties);
 
     /**
      * Gets a copy of default device properties. If pipeline is in host only mode, returns host properties, otherwise returns device properties
      */
-    std::optional<DeviceProperties> getDefaultDeviceProperties() const {
-        return impl()->getDefaultDeviceProperties();
-    }
+    std::optional<DeviceProperties> getDefaultDeviceProperties() const;
 
     /**
      * @returns Pipeline schema
@@ -518,15 +205,10 @@ class Pipeline {
      */
     PipelineSchema getDevicePipelineSchema(SerializationType type = DEFAULT_SERIALIZATION_TYPE, bool includePipelineDebugging = true) const;
 
-    // void loadAssets(AssetManager& assetManager);
-    void serialize(PipelineSchema& schema, Assets& assets, std::vector<std::uint8_t>& assetStorage) const {
-        impl()->serialize(schema, assets, assetStorage);
-    }
+    void serialize(PipelineSchema& schema, Assets& assets, std::vector<std::uint8_t>& assetStorage) const;
 
     /// Returns whole pipeline represented as JSON
-    nlohmann::json serializeToJson(bool includeAssests = true) const {
-        return impl()->serializeToJson(includeAssests);
-    }
+    nlohmann::json serializeToJson(bool includeAssests = true) const;
 
     /**
      * Creates and adds a node to the pipeline.
@@ -535,7 +217,10 @@ class Pipeline {
      */
     template <class N, typename... Args>
     std::shared_ptr<N> create(Args&&... args) {
-        return impl()->create<N>(pimpl, std::forward<Args>(args)...);
+        static_assert(std::is_base_of<Node, N>::value, "Specified class is not a subclass of Node");
+        auto node = createNode<N>(std::forward<Args>(args)...);
+        add(node);
+        return node;
     }
 
     /**
@@ -545,7 +230,13 @@ class Pipeline {
      */
     template <class N, typename... Args>
     std::enable_if_t<std::is_base_of<DeviceNode, N>::value, std::shared_ptr<N>> create(std::shared_ptr<Device> device, Args&&... args) {
-        return impl()->createWithDevice<N>(pimpl, std::move(device), std::forward<Args>(args)...);
+        static_assert(std::is_base_of<Node, N>::value, "Specified class is not a subclass of Node");
+        if(device == nullptr) {
+            throw std::runtime_error("Explicit device is null");
+        }
+        auto node = N::create(device, std::forward<Args>(args)...);
+        add(node);
+        return node;
     }
 
     /**
@@ -554,104 +245,71 @@ class Pipeline {
      */
     template <class N, typename... Args>
     std::enable_if_t<std::is_base_of<DeviceNode, N>::value, std::shared_ptr<N>> createForDevice(std::shared_ptr<Device> device, Args&&... args) {
-        return impl()->createWithDevice<N>(pimpl, std::move(device), std::forward<Args>(args)...);
+        return create<N>(std::move(device), std::forward<Args>(args)...);
     }
 
     /**
      * Adds an existing node to the pipeline
      */
-    void add(std::shared_ptr<Node> node) {
-        impl()->add(node);
-    }
+    void add(std::shared_ptr<Node> node);
 
     /// Removes a node from pipeline
-    void remove(std::shared_ptr<Node> node) {
-        impl()->remove(node);
-    }
+    void remove(std::shared_ptr<Node> node);
 
     /// Get a vector of all nodes
-    std::vector<std::shared_ptr<Node>> getAllNodes() const {
-        return impl()->getAllNodes();
-    }
+    std::vector<std::shared_ptr<Node>> getAllNodes() const;
 
     /// Get node with id if it exists, nullptr otherwise
-    std::shared_ptr<const Node> getNode(Node::Id id) const {
-        return impl()->getNode(id);
-    }
+    std::shared_ptr<const Node> getNode(Node::Id id) const;
     /// Get node with id if it exists, nullptr otherwise
-    std::shared_ptr<Node> getNode(Node::Id id) {
-        return impl()->getNode(id);
-    }
+    std::shared_ptr<Node> getNode(Node::Id id);
 
     /// Get all connections
-    std::vector<Node::Connection> getConnections() const {
-        return impl()->getConnections();
-    }
-
-    using NodeConnectionMap = PipelineImpl::NodeConnectionMap;
-    NodeConnectionMap getConnectionMap() const {
-        return impl()->getConnectionMap();
-    }
+    std::vector<Node::Connection> getConnections() const;
 
     /// Get pipelines AssetManager as reference
-    const AssetManager& getAssetManager() const {
-        return impl()->assetManager;
-    }
+    const AssetManager& getAssetManager() const;
 
     /// Get pipelines AssetManager as reference
-    AssetManager& getAssetManager() {
-        return impl()->assetManager;
-    }
+    AssetManager& getAssetManager();
 
     /// Set a specific OpenVINO version to use with this pipeline
-    void setOpenVINOVersion(OpenVINO::Version version) {
-        impl()->forceRequiredOpenVINOVersion = version;
-    }
+    void setOpenVINOVersion(OpenVINO::Version version);
 
     /**
      * Sets the calibration in pipeline which overrides the calibration data in eeprom
      *
      * @param calibrationDataHandler CalibrationHandler object which is loaded with calibration information.
      */
-    void setCalibrationData(CalibrationHandler calibrationDataHandler) {
-        impl()->setCalibrationData(calibrationDataHandler);
-    }
+    void setCalibrationData(CalibrationHandler calibrationDataHandler);
 
     /**
      * gets the calibration data which is set through pipeline
      *
      * @return the calibrationHandler with calib data in the pipeline
      */
-    CalibrationHandler getCalibrationData() const {
-        return impl()->getCalibrationData();
-    }
+    CalibrationHandler getCalibrationData() const;
 
     /**
      * check if calib data is available on the device
      * @return true - calib data is available
      * @return false - calib data is not available
      */
-    bool isCalibrationDataAvailable() const {
-        return impl()->isCalibrationDataAvailable();
-    }
+    bool isCalibrationDataAvailable() const;
 
     /**
      * gets the eeprom data from the pipeline
      *
      * @return eepromData from the the pipeline
      */
-    std::optional<EepromData> getEepromData() const {
-        return impl()->getEepromData();
-    }
+    std::optional<EepromData> getEepromData() const;
 
     /**
      * Sets the eeprom data in pipeline
      *
      * @param eepromData EepromData object that is loaded in the pipeline.
      */
-    void setEepromData(std::optional<EepromData> eepromData) {
-        impl()->setEepromData(eepromData);
-    }
+    void setEepromData(std::optional<EepromData> eepromData);
 
     /**
      * Sets the cross-device calibration graph shared by all devices in the pipeline.
@@ -668,18 +326,14 @@ class Pipeline {
      * are restored to the previous graph and the pipeline keeps the previous graph
      * @param graph Directed cross-device calibration edges.
      */
-    void setMultiDeviceCalibration(std::vector<MultiDeviceExtrinsics> graph) {
-        impl()->setMultiDeviceCalibration(graph);
-    }
+    void setMultiDeviceCalibration(std::vector<MultiDeviceExtrinsics> graph);
 
     /**
      * Gets the cross-device calibration graph from the pipeline
      *
      * @return the graph when one is set, std::nullopt otherwise
      */
-    std::optional<std::vector<MultiDeviceExtrinsics>> getMultiDeviceCalibration() const {
-        return impl()->getMultiDeviceCalibration();
-    }
+    std::optional<std::vector<MultiDeviceExtrinsics>> getMultiDeviceCalibration() const;
 
     /**
      * Removes any cross-device calibration graph from the pipeline.
@@ -689,37 +343,27 @@ class Pipeline {
      *
      * @throws std::runtime_error when a device rejects the update
      */
-    void clearMultiDeviceCalibration() {
-        impl()->clearMultiDeviceCalibration();
-    }
+    void clearMultiDeviceCalibration();
 
     /**
      * Gets the eeprom id from the pipeline
      *
      * @return eeprom id from the pipeline
      */
-    uint32_t getEepromId() const {
-        return impl()->getEepromId();
-    }
+    uint32_t getEepromId() const;
 
     /// Set a camera IQ (Image Quality) tuning blob, used for all cameras
-    void setCameraTuningBlobPath(const fs::path& path) {
-        impl()->setCameraTuningBlobPath(path);
-    }
+    void setCameraTuningBlobPath(const fs::path& path);
 
     /// Set a camera IQ (Image Quality) tuning blob, used for specific board socket
-    void setCameraTuningBlobPath(CameraBoardSocket socket, const fs::path& path) {
-        impl()->setCameraTuningBlobPath(socket, path);
-    }
+    void setCameraTuningBlobPath(CameraBoardSocket socket, const fs::path& path);
 
     /**
      * Set chunk size for splitting device-sent XLink packets, in bytes. A larger value could
      * increase performance, with 0 disabling chunking. A negative value won't modify the
      * device defaults - configured per protocol, currently 64*1024 for both USB and Ethernet.
      */
-    void setXLinkChunkSize(int sizeBytes) {
-        impl()->setXLinkChunkSize(sizeBytes);
-    }
+    void setXLinkChunkSize(int sizeBytes);
 
     /**
      * SIPP (Signal Image Processing Pipeline) internal memory pool.
@@ -728,9 +372,7 @@ class Pipeline {
      * By default memory is allocated in high speed CMX memory. Setting to 0 will allocate in DDR 256 kilobytes.
      * Units are bytes.
      */
-    void setSippBufferSize(int sizeBytes) {
-        impl()->setSippBufferSize(sizeBytes);
-    }
+    void setSippBufferSize(int sizeBytes);
 
     /**
      * SIPP (Signal Image Processing Pipeline) internal DMA memory pool.
@@ -739,74 +381,65 @@ class Pipeline {
      * Memory is allocated in high speed CMX memory
      * Units are bytes.
      */
-    void setSippDmaBufferSize(int sizeBytes) {
-        impl()->setSippDmaBufferSize(sizeBytes);
-    }
+    void setSippDmaBufferSize(int sizeBytes);
 
     /// Sets board configuration
-    void setBoardConfig(BoardConfig board) {
-        impl()->setBoardConfig(board);
-    }
+    void setBoardConfig(BoardConfig board);
 
     /// Sets implicit automatic calibration policy for this pipeline.
-    void setAutoCalibrationMode(AutoCalibrationMode mode) {
-        impl()->setAutoCalibrationMode(mode);
-    }
+    void setAutoCalibrationMode(AutoCalibrationMode mode);
 
     /// Gets implicit automatic calibration policy for this pipeline.
-    AutoCalibrationMode getAutoCalibrationMode() const {
-        return impl()->getAutoCalibrationMode();
-    }
+    AutoCalibrationMode getAutoCalibrationMode() const;
+
+    /**
+     * Gives the implicit AutoCalibration node (see setAutoCalibrationMode()) a metric reference through markers in
+     * the scene, see node::DynamicCalibration::setWorldConstraints(). Has no effect on nodes the user creates; set
+     * before the pipeline is built.
+     */
+    void setAutoCalibrationWorldConstraints(const WorldConstraints& constraints);
+    /// Same as setAutoCalibrationWorldConstraints() with the JSON form described in WorldConstraints.
+    void setAutoCalibrationWorldConstraintsFromJson(const std::string& json);
+    /// Same as setAutoCalibrationWorldConstraints() with the JSON form read from a file.
+    void setAutoCalibrationWorldConstraintsFromFile(const std::filesystem::path& path);
+    /// Remove the marker constraints of the implicit AutoCalibration node again. Takes effect before the pipeline is built.
+    void clearAutoCalibrationWorldConstraints();
+    /// The marker constraints set with setAutoCalibrationWorldConstraints(), or none.
+    std::optional<WorldConstraints> getAutoCalibrationWorldConstraints() const;
 
     /// Gets board configuration
-    BoardConfig getBoardConfig() const {
-        return impl()->getBoardConfig();
-    }
+    BoardConfig getBoardConfig() const;
 
     /// Get device configuration needed for this pipeline
-    Device::Config getDeviceConfig() const {
-        return impl()->getDeviceConfig();
-    }
+    Device::Config getDeviceConfig() const;
 
-    bool isRunning() const {
-        return impl()->isRunning();
-    }
+    bool isRunning() const;
 
-    bool isBuilt() const {
-        return impl()->isBuilt();
-    }
+    bool isBuilt() const;
 
-    void build() {
-        impl()->build();
-    }
-    void buildDevice() {
-        impl()->buildingOnHost = false;
-        impl()->build();
-    }
-    void start() {
-        impl()->start();
-    }
-    void wait() {
-        impl()->wait();
-    }
-    void stop() {
-        impl()->stop();
-    }
-    void processTasks(bool waitForTasks = false, double timeoutSeconds = -1.0) {
-        impl()->processTasks(waitForTasks, timeoutSeconds);
-    }
-    void run() {
-        impl()->run();
-    }
-    /*
-     * @note In case of a host only pipeline, this function returns a nullptr
+    void build();
+    void buildDevice();
+    void start();
+    void wait();
+    /**
+     * Stops the pipeline: signals host nodes to stop, waits for host node threads to return from run() (except
+     * internal XLink bridge threads), and then closes the devices.
+     *
+     * A host node must leave run() once mainLoop() or its isRunning() returns false, or stop() does not return.
+     * Any worker thread that a host node starts and joins must check the node's isRunning() (Pipeline::isRunning()
+     * stays true on non-node threads until the devices close) and call Node::stopPipeline() rather than
+     * Pipeline::stop() to request a stop.
+     *
+     * Called from a host node thread or a queue callback, stop() signals teardown asynchronously and returns at once.
+     * Call wait() from an external thread to wait for all host node threads, including XLink bridges and any
+     * asynchronous stop, to finish.
      */
-    std::shared_ptr<Device> getDefaultDevice() {
-        return impl()->defaultDevice;
-    }
-    std::shared_ptr<const Device> getDefaultDevice() const {
-        return impl()->defaultDevice;
-    }
+    void stop();
+    void processTasks(bool waitForTasks = false, double timeoutSeconds = -1.0);
+    void run();
+
+    std::shared_ptr<Device> getDefaultDevice();
+    std::shared_ptr<const Device> getDefaultDevice() const;
 
     /**
      * Add a device to the pipeline. The first device added to a pipeline created
@@ -847,18 +480,14 @@ class Pipeline {
      * unless it was the last device alive or a device consuming other devices' streams.
      * See setStopOnDeviceLoss to stop on any device loss.
      */
-    DeviceState getDeviceState(const std::shared_ptr<Device>& device) const {
-        return impl()->getDeviceState(device);
-    }
+    DeviceState getDeviceState(const std::shared_ptr<Device>& device) const;
 
     /**
      * Set a callback invoked on every device state transition. The callback is invoked
      * from the affected device's monitor thread; do not block in it and do not call
      * pipeline stop/start from it directly.
      */
-    void setDeviceStateCallback(std::function<void(std::shared_ptr<Device>, DeviceState)> callback) {
-        impl()->setDeviceStateCallback(std::move(callback));
-    }
+    void setDeviceStateCallback(std::function<void(std::shared_ptr<Device>, DeviceState)> callback);
 
     /**
      * Stop the pipeline when any device that runs a node is lost for good (strict mode).
@@ -873,14 +502,10 @@ class Pipeline {
      *
      * @param stop True to stop the pipeline on any device loss
      */
-    void setStopOnDeviceLoss(bool stop) {
-        impl()->stopOnDeviceLoss = stop;
-    }
+    void setStopOnDeviceLoss(bool stop);
 
     /// Get whether the pipeline stops when any device that runs a node is lost for good
-    bool getStopOnDeviceLoss() const {
-        return impl()->stopOnDeviceLoss;
-    }
+    bool getStopOnDeviceLoss() const;
 
     /// Set a camera IQ (Image Quality) tuning blob for all cameras of the given pipeline device
     void setCameraTuningBlobPath(const std::shared_ptr<Device>& device, const fs::path& path);
@@ -934,17 +559,21 @@ class Pipeline {
     /// Gets device properties of the given pipeline device
     DeviceProperties getDeviceProperties(const std::shared_ptr<Device>& device) const;
 
-    std::string getTelemetryPipelineId() const {
-        return impl()->telemetryPipelineId;
-    }
+    std::string getTelemetryPipelineId() const;
 
-    void addTask(std::function<void()> task) {
-        impl()->addTask(std::move(task));
-    }
+    void addTask(std::function<void()> task);
 
     /// Record and Replay
     void enableHolisticRecord(const RecordConfig& config);
-    void enableHolisticReplay(const std::string& pathToRecording);
+    /**
+     * Replay a holistic recording.
+     * @param pathToRecording Archive or directory produced by holistic record.
+     * @param onEnd How playback ends. Omitted uses replayOnEnd in the recording's record_config.json, or loop when that field is absent.
+     * LOOP plays again. STOP plays once and stops the pipeline after every stream has finished. NOTHING plays once and leaves the pipeline running.
+     * This argument overrides the JSON field. DEPTHAI_REPLAY_ON_END=loop, stop, or nothing overrides that field only when replay is enabled with
+     * DEPTHAI_REPLAY.
+     */
+    void enableHolisticReplay(const std::string& pathToRecording, std::optional<HolisticReplayOnEnd> onEnd = std::nullopt);
     bool isHolisticRecordEnabled() const;
     bool isHolisticReplayEnabled() const;
 
@@ -952,11 +581,9 @@ class Pipeline {
     void enablePipelineDebugging(bool enable = true);
     bool isPipelineDebuggingEnabled() const;
 
-    // Access to pipeline state queues
     std::shared_ptr<MessageQueue> getPipelineStateOut() const;
     std::shared_ptr<InputQueue> getPipelineStateRequest() const;
 
-    // Pipeline state getters
     PipelineStateApi getPipelineState();
 };
 

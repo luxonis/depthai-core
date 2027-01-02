@@ -1,7 +1,9 @@
 #include "depthai/pipeline/node/ImageManip.hpp"
 
+#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/utility/ImageManipImpl.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "utility/DistortionRefinementUtils.hpp"
 
 namespace dai {
 
@@ -18,7 +20,11 @@ ImageManip::ImageManip(std::unique_ptr<Properties> props)
 void ImageManip::run() {
     auto& logger = pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
-    impl::ImageManipOperations<impl::_ImageManipMemory, impl::ColorChangeH, impl::WarpH> manip(properties, logger);
+    impl::ImageManipOperations<impl::ImageManipMemory, impl::ColorChangeH, impl::WarpH> manip(properties, logger);
+    const bool refine = getParentPipeline().isDistortionRefinementEnabled();
+    const bool calibrationOnDevice = device != nullptr || getParentPipeline().getDefaultDevice() != nullptr;
+    utility::ImageRefinementLookup refinements([this] { return device ? getParentPipeline().getEepromData(device) : getParentPipeline().getEepromData(); },
+                                               [this, calibrationOnDevice] { return calibrationOnDevice ? 0U : getParentPipeline().getEepromId(); });
     auto iConf = runOnHost() ? *initialConfig : properties.initialConfig;
     impl::loop<ImageManip>(
         *this,
@@ -30,7 +36,11 @@ void ImageManip::run() {
         [&](const ImageManipConfig& config, const ImgFrame& frame) {
             auto srcFrameSpecs = impl::getSrcFrameSpecs(frame.fb);
             manip.build(config.base, config.outputFrameType, srcFrameSpecs, frame.getType());
-            auto newCameraMatrix = impl::matmul(manip.getMatrix(), frame.transformation.getIntrinsicMatrix());
+            auto newCameraMatrix = impl::matmul(impl::atPixelCenters(manip.getMatrix()), frame.transformation.getIntrinsicMatrix());
+            if(refine && config.base.undistort) {
+                manip.setDistortionRefinement(
+                    refinements.find(static_cast<CameraBoardSocket>(frame.getInstanceNum()), frame.transformation.getDistortionCoefficients()));
+            }
             manip.buildUndistort(config.base.undistort,
                                  flatten(frame.transformation.getIntrinsicMatrix()),
                                  flatten(newCameraMatrix),
@@ -45,7 +55,7 @@ void ImageManip::run() {
         },
         [&](size_t outputSize) {
             auto outImage = std::make_shared<ImgFrame>();
-            auto outImageData = std::make_shared<impl::_ImageManipMemory>(outputSize);
+            auto outImageData = std::make_shared<impl::ImageManipMemory>(outputSize);
             outImage->data = outImageData;
             return outImage;
         },
@@ -67,13 +77,11 @@ void ImageManip::run() {
             dstFrame.fb.p3Offset = dstSpecs.p3Offset;
             dstFrame.setType(outType);
 
-            // Transformations
             dstFrame.transformation = srcFrame.transformation;
             if(manip.undistortEnabled()) {
                 dstFrame.transformation.setDistortionCoefficients({});
             }
-            auto srcCrops = manip.getSrcCrops();
-            dstFrame.transformation.addSrcCrops(srcCrops);
+            dstFrame.transformation.addSrcCrops(manip.getSrcCrops(srcFrame.transformation));
             dstFrame.transformation.addTransformation(manip.getMatrix());
             dstFrame.transformation.setSize(dstSpecs.width, dstSpecs.height);
         });
@@ -108,9 +116,6 @@ ImageManip& ImageManip::setPerformanceMode(ImageManip::PerformanceMode performan
     return *this;
 }
 
-/**
- * Check if the node is set to run on host
- */
 bool ImageManip::runOnHost() const {
     return runOnHostVar;
 }
