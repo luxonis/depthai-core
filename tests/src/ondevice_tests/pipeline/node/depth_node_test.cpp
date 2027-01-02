@@ -34,8 +34,7 @@ struct DepthTestAccess {
                                                                     const std::vector<DeviceModelZoo>& modelFilter = {},
                                                                     bool strict = false,
                                                                     bool allowAnyNeuralSize = false) {
-        const auto selection = Depth::selectBackend(
-            Platform::RVC4, resolution, targetFps, supportedAlgorithms, modelFilter, strict, allowAnyNeuralSize, 0.f, Depth::deviceOsVersion(device));
+        const auto selection = Depth::selectBackend(device, resolution, targetFps, supportedAlgorithms, modelFilter, strict, allowAnyNeuralSize);
         return {selection.algorithm, selection.config};
     }
 };

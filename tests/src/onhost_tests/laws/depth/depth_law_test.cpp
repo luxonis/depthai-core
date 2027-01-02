@@ -47,6 +47,9 @@ const std::map<Zoo, float> nasFps = {{Zoo::NEURAL_DEPTH_1248X780, 8.5f},
 const Row& rowOf(const Pick& pick) {
     return *std::find_if(depthTable.begin(), depthTable.end(), [&](const Row& r) { return r.algorithm == pick.first && r.config == pick.second; });
 }
+float fpsOf(const Row& row, const Board& board) {
+    return row.algorithm == Alg::NEURAL && !board.fastNeural ? nasFps.at(std::get<Zoo>(row.config)) : row.fps;
+}
 // NeuralDepth scales the image to the size of its model: between 1/sqrt(2) and sqrt(2) on each side, limits rounded down to a pixel
 bool inBand(uint64_t side, uint64_t model) {
     return 2 * (side + 1) * (side + 1) > model * model && side * side <= 2 * model * model;
@@ -127,11 +130,11 @@ std::optional<Pick> best(const Board& board, const std::vector<Alg>& algorithms,
     };
     for(bool anySize : {false, anyModelSize})
         for(const auto& row : depthTable)
-            if(usable(row, anySize) && row.fps >= (pinned ? fps : fps * 0.9f)) return Pick{row.algorithm, row.config};
+            if(usable(row, anySize) && fpsOf(row, board) >= (pinned ? fps : fps * 0.9f)) return Pick{row.algorithm, row.config};
     if(pinned) return {};
     const Row* fastest = nullptr;
     for(const auto& row : depthTable)
-        if(usable(row, false) && (!fastest || row.fps > fastest->fps)) fastest = &row;
+        if(usable(row, false) && (!fastest || fpsOf(row, board) > fpsOf(*fastest, board))) fastest = &row;
     if(fastest) return Pick{fastest->algorithm, fastest->config};
     return contains(algorithms, Alg::STEREO) ? Pick{Alg::STEREO, Preset::FAST_ACCURACY} : Pick{Alg::NEURAL, Zoo::NEURAL_DEPTH_768X480};
 }
@@ -187,7 +190,7 @@ std::optional<Wired> expected(const Board& board, const Request& q, const std::v
         const auto row = best(board, isAuto ? supported : std::vector{Alg::NEURAL}, size, fps, pinned, pinned && !(isAuto && q.size), isAuto ? cameraFps : 0);
         if(!row) return {};
         pick = *row;
-        if(!isAuto && !pinned && rowOf(pick).fps < fps * 0.9f) pick.second = Zoo::NEURAL_DEPTH_768X480;
+        if(!isAuto && !pinned && fpsOf(rowOf(pick), board) < fps * 0.9f) pick.second = Zoo::NEURAL_DEPTH_768X480;
     }
 
     const auto wired = [&](Size s, std::optional<float> f) { return Wired{pick, {s, s}, f}; };
@@ -202,7 +205,7 @@ std::optional<Wired> expected(const Board& board, const Request& q, const std::v
             return wired(size, q.fps);
         case Alg::NEURAL: {
             const auto& row = rowOf(pick);
-            if(pinned && row.fps < fps) return {};
+            if(pinned && fpsOf(row, board) < fps) return {};
             const auto [w, h] = smaller(modes[0], modes[1]);
             const bool sameShape = w >= row.width && static_cast<uint64_t>(w) * row.height == static_cast<uint64_t>(h) * row.width;
             return wired(sameShape ? Size{w, h} : Size{row.width, row.height}, q.fps);
@@ -441,13 +444,13 @@ TEST_CASE("a device has the depth algorithms that its cameras, its models and it
 
 TEST_CASE("Depth wires the best algorithm that serves the request with one camera for each socket, or refuses the request and changes nothing") {
     std::map<int, int> seen;
-    Board boards[] = {Board(Platform::RVC4), Board(Platform::RVC2)};
+    Board boards[] = {Board(Platform::RVC4), Board(Platform::RVC2), Board(Platform::RVC4, {}, "1.45.0")};
     const unsigned first = seeds(1) * 60;
     for(unsigned n = first; n < first + 60; ++n) {
         Rand r(n);
         const int turn = static_cast<int>(n - first);
-        const bool forced = turn < 13, rvc2 = !forced && !r.integer(0, 3);
-        auto &board = boards[rvc2], &other = boards[!rvc2];
+        const bool forced = turn < 13, rvc2 = !forced && !r.integer(0, 3), oldOs = !forced && !rvc2 && r.integer(0, 1);
+        auto &board = boards[rvc2 ? 1 : oldOs ? 2 : 0], &other = boards[rvc2 ? 0 : 1];
         Hardware h;
         h.stereo = StereoSensor(std::max(0, r.integer(-1, 2)));
         h.tof = r.integer(0, 1), h.gpu = r.integer(0, 3), h.calibrated = !h.tof || r.integer(0, 9);
@@ -461,7 +464,7 @@ TEST_CASE("Depth wires the best algorithm that serves the request with one camer
         const bool fusion = want && want->pick.first == Alg::TOF_STEREO_FUSION;
         // Left out: Depth refuses cameras of different sizes for the fusion only after it added nodes
         if(fusion && (q.left.smallMode != q.right.smallMode || (q.pair && q.pair->left == Socket::CAM_A))) continue;
-        CAPTURE(n, rvc2, int(q.algorithm), q.config.has_value(), q.fps, q.size, supported.size(), board.models.size());
+        CAPTURE(n, rvc2, oldOs, int(q.algorithm), q.config.has_value(), q.fps, q.size, supported.size(), board.models.size());
         const int order = r.integer(0, 7);
         const bool second = !r.integer(0, 3) && !fusion;  // Left out: the fusion takes the ToF sensor of the wrong device
         Program program(board, q, order, second ? &other : nullptr);
@@ -634,41 +637,52 @@ TEST_CASE("the selection gives the answers that a person reads from the depth ta
     }
 }
 
-TEST_CASE("NeuralDepth uses the older FPS limits below OS 1.47 or when the OS version is unknown") {
-    const auto pickOf = [](const Board& board, const Request& q) -> Pick {
-        Program program(board, q);
-        REQUIRE(program.refusal() == "");
-        return {program.depth->getResolvedAlgorithm(), program.depth->getResolvedConfig()};
+TEST_CASE("NeuralDepth uses the older FPS limits below OS 1.47 or when the OS version is unknown, without a warning") {
+    std::mutex mutex;
+    std::vector<std::string> warnings;
+    struct LogGuard {
+        int id;
+        ~LogGuard() {
+            dai::removeLogCallback(id);
+        }
     };
-    const auto neural = [](Zoo model) { return Pick{Alg::NEURAL, model}; };
-    for(const std::string& osVersion : {std::string{}, std::string{"1.35.0"}, std::string{"1.46.9"}}) {
-        CAPTURE(osVersion);
+    const LogGuard logGuard{dai::addLogCallback([&](const dai::LogMessage& message) {
+        if(message.level == dai::LogLevel::WARN && message.payload.find("Depth:") != std::string::npos) {
+            const std::lock_guard<std::mutex> lock(mutex);
+            warnings.push_back(message.payload);
+        }
+    })};
+    const std::vector<std::optional<std::string>> versions = {std::nullopt, "", "1.35.0", "1.46.9", "1.47.0"};
+    const std::vector<Request> requests = {{Alg::NEURAL, {}, 30.f, Size{640, 400}},
+                                           {Alg::NEURAL, {}, 30.f},
+                                           {Alg::NEURAL, {}, 60.f, Size{1280, 800}},
+                                           {Alg::NEURAL, {}, 20.f, Size{1248, 780}},
+                                           {Alg::AUTO, {}, {}, Size{1280, 800}},
+                                           {Alg::AUTO, {}, 30.f, Size{640, 400}}};
+    for(const auto& osVersion : versions) {
+        CAPTURE(osVersion.value_or("<error>"));
         Board board(Platform::RVC4, {}, osVersion);
-        for(const auto& [model, fps] : nasFps) {
-            CAPTURE(static_cast<int>(model), fps);
-            CHECK(Program(board, {Alg::NEURAL, model, fps}).refusal() == "");
-            CHECK_FALSE(Program(board, {Alg::NEURAL, model, fps + 0.05f}).refusal().empty());
+        const auto supported = supportedBy(board, {});
+        for(const auto& row : depthTable) {
+            if(row.algorithm != Alg::NEURAL) continue;
+            const float fps = fpsOf(row, board);
+            CAPTURE(row.width, row.height, fps);
+            Program program(board, {Alg::NEURAL, row.config, fps});
+            program.depth->ThreadedNode::setLogLevel(dai::LogLevel::WARN);
+            CHECK(program.refusal() == "");
+            CHECK_FALSE(Program(board, {Alg::NEURAL, row.config, fps + 0.05f}).refusal().empty());
         }
         CHECK_THAT(Program(board, {Alg::NEURAL, Zoo::NEURAL_DEPTH_1248X780, 30.f}).refusal(),
-                   ContainsSubstring("NEURAL_DEPTH_1248X780") && ContainsSubstring("30 FPS") && ContainsSubstring("8.5 FPS"));
-        CHECK(pickOf(board, {Alg::NEURAL, {}, 30.f, Size{640, 400}}) == neural(Zoo::NEURAL_DEPTH_576X360));
-        CHECK(pickOf(board, {Alg::NEURAL, {}, 30.f}) == neural(Zoo::NEURAL_DEPTH_576X360));
-        CHECK(pickOf(board, {Alg::NEURAL, {}, 60.f, Size{1280, 800}}) == neural(Zoo::NEURAL_DEPTH_384X240));
-        CHECK(pickOf(board, {Alg::NEURAL, {}, 20.f, Size{1248, 780}}) == neural(Zoo::NEURAL_DEPTH_768X480));
-        CHECK(pickOf(board, {Alg::AUTO, {}, {}, Size{1280, 800}}) == Pick{Alg::NEURAL_ASSISTED_STEREO, std::monostate{}});
-        CHECK(pickOf(board, {Alg::AUTO, {}, 30.f, Size{640, 400}}) == neural(Zoo::NEURAL_DEPTH_576X360));
-        CHECK(Depth::getDefaultAlgorithm(board.device) == Alg::NEURAL_ASSISTED_STEREO);
+                   ContainsSubstring("NEURAL_DEPTH_1248X780") && ContainsSubstring("30 FPS") && ContainsSubstring(board.fastNeural ? "20 FPS" : "8.5 FPS"));
+        for(const auto& q : requests) {
+            Program program(board, q);
+            REQUIRE(program.refusal() == "");
+            CHECK(Pick{program.depth->getResolvedAlgorithm(), program.depth->getResolvedConfig()} == expected(board, q, supported)->pick);
+        }
+        CHECK(Depth::getDefaultAlgorithm(board.device) == (board.fastNeural ? Alg::NEURAL : Alg::NEURAL_ASSISTED_STEREO));
     }
-    Board measured(Platform::RVC4, {}, "1.47.0");
-    CHECK_THAT(Program(measured, {Alg::NEURAL, Zoo::NEURAL_DEPTH_1248X780, 30.f}).refusal(),
-               ContainsSubstring("NEURAL_DEPTH_1248X780") && ContainsSubstring("30 FPS") && ContainsSubstring("20 FPS"));
-    CHECK(pickOf(measured, {Alg::NEURAL, {}, 30.f, Size{640, 400}}) == neural(Zoo::NEURAL_DEPTH_864X540));
-    CHECK(pickOf(measured, {Alg::NEURAL, {}, 30.f}) == neural(Zoo::NEURAL_DEPTH_1056X660));
-    CHECK(pickOf(measured, {Alg::NEURAL, {}, 60.f, Size{1280, 800}}) == neural(Zoo::NEURAL_DEPTH_768X480));
-    CHECK(pickOf(measured, {Alg::NEURAL, {}, 20.f, Size{1248, 780}}) == neural(Zoo::NEURAL_DEPTH_1248X780));
-    CHECK(pickOf(measured, {Alg::AUTO, {}, {}, Size{1280, 800}}) == neural(Zoo::NEURAL_DEPTH_1056X660));
-    CHECK(pickOf(measured, {Alg::AUTO, {}, 30.f, Size{640, 400}}) == neural(Zoo::NEURAL_DEPTH_864X540));
-    CHECK(Depth::getDefaultAlgorithm(measured.device) == Alg::NEURAL);
+    const std::lock_guard<std::mutex> lock(mutex);
+    CHECK(warnings.empty());
 }
 
 TEST_CASE("a stereo preset of the user stays also above the verified limits, with a warning") {

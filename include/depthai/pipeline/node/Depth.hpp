@@ -10,7 +10,6 @@
 #include "depthai/common/DeviceModelZoo.hpp"
 #include "depthai/common/StereoPair.hpp"
 #include "depthai/device/Device.hpp"
-#include "depthai/device/Version.hpp"
 #include "depthai/pipeline/DeviceNodeGroup.hpp"
 #include "depthai/pipeline/Subnode.hpp"
 #include "depthai/pipeline/node/Camera.hpp"
@@ -276,24 +275,16 @@ class Depth : public DeviceNodeGroup {
 
     static StereoPair selectStereoPair(const std::vector<StereoPair>& pairs, const std::optional<StereoPair>& requested);
 
-    static std::optional<float> profileFpsLimit(Algorithm algorithm,
-                                                const Config& config,
-                                                std::pair<uint32_t, uint32_t> resolution,
-                                                const std::optional<Version>& osVersion = std::nullopt);
-
     static bool exceedsStereoDepthMaxResolution(uint32_t width, uint32_t height);
 
-    static Selection selectBackend(Platform platform,
+    static Selection selectBackend(const std::shared_ptr<Device>& device,
                                    std::optional<std::pair<uint32_t, uint32_t>> resolution,
                                    float targetFps,
                                    std::vector<Algorithm> supportedAlgorithms,
                                    const std::vector<DeviceModelZoo>& modelFilter = {},
                                    bool fpsPinned = false,
                                    bool allowAnyNeuralSize = false,
-                                   float cameraFps = 0.f,
-                                   const std::optional<Version>& osVersion = std::nullopt);
-
-    static std::optional<Version> deviceOsVersion(const std::shared_ptr<Device>& device);
+                                   float cameraFps = 0.f);
 
     std::optional<std::pair<uint32_t, uint32_t>> resolveWiring(const std::shared_ptr<Device>& device, Pipeline& pipeline);
 
