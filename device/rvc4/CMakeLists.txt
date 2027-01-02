@@ -524,6 +524,7 @@ set(DEPTHAI_PLATFORM_SOURCES
 
     # Utilities
     src/utilities/ClockOffset.cpp
+    src/utilities/ClockOffsetHistory.cpp
     src/utilities/OSUtils.cpp
     src/utilities/PtpUtils.cpp
     src/utilities/DaiPtp.cpp
