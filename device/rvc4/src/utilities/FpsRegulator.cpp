@@ -1,34 +1,59 @@
 #include "FpsRegulator.hpp"
 
+#include <stdexcept>
+
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
-#include "utilities/ErrorMacros.hpp"
 #include "utilities/FrameRateSlots.hpp"
 
 namespace dai {
 namespace gate {
 
-FpsRegulator::FpsRegulator(float inputFps, float outputFps, Node::Output* output, Convert convert, std::shared_ptr<spdlog::async_logger> logger)
-    : inputFps(inputFps), outputFps(outputFps), output(output), convert(std::move(convert)), logger(logger) {}
+FpsRegulator::FpsRegulator(
+    float inputFps, float outputFps, Node::Output* output, Convert convert, std::shared_ptr<spdlog::async_logger> logger, std::function<void()> onFailure)
+    : inputFps(inputFps),
+      outputFps(outputFps),
+      output(output),
+      convert(std::move(convert)),
+      logger(std::move(logger)),
+      onFailure(std::move(onFailure)),
+      worker([this]() { inQueue.close(); },
+             [this](const std::exception& e) {
+                 if(this->logger) {
+                     this->logger->error("FpsRegulator encountered an error: {}", e.what());
+                 }
+                 if(this->onFailure) {
+                     this->onFailure();
+                 }
+             }) {}
 
-FpsRegulator::FpsRegulator(float inputFps, float outputFps, MessageQueue* output, std::shared_ptr<spdlog::async_logger> logger)
-    : inputFps(inputFps), outputFps(outputFps), outputQueue(output), logger(logger) {}
+FpsRegulator::FpsRegulator(float inputFps, float outputFps, MessageQueue* output, std::shared_ptr<spdlog::async_logger> logger, std::function<void()> onFailure)
+    : inputFps(inputFps),
+      outputFps(outputFps),
+      outputQueue(output),
+      logger(std::move(logger)),
+      onFailure(std::move(onFailure)),
+      worker([this]() { inQueue.close(); },
+             [this](const std::exception& e) {
+                 if(this->logger) {
+                     this->logger->error("FpsRegulator encountered an error: {}", e.what());
+                 }
+                 if(this->onFailure) {
+                     this->onFailure();
+                 }
+             }) {}
 
 void FpsRegulator::run(bool replayed) {
-    mainThread = std::thread([this, replayed]() {
-        try {
-            mainLoop(replayed);
-        } catch(const MessageQueue::QueueException&) {
-            inQueue.close();
-        }
-    });
+    worker.spawn([this, replayed]() { mainLoop(replayed); });
 }
 
 void FpsRegulator::mainLoop(bool replayed) {
     FrameRateSlots slots(inputFps, outputFps);
-    while(isAlive) {
+    while(!worker.isCancelled()) {
         auto msg = inQueue.get<dai::ImgFrame>();
         if(msg == nullptr) {
-            logger->error("Got null for FpsRegulator input message. Skipping this one.");
+            if(logger) {
+                logger->error("Got null for FpsRegulator input message. Skipping this one.");
+            }
             continue;
         }
         const auto time =
@@ -39,18 +64,15 @@ void FpsRegulator::mainLoop(bool replayed) {
             } else if(outputQueue != nullptr) {
                 outputQueue->send(msg);
             } else {
-                DAI_CHECK_IN(false);
+                throw std::runtime_error("FpsRegulator has no output configured");
             }
         }
     }
 }
 
 void FpsRegulator::stop() {
-    isAlive = false;
-    inQueue.close();
-    if(mainThread.joinable()) {
-        mainThread.join();
-    }
+    worker.cancel();
+    worker.join();
 }
 
 }  // namespace gate

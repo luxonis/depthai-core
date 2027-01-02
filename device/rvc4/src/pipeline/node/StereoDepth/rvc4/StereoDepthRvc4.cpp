@@ -34,6 +34,7 @@
 #include "pipeline/Pool.hpp"
 #include "spdlog/spdlog.h"
 #include "utilities/AcceleratorMemory.hpp"
+#include "utilities/WorkerScope.hpp"
 #include "utility/DistortionRefinementUtils.hpp"
 #include "vendor/DeviceError.hpp"
 #include "vendor/dai_device_dsp.h"
@@ -1770,27 +1771,22 @@ void StereoDepth::run() {
     stereoOut.setMaxSize(queueSize);
     stereoOut.setBlocking(blocking);
 
-    auto runAndCatchExceptions = [this](auto func) {
-        try {
-            (this->*func)();
-        } catch(const dai::MessageQueue::QueueException& e) {
-            logger->debug("Queue closed - {}", e.what());
-        } catch(const std::exception& e) {
+    WorkerScope workers(
+        [this]() {
+            this->threadsRunning = false;
+            this->warpOut.destruct();
+            this->stereoOut.destruct();
+        },
+        [this](const std::exception& e) {
             logger->error("Node threw exception {}", e.what());
             this->stopPipeline();
-        }
-        this->threadsRunning = false;
-        this->warpOut.destruct();
-        this->stereoOut.destruct();
-    };
+        },
+        [this](const dai::MessageQueue::QueueException& e) { logger->debug("Queue closed - {}", e.what()); });
 
-    std::thread threadWarp(runAndCatchExceptions, &StereoDepth::_ThreadWarp);
-    std::thread threadStereo(runAndCatchExceptions, &StereoDepth::_ThreadStereo);
-    std::thread threadPostProcessing(runAndCatchExceptions, &StereoDepth::_ThreadPostProcessing);
-
-    if(threadWarp.joinable()) threadWarp.join();
-    if(threadStereo.joinable()) threadStereo.join();
-    if(threadPostProcessing.joinable()) threadPostProcessing.join();
+    workers.spawn([this]() { _ThreadWarp(); });
+    workers.spawn([this]() { _ThreadStereo(); });
+    workers.spawn([this]() { _ThreadPostProcessing(); });
+    workers.join();
 
     while(isRunning()) {
         std::this_thread::sleep_for(1s);
