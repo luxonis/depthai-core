@@ -206,6 +206,22 @@ TEST_CASE("stereo_filters: the median filter takes only odd sizes up to 5", "[im
     REQUIRE_THROWS_WITH(dai2::MedianFilter().process(*in, *out, 7), "Median filter size must be <= 5");
 }
 
+TEST_CASE("stereo_filters: a temporal filter started again for a smaller frame forgets the earlier frames", "[imgproc][stereo_filters]") {
+    dai::TemporalFilter<std::uint16_t> t;
+    std::vector<std::uint16_t> large(32 * 16, 1000);
+    t.Init(large.size() * 2, 0.5f, 200, 3);
+    for(int k = 0; k < 4; ++k) {
+        auto frame = large;
+        t.process(reinterpret_cast<std::uint8_t*>(frame.data()), 16, 32);
+    }
+    std::vector<std::uint16_t> small(16 * 8, 1100);
+    small[5] = 0;
+    const auto expected = small;
+    t.Init(small.size() * 2, 0.5f, 200, 3);
+    t.process(reinterpret_cast<std::uint8_t*>(small.data()), 8, 16);
+    CHECK(small == expected);
+}
+
 TEST_CASE("stereo_filters: a decimation factor above the frame size gives an empty frame that all filters accept", "[imgproc][stereo_filters]") {
     const auto empty = [] { return u16Frame(std::vector<std::uint16_t>(16), 16, 0, 64); };
     auto in = u16Frame(disparity(64, 48, 1, 8064), 64, 48), f = empty(), out = empty();

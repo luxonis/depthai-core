@@ -22,9 +22,9 @@ TemporalFilter<T>::TemporalFilter() {}
 
 template<typename T>
 int TemporalFilter<T>::Init(size_t frameSize, float alpha, int delta, int _persistenceMode) {
-    bool resetBuffers = false;
-    if(accumulatorFrame.size() < frameSize) accumulatorFrame.assign(frameSize, 0);
-    if(historyFrame.size() < frameSize) historyFrame.assign(frameSize, 0);
+    bool resetBuffers = accumulatorFrame.size() != frameSize;
+    accumulatorFrame.resize(frameSize);
+    historyFrame.resize(frameSize);
 
     if(this->persistenceMode != _persistenceMode) {
         this->persistenceMode = _persistenceMode;
