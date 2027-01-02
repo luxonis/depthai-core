@@ -14,7 +14,7 @@ export! {
         let n = fixed_numerator * 16.0 * scale_factor as f32;
         t[0] = 0;
         for (d, v) in t.iter_mut().enumerate().skip(1) {
-            *v = (n / d as f32) as u32 as u16;
+            *v = (n / d as f32) as u16;
         }
         Ok(())
     }
