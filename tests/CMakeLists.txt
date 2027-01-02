@@ -1680,6 +1680,13 @@ endif()
 dai_add_test(img_detections_filter_device_test src/ondevice_tests/pipeline/node/img_detections_filter_device_test.cpp)
 dai_set_test_labels(img_detections_filter_device_test ondevice rvc2_all rvc4 rvc4ffc ci)
 
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    foreach(name filter_model_law_test filter_node_law_test filter_panorama_law_test filter_stitching_law_test)
+        dai_add_test(${name} src/onhost_tests/laws/detections_filter/${name}.cpp)
+        dai_set_test_labels(${name} onhost ci)
+    endforeach()
+endif()
+
 set(LAW_TEST_DIR src/onhost_tests/laws)
 
 # The device code of the library with a fake camera (src/helpers/fake_camera.hpp). Only Linux has a local address for each camera

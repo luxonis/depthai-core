@@ -137,12 +137,7 @@ class FilterHarness {
     }
 
     void accessUnlinked(const std::string& key) {
-        unlinked = &node->inputs[key];
-    }
-
-    void linkAccessedInput() {
-        REQUIRE(unlinked != nullptr);
-        unlinked->createInputQueue();
+        node->inputs[key];
     }
 
     void setRunOnHost(bool host) {
@@ -178,7 +173,6 @@ class FilterHarness {
     std::map<std::string, std::shared_ptr<dai::InputQueue>> inputs;
     std::shared_ptr<dai::InputQueue> referenceQueue;
     std::shared_ptr<dai::MessageQueue> output;
-    dai::Node::Input* unlinked = nullptr;
 };
 
 }  // namespace filtertest

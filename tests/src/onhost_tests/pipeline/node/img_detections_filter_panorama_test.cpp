@@ -2,60 +2,6 @@
 
 using namespace filtertest;
 
-TEST_CASE("ImgDetectionsFilter R-11: cylindrical boxes and keypoints", "[ImgDetectionsFilter][RM-3][RM-4][RM-7]") {
-    FilterSettings s;
-    s.reference = transformation(1024, 512, IDENTITY, dai::CameraModel::Cylindrical, {}, 256);
-    FilterHarness h(s);
-    h.pipeline.start();
-    h.send(message(transformation(), {{256, 256, 256, 256, .9f, 5, 0, "obj", {{256, 384}, {384, 384}}}}));
-    requireOutput(*h.receive(), *s.reference, {{512, 256, 237.39f, 256, .9f, 5, 0, "obj", {{512, 384}, {630.69f, 370.49f}}}}, .2f, .1f);
-}
-
-TEST_CASE("ImgDetectionsFilter splits boxes crossing the longitude join", "[ImgDetectionsFilter][panorama]") {
-    const auto model = GENERATE(dai::CameraModel::Equirectangular, dai::CameraModel::Cylindrical);
-    const float yaw = GENERATE(-179.f, 179.f);
-    const float homogeneousScale = GENERATE(1.f, 2.f, -2.f);
-    FilterSettings s;
-    s.mode = GENERATE(Mode::OFF, Mode::NMS, Mode::AVERAGE);
-    const float focal = 256 / (2 * std::acos(-1.0f));
-    s.reference = transformation(256, 128, IDENTITY, model, {}, focal);
-    s.reference->addTransformation({{{homogeneousScale, 0, 0}, {0, homogeneousScale, 0}, {0, 0, homogeneousScale}}});
-    const auto source = transformation(512, 512, rotation(yaw, true));
-    const auto input = message(source, {{256, 256, 80, 120, .9f, 5, 0, "person", {{236, 256}, {276, 256}}}});
-    const MessageSnapshot snapshot(*input);
-    FilterHarness h(s, {"a", "b"});
-    h.pipeline.start();
-    h.send(input, "a");
-    h.send(message(source, {{256, 256, 80, 120, .7f, 5, 0, "person", {{236, 256}, {276, 256}}}}), "b");
-    const auto out = h.receive();
-    REQUIRE(out->detections.size() == (*s.mode == Mode::OFF ? 4 : 2));
-    const float halfWidth = focal * std::atan(40.f / 256);
-    const float centerOffset = yaw > 0 ? -256.f / 360 : 256.f / 360;
-    for(std::size_t i = 0; i < out->detections.size(); ++i) {
-        const auto& detection = out->detections[i];
-        const bool left = i % 2 == 0;
-        const float minX = left ? 0 : 256 + centerOffset - halfWidth;
-        const float maxX = left ? centerOffset + halfWidth : 256;
-        const auto box = detection.getBoundingBox().denormalize(256, 128);
-        REQUIRE(box.angle == 0);
-        REQUIRE_THAT(box.center.x, Catch::Matchers::WithinAbs((minX + maxX) / 2, .02));
-        REQUIRE_THAT(box.size.width, Catch::Matchers::WithinAbs(maxX - minX, .02));
-        REQUIRE(detection.label == 5);
-        REQUIRE(detection.labelName == "person");
-        REQUIRE(detection.confidence == (i < 2 ? .9f : .7f));
-        REQUIRE(detection.xmin == Catch::Approx(minX / 256).margin(1e-4));
-        REQUIRE(detection.xmax == Catch::Approx(maxX / 256).margin(1e-4));
-        const auto points = detection.getKeypoints();
-        REQUIRE(points.size() == 2);
-        REQUIRE(points[left ? 0 : 1].confidence == 0);
-        REQUIRE(points[left ? 1 : 0].confidence == .9f);
-        REQUIRE(points[left ? 1 : 0].imageCoordinates.x >= detection.xmin);
-        REQUIRE(points[left ? 1 : 0].imageCoordinates.x <= detection.xmax);
-    }
-    requireMetadata(*out, *input);
-    snapshot.requireEqual(*input);
-}
-
 namespace {
 const Rotation BACKWARD = {{{-1, 0, 0}, {0, 1, 0}, {0, 0, -1}}}, BACKWARD_UPSIDE_DOWN = {{{1, 0, 0}, {0, -1, 0}, {0, 0, -1}}};
 
@@ -90,85 +36,6 @@ std::shared_ptr<dai::ImgFrame> halfMask(bool right) {
     return mask;
 }
 }  // namespace
-
-TEST_CASE("ImgDetectionsFilter finds duplicates of whole boxes across the longitude join", "[ImgDetectionsFilter][panorama]") {
-    // Camera a sees longitudes 172 to 192 and camera b 178 to 198: the boxes have IoU 0.54, their parts left of the join only 0.25.
-    const bool upsideDown = GENERATE(false, true);
-    FilterSettings s;
-    s.reference = degreePanorama();
-    s.mode = GENERATE(Mode::NMS, Mode::AVERAGE);
-    FilterHarness h(s, {"a", "b"});
-    h.pipeline.start();
-    h.send(message(transformation(512, 512, BACKWARD), {span(-8, 12, .9f)}), "a");
-    h.send(upsideDown ? message(transformation(512, 512, BACKWARD_UPSIDE_DOWN), {span(-18, 2, .8f)})
-                      : message(transformation(512, 512, BACKWARD), {span(-2, 18, .8f)}),
-           "b");
-    const float minX = *s.mode == Mode::NMS ? 352 : 354.824f;
-    requireColumns(*h.receive(), {{0, minX - 340}, {minX, 360}});
-}
-
-TEST_CASE("ImgDetectionsFilter applies size limits and ROI to whole boxes at the longitude join", "[ImgDetectionsFilter][panorama]") {
-    // The box spans longitudes 172 to 192: 20 px, split into parts 12 and 8 px wide.
-    FilterSettings s;
-    s.reference = degreePanorama();
-    std::vector<std::array<float, 2>> expected;
-    SECTION("minimum width counts both parts") {
-        s.minWidth = 15;
-        expected = {{0, 12}, {352, 360}};
-    }
-    SECTION("maximum width counts both parts") {
-        s.maxWidth = 15;
-    }
-    SECTION("ROI must contain every part") {
-        s.roi = dai::Rect(300, 0, 60, 180, false);
-    }
-    FilterHarness h(s);
-    h.pipeline.start();
-    h.send(message(transformation(512, 512, BACKWARD), {span(-8, 12)}));
-    requireColumns(*h.receive(), expected);
-}
-
-TEST_CASE("ImgDetectionsFilter drops fragments narrower than one pixel at the longitude join", "[ImgDetectionsFilter][panorama]") {
-    FilterSettings s;
-    s.reference = degreePanorama();
-    ExpectedDetection box{};
-    std::vector<std::array<float, 2>> expected;
-    SECTION("sliver") {
-        box = span(-10, .5f);
-        expected = {{350, 360}};
-    }
-    SECTION("one pixel fragment") {
-        box = span(-10, 1.5f);
-        expected = {{0, 1.5f}, {350, 360}};
-    }
-    SECTION("box narrower than two pixels keeps its wider part") {
-        box = span(-.3f, .6f);
-        expected = {{0, .6f}};
-    }
-    FilterHarness h(s);
-    h.pipeline.start();
-    h.send(message(transformation(512, 512, BACKWARD), {box}));
-    requireColumns(*h.receive(), expected);
-}
-
-TEST_CASE("ImgDetectionsFilter groups a box across the longitude join with a box beside it", "[ImgDetectionsFilter][panorama]") {
-    // Camera a sees longitudes 172 to 192 across the join, camera b 171 to 179.5 beside it: IoU 0.357.
-    FilterSettings s;
-    s.reference = degreePanorama();
-    s.iou = .3f;
-    s.mode = GENERATE(Mode::NMS, Mode::AVERAGE);
-    const bool aLeads = GENERATE(true, false);
-    FilterHarness h(s, {"a", "b"});
-    h.pipeline.start();
-    h.send(message(transformation(512, 512, BACKWARD), {span(-8, 12, aLeads ? .9f : .6f)}), "a");
-    h.send(message(transformation(512, 512, BACKWARD), {span(-9, -.5f, aLeads ? .6f : .9f)}), "b");
-    std::vector<std::array<float, 2>> expected;
-    if(*s.mode == Mode::NMS)
-        expected = aLeads ? std::vector<std::array<float, 2>>{{0, 12}, {352, 360}} : std::vector<std::array<float, 2>>{{351, 359.5f}};
-    else
-        expected = aLeads ? std::vector<std::array<float, 2>>{{0, 7}, {351.6f, 360}} : std::vector<std::array<float, 2>>{{0, 4.5f}, {351.4f, 360}};
-    requireColumns(*h.receive(), expected);
-}
 
 TEST_CASE("ImgDetectionsFilter keeps a fragment that any camera of the duplicate group sees", "[ImgDetectionsFilter][panorama]") {
     // Both cameras report longitudes 172 to 192. The mask of camera a shows only the 8 px part at the right canvas edge,
@@ -238,24 +105,6 @@ TEST_CASE("ImgDetectionsFilter keeps wrapped mask indices with their fragments",
     }
     for(const auto count : counts) REQUIRE(count > 0);
     if(visibleSide != 0) REQUIRE((out->detections[0].getBoundingBox().center.x < .5f) == (visibleSide < 0));
-}
-
-TEST_CASE("ImgDetectionsFilter locates the longitude join after crop and scale", "[ImgDetectionsFilter][panorama]") {
-    const auto model = GENERATE(dai::CameraModel::Equirectangular, dai::CameraModel::Cylindrical);
-    const int cropX = GENERATE(0, 128);
-    FilterSettings s;
-    const float focal = 256 / (2 * std::acos(-1.0f));
-    s.reference = scaled(cropped(transformation(256, 128, IDENTITY, model, {}, focal), cropX, 0, 128, 128), 2);
-    FilterHarness h(s);
-    h.pipeline.start();
-    h.send(message(transformation(512, 512, rotation(179, true)), {{256, 256, 80, 120}}));
-    const auto out = h.receive();
-    REQUIRE(out->detections.size() == 1);
-    const auto box = out->detections[0].getBoundingBox().denormalize(256, 256);
-    const float halfWidth = focal * std::atan(40.f / 256);
-    const float width = 2 * (halfWidth + (cropX == 0 ? -256.f / 360 : 256.f / 360));
-    REQUIRE_THAT(box.size.width, Catch::Matchers::WithinAbs(width, .02));
-    REQUIRE_THAT(box.center.x, Catch::Matchers::WithinAbs(cropX == 0 ? width / 2 : 256 - width / 2, .02));
 }
 
 TEST_CASE("ImgDetectionsFilter preserves bounds in a rotated panorama", "[ImgDetectionsFilter][panorama]") {
