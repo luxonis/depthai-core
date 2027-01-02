@@ -32,15 +32,5 @@
             ]
         }
     ],
-    "builtin-baseline": "358e9ec4dd92fbb59d939b0c5020e325eebfe56b",
-    "overrides":[
-        {
-            "name": "nlohmann-json",
-            "version": "3.9.1"
-        },
-        {
-            "name": "spdlog",
-            "version": "1.12.0"
-        }
-    ]
+    "builtin-baseline": "358e9ec4dd92fbb59d939b0c5020e325eebfe56b"
 }
