@@ -226,12 +226,6 @@ void IMU::readGenericDataProducer(char* shared_buff_ptr, size_t sharedBuffSize, 
             }
         }
     }
-
-    {
-        std::lock_guard<std::mutex> dataLock(imuMtx);
-        readerStopped = true;
-    }
-    cv.notify_all();
 }
 
 void IMU::readMuxedDataProducer(char* shared_buff_ptr, size_t sharedBuffSize, uint32_t sampleRateHz, bool shouldSignal) {
@@ -326,12 +320,6 @@ void IMU::readMuxedDataProducer(char* shared_buff_ptr, size_t sharedBuffSize, ui
             temp = shared_buff_ptr;
         }
     }
-
-    {
-        std::lock_guard<std::mutex> dataLock(imuMtx);
-        readerStopped = true;
-    }
-    cv.notify_all();
 }
 
 std::string IMU::getIMUVersion() {

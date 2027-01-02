@@ -18,6 +18,8 @@
 namespace dai {
 namespace gate {
 
+class WorkerScope;
+
 class StereoDepth : public dai::node::StereoDepth {
    public:
     std::shared_ptr<spdlog::async_logger>& logger = ThreadedNode::pimpl->logger;
@@ -33,10 +35,8 @@ class StereoDepth : public dai::node::StereoDepth {
 
     void buildStage1() override;
     void run() override;
-    void stop() override;
 
    private:
-    AtomicBool threadsRunning{true};
     StereoDepthDispatcher stereoDepth;
     StereoDepthDispatcher stereoDepthDs;
     PyrImgDispatcher pyrImg;
@@ -72,9 +72,9 @@ class StereoDepth : public dai::node::StereoDepth {
     uint32_t outFrameWidth;
     uint32_t outFrameHeight;
 
-    void _ThreadWarp();
-    void _ThreadStereo();
-    void _ThreadPostProcessing();
+    void _ThreadWarp(const WorkerScope& workers);
+    void _ThreadStereo(const WorkerScope& workers);
+    void _ThreadPostProcessing(const WorkerScope& workers);
 
     void initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, const std::shared_ptr<const dai::ImgFrame>& rightIn);
     struct RectifiedModel {
