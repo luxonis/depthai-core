@@ -16,6 +16,8 @@ class AcceleratorMemory;
 
 class WarpDispatcher {
    public:
+    static constexpr uint32_t ROW_ALIGNMENT = 128;
+
     WarpDispatcher();
     ~WarpDispatcher();
     WarpDispatcher(const WarpDispatcher&) = delete;

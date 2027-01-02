@@ -1,6 +1,8 @@
+#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <tuple>
 #include <utility>
@@ -20,6 +22,32 @@ std::shared_ptr<dai::node::Warp> cropWarp(dai::Pipeline& pipeline) {
         2,
         2);
     return warp;
+}
+
+std::shared_ptr<dai::ImgFrame> rampFrame(int width, int height) {
+    auto frame = std::make_shared<dai::ImgFrame>();
+    frame->setType(dai::ImgFrame::Type::GRAY8);
+    frame->setSize(width, height);
+    frame->setStride(width);
+    std::vector<uint8_t> data(static_cast<size_t>(width) * height);
+    for(int y = 0; y < height; ++y) {
+        for(int x = 0; x < width; ++x) data[static_cast<size_t>(y) * width + x] = static_cast<uint8_t>(x / 2 + y);
+    }
+    frame->setData(std::move(data));
+    return frame;
+}
+
+int maxCropError(const dai::ImgFrame& output, const dai::ImgFrame& input, int cropLeft, int cropTop) {
+    const auto pixels = output.getData();
+    const auto source = input.getData();
+    int worst = 0;
+    for(unsigned int y = 0; y < output.getHeight(); ++y) {
+        for(unsigned int x = 0; x < output.getWidth(); ++x) {
+            const int expected = source[(y + cropTop) * input.getStride() + x + cropLeft];
+            worst = std::max(worst, std::abs(pixels[y * output.getStride() + x] - expected));
+        }
+    }
+    return worst;
 }
 }  // namespace
 
@@ -76,5 +104,50 @@ TEST_CASE("RVC4 Warp keeps a resized GRAY8 camera output running", "[warp]") {
         bool timedOut = false;
         REQUIRE(output->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut) != nullptr);
         REQUIRE_FALSE(timedOut);
+    }
+}
+
+TEST_CASE("RVC4 Warp output stride describes rows of any width", "[warp]") {
+    auto [found, info] = dai::Device::getAnyAvailableDevice();
+    REQUIRE(found);
+    if(info.platform != X_LINK_RVC4) SKIP("RVC4-only test");
+    constexpr int height = 40;
+    const std::vector<int> widths = {100, 200, 250};
+    dai::Pipeline pipeline(std::make_shared<dai::Device>(info));
+    std::vector<std::pair<std::shared_ptr<dai::InputQueue>, std::shared_ptr<dai::MessageQueue>>> queues;
+    for(const int width : widths) {
+        const float right = left + width - 1;
+        const float bottom = top + height - 1;
+        const float middleX = (left + right) / 2;
+        const float middleY = (top + bottom) / 2;
+        auto warp = pipeline.create<dai::node::Warp>();
+        warp->setOutputSize(width, height);
+        warp->setMaxOutputFrameSize(width * height);
+        warp->setWarpMesh(std::vector<dai::Point2f>{{left, top},
+                                                    {middleX, top},
+                                                    {right, top},
+                                                    {left, middleY},
+                                                    {middleX, middleY},
+                                                    {right, middleY},
+                                                    {left, bottom},
+                                                    {middleX, bottom},
+                                                    {right, bottom}},
+                          3,
+                          3);
+        queues.emplace_back(warp->inputImage.createInputQueue(), warp->out.createOutputQueue());
+    }
+    pipeline.start();
+
+    const auto frame = rampFrame(352, 64);
+    for(size_t output = 0; output < widths.size(); ++output) {
+        CAPTURE(widths[output]);
+        queues[output].first->send(frame);
+        bool timedOut = false;
+        const auto warped = queues[output].second->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(warped->getWidth() == static_cast<unsigned int>(widths[output]));
+        REQUIRE(warped->getStride() >= warped->getWidth());
+        REQUIRE(warped->getData().size() >= static_cast<size_t>(warped->getStride()) * (height - 1) + widths[output]);
+        REQUIRE(maxCropError(*warped, *frame, left, top) <= 2);
     }
 }
