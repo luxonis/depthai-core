@@ -227,7 +227,7 @@ void PipelineImplHelper::finishHolisticRecordAndReplay(PipelineImpl* pipeline) {
             packHolisticRecording(pipeline);
         }
         if(!pipeline->replayScratch.empty()) {
-            pipeline->waitForReplayNodes();  // Closes the files after a failed start(): Windows does not remove open files
+            pipeline->releaseHostReplayNodes();
             Logging::getInstance().logger.info("Record and Replay: Removing temporary files");
             std::error_code error;
             std::filesystem::remove_all(pipeline->replayScratch, error);

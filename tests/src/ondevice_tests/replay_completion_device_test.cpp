@@ -145,3 +145,19 @@ TEST_CASE("Device replay honors loop and stop-at-end policies", "[replay][comple
     pipeline.wait();
     REQUIRE_FALSE(pipeline.isRunning());
 }
+
+TEST_CASE("Device replay completion stops a pipeline with an endless Script node", "[replay][completion][rvc4]") {
+    auto device = record_test::openFirst(dai::Platform::RVC4);
+    if(!device) SKIP("No RVC4 connected");
+    replaytest::Directory files;
+    const auto source = writeSource(files.path, false, 1);
+    dai::Pipeline pipeline(device);
+    auto queue = addReplay(pipeline, source, false);
+    auto script = pipeline.create<dai::node::Script>();
+    script->setScript("import time\nwhile True:\n    time.sleep(0.2)\n");
+    pipeline.start();
+    const auto start = std::chrono::steady_clock::now();
+    auto completion = std::async(std::launch::async, [&] { pipeline.wait(); });
+    requireCompleted(pipeline, device, completion, start + 5s);
+    std::cout << "endlessScriptWaitMs=" << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count() << '\n';
+}
