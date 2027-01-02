@@ -389,12 +389,8 @@ void ImageAlign::run() {
             auto blockEvent = this->inputBlockEvent();
 
             inputImg = input.get<ImgFrame>();
-            auto newInputAlignToImg = inputAlignTo.tryGet<ImgFrame>();
-            if(newInputAlignToImg) {
-                inputAlignToImg = newInputAlignToImg;
-            } else if(!inputAlignToImg) {
-                inputAlignToImg = inputAlignTo.get<ImgFrame>();
-            }
+            auto newInputAlignToImg = inputAlignToImg && !inputAlignTo.getWaitForMessage() ? inputAlignTo.tryGet<ImgFrame>() : inputAlignTo.get<ImgFrame>();
+            if(newInputAlignToImg) inputAlignToImg = newInputAlignToImg;
 
             if(!hasValidIntrinsics(inputImg->transformation.getIntrinsicMatrix())
                || !hasValidIntrinsics(inputAlignToImg->transformation.getIntrinsicMatrix())) {

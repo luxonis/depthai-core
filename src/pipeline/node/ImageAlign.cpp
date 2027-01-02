@@ -276,12 +276,8 @@ void ImageAlign::run() {
             auto blockEvent = this->inputBlockEvent();
 
             inputImg = input.get<ImgFrame>();
-            auto newInputAlignToImg = inputAlignTo.tryGet<ImgFrame>();  // Non-blocking: a slower inputAlignTo must not stall the main input
-            if(newInputAlignToImg) {
-                inputAlignToImg = newInputAlignToImg;
-            } else if(inputAlignToImg == nullptr) {
-                inputAlignToImg = inputAlignTo.get<ImgFrame>();
-            }
+            auto newInputAlignToImg = inputAlignToImg && !inputAlignTo.getWaitForMessage() ? inputAlignTo.tryGet<ImgFrame>() : inputAlignTo.get<ImgFrame>();
+            if(newInputAlignToImg) inputAlignToImg = newInputAlignToImg;
 
             const ImageAlignInputState currentInputs{inputImg->transformation,
                                                      inputAlignToImg->transformation,

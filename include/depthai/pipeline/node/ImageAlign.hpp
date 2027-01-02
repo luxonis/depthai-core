@@ -56,9 +56,11 @@ class ImageAlign : public DeviceNodeCRTP<DeviceNode, ImageAlign, ImageAlignPrope
 
     /**
      * Input align to message.
-     * Default queue is non-blocking with size 1.
+     * Default queue is non-blocking with size 1. Only the first message is waited for;
+     * after that the newest message is used, or the previous one if none arrived.
+     * With setWaitForMessage(true), each input frame waits for a new message on host and RVC4; RVC2 always uses the newest message.
      */
-    Input inputAlignTo{*this, {"inputAlignTo", DEFAULT_GROUP, false, 1, {{DatatypeEnum::ImgFrame, false}}, true}};
+    Input inputAlignTo{*this, {"inputAlignTo", DEFAULT_GROUP, false, 1, {{DatatypeEnum::ImgFrame, false}}, false}};
 
     /**
      * Outputs ImgFrame message that is aligned to inputAlignTo.
