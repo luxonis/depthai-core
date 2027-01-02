@@ -368,6 +368,7 @@ void StereoDepth::_ThreadStereo(const WorkerScope& workers) {
         extendedMode ? std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, pyrImg.GetMinPyrImgBytes()) : nullptr;
     std::shared_ptr<Pool<ImgFrame>> pyrFrameRightPool =
         extendedMode ? std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, pyrImg.GetMinPyrImgBytes()) : nullptr;
+    const bool extendedModeAvailable = extendedMode;
 
     StereoConfig stereoConfig(properties.initialConfig);
     auto err = stereoDepth.Config(stereoConfig);
@@ -442,7 +443,7 @@ void StereoDepth::_ThreadStereo(const WorkerScope& workers) {
             pConfig = inputConfig.tryGet<StereoDepthConfig>();
         }
 
-        if(pConfig && !extendedMode && pConfig->algorithmControl.enableExtended) {
+        if(pConfig && !extendedModeAvailable && pConfig->algorithmControl.enableExtended) {
             logger->error("Extended mode runtime config is not yet supported! The whole StereoDepthConfig message is ignored.");
             pConfig = nullptr;
         }
