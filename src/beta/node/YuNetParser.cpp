@@ -205,14 +205,6 @@ std::vector<std::string> YuNetParser::getLabelNames() const {
     return properties.labelNames;
 }
 
-void YuNetParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool YuNetParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void YuNetParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");

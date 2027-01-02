@@ -107,14 +107,6 @@ std::string RegressionParser::getOutputLayerName() const {
     return properties.outputLayerName;
 }
 
-void RegressionParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool RegressionParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void RegressionParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");

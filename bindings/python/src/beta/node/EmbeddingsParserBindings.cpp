@@ -30,6 +30,6 @@ void bind_beta_embeddingsparser(pybind11::module& m, void* pCallstack) {
         .def(
             "setOutputLayerName", &EmbeddingsParser::setOutputLayerName, py::arg("outputLayerName"), DOC(dai, beta, node, EmbeddingsParser, setOutputLayerName))
         .def("getOutputLayerName", &EmbeddingsParser::getOutputLayerName, DOC(dai, beta, node, EmbeddingsParser, getOutputLayerName))
-        .def("setRunOnHost", &EmbeddingsParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, EmbeddingsParser, setRunOnHost))
-        .def("runOnHost", &EmbeddingsParser::runOnHost, DOC(dai, beta, node, EmbeddingsParser, runOnHost));
+        .def("setRunOnHost", &EmbeddingsParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &EmbeddingsParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 }

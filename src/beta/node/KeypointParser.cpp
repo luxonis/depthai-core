@@ -139,14 +139,6 @@ std::vector<Edge> KeypointParser::getEdges() const {
     return properties.edges;
 }
 
-void KeypointParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool KeypointParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void KeypointParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");

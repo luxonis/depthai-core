@@ -54,8 +54,8 @@ void bind_beta_yunetparser(pybind11::module& m, void* pCallstack) {
         .def("getInputSize", &YuNetParser::getInputSize, DOC(dai, beta, node, YuNetParser, getInputSize))
         .def("setLabelNames", &YuNetParser::setLabelNames, py::arg("labelNames"), DOC(dai, beta, node, YuNetParser, setLabelNames))
         .def("getLabelNames", &YuNetParser::getLabelNames, DOC(dai, beta, node, YuNetParser, getLabelNames))
-        .def("setRunOnHost", &YuNetParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, YuNetParser, setRunOnHost))
-        .def("runOnHost", &YuNetParser::runOnHost, DOC(dai, beta, node, YuNetParser, runOnHost));
+        .def("setRunOnHost", &YuNetParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &YuNetParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     yunetParser.attr("Properties") = yunetParserProperties;
 }

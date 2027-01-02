@@ -101,14 +101,6 @@ bool ClassificationParser::getSoftmax() const {
     return properties.isSoftmax;
 }
 
-void ClassificationParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool ClassificationParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void ClassificationParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");

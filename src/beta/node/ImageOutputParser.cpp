@@ -148,14 +148,6 @@ bool ImageOutputParser::getBGROutput() const {
     return properties.outputIsBGR;
 }
 
-void ImageOutputParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool ImageOutputParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void ImageOutputParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");

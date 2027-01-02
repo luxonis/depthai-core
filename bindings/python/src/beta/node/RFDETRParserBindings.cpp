@@ -48,8 +48,8 @@ void bind_beta_rfdetrparser(pybind11::module& m, void* pCallstack) {
         .def("getOutputLayerNames", &RFDETRParser::getOutputLayerNames, DOC(dai, beta, node, RFDETRParser, getOutputLayerNames))
         .def("setInputSize", &RFDETRParser::setInputSize, py::arg("width"), py::arg("height"), DOC(dai, beta, node, RFDETRParser, setInputSize))
         .def("getInputSize", &RFDETRParser::getInputSize, DOC(dai, beta, node, RFDETRParser, getInputSize))
-        .def("setRunOnHost", &RFDETRParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, RFDETRParser, setRunOnHost))
-        .def("runOnHost", &RFDETRParser::runOnHost, DOC(dai, beta, node, RFDETRParser, runOnHost));
+        .def("setRunOnHost", &RFDETRParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &RFDETRParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     rfdetrParser.attr("Properties") = rfdetrParserProperties;
 }

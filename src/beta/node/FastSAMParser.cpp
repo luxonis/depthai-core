@@ -247,14 +247,6 @@ std::string FastSAMParser::getProtosOutput() const {
     return properties.protosOutput;
 }
 
-void FastSAMParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool FastSAMParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void FastSAMParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");

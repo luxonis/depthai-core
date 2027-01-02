@@ -149,14 +149,6 @@ std::vector<std::string> MPPalmDetectionParser::getLabelNames() const {
     return properties.labelNames;
 }
 
-void MPPalmDetectionParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool MPPalmDetectionParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void MPPalmDetectionParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");

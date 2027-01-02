@@ -160,14 +160,6 @@ bool ClassificationSequenceParser::getConcatenateClasses() const {
     return initialConfig->getConcatenateClasses();
 }
 
-void ClassificationSequenceParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool ClassificationSequenceParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void ClassificationSequenceParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");

@@ -54,8 +54,8 @@ void bind_beta_pptextdetectionparser(pybind11::module& m, void* pCallstack) {
              py::arg("maxDetections"),
              DOC(dai, beta, node, PPTextDetectionParser, setMaxDetections))
         .def("getMaxDetections", &PPTextDetectionParser::getMaxDetections, DOC(dai, beta, node, PPTextDetectionParser, getMaxDetections))
-        .def("setRunOnHost", &PPTextDetectionParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, PPTextDetectionParser, setRunOnHost))
-        .def("runOnHost", &PPTextDetectionParser::runOnHost, DOC(dai, beta, node, PPTextDetectionParser, runOnHost));
+        .def("setRunOnHost", &PPTextDetectionParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &PPTextDetectionParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     ppTextDetectionParser.attr("Properties") = ppTextDetectionParserProperties;
 }

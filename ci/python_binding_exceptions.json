@@ -215,6 +215,7 @@
   "dai::StreamMessageParser::parseMessage(std::vector<uint8_t>)": "Internal XLink packet reassembly; transfers ownership of serialized transport bytes. Python receives parsed messages through queues and does not expose StreamMessageParser.",
   "dai::SyncConfig::getDatatype()const": "Already exposed through the inherited ADatatype.getDatatype binding with virtual dispatch; the checker does not resolve inheritance.",
   "dai::SyncConfig::serialize(std::vector<std::uint8_t>&,DatatypeEnum&)const": "Internal transport serialization hook; intentionally C++ only.",
+  "dai::beta::BetaNode::runOnHost()const": "Already exposed through the inherited Node.runOnHost binding and on each derived beta parser; BetaNode is not bound separately and the checker does not resolve inheritance.",
   "dai::beta::LocalCalibrationOrigin": "Internal host/firmware local-origin validation contract for multi-device calibration; Python gets the same check through Pipeline.setMultiDeviceCalibration.",
   "dai::beta::LocalCalibrationOrigin::available": "Internal host/firmware local-origin validation contract for multi-device calibration; Python gets the same check through Pipeline.setMultiDeviceCalibration.",
   "dai::beta::LocalCalibrationOrigin::hasSocket": "Internal host/firmware local-origin validation contract for multi-device calibration; Python gets the same check through Pipeline.setMultiDeviceCalibration.",

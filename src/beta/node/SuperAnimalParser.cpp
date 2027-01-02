@@ -147,14 +147,6 @@ std::vector<Edge> SuperAnimalParser::getEdges() const {
     return properties.edges;
 }
 
-void SuperAnimalParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool SuperAnimalParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void SuperAnimalParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");

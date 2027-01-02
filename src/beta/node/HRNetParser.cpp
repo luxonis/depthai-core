@@ -123,14 +123,6 @@ std::vector<Edge> HRNetParser::getEdges() const {
     return properties.edges;
 }
 
-void HRNetParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool HRNetParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void HRNetParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");

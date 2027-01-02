@@ -6,6 +6,14 @@
 namespace dai {
 namespace beta {
 
+void BetaNode::setRunOnHost(bool runOnHost) {
+    runOnHostVar = runOnHost;
+}
+
+bool BetaNode::runOnHost() const {
+    return getDevice() == nullptr || runOnHostVar;
+}
+
 void BetaNode::buildStage1() {
     auto device = getDevice();
     if(device && device->getPlatform() == Platform::RVC2 && !runOnHost()) {

@@ -72,14 +72,6 @@ std::string EmbeddingsParser::getOutputLayerName() const {
     return properties.outputLayerName;
 }
 
-void EmbeddingsParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool EmbeddingsParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void EmbeddingsParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");

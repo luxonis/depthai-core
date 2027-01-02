@@ -34,6 +34,6 @@ void bind_beta_imageoutputparser(pybind11::module& m, void* pCallstack) {
         .def("getOutputLayerName", &ImageOutputParser::getOutputLayerName, DOC(dai, beta, node, ImageOutputParser, getOutputLayerName))
         .def("setBGROutput", &ImageOutputParser::setBGROutput, py::arg("outputIsBGR") = true, DOC(dai, beta, node, ImageOutputParser, setBGROutput))
         .def("getBGROutput", &ImageOutputParser::getBGROutput, DOC(dai, beta, node, ImageOutputParser, getBGROutput))
-        .def("setRunOnHost", &ImageOutputParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, ImageOutputParser, setRunOnHost))
-        .def("runOnHost", &ImageOutputParser::runOnHost, DOC(dai, beta, node, ImageOutputParser, runOnHost));
+        .def("setRunOnHost", &ImageOutputParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &ImageOutputParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 }

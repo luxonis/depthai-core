@@ -121,14 +121,6 @@ int PPTextDetectionParser::getMaxDetections() const {
     return initialConfig->getMaxDetections();
 }
 
-void PPTextDetectionParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool PPTextDetectionParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void PPTextDetectionParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");

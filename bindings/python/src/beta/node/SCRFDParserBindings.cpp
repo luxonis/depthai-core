@@ -54,8 +54,8 @@ void bind_beta_scrfdparser(pybind11::module& m, void* pCallstack) {
         .def("getNumAnchors", &SCRFDParser::getNumAnchors, DOC(dai, beta, node, SCRFDParser, getNumAnchors))
         .def("setLabelNames", &SCRFDParser::setLabelNames, py::arg("labelNames"), DOC(dai, beta, node, SCRFDParser, setLabelNames))
         .def("getLabelNames", &SCRFDParser::getLabelNames, DOC(dai, beta, node, SCRFDParser, getLabelNames))
-        .def("setRunOnHost", &SCRFDParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, SCRFDParser, setRunOnHost))
-        .def("runOnHost", &SCRFDParser::runOnHost, DOC(dai, beta, node, SCRFDParser, runOnHost));
+        .def("setRunOnHost", &SCRFDParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &SCRFDParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     scrfdParser.attr("Properties") = scrfdParserProperties;
 }

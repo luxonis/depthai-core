@@ -70,9 +70,8 @@ void bind_beta_classificationsequenceparser(pybind11::module& m, void* pCallstac
         .def("getConcatenateClasses",
              &ClassificationSequenceParser::getConcatenateClasses,
              DOC(dai, beta, node, ClassificationSequenceParser, getConcatenateClasses))
-        .def(
-            "setRunOnHost", &ClassificationSequenceParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, ClassificationSequenceParser, setRunOnHost))
-        .def("runOnHost", &ClassificationSequenceParser::runOnHost, DOC(dai, beta, node, ClassificationSequenceParser, runOnHost));
+        .def("setRunOnHost", &ClassificationSequenceParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &ClassificationSequenceParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     classificationSequenceParser.attr("Properties") = properties;
 }
