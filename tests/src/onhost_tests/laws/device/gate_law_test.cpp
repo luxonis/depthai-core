@@ -1,5 +1,7 @@
 #include <httplib.h>
 
+#include <algorithm>
+
 #include "../../../helpers/fake_helpers.hpp"
 #include "depthai/build/version.hpp"
 
@@ -12,6 +14,7 @@ struct FakeGate {
     bool hasFirmware = true;
     int destroyedPolls = 0;
     int number = 0;
+    size_t largeCrashSize = 0;
 
     FakeGate() {
         camera.state = X_LINK_GATE;
@@ -33,7 +36,7 @@ struct FakeGate {
             std::lock_guard<std::mutex> lock(mutex);
             add(r);
             if(r.matches[1] != "s" + std::to_string(number)) return a.status = 404, a.set_content("no such session", "text/plain");
-            if(r.matches[2] == "fwp") upload = r.get_file_value("file").content;
+            if(r.matches[2] == "fwp") upload = r.form.get_file("file").content;
             if(r.matches[2] == "start" && !startError.empty()) return a.status = 500, a.set_content(startError + " \r\n", "text/plain");
             if(r.matches[2] == "start") state = "RUNNING";
             if(r.matches[2] == "destroy") state = "DESTROYED";
@@ -48,6 +51,18 @@ struct FakeGate {
         server.Get(sessions + "/([^/]+)/core_dump", [=](const httplib::Request& r, httplib::Response& a) {
             std::lock_guard<std::mutex> lock(mutex);
             add(r);
+            if(largeCrashSize > 0) {
+                a.set_header("X-Filename", "large_crash.tar.gz");
+                const size_t total = largeCrashSize;
+                a.set_content_provider(total, "application/octet-stream", [total](size_t offset, size_t length, httplib::DataSink& sink) {
+                    const size_t chunk = std::min(length, total - offset);
+                    std::string buf(chunk, static_cast<char>(0x5A));
+                    if(offset == 0 && !buf.empty()) buf.front() = static_cast<char>(0xA5);
+                    if(offset + chunk == total && !buf.empty()) buf.back() = static_cast<char>(0x3C);
+                    return sink.write(buf.data(), buf.size());
+                });
+                return;
+            }
             if(crash.empty()) return a.status = 404, a.set_content("no dump", "text/plain");
             a.set_header("X-Filename", "crash.tar.gz");
             a.set_content(crash, "application/octet-stream");
@@ -151,4 +166,20 @@ TEST_CASE("the gate gives the crash dump of the session when it is new enough an
     CHECK_FALSE(dump().data.empty());
     gate.crash = "";
     CHECK(dump().data.empty());
+}
+
+TEST_CASE("the gate downloads crash dumps larger than 100 MB") {
+    FakeGate gate;
+    constexpr size_t size = size_t{105} * 1024 * 1024;
+    gate.largeCrashSize = size;
+    dai::Device device(gate.camera.info());
+    auto d = device.getCrashDump();
+    REQUIRE(d != nullptr);
+    const auto* dump = dynamic_cast<const dai::CrashDumpRVC4*>(d.get());
+    REQUIRE(dump != nullptr);
+    CHECK(dump->filename == "large_crash.tar.gz");
+    REQUIRE(dump->data.size() == size);
+    CHECK(dump->data.front() == 0xA5);
+    CHECK(dump->data[size / 2] == 0x5A);
+    CHECK(dump->data.back() == 0x3C);
 }

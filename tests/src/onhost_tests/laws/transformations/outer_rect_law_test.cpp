@@ -41,6 +41,10 @@ bool isLikeOpenCv(const std::vector<cv::Point2f>& in) {
     for(const auto& p : in) pts.push_back({p.x, p.y});
     const auto rect = dai::impl::getOuterRotatedRect(pts);
     auto expected = in.empty() ? cv::RotatedRect() : cv::minAreaRect(in);
+    while(expected.angle < 0) {
+        expected.angle += 90;
+        std::swap(expected.size.width, expected.size.height);
+    }
     while(expected.angle >= 90) {
         expected.angle -= 90;
         std::swap(expected.size.width, expected.size.height);

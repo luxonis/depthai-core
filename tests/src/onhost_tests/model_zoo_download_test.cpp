@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <map>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <system_error>
@@ -29,7 +30,9 @@ struct ModelServer {
     ModelServer(const std::string& modelRoute, bool interruptFirstDownload, const httplib::Params& expectedParams = {}) {
         server.Get("/health", [](const httplib::Request&, httplib::Response& response) { response.set_content("ok", "text/plain"); });
         server.Get("/download", [this, modelRoute, expectedParams](const httplib::Request& request, httplib::Response& response) {
-            if(!expectedParams.empty() && request.params != expectedParams) {
+            using OrderedParams = std::multimap<std::string, std::string>;
+            if(!expectedParams.empty()
+               && OrderedParams(request.params.begin(), request.params.end()) != OrderedParams(expectedParams.begin(), expectedParams.end())) {
                 response.status = 400;
                 response.set_content("Unexpected query parameters in " + request.target, "text/plain");
                 return;

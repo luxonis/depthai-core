@@ -76,6 +76,9 @@ VCPKG_LICENSE_OVERRIDES = {
     "mp4v2": "MPL-1.1",
     "pybind11": "BSD-3-Clause",
 }
+VCPKG_NOTICE_FILES = {
+    "libarchive": {"files": ("COPYING", "archive_blake2.h"), "keep": "COPYING"},
+}
 
 EXCLUDED_SUBMODULE_PATHS = {
     "vcpkg": "Package manager; the packages that it builds are collected from the vcpkg install tree.",
@@ -245,6 +248,18 @@ def read_notice_file(path: Path) -> str:
         if match:
             return match.group(1)
     return text
+
+
+def select_notice_file(text: str, package: str, files: tuple[str, ...], keep: str) -> str:
+    """One file of a copyright file that vcpkg_install_copyright joined from several files."""
+    labels = "|".join(re.escape(name) for name in files)
+    parts = re.split(rf"^({labels}):\n\n", text, flags=re.M)
+    if parts[0].strip() or parts[1::2] != list(files):
+        raise ValueError(
+            f"The copyright file of {package} is not {', '.join(files)} joined by vcpkg_install_copyright. "
+            "Update VCPKG_NOTICE_FILES in device/rvc4/utility_scripts/generate_third_party_licenses.py."
+        )
+    return dict(zip(parts[1::2], parts[2::2]))[keep].rstrip("\n") + "\n"
 
 
 def find_third_party_gaps(repo_root: Path) -> list[str]:
@@ -444,6 +459,8 @@ def build_package_entry(
     license_concluded = normalize_license_field(raw_license_concluded)
     license_declared = normalize_license_field(raw_license_declared)
     notice_text = read_notice_text(notice_path)
+    if notice_text and share_dir.name in VCPKG_NOTICE_FILES:
+        notice_text = select_notice_file(notice_text, share_dir.name, **VCPKG_NOTICE_FILES[share_dir.name])
     license_expression = (
         VCPKG_LICENSE_OVERRIDES.get(share_dir.name)
         or license_concluded

@@ -6,10 +6,12 @@ vcpkg_from_github(
     HEAD_REF master
     PATCHES
         opengl.patch
+        eigen5.patch
 )
 
 string(COMPARE EQUAL "${VCPKG_LIBRARY_LINKAGE}" "dynamic" BUILD_LGPL_SHARED_LIBS)
 file(REMOVE "${SOURCE_PATH}/cmake_modules/FindBLAS.cmake")
+file(REMOVE "${SOURCE_PATH}/cmake_modules/FindEigen3.cmake")
 
 # Without /proc/cpuinfo (macOS), g2o enables every SSE flag. Newer Apple clang
 # rejects these flags on arm64, so turn them off for non-x86 targets.

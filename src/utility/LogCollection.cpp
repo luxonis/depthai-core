@@ -100,7 +100,7 @@ std::string calculateSHA1(const std::string& input) {
 #ifdef DEPTHAI_ENABLE_CURL
 constexpr std::chrono::milliseconds UPLOAD_CONNECT_TIMEOUT{std::chrono::seconds(10)};
 constexpr std::int32_t UPLOAD_LOW_SPEED_LIMIT_BYTES_PER_SEC = 1000;
-constexpr std::int32_t UPLOAD_LOW_SPEED_TIME_SEC = 30;
+constexpr std::chrono::seconds UPLOAD_LOW_SPEED_TIME{30};
 
 bool sendLogsToServer(const std::optional<FileWithSHA1>& pipelineData, const std::optional<FileWithSHA1>& crashDumpData, const dai::DeviceInfo& deviceInfo) {
     (void)deviceInfo;
@@ -130,7 +130,7 @@ bool sendLogsToServer(const std::optional<FileWithSHA1>& pipelineData, const std
     auto response = cpr::Post(cpr::Url{LOG_ENDPOINT},
                               multipart,
                               cpr::ConnectTimeout{UPLOAD_CONNECT_TIMEOUT},
-                              cpr::LowSpeed{UPLOAD_LOW_SPEED_LIMIT_BYTES_PER_SEC, UPLOAD_LOW_SPEED_TIME_SEC});
+                              cpr::LowSpeed{UPLOAD_LOW_SPEED_LIMIT_BYTES_PER_SEC, UPLOAD_LOW_SPEED_TIME});
     if(response.status_code != 200) {
         logger::info("Failed to send logs, status code: {}, {}", response.status_code, response.text);
         return false;

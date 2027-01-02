@@ -32,7 +32,7 @@
                     throw std::runtime_error("Failed to get protobuf descriptor");           \
                 }                                                                            \
                 ProtoSerializable::SchemaPair schemaPair;                                    \
-                schemaPair.schemaName = descriptor->full_name();                             \
+                schemaPair.schemaName = std::string(descriptor->full_name());                \
                 schemaPair.schema = serializeFdSet(descriptor);                              \
                 return schemaPair;                                                           \
             }();                                                                             \
@@ -61,8 +61,7 @@ static std::string serializeFdSet(const google::protobuf::Descriptor* toplevelDe
         next->CopyTo(fdSet.add_file());
         for(int i = 0; i < next->dependency_count(); ++i) {
             const auto& dep = next->dependency(i);
-            if(seenDependencies.find(dep->name()) == seenDependencies.end()) {
-                seenDependencies.insert(dep->name());
+            if(seenDependencies.insert(std::string(dep->name())).second) {
                 toAdd.push(dep);
             }
         }
@@ -75,7 +74,9 @@ std::vector<std::uint8_t> serializeProto(std::unique_ptr<google::protobuf::Messa
     std::vector<std::uint8_t> buffer(nbytes);
 
     if(nbytes > 0) {  // buffer.data() can be NULL when nbytes is 0
-        protoMessage->SerializeToArray(buffer.data(), nbytes);
+        if(!protoMessage->SerializeToArray(buffer.data(), static_cast<int>(nbytes))) {
+            throw std::runtime_error("Failed to serialize protobuf message");
+        }
     }
 
     return buffer;

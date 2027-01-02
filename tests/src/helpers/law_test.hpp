@@ -71,6 +71,7 @@ inline cv::Mat randomImage(Rand& r, int w, int h, int type = CV_8UC1) {
     return m;
 }
 inline double maxAbs(const cv::Mat& a, const cv::Mat& b) {
+    if(a.empty() && b.empty()) return 0;
     return cv::norm(a, b, cv::NORM_INF);
 }
 inline std::shared_ptr<dai::ImgFrame> frameOf(const cv::Mat& m, dai::ImgFrame::Type type = dai::ImgFrame::Type::GRAY8) {
