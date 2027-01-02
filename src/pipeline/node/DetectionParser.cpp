@@ -399,6 +399,7 @@ float DetectionParser::getConfidenceThreshold() const {
 
 void DetectionParser::setNumClasses(const int numClasses) {
     properties.parser.classes = numClasses;
+    properties.parser.classNames.reset();
 }
 
 void DetectionParser::setCoordinateSize(const int coordinates) {
