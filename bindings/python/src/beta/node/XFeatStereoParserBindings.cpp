@@ -65,8 +65,8 @@ void bind_beta_xfeatstereoparser(pybind11::module& m, void* pCallstack) {
         .def("getInputSize", &XFeatStereoParser::getInputSize, DOC(dai, beta, node, XFeatStereoParser, getInputSize))
         .def("setMaxKeypoints", &XFeatStereoParser::setMaxKeypoints, py::arg("maxKeypoints"), DOC(dai, beta, node, XFeatStereoParser, setMaxKeypoints))
         .def("getMaxKeypoints", &XFeatStereoParser::getMaxKeypoints, DOC(dai, beta, node, XFeatStereoParser, getMaxKeypoints))
-        .def("setRunOnHost", &XFeatStereoParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, XFeatStereoParser, setRunOnHost))
-        .def("runOnHost", &XFeatStereoParser::runOnHost, DOC(dai, beta, node, XFeatStereoParser, runOnHost));
+        .def("setRunOnHost", &XFeatStereoParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &XFeatStereoParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     xfeatStereoParser.attr("Properties") = properties;
 }

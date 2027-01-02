@@ -27,6 +27,6 @@ void bind_beta_regressionparser(pybind11::module& m, void* pCallstack) {
         .def(
             "setOutputLayerName", &RegressionParser::setOutputLayerName, py::arg("outputLayerName"), DOC(dai, beta, node, RegressionParser, setOutputLayerName))
         .def("getOutputLayerName", &RegressionParser::getOutputLayerName, DOC(dai, beta, node, RegressionParser, getOutputLayerName))
-        .def("setRunOnHost", &RegressionParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, RegressionParser, setRunOnHost))
-        .def("runOnHost", &RegressionParser::runOnHost, DOC(dai, beta, node, RegressionParser, runOnHost));
+        .def("setRunOnHost", &RegressionParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &RegressionParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 }

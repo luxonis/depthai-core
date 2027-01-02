@@ -35,8 +35,8 @@ void bind_beta_mapoutputparser(pybind11::module& m, void* pCallstack) {
         .def("getOutputLayerName", &MapOutputParser::getOutputLayerName, DOC(dai, beta, node, MapOutputParser, getOutputLayerName))
         .def("setMinMaxScaling", &MapOutputParser::setMinMaxScaling, py::arg("minMaxScaling") = true, DOC(dai, beta, node, MapOutputParser, setMinMaxScaling))
         .def("getMinMaxScaling", &MapOutputParser::getMinMaxScaling, DOC(dai, beta, node, MapOutputParser, getMinMaxScaling))
-        .def("setRunOnHost", &MapOutputParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, MapOutputParser, setRunOnHost))
-        .def("runOnHost", &MapOutputParser::runOnHost, DOC(dai, beta, node, MapOutputParser, runOnHost));
+        .def("setRunOnHost", &MapOutputParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &MapOutputParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     mapOutputParser.attr("Properties") = properties;
 }

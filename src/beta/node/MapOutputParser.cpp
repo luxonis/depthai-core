@@ -147,14 +147,6 @@ bool MapOutputParser::getMinMaxScaling() const {
     return initialConfig->getMinMaxScaling();
 }
 
-void MapOutputParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool MapOutputParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void MapOutputParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");

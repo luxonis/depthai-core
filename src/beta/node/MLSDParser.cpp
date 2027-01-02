@@ -152,14 +152,6 @@ std::pair<std::uint32_t, std::uint32_t> MLSDParser::getInputSize() const {
     return properties.inputSize;
 }
 
-void MLSDParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool MLSDParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void MLSDParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");

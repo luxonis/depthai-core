@@ -33,6 +33,6 @@ void bind_beta_classificationparser(pybind11::module& m, void* pCallstack) {
         .def("getClasses", &ClassificationParser::getClasses, DOC(dai, beta, node, ClassificationParser, getClasses))
         .def("setSoftmax", &ClassificationParser::setSoftmax, py::arg("isSoftmax"), DOC(dai, beta, node, ClassificationParser, setSoftmax))
         .def("getSoftmax", &ClassificationParser::getSoftmax, DOC(dai, beta, node, ClassificationParser, getSoftmax))
-        .def("setRunOnHost", &ClassificationParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, ClassificationParser, setRunOnHost))
-        .def("runOnHost", &ClassificationParser::runOnHost, DOC(dai, beta, node, ClassificationParser, runOnHost));
+        .def("setRunOnHost", &ClassificationParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &ClassificationParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 }

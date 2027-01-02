@@ -137,14 +137,6 @@ std::optional<std::pair<std::uint32_t, std::uint32_t>> LaneDetectionParser::getI
     return properties.inputSize;
 }
 
-void LaneDetectionParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool LaneDetectionParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void LaneDetectionParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");

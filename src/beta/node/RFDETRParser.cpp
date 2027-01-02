@@ -151,14 +151,6 @@ std::optional<std::pair<std::uint32_t, std::uint32_t>> RFDETRParser::getInputSiz
     return properties.inputSize;
 }
 
-void RFDETRParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool RFDETRParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void RFDETRParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");

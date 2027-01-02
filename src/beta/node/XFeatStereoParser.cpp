@@ -139,14 +139,6 @@ int XFeatStereoParser::getMaxKeypoints() const {
     return initialConfig->getMaxKeypoints();
 }
 
-void XFeatStereoParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool XFeatStereoParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void XFeatStereoParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");

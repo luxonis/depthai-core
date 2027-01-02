@@ -149,14 +149,6 @@ void XFeatMonoParser::setTrigger() {
     trigger = true;
 }
 
-void XFeatMonoParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool XFeatMonoParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void XFeatMonoParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");

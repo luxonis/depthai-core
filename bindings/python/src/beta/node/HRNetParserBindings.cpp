@@ -41,8 +41,8 @@ void bind_beta_hrnetparser(pybind11::module& m, void* pCallstack) {
         .def("getLabelNames", &HRNetParser::getLabelNames, DOC(dai, beta, node, HRNetParser, getLabelNames))
         .def("setEdges", &HRNetParser::setEdges, py::arg("edges"), DOC(dai, beta, node, HRNetParser, setEdges))
         .def("getEdges", &HRNetParser::getEdges, DOC(dai, beta, node, HRNetParser, getEdges))
-        .def("setRunOnHost", &HRNetParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, HRNetParser, setRunOnHost))
-        .def("runOnHost", &HRNetParser::runOnHost, DOC(dai, beta, node, HRNetParser, runOnHost));
+        .def("setRunOnHost", &HRNetParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &HRNetParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     hrnetParser.attr("Properties") = properties;
 }

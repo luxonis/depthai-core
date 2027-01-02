@@ -193,14 +193,6 @@ std::vector<std::string> SCRFDParser::getLabelNames() const {
     return properties.labelNames;
 }
 
-void SCRFDParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool SCRFDParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void SCRFDParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");

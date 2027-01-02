@@ -45,8 +45,8 @@ void bind_beta_mlsdparser(pybind11::module& m, void* pCallstack) {
         .def("getDistanceThreshold", &MLSDParser::getDistanceThreshold, DOC(dai, beta, node, MLSDParser, getDistanceThreshold))
         .def("setInputSize", &MLSDParser::setInputSize, py::arg("width"), py::arg("height"), DOC(dai, beta, node, MLSDParser, setInputSize))
         .def("getInputSize", &MLSDParser::getInputSize, DOC(dai, beta, node, MLSDParser, getInputSize))
-        .def("setRunOnHost", &MLSDParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, MLSDParser, setRunOnHost))
-        .def("runOnHost", &MLSDParser::runOnHost, DOC(dai, beta, node, MLSDParser, runOnHost));
+        .def("setRunOnHost", &MLSDParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &MLSDParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     mlsdParser.attr("Properties") = properties;
 }
