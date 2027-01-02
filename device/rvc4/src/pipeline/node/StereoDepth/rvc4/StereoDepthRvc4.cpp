@@ -329,7 +329,10 @@ void StereoDepth::combineDispMaps(std::shared_ptr<dai::ImgFrame>& disparityFrame
     imgproc::combineLevels(u16View(*disparityFrame, width, height), u16View(*disparityFrameDs, lowWidth, (height + 1) / 2), maxDisp);
 }
 
-void StereoDepth::disparityToDepth(std::shared_ptr<dai::ImgFrame>& disparityFrame, std::shared_ptr<dai::ImgFrame>& depthFrame, int scaleFactor) {
+void StereoDepth::disparityToDepth(std::shared_ptr<dai::ImgFrame>& disparityFrame,
+                                   std::shared_ptr<dai::ImgFrame>& depthFrame,
+                                   float fixedNumerator,
+                                   int scaleFactor) {
     if(disparityFrame->getWidth() != depthFrame->getWidth()) {
         logger->error("Disparity and depth frame width mismatch!");
         return;
@@ -1224,9 +1227,15 @@ void StereoDepth::_ThreadPostProcessing(const WorkerScope& workers) {
                 depthFrame->setType(dai::ImgFrame::Type::RAW16);
                 depthFrame->data->setSize(static_cast<size_t>(depthFrame->getWidth()) * depthFrame->getHeight() * sizeof(uint16_t));
 
+                const auto& control = stereoConfig->algorithmControl;
+                const float unitMultiplier =
+                    control.depthUnit == dai::DepthUnit::CUSTOM ? control.customDepthUnitMultiplier : dai::getLengthUnitMultiplier(control.depthUnit);
+                const auto scale = depthScale.load();
+                const float fixedNumerator = scale.baseline * unitMultiplier * scale.focal;
+
                 auto startTimer = high_resolution_clock::now();
                 if(runPostProcessingOnCPU) {
-                    disparityToDepth(disparityFrame, depthFrame, scaleFactor);
+                    disparityToDepth(disparityFrame, depthFrame, fixedNumerator, scaleFactor);
                 } else {
                     auto inDisparityFrame = AcceleratorMemory::convert(disparityFrame->data);
                     auto outDepthFrame = AcceleratorMemory::convert(depthFrame->data);
@@ -1307,10 +1316,9 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
 
     if(!enableRectification) isVertical = false;
 
-    if(isVertical) {
-        auto tmp = outFrameWidth;
-        outFrameWidth = outFrameHeight;
-        outFrameHeight = tmp;
+    if(isVertical != outFrameTransposed) {
+        std::swap(outFrameWidth, outFrameHeight);
+        outFrameTransposed = isVertical;
     }
 
     std::optional<DistortionRefinement> leftRefinement, rightRefinement;
@@ -1329,29 +1337,26 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
 
     bool userMeshRectification = !!properties.mesh.meshSize;
 
-    autoAlignment = dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_LEFT;
+    auto newAutoAlignment = dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_LEFT;
     if(isCalib) {
         try {
             const auto camATranslationToLeft = calib.getCameraTranslationVector(leftSocket, dai::CameraBoardSocket::CAM_A, false);
             const auto camATranslationToRight = calib.getCameraTranslationVector(rightSocket, dai::CameraBoardSocket::CAM_A, false);
-            autoAlignment = decideAutoAlignmentFromCamAProximity(camATranslationToLeft, camATranslationToRight);
+            newAutoAlignment = decideAutoAlignmentFromCamAProximity(camATranslationToLeft, camATranslationToRight);
         } catch(const std::exception&) {
         }
     }
+    autoAlignment = newAutoAlignment;
 
-    const auto requestedAlignment = resolveEffectiveAlignment(properties.initialConfig.algorithmControl.depthAlign, autoAlignment);
+    const auto requestedAlignment = resolveEffectiveAlignment(properties.initialConfig.algorithmControl.depthAlign, newAutoAlignment);
 
-    alignedSocket = leftSocket;
-    if(usesRightPrimaryAlignment(requestedAlignment)) {
-        alignedSocket = rightSocket;
-    }
+    alignedSocket = usesRightPrimaryAlignment(requestedAlignment) ? rightSocket : leftSocket;
 
     float baseline = 0.075;
     float fov = 71.86;
     float focal = 0;
-    float customMultiplier = 1000.f;
     int baselineIndex = isVertical ? 1 : 0;
-    fixedNumerator = 0;
+    float depthFocal = 0;
 
     if(depthConnected) {
         if(isCalib) {
@@ -1375,12 +1380,7 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
 
                 baselineIndex = std::abs(T[0]) > std::abs(T[1]) ? 0 : 1;
                 focal = intrinsicsMatrix[baselineIndex][baselineIndex];
-                if(initialConfig->algorithmControl.depthUnit == dai::DepthUnit::CUSTOM) {
-                    customMultiplier = initialConfig->algorithmControl.customDepthUnitMultiplier;
-                } else {
-                    customMultiplier = dai::getLengthUnitMultiplier(initialConfig->algorithmControl.depthUnit);
-                }
-                fixedNumerator = baseline * customMultiplier * focal;
+                depthFocal = focal;
 
             } catch(const std::exception& ex) {
                 logger->warn(
@@ -1398,7 +1398,6 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
         logger->debug("Baseline: {}", baseline);
         logger->debug("Fov: {}", fov);
         logger->debug("Focal: {}", focal);
-        logger->debug("FixedNumerator: {}", fixedNumerator);
     }
 
     leftRawGridX.clear();
@@ -1476,9 +1475,8 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
 
             if(depthConnected && isCalib) {
                 focal = targetCamMatrix[baselineIndex][baselineIndex];
-                fixedNumerator = baseline * customMultiplier * focal;
+                depthFocal = focal;
                 logger->debug("Using rectified focal for depth conversion: {}", focal);
-                logger->debug("Updated fixedNumerator after rectification: {}", fixedNumerator);
             }
 
             rectifiedLeftModel = RectifiedModel{R1, targetCamMatrix};
@@ -1594,6 +1592,7 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
 
         outRectifiedFrameSize = warp.getMinOutImgSize();
     }
+    depthScale = {baseline, depthFocal};
 }
 
 void StereoDepth::buildStage1() {

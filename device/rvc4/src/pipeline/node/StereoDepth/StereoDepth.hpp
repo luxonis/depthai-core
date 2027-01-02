@@ -1,6 +1,8 @@
 #pragma once
 #include <stdint.h>
 
+#include <atomic>
+
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/Timestamp.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
@@ -58,7 +60,8 @@ class StereoDepth : public dai::node::StereoDepth {
     bool confidenceMapConnected;
 
     bool enableRectification = false;
-    dai::CameraBoardSocket leftSocket, rightSocket, alignedSocket;
+    dai::CameraBoardSocket leftSocket, rightSocket;
+    std::atomic<dai::CameraBoardSocket> alignedSocket;
 
     uint32_t outDisparityFrameSize;
     uint32_t outConfidenceFrameSize;
@@ -71,6 +74,7 @@ class StereoDepth : public dai::node::StereoDepth {
     uint32_t inWarpHeight;
     uint32_t outFrameWidth;
     uint32_t outFrameHeight;
+    bool outFrameTransposed = false;
 
     void _ThreadWarp(const WorkerScope& workers);
     void _ThreadStereo(const WorkerScope& workers);
@@ -127,15 +131,19 @@ class StereoDepth : public dai::node::StereoDepth {
 
     void combineDispMaps(std::shared_ptr<dai::ImgFrame>& disparityFrame, std::shared_ptr<dai::ImgFrame>& disparityFrameDs, uint16_t maxDisp);
 
-    void disparityToDepth(std::shared_ptr<dai::ImgFrame>& disparityFrame, std::shared_ptr<dai::ImgFrame>& depthFrame, int scaleFactor);
+    void disparityToDepth(std::shared_ptr<dai::ImgFrame>& disparityFrame, std::shared_ptr<dai::ImgFrame>& depthFrame, float fixedNumerator, int scaleFactor);
     std::vector<uint16_t> depthTable;
     std::pair<float, int> depthTableKey{0.f, 0};
 
     std::shared_ptr<detail::FrameMap> reverseMap;
     std::optional<RectifiedModel> rectifiedLeftModel, rectifiedRightModel;
-    float fixedNumerator = 0;
+    struct DepthScale {
+        float baseline = 0;
+        float focal = 0;
+    };
+    std::atomic<DepthScale> depthScale{DepthScale{}};
     bool extendedMode = false;
-    dai::StereoDepthConfig::AlgorithmControl::DepthAlign autoAlignment = dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_LEFT;
+    std::atomic<dai::StereoDepthConfig::AlgorithmControl::DepthAlign> autoAlignment{dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_LEFT};
 };
 
 }  // namespace gate
