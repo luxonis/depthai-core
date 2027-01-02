@@ -33,6 +33,8 @@ std::string getOSVersion();
 std::filesystem::path getDaiCacheDir();
 
 std::filesystem::path getTempPath();
+std::vector<std::uint8_t> readBinaryFile(const std::filesystem::path& path);
+std::vector<std::uint8_t> readRegularFileExact(const std::filesystem::path& path, std::size_t expectedSize);
 
 bool checkPathExists(const std::filesystem::path& path, bool directory = false);
 

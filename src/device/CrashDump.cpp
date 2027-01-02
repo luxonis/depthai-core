@@ -68,21 +68,6 @@ static void readFromFile(const fs::path& path, std::string& content) {
     }
 }
 
-static void readFromFile(const fs::path& path, std::vector<uint8_t>& data) {
-    std::ifstream in(path, std::ios::binary | std::ios::ate);
-    if(!in) {
-        throw std::ios_base::failure(fmt::format("Failed to open file: {}", path));
-    }
-    auto size = in.tellg();
-    in.seekg(0);
-    data.resize(size);
-    in.read(reinterpret_cast<char*>(data.data()), size);
-    in.close();
-    if(in.fail()) {
-        throw std::ios_base::failure(fmt::format("Failed to read file: {}", path));
-    }
-}
-
 static std::string fromJson(const nlohmann::json& json, const std::string& key, const std::string& defaultValue) {
     if(json.contains(key) && !json[key].is_null()) {
         return json[key].get<std::string>();
@@ -136,8 +121,7 @@ std::vector<uint8_t> CrashDump::toBytes() const {
     TempDirCleanup cleanup{tempPath};
     fs::path tarPath = tempPath / "crashdump.tar";
     toTar(tarPath);
-    std::vector<uint8_t> bytes;
-    readFromFile(tarPath, bytes);
+    auto bytes = platform::readBinaryFile(tarPath);
     fs::remove_all(tempPath);
     return bytes;
 }
@@ -329,7 +313,7 @@ void CrashDumpRVC4::fromTar(const fs::path& tarPath) {
     if(!fs::exists(dataPath)) {
         throw std::runtime_error("Invalid crash dump tar: missing crash_dump.tar.gz");
     }
-    readFromFile(dataPath, data);
+    data = platform::readBinaryFile(dataPath);
 
     fs::remove_all(tempDir);
 }

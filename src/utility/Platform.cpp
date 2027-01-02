@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <limits>
 #include <memory>
 #include <random>
 #include <stdexcept>
@@ -36,6 +39,7 @@
 #endif
 
 #ifndef _WIN32
+    #include <fcntl.h>
     #include <sys/stat.h>
     #include <unistd.h>
 #endif
@@ -326,6 +330,94 @@ std::filesystem::path getTempPath() {
         throw std::runtime_error("Failed to create a unique temporary directory");
     }
     return std::filesystem::path(std::string(tmpName) + '/');
+#endif
+}
+
+std::vector<std::uint8_t> readBinaryFile(const std::filesystem::path& path) {
+    const auto fail = [&path](const std::string& reason) { return std::ios_base::failure(pathToUtf8String(path) + ": " + reason); };
+    std::error_code ec;
+    if(std::filesystem::is_directory(path, ec)) throw fail("is a directory");
+    std::ifstream input(path, std::ios::binary);
+    if(!input) throw fail("could not open binary file");
+    const auto size = std::filesystem::file_size(path, ec);
+    if(!ec && size > 0) {
+        std::vector<std::uint8_t> bytes;
+        if(size > bytes.max_size() || size > static_cast<std::uintmax_t>(std::numeric_limits<std::streamsize>::max())) {
+            throw fail("file too large");
+        }
+        bytes.resize(static_cast<std::size_t>(size));
+        if(!input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) {
+            throw fail("could not read binary file");
+        }
+        return bytes;
+    }
+    std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    if(input.bad()) throw fail("could not read binary file");
+    return bytes;
+}
+
+std::vector<std::uint8_t> readRegularFileExact(const std::filesystem::path& path, std::size_t expectedSize) {
+    const auto fail = [&path](const std::string& reason) { return std::ios_base::failure(pathToUtf8String(path) + ": " + reason); };
+    const auto readExact = [&](auto readChunk) {
+        std::vector<std::uint8_t> bytes;
+        if(expectedSize > bytes.max_size()) throw fail("unexpected file size");
+        bytes.resize(expectedSize);
+        std::size_t totalRead = 0;
+        while(totalRead < expectedSize) {
+            const std::size_t n = readChunk(bytes.data() + totalRead, expectedSize - totalRead);
+            if(n == 0) throw fail("could not read the expected bytes");
+            totalRead += n;
+        }
+        std::uint8_t extra = 0;
+        if(readChunk(&extra, 1) != 0) throw fail("could not read the expected bytes");
+        return bytes;
+    };
+#if defined(_WIN32) || defined(__USE_W32_SOCKETS)
+    const HANDLE handle = CreateFileW(
+        path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if(handle == INVALID_HANDLE_VALUE) {
+        throw fail(std::error_code(static_cast<int>(GetLastError()), std::system_category()).message());
+    }
+    const auto closeHandle = [](HANDLE h) { CloseHandle(h); };
+    std::unique_ptr<void, decltype(closeHandle)> guard(handle, closeHandle);
+    BY_HANDLE_FILE_INFORMATION attributes{};
+    LARGE_INTEGER fileSize{};
+    if(GetFileType(handle) != FILE_TYPE_DISK || !GetFileInformationByHandle(handle, &attributes)
+       || (attributes.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) {
+        throw fail("could not verify a regular file");
+    }
+    if(!GetFileSizeEx(handle, &fileSize) || fileSize.QuadPart < 0 || static_cast<std::uintmax_t>(fileSize.QuadPart) != expectedSize) {
+        throw fail("unexpected file size");
+    }
+    return readExact([&](std::uint8_t* dst, std::size_t count) -> std::size_t {
+        const DWORD chunk = count > std::numeric_limits<DWORD>::max() ? std::numeric_limits<DWORD>::max() : static_cast<DWORD>(count);
+        DWORD n = 0;
+        if(!ReadFile(handle, dst, chunk, &n, nullptr)) throw fail("could not read the expected bytes");
+        return n;
+    });
+#else
+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+    if(fd == -1) throw fail(std::error_code(errno, std::generic_category()).message());
+    struct FdGuard {
+        int fd;
+        explicit FdGuard(int value) : fd(value) {}
+        FdGuard(const FdGuard&) = delete;
+        FdGuard& operator=(const FdGuard&) = delete;
+        ~FdGuard() {
+            close(fd);
+        }
+    } guard(fd);
+    struct stat info {};
+    if(fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) throw fail("could not verify a regular file");
+    if(info.st_size < 0 || static_cast<std::uintmax_t>(info.st_size) != expectedSize) throw fail("unexpected file size");
+    return readExact([&](std::uint8_t* dst, std::size_t count) -> std::size_t {
+        ssize_t n = 0;
+        do {
+            n = read(fd, dst, count);
+        } while(n < 0 && errno == EINTR);
+        if(n < 0) throw fail("could not read the expected bytes");
+        return static_cast<std::size_t>(n);
+    });
 #endif
 }
 

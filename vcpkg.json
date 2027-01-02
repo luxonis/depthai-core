@@ -15,7 +15,6 @@
         "openssl",
         "fp16",
         "fmt",
-        "neargye-semver",
         "magic-enum",
         "eigen3",
         "argparse",
