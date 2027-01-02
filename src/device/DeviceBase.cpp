@@ -232,10 +232,7 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
         if(cb) cb();
 
         const auto nextSearch = steady_clock::now() + POOL_SLEEP_TIME;
-        if(nextSearch >= deadline) {
-            std::this_thread::sleep_until(deadline);
-            break;
-        }
+        if(nextSearch >= deadline) break;
         std::this_thread::sleep_until(nextSearch);
     } while(steady_clock::now() < deadline);
 

@@ -214,7 +214,6 @@ std::vector<DeviceInfo> XLinkConnection::getAllConnectedDevicesUntil(XLinkDevice
 
     std::vector<DeviceInfo> devices;
     std::vector<DeviceInfo> devicesFiltered;
-    unsigned int numdev = 0;
     constexpr std::size_t MAX_ANSWERS = 1024;
     std::vector<deviceDesc_t> deviceDescAll(MAX_ANSWERS);
     deviceDesc_t suitableDevice = {};
@@ -222,14 +221,15 @@ std::vector<DeviceInfo> XLinkConnection::getAllConnectedDevicesUntil(XLinkDevice
     suitableDevice.platform = getDefaultPlatform();
     suitableDevice.state = state;
 
-    auto status = XLinkFindAllSuitableDevices(suitableDevice, deviceDescAll.data(), static_cast<unsigned int>(deviceDescAll.size()), &numdev, searchTime());
-    if(status != X_LINK_SUCCESS) {
-        if(status != X_LINK_DEVICE_NOT_FOUND && !(deadline && status == X_LINK_TIMEOUT)) {
-            throw std::runtime_error(fmt::format("Couldn't retrieve all connected devices - status {}", static_cast<int>(status)));
-        }
-        if(!deadline) return devices;
-        numdev = 0;
-    }
+    const auto findDevices = [&](const deviceDesc_t& desc, int callTimeoutMs, const char* context) -> unsigned int {
+        unsigned int count = 0;
+        const auto status = XLinkFindAllSuitableDevices(desc, deviceDescAll.data(), static_cast<unsigned int>(deviceDescAll.size()), &count, callTimeoutMs);
+        if(status == X_LINK_SUCCESS) return count;
+        if(status == X_LINK_DEVICE_NOT_FOUND || (deadline && status == X_LINK_TIMEOUT)) return 0;
+        throw std::runtime_error(fmt::format("Couldn't retrieve all connected devices{} - status {}", context, static_cast<int>(status)));
+    };
+
+    const unsigned int numdev = findDevices(suitableDevice, searchTime(), "");
 
     for(unsigned i = 0; i < numdev; i++) {
         DeviceInfo info(deviceDescAll.at(i));
@@ -264,10 +264,8 @@ std::vector<DeviceInfo> XLinkConnection::getAllConnectedDevicesUntil(XLinkDevice
         deviceDesc_t desc = suitableDevice;
         desc.name[sizeof(desc.name) - 1] = 0;
         strncpy(desc.name, name.c_str(), sizeof(desc.name) - 1);
-        auto status = XLinkFindAllSuitableDevices(desc, deviceDescAll.data(), static_cast<unsigned int>(deviceDescAll.size()), &numdev, nameSearchTime);
-        if(status == X_LINK_DEVICE_NOT_FOUND || (deadline && status == X_LINK_TIMEOUT)) continue;
-        if(status != X_LINK_SUCCESS) throw std::runtime_error("Couldn't retrieve all connected devices while searching by name");
-        for(unsigned i = 0; i < numdev; i++) {
+        const unsigned int foundByName = findDevices(desc, nameSearchTime, " while searching by name");
+        for(unsigned i = 0; i < foundByName; i++) {
             DeviceInfo info(deviceDescAll.at(i));
             Logging::getInstance().logger.debug("Found device by name: {}", info.toString());
             bool alreadyExists = false;
