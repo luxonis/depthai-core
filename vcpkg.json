@@ -21,7 +21,10 @@
         "argparse",
         {
             "name": "libarchive",
-            "default-features": false
+            "default-features": false,
+            "features": [
+                "lzma"
+            ]
         },
         {
           "name": "vcpkg-cmake",
@@ -39,16 +42,6 @@
             "name": "curl-support",
             "platform": "windows | !(x86 | arm32)"
         }
-    ],
-    "overrides": [
-    {
-        "name": "vcpkg-tool-meson",
-        "version": "1.9.0"
-    },
-    {
-        "name": "openssl",
-        "version": "3.5.10"
-    }
     ],
     "features": {
         "opencv-support": {
@@ -264,5 +257,5 @@
             ]
         }
     },
-    "builtin-baseline": "6fa128f2b6e1dd260ebfb30fdb1c38a191369812"
+    "builtin-baseline": "358e9ec4dd92fbb59d939b0c5020e325eebfe56b"
 }
