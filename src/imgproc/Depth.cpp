@@ -7,17 +7,12 @@
 namespace dai {
 namespace imgproc {
 
-void spatialFilter(const ImageView& img, float alpha, std::uint8_t delta, int iterations, std::uint8_t holeFillingRadius) {
+void spatialFilter(const ImageView& img, float alpha, int delta, int iterations, std::uint8_t holeFillingRadius) {
     check(dai_depth_spatial_filter(img.abi(), alpha, delta, iterations, holeFillingRadius), "spatialFilter");
 }
 
-void temporalFilter(const ImageView& frame,
-                    const ImageView& accumulated,
-                    const ImageView& history,
-                    float alpha,
-                    std::uint8_t delta,
-                    std::uint8_t persistenceMode,
-                    int frameIndex) {
+void temporalFilter(
+    const ImageView& frame, const ImageView& accumulated, const ImageView& history, float alpha, int delta, std::uint8_t persistenceMode, int frameIndex) {
     check(dai_depth_temporal_filter(frame.abi(), accumulated.abi(), history.abi(), alpha, delta, persistenceMode, frameIndex), "temporalFilter");
 }
 

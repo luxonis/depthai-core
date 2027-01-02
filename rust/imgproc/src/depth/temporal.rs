@@ -11,7 +11,7 @@ const NS_PER_PX: f64 = 0.5;
 export! {
     fn dai_depth_temporal_filter(frame: *const DaiImage, acc: *const DaiImage, history: *const DaiImage, alpha: f32, delta: i32, mode: i32,
                                  frame_index: i32) {
-        if !(0..=255).contains(&delta) || !(0..=255).contains(&mode) || !(0..=7).contains(&frame_index) {
+        if !(0..=255).contains(&mode) || !(0..=7).contains(&frame_index) {
             return Err(Error::Arg);
         }
         let p = Params { alpha, beta: 1.0 - alpha, delta, rule: Rule::new(mode as u8, frame_index as u32) };
