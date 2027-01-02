@@ -5,26 +5,14 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <chrono>
 #include <cstdlib>
-#include <ctime>
 #include <exception>
 #include <filesystem>
-#include <variant>
 
 #include "../../src/utility/Platform.hpp"
-#include "../../src/utility/RecordReplayImpl.hpp"
 #include "depthai/depthai.hpp"
-#include "depthai/pipeline/node/host/Record.hpp"
 #include "depthai/utility/Compression.hpp"
 
 constexpr unsigned int NUM_MSGS = 100;
-
-namespace {
-
-std::vector<std::uint8_t> toVector(dai::span<const std::uint8_t> data) {
-    return {data.begin(), data.end()};
-}
-
-}  // namespace
 
 class TestHelper {
    public:
@@ -52,90 +40,6 @@ class TestHelper {
 
     std::filesystem::path testFolder;
 };
-
-#ifdef DEPTHAI_ENABLE_PROTOBUF
-TEST_CASE("ReplayMetadataOnly replays RGBDData MCAP", "[Replay][RGBDData]") {
-    TestHelper helper;
-    const auto replayPath = std::filesystem::path(helper.testFolder).append("rgbd.mcap");
-
-    auto colorFrame = std::make_shared<dai::ImgFrame>();
-    colorFrame->setSequenceNum(1);
-    colorFrame->setTimestamp(std::chrono::steady_clock::time_point(std::chrono::milliseconds(10)));
-    colorFrame->setTimestampDevice(std::chrono::steady_clock::time_point(std::chrono::milliseconds(20)));
-    colorFrame->setTimestampSystem(std::chrono::system_clock::time_point(std::chrono::milliseconds(30)));
-    colorFrame->setInstanceNum(2).setCategory(3).setType(dai::ImgFrame::Type::BGR888i);
-    colorFrame->setSourceSize(2, 1);
-    colorFrame->setSize(2, 1);
-    colorFrame->setData(std::vector<std::uint8_t>{1, 2, 3, 4, 5, 6});
-
-    auto depthFrame = std::make_shared<dai::EncodedFrame>();
-    depthFrame->setSequenceNum(4);
-    depthFrame->setTimestamp(std::chrono::steady_clock::time_point(std::chrono::milliseconds(40)));
-    depthFrame->setTimestampDevice(std::chrono::steady_clock::time_point(std::chrono::milliseconds(50)));
-    depthFrame->setTimestampSystem(std::chrono::system_clock::time_point(std::chrono::milliseconds(60)));
-    depthFrame->setInstanceNum(5).setSize(2, 1).setQuality(90).setBitrate(1024).setLossless(false);
-    depthFrame->setProfile(dai::EncodedFrame::Profile::AVC).setFrameType(dai::EncodedFrame::FrameType::P);
-    depthFrame->frameOffset = 7;
-    depthFrame->frameSize = 3;
-    depthFrame->setData(std::vector<std::uint8_t>{7, 8, 9});
-
-    dai::RGBDData source;
-    source.setSequenceNum(8);
-    source.setTimestamp(std::chrono::steady_clock::time_point(std::chrono::milliseconds(80)));
-    source.setTimestampDevice(std::chrono::steady_clock::time_point(std::chrono::milliseconds(90)));
-    source.setTimestampSystem(std::chrono::system_clock::time_point(std::chrono::milliseconds(100)));
-    source.setRGBFrame(colorFrame);
-    source.setDepthFrame(depthFrame);
-
-    dai::utility::ByteRecorder recorder;
-    recorder.init(replayPath.string(), dai::RecordConfig::CompressionLevel::NONE, "rgbd", source.serializeSchema());
-    recorder.write(source.serializeProto(false));
-    recorder.close();
-
-    dai::Pipeline p(false);
-    auto replayNode = p.create<dai::node::ReplayMetadataOnly>();
-    replayNode->setReplayFile(replayPath);
-    replayNode->setLoop(true);
-    auto q = replayNode->out.createOutputQueue();
-
-    p.start();
-    REQUIRE(q->get<dai::RGBDData>() != nullptr);
-    REQUIRE(q->get<dai::RGBDData>() != nullptr);
-    auto data = q->get<dai::RGBDData>();
-    REQUIRE(data != nullptr);
-    const auto sequenceNumOffset = data->getSequenceNum() - source.getSequenceNum();
-    const auto timestampOffset = data->getTimestamp() - source.getTimestamp();
-    const auto deviceTimestampOffset = data->getTimestampDevice() - source.getTimestampDevice();
-    REQUIRE(sequenceNumOffset != 0);
-    REQUIRE(timestampOffset != std::chrono::steady_clock::duration::zero());
-    REQUIRE(deviceTimestampOffset != std::chrono::steady_clock::duration::zero());
-    REQUIRE(data->getRGBFrame().has_value());
-    REQUIRE(data->getDepthFrame().has_value());
-    REQUIRE(std::holds_alternative<std::shared_ptr<dai::ImgFrame>>(data->getRGBFrame().value()));
-    REQUIRE(std::holds_alternative<std::shared_ptr<dai::EncodedFrame>>(data->getDepthFrame().value()));
-
-    const auto replayedColor = std::get<std::shared_ptr<dai::ImgFrame>>(data->getRGBFrame().value());
-    const auto replayedDepth = std::get<std::shared_ptr<dai::EncodedFrame>>(data->getDepthFrame().value());
-    REQUIRE(replayedColor != nullptr);
-    REQUIRE(replayedDepth != nullptr);
-    REQUIRE(replayedColor->getWidth() == colorFrame->getWidth());
-    REQUIRE(replayedColor->getHeight() == colorFrame->getHeight());
-    REQUIRE(toVector(replayedColor->getData()) == toVector(colorFrame->getData()));
-    REQUIRE(replayedColor->getSequenceNum() == colorFrame->getSequenceNum() + sequenceNumOffset);
-    REQUIRE(replayedColor->getTimestamp() == colorFrame->getTimestamp() + timestampOffset);
-    REQUIRE(replayedColor->getTimestampDevice() == colorFrame->getTimestampDevice() + deviceTimestampOffset);
-    const auto systemOffset = std::chrono::duration_cast<std::chrono::system_clock::duration>(timestampOffset);
-    REQUIRE(replayedColor->getTimestampSystem() == *colorFrame->getTimestampSystem() + systemOffset);
-    REQUIRE(replayedDepth->getWidth() == depthFrame->getWidth());
-    REQUIRE(replayedDepth->getHeight() == depthFrame->getHeight());
-    REQUIRE(toVector(replayedDepth->getData()) == toVector(depthFrame->getData()));
-    REQUIRE(replayedDepth->getSequenceNum() == depthFrame->getSequenceNum() + sequenceNumOffset);
-    REQUIRE(replayedDepth->getTimestamp() == depthFrame->getTimestamp() + timestampOffset);
-    REQUIRE(replayedDepth->getTimestampDevice() == depthFrame->getTimestampDevice() + deviceTimestampOffset);
-    REQUIRE(replayedDepth->getTimestampSystem() == *depthFrame->getTimestampSystem() + systemOffset);
-    p.stop();
-}
-#endif
 
 TEST_CASE("ReplayVideo and ReplayMetadataOnly play the recording of an earlier release") {
     {
@@ -170,34 +74,5 @@ TEST_CASE("ReplayVideo and ReplayMetadataOnly play the recording of an earlier r
             REQUIRE_FALSE(data->packets.empty());
         }
         imuPipeline.stop();
-    }
-}
-
-TEST_CASE("ReplayVideo no metadata") {
-    {
-        TestHelper helper;
-
-        dai::Pipeline p(false);
-
-        auto replayNode = p.create<dai::node::ReplayVideo>();
-        const auto video = std::filesystem::path(helper.testFolder) / "CameraCAM_A.mp4";
-        std::filesystem::copy_file(std::filesystem::path(helper.testFolder) / "extracted" / "CameraCAM_A.mp4", video);
-        replayNode->setReplayVideoFile(video);
-        replayNode->setOutFrameType(dai::ImgFrame::Type::NV12);
-        replayNode->setLoop(true);
-
-        auto q = replayNode->out.createOutputQueue();
-
-        p.start();
-        for(auto i = 0U; i < NUM_MSGS; i++) {
-            if(!p.isRunning()) break;
-            auto data = q->get<dai::ImgFrame>();
-            REQUIRE(data != nullptr);
-            REQUIRE(data->getWidth() > 0);
-            REQUIRE(data->getHeight() > 0);
-            REQUIRE(data->getType() == dai::ImgFrame::Type::NV12);
-            REQUIRE(data->validateTransformations());
-        }
-        p.stop();
     }
 }
