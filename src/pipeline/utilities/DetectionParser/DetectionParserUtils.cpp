@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -241,7 +242,7 @@ void decodeV3AB(const dai::NNData& nnData,
                     if(obj < confidenceThr) continue;
 
                     int bestC = 0;
-                    float clsLogit = 0.0f;
+                    float clsLogit = -std::numeric_limits<float>::infinity();
                     for(int c = 0; c < numClasses; ++c) {
                         const float candidateLogit = outputData.get(ch0 + 5 + c, row, col);
                         if(candidateLogit > clsLogit) {
