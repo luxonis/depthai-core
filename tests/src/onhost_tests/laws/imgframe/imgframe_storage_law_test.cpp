@@ -134,7 +134,7 @@ void acceptsOnlyCompleteData(const Layout& l, const std::function<Offsets(Rand&)
     longer.resize(exact.size() + 100, 0xEE);
     f.setData(std::move(longer));
     CHECK(same(f.getCvFrame(), expected));
-    const bool shortDataEndsAtTheFirstPlaneOffset = exact.size() - 1 <= f.fb.p1Offset;
+    const bool shortDataEndsAtTheFirstPlaneOffset = f.fb.p1Offset > 0 && exact.size() - 1 <= f.fb.p1Offset;
     if(shortDataEndsAtTheFirstPlaneOffset) return;
     f.setData(Bytes(exact.begin(), exact.end() - 1));
     CHECK_THROWS_AS(f.getCvFrame(), std::runtime_error);
