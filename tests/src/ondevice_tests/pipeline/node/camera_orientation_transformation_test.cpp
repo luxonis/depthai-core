@@ -90,6 +90,7 @@ TEST_CASE("Camera intrinsics follow setImageOrientation", "[camera][orientation]
             auto expected = normal.at(key);
             if(flips & 1) expected.addFlipHorizontal();
             if(flips & 2) expected.addFlipVertical();
+            // Alpha scaling fits the view after that resize, so its principal point is only known to one pixel
             const bool alphaScaled = undistortAlpha && !key.second;
             checkIntrinsics(oriented, expected, alphaScaled ? 1 : 1e-2);
         }

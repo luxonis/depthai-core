@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "StitchingCompositing.hpp"
+#include "depthai/utility/ImageManipImpl.hpp"
 #include "imgproc/Region.hpp"
 #include "imgproc/Runtime.hpp"
 #include "pipeline/utilities/Alignment/AlignmentUtilities.hpp"
@@ -309,8 +310,10 @@ Stitching::VirtualCamera PlanarStitcher::computeView(const std::vector<ImgTransf
         }
 
         bool hasForwardIntersection = false;
+        const auto toSource = impl::atPixelCenters(transformations[i].getMatrixInv());
         for(const auto& pixel : border) {
-            const auto ray = pixelToRay(transformations[i].invTransformPoint(pixel), transformations[i]);
+            const auto source = matrix::dehomogenizePoint3(matrix::matVecMul(toSource, {pixel.x, pixel.y, 1.0f}));
+            const auto ray = pixelToRay({source[0], source[1]}, transformations[i]);
             const Vec3 direction = normalized(detail::mul(poses[i].rotation, Vec3{ray[0], ray[1], ray[2]}));
             const double denominator = detail::dot(planeNormal, direction);
 

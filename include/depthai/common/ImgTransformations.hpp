@@ -174,8 +174,7 @@ struct ImgTransformation {
     }
 
     /**
-     * Retrieve the intrinsic matrix of this frame: the transformation, taken between pixel centers, times the source intrinsic matrix.
-     * Like OpenCV, it puts the center of pixel (u, v) at (u, v).
+     * Retrieve the total intrinsic matrix calculated from transform * intrinsic.
      * @return total intrinsic matrix
      */
     std::array<std::array<float, 3>, 3> getIntrinsicMatrix() const;
