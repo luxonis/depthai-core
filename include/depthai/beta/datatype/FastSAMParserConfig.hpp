@@ -18,7 +18,7 @@ class FastSAMParserConfig : public Buffer {
    public:
     /** Prompt mode used to select emitted segmentation masks. */
     enum class Prompt : std::int32_t {
-        EVERYTHING,   ///< Keep all detected instances.
+        EVERYTHING,   ///< Keep up to 255 highest-scoring detected instances (255 is reserved for background).
         POINT,        ///< Select instances using a point and point label.
         BOUNDING_BOX  ///< Select an instance using a bounding box.
     };
