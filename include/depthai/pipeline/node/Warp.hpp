@@ -28,11 +28,13 @@ class Warp : public DeviceNodeCRTP<DeviceNode, Warp, WarpProperties> {
 
     /**
      * Outputs ImgFrame message that carries warped image.
+     * On RVC4 the input must be GRAY8, RAW8, NV12 or YUV420p; for NV12 and YUV420p the output is the warped Y plane as GRAY8.
+     * On RVC4 the node needs a mesh (setWarpMesh); without one it stops with an error.
      */
     Output out{*this, {"out", DEFAULT_GROUP, {{{DatatypeEnum::ImgFrame, true}}}}};
 
     /**
-     * Sets output frame size in pixels
+     * Sets output frame size in pixels. A width or height of 0 gives the size of the input frame.
      *
      * @param size width and height in pixels
      */
