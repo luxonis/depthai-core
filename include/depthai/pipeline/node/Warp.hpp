@@ -42,8 +42,9 @@ class Warp : public DeviceNodeCRTP<DeviceNode, Warp, WarpProperties> {
     /**
      * Set a custom warp mesh
      * @param meshData 2D plane of mesh points, starting from top left to bottom right
-     * @param width Width of mesh
-     * @param height Height of mesh
+     * @param width Width of mesh, at least 2
+     * @param height Height of mesh, at least 2
+     * @throws std::invalid_argument if width or height is less than 2, or if meshData has fewer than width * height points
      */
     void setWarpMesh(const std::vector<Point2f>& meshData, int width, int height);
     void setWarpMesh(const std::vector<std::pair<float, float>>& meshData, int width, int height);
