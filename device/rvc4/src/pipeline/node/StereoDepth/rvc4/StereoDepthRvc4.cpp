@@ -1777,6 +1777,7 @@ void StereoDepth::run() {
             logger->debug("Queue closed - {}", e.what());
         } catch(const std::exception& e) {
             logger->error("Node threw exception {}", e.what());
+            this->stopPipeline();
         }
         this->threadsRunning = false;
         this->warpOut.destruct();
