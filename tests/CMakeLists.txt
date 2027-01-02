@@ -579,6 +579,11 @@ if(NOT WIN32)
     target_sources(rvc4_fsync_role_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/utilities/FsyncRole.cpp)
     target_include_directories(rvc4_fsync_role_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
     dai_set_test_labels(rvc4_fsync_role_test onhost ci)
+
+    dai_add_test(fsync_role_law_test src/onhost_tests/laws/timing/fsync_role_law_test.cpp)
+    target_sources(fsync_role_law_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/utilities/FsyncRole.cpp)
+    target_include_directories(fsync_role_law_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+    dai_set_test_labels(fsync_role_law_test onhost ci)
 endif()
 
 dai_add_test(rvc4_isp_route_allocator_test src/onhost_tests/rvc4_isp_route_allocator_test.cpp)
@@ -597,10 +602,10 @@ dai_add_test(rvc4_frame_rate_slots_test src/onhost_tests/rvc4_frame_rate_slots_t
 target_include_directories(rvc4_frame_rate_slots_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
 dai_set_test_labels(rvc4_frame_rate_slots_test onhost ci)
 
-dai_add_test(rvc4_video_encoder_pts_test src/onhost_tests/rvc4_video_encoder_pts_test.cpp)
-target_sources(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/pipeline/node/rvc4/VideoEncoderPts.cpp)
-target_include_directories(rvc4_video_encoder_pts_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
-dai_set_test_labels(rvc4_video_encoder_pts_test onhost ci)
+dai_add_test(encoder_time_law_test src/onhost_tests/laws/timing/encoder_time_law_test.cpp)
+target_sources(encoder_time_law_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src/pipeline/node/rvc4/VideoEncoderPts.cpp)
+target_include_directories(encoder_time_law_test PRIVATE ${PROJECT_SOURCE_DIR}/device/rvc4/src)
+dai_set_test_labels(encoder_time_law_test onhost ci)
 
 dai_add_test(env_test src/onhost_tests/utility/env_test.cpp)
 dai_set_test_labels(env_test onhost ci)
@@ -691,6 +696,23 @@ endif()
 
 dai_add_test(pipeline_debugging_host_test src/onhost_tests/pipeline_debugging_host_test.cpp)
 dai_set_test_labels(pipeline_debugging_host_test onhost ci)
+
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    foreach(name benchmark_law_test pipeline_events_law_test)
+        dai_add_test(${name} src/onhost_tests/laws/timing/${name}.cpp)
+        dai_set_test_labels(${name} onhost ci)
+    endforeach()
+    if(DEPTHAI_FETCH_ARTIFACTS)
+        dai_add_test(utf8_paths_law_test src/onhost_tests/laws/timing/utf8_paths_law_test.cpp)
+        target_compile_definitions(utf8_paths_law_test PRIVATE BLOB_PATH="${mobilenet_blob}")
+        dai_set_test_labels(utf8_paths_law_test onhost ci)
+    endif()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        dai_add_test(sync_camera_law_test src/onhost_tests/laws/timing/sync_camera_law_test.cpp)
+        dai_set_test_labels(sync_camera_law_test onhost ci)
+        set_property(TEST sync_camera_law_test APPEND PROPERTY ENVIRONMENT "DEPTHAI_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/law_cache/sync_camera_law_test")
+    endif()
+endif()
 
 dai_add_test(nndata_test src/onhost_tests/pipeline/datatype/nndata_test.cpp)
 dai_set_test_labels(nndata_test onhost ci)
@@ -991,12 +1013,6 @@ dai_add_test(bootloader_watchdog_env_test src/ondevice_tests/bootloader_watchdog
 dai_set_test_labels(bootloader_watchdog_env_test ondevice rvc2 usb ci)
 dai_add_test(bootloader_watchdog_disabled_test src/ondevice_tests/bootloader_watchdog_disabled_test.cpp)  # Own process: getEnvAs caches DEPTHAI_WATCHDOG
 dai_set_test_labels(bootloader_watchdog_disabled_test ondevice rvc2 usb ci)
-
-if(DEPTHAI_FETCH_ARTIFACTS)
-    dai_add_test(filesystem_test src/ondevice_tests/filesystem_test.cpp)
-    target_compile_definitions(filesystem_test PRIVATE BLOB_PATH="${mobilenet_blob}")
-    dai_set_test_labels(filesystem_test rvc2_all ci)
-endif()
 
 dai_add_test(encoded_frame_test src/ondevice_tests/encoded_frame_test.cpp CXX_STANDARD 17)
 dai_set_test_labels(encoded_frame_test ondevice rvc2_all rvc4 rvc4rgb ci)

@@ -71,10 +71,6 @@ TEST_CASE("BenchmarkIn run on device, BenchmarkOut run on host") {
     testBenchmarkIn(false, true, 30.0f, true);
 }
 
-TEST_CASE("BenchmarkIn and BenchmarkOut run on host") {
-    testBenchmarkIn(true, true, 30.0f, true);
-}
-
 TEST_CASE("BenchmarkIn and BenchmarkOut run on device - high FPS") {
     testBenchmarkIn(false, false, 1000.0f, false);
 }
