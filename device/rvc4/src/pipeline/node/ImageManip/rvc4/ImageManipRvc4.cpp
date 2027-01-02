@@ -448,7 +448,8 @@ void ImageManip::run() {
     impl::ImageManipOperations<DmaHeapMemory, ColorChangeQ, WarpQ> manip(properties, logger);
     std::shared_ptr<DmaFramePool> pool = nullptr;
     const bool refine = getParentPipeline().isDistortionRefinementEnabled();
-    dai::utility::ImageRefinementLookup refinements([this] { return getParentPipeline().getEepromData(); });
+    dai::utility::ImageRefinementLookup refinements([this] { return getParentPipeline().getEepromData(); },
+                                                    [this] { return getParentPipeline().getEepromId(); });
 
     impl::loop<ImageManip>(
         *this,

@@ -1083,7 +1083,8 @@ void Camera::setupResizers(const SensorConfig& config) {
                 cameraOutput.resizer =
                     std::make_unique<ManipResizer>(config, spec.alphaScaling, dynamicOutputs[std::to_string(specIndex)], [this]() { stopPipeline(); });
                 if(config.getUndistort() && getParentPipeline().isDistortionRefinementEnabled()) {
-                    cameraOutput.resizer->refinements.emplace([this] { return getParentPipeline().getEepromData(); });
+                    cameraOutput.resizer->refinements.emplace([this] { return getParentPipeline().getEepromData(); },
+                                                              [this] { return getParentPipeline().getEepromId(); });
                 }
             }
         }

@@ -22,7 +22,9 @@ void ImageManip::run() {
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
     impl::ImageManipOperations<impl::ImageManipMemory, impl::ColorChangeH, impl::WarpH> manip(properties, logger);
     const bool refine = getParentPipeline().isDistortionRefinementEnabled();
-    utility::ImageRefinementLookup refinements([this] { return device ? getParentPipeline().getEepromData(device) : getParentPipeline().getEepromData(); });
+    const bool calibrationOnDevice = device != nullptr || getParentPipeline().getDefaultDevice() != nullptr;
+    utility::ImageRefinementLookup refinements([this] { return device ? getParentPipeline().getEepromData(device) : getParentPipeline().getEepromData(); },
+                                               [this, calibrationOnDevice] { return calibrationOnDevice ? 0U : getParentPipeline().getEepromId(); });
     auto iConf = runOnHost() ? *initialConfig : properties.initialConfig;
     impl::loop<ImageManip>(
         *this,
