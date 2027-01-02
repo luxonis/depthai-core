@@ -2,74 +2,55 @@
 
 #include <algorithm>
 #include <chrono>
-#include <iterator>
 #include <memory>
-#include <opencv2/opencv.hpp>
 #include <stdexcept>
-#include <string>
-#include <vector>
 
-#include "DepthRows.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
 #include "depthai/pipeline/datatype/NeuralDepthConfig.hpp"
+#include "imgproc/Arith.hpp"
+#include "imgproc/Convert.hpp"
+#include "imgproc/Depth.hpp"
+#include "imgproc/FrameViews.hpp"
+#include "imgproc/Image.hpp"
+#include "imgproc/Runtime.hpp"
 #include "pipeline/NodeTiming.hpp"
 
 namespace {
 
-struct OutputTensor {
-    cv::Mat values;
-    float zeroPoint = 0.f;
-    float scale = 1.f;
+constexpr int STRIP_ROWS = 8;
+constexpr double STRIP_NS_PER_PIXEL = 1.5;
 
-    void readRow(int row, cv::Mat rowValues) const {
-        if(values.depth() == CV_16S) {
-            cv::convertFp16(values.row(row), rowValues);
-        } else if(values.depth() == CV_8U) {
-            dai::gate::dequantizeRow(values.ptr<uint8_t>(row), rowValues.ptr<float>(), values.cols, zeroPoint, scale);
-        } else {
-            values.row(row).copyTo(rowValues);
-        }
+void readRows(const dai::NNData& nnData, const dai::TensorInfo& tensor, int firstRow, const dai::imgproc::ImageView& rows) {
+    using DataType = dai::TensorInfo::DataType;
+    if(tensor.dataType != DataType::FP16 && tensor.dataType != DataType::U8F) {
+        throw std::runtime_error("NeuralDepth: the tensor '" + tensor.name + "' must be FP16 or U8F");
     }
-};
-
-OutputTensor getOutputTensor(dai::NNData& nnData, const std::string& name) {
-    const auto info = nnData.getTensorInfo(name);
-    if(!info) {
-        throw std::runtime_error("NeuralDepth: the network has no output tensor '" + name + "'");
+    const auto elem = tensor.dataType == DataType::FP16 ? dai::imgproc::Elem::F16 : dai::imgproc::Elem::U8;
+    const auto bytes = nnData.data->getData().subspan(tensor.offset);
+    const int width = tensor.getWidth();
+    const auto values = dai::imgproc::ConstImageView::wrap(bytes.data(), bytes.size(), width, tensor.getHeight(), width * tensor.getDataTypeSize(), elem, 1);
+    dai::imgproc::convertScale(values.roi({0, firstRow, rows.width(), rows.height()}), rows);
+    if(!tensor.quantization) return;
+    for(int y = 0; y < rows.height(); ++y) {
+        auto* row = rows.row<float>(y);
+        for(int x = 0; x < rows.width(); ++x) row[x] = (row[x] - tensor.qpZp) * tensor.qpScale;
     }
-    std::vector<int> size;
-    std::copy_if(info->dims.begin(), info->dims.end(), std::back_inserter(size), [](unsigned dim) { return dim != 1; });
-    if(size.size() != 2) {
-        throw std::runtime_error("NeuralDepth: expected a 2-D tensor '" + name + "' after squeezing, got " + std::to_string(size.size()) + " dimensions");
-    }
-
-    uint8_t* data = nnData.data->getData().data() + info->offset;
-    if(info->dataType == dai::TensorInfo::DataType::FP16 && !info->quantization) {
-        return {cv::Mat(size, CV_16S, data)};
-    }
-    if(info->dataType == dai::TensorInfo::DataType::U8F) {
-        return info->quantization ? OutputTensor{cv::Mat(size, CV_8U, data), info->qpZp, info->qpScale} : OutputTensor{cv::Mat(size, CV_8U, data)};
-    }
-    auto tensor = nnData.getTensor<float>(name, true);
-    return {cv::Mat(size, CV_32F, tensor.data()).clone()};
 }
 
-std::shared_ptr<dai::ImgFrame> createFrame(const dai::ImgFrame& aligned,
-                                           const std::shared_ptr<dai::NNData>& nnResult,
-                                           cv::Size size,
-                                           dai::ImgFrame::Type type) {
+std::shared_ptr<dai::ImgFrame> makeOutputFrame(
+    const dai::ImgFrame& metadata, const std::shared_ptr<dai::NNData>& nnResult, int width, int height, dai::ImgFrame::Type type, size_t bytesPerPixel) {
     auto frame = std::make_shared<dai::ImgFrame>();
-    frame->setMetadata(aligned);
+    frame->data = std::make_shared<dai::imgproc::UninitMemory>(static_cast<size_t>(width) * height * bytesPerPixel);
+    frame->setMetadata(metadata);
     frame->setBufferMetadataFrom(nnResult);
-    frame->setWidth(size.width);
-    frame->setHeight(size.height);
-    frame->sourceFb.width = size.width;
-    frame->sourceFb.height = size.height;
+    frame->setWidth(width);
+    frame->setHeight(height);
+    frame->sourceFb.width = width;
+    frame->sourceFb.height = height;
     frame->setType(type);
     frame->fb.stride = frame->fb.width * frame->getBytesPerPixel();
-    frame->setData(std::vector<uint8_t>(static_cast<size_t>(frame->fb.stride) * size.height));
     return frame;
 }
 
@@ -102,7 +83,7 @@ void NeuralDepth::run() {
     dai::ImgTransformation leftCalibrationTransformation;
     dai::ImgTransformation rightCalibrationTransformation;
     dai::NeuralDepthConfig config = *initialConfig;
-    cv::Mat cvDisparity, confidenceRow, edgeRow;
+    dai::imgproc::Image disparityImage;
     const bool depthConnected = !depth.getConnections().empty();
     const bool disparityConnected = !disparity.getConnections().empty();
     const bool confidenceConnected = !confidence.getConnections().empty();
@@ -116,7 +97,7 @@ void NeuralDepth::run() {
                 firstPair = pairInternal.get<dai::MessageGroup>();
             }
             const auto frames = framePair(firstPair);
-            alignedFrame = frames.left;  // use left frame metadata for output frames
+            alignedFrame = frames.left;
             latestRightFrame = frames.right;
 
             initialized = true;
@@ -145,7 +126,7 @@ void NeuralDepth::run() {
             newConfigReceived = true;
         }
 
-        const auto& leftTransformation = alignedFrame->transformation;  // Transformations carry the calibration: recompute the depth scale on change
+        const auto& leftTransformation = alignedFrame->transformation;
         const auto& rightTransformation = latestRightFrame->transformation;
         if(inputConfigMessage || !leftTransformation.isEqualTransformation(leftCalibrationTransformation)
            || !rightTransformation.isEqualTransformation(rightCalibrationTransformation)) {
@@ -154,7 +135,7 @@ void NeuralDepth::run() {
             auto T = leftTransformation.getTranslationVectorTo(rightTransformation, false, dai::LengthUnit::CENTIMETER);
 
             auto baselineIdx = std::abs(T[0]) >= std::abs(T[1]) ? 0 : 1;
-            auto baseline = std::abs(T[baselineIdx]) / 100.f;  // meters
+            auto baseline = std::abs(T[baselineIdx]) / 100.f;
 
             auto focalLength = M1[baselineIdx][baselineIdx];
 
@@ -171,83 +152,77 @@ void NeuralDepth::run() {
             rightCalibrationTransformation = rightTransformation;
         }
 
-        const auto disparityTensor = getOutputTensor(*nnResult, "disparity");
-        const auto confidenceTensor = getOutputTensor(*nnResult, "confidence");
-        const auto edgeTensor = getOutputTensor(*nnResult, "edge");
-        const auto size = disparityTensor.values.size();
-        if(confidenceTensor.values.size() != size || edgeTensor.values.size() != size) {
-            throw std::runtime_error("NeuralDepth: the disparity, confidence and edge tensors have different sizes");
-        }
-        cvDisparity.create(size, CV_32F);
-        confidenceRow.create(1, size.width, CV_32F);
-        edgeRow.create(1, size.width, CV_32F);
-
+        const auto disparityTensor = nnResult->getTensorInfo("disparity").value();
+        const auto confidenceTensor = nnResult->getTensorInfo("confidence").value();
+        const auto edgeTensor = nnResult->getTensorInfo("edge").value();
+        const int width = disparityTensor.getWidth();
+        const int height = disparityTensor.getHeight();
+        const auto disparityView = dai::imgproc::ensureImage(disparityImage, width, height, dai::imgproc::Elem::F32, 1);
         std::shared_ptr<dai::ImgFrame> depthFrame, disparityFrame, confidenceFrame, edgeFrame;
-        cv::Mat confidenceU8, edgeU8;
         if(confidenceConnected) {
-            confidenceFrame = createFrame(*alignedFrame, nnResult, size, dai::ImgFrame::Type::RAW8);
-            confidenceU8 = confidenceFrame->getFrame();
+            confidenceFrame = makeOutputFrame(*alignedFrame, nnResult, width, height, dai::ImgFrame::Type::RAW8, sizeof(uint8_t));
         }
         if(edgeConnected) {
-            edgeFrame = createFrame(*alignedFrame, nnResult, size, dai::ImgFrame::Type::RAW8);
-            edgeU8 = edgeFrame->getFrame();
+            edgeFrame = makeOutputFrame(*alignedFrame, nnResult, width, height, dai::ImgFrame::Type::RAW8, sizeof(uint8_t));
         }
 
         const float confidenceThreshold = config.postProcessing.confidenceThreshold / 255.0f;
         const float edgeThreshold = static_cast<float>(config.postProcessing.edgeThreshold);
-        for(int row = 0; row < size.height; ++row) {
-            disparityTensor.readRow(row, cvDisparity.row(row));
-            confidenceTensor.readRow(row, confidenceRow);
-            edgeTensor.readRow(row, edgeRow);
-            invalidateRow(cvDisparity.ptr<float>(row), confidenceRow.ptr<float>(), edgeRow.ptr<float>(), size.width, confidenceThreshold, edgeThreshold);
-            if(confidenceConnected) confidenceRow.convertTo(confidenceU8.row(row), CV_8U, 255.0);
-            if(edgeConnected) edgeRow.convertTo(edgeU8.row(row), CV_8U);
-        }
+        const int strips = (height + STRIP_ROWS - 1) / STRIP_ROWS;
+        dai::imgproc::parallelFor(strips, STRIP_NS_PER_PIXEL * width * height, [&](int strip) {
+            const int firstRow = strip * STRIP_ROWS;
+            const int rows = std::min(STRIP_ROWS, height - firstRow);
+            const dai::imgproc::RectI stripRect{0, firstRow, width, rows};
+            const auto disparityRows = disparityView.roi(stripRect);
+            dai::imgproc::Image confidenceRows(width, rows, dai::imgproc::Elem::F32, 1);
+            dai::imgproc::Image edgeRows(width, rows, dai::imgproc::Elem::F32, 1);
+            readRows(*nnResult, disparityTensor, firstRow, disparityRows);
+            readRows(*nnResult, confidenceTensor, firstRow, confidenceRows.view());
+            readRows(*nnResult, edgeTensor, firstRow, edgeRows.view());
+            dai::imgproc::neuralMask(disparityRows, confidenceRows.view(), edgeRows.view(), confidenceThreshold, edgeThreshold);
+            if(confidenceConnected) dai::imgproc::convertScale(confidenceRows.view(), dai::imgproc::planeView(*confidenceFrame, 0).roi(stripRect), 255.0);
+            if(edgeConnected) dai::imgproc::convertScale(edgeRows.view(), dai::imgproc::planeView(*edgeFrame, 0).roi(stripRect));
+        });
 
         if(config.postProcessing.temporalFilter.enable) {
             if(newConfigReceived) {
-                size_t frameMemorySize = cvDisparity.total() * cvDisparity.elemSize();
+                size_t frameMemorySize = static_cast<size_t>(disparityView.width()) * disparityView.height() * sizeof(float);
                 float alpha = config.postProcessing.temporalFilter.alpha;
                 int delta = config.postProcessing.temporalFilter.delta;
                 int persistenceMode = static_cast<int>(config.postProcessing.temporalFilter.persistencyMode);
                 temporalFilter.Init(frameMemorySize, alpha, delta, persistenceMode);
             }
 
-            uint8_t* disparityData = cvDisparity.data;
-            size_t frameHeight = cvDisparity.rows;
-            size_t frameWidth = cvDisparity.cols;
+            uint8_t* disparityData = disparityView.data();
+            size_t frameHeight = disparityView.height();
+            size_t frameWidth = disparityView.width();
             temporalFilter.process(disparityData, frameHeight, frameWidth);
         }
 
-        if(depthConnected) {
-            depthFrame = createFrame(*alignedFrame, nnResult, size, dai::ImgFrame::Type::RAW16);
-            auto cvDepth = depthFrame->getFrame();
-            for(int row = 0; row < cvDepth.rows; ++row) {
-                disparityToDepthRow(cvDisparity.ptr<float>(row), cvDepth.ptr<uint16_t>(row), cvDepth.cols, disparityToDepthMultiplier);
-            }
-            const auto& range = config.postProcessing.thresholdFilter;
-            if(range.minRange > 0 || range.maxRange < 65535) {
-                thresholdFilter.process(depthFrame, range.minRange, range.maxRange);
-            }
-        }
         if(disparityConnected) {
-            disparityFrame = createFrame(*alignedFrame, nnResult, size, dai::ImgFrame::Type::RAW16);
-            cvDisparity.convertTo(disparityFrame->getFrame(), CV_16U, 16.0);
+            disparityFrame = makeOutputFrame(*alignedFrame, nnResult, width, height, dai::ImgFrame::Type::RAW16, sizeof(uint16_t));
+            dai::imgproc::convertScale(disparityView, dai::imgproc::planeView(*disparityFrame, 0), 16.0);
+        }
+        if(depthConnected) {
+            depthFrame = makeOutputFrame(*alignedFrame, nnResult, width, height, dai::ImgFrame::Type::RAW16, sizeof(uint16_t));
+            dai::imgproc::disparityToDepth(disparityView, dai::imgproc::planeView(*depthFrame, 0), disparityToDepthMultiplier);
+            if(config.postProcessing.thresholdFilter.minRange > 0 || config.postProcessing.thresholdFilter.maxRange < 65535) {
+                thresholdFilter.process(depthFrame, config.postProcessing.thresholdFilter.minRange, config.postProcessing.thresholdFilter.maxRange);
+            }
         }
         auto tProcessed = std::chrono::steady_clock::now();
         {
             auto blockEvent = this->outputBlockEvent();
-            if(disparityFrame) disparity.send(disparityFrame);
-            if(confidenceFrame) confidence.send(confidenceFrame);
-            if(edgeFrame) edge.send(edgeFrame);
-            if(depthFrame) depth.send(depthFrame);
+            if(disparityConnected) disparity.send(disparityFrame);
+            if(confidenceConnected) confidence.send(confidenceFrame);
+            if(edgeConnected) edge.send(edgeFrame);
+            if(depthConnected) depth.send(depthFrame);
         }
 
         newConfigReceived = false;
         auto tAbsoluteEnd = std::chrono::steady_clock::now();
         dai::gate::logTiming(logger, this->getName(), tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);
-
-    }  // while running
+    }
 }
 
 }  // namespace gate

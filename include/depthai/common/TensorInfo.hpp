@@ -28,49 +28,19 @@ struct TensorInfo {
     };
 
     enum class DataType : int {
-        FP16 = 0,  // Half precision floating point
-        U8F = 1,   // Unsigned byte
-        INT = 2,   // Signed integer (4 byte)
-        FP32 = 3,  // Single precision floating point
-        I8 = 4,    // Signed byte
-        FP64 = 5,  // Double precision floating point
-        U16F = 6,  // Unsigned short (16 bit)
+        FP16 = 0,
+        U8F = 1,
+        INT = 2,
+        FP32 = 3,
+        I8 = 4,
+        FP64 = 5,
+        U16F = 6,
     };
 
     void validateStorageOrder() const {
-        switch(order) {
-            case StorageOrder::NHWC:
-            case StorageOrder::NHCW:
-            case StorageOrder::NCHW:
-                if(dims.size() < 4) {
-                    throw std::runtime_error("Not enough dimensions (needs at least 4) for the storage order in TensorInfo");
-                }
-                break;
-            case StorageOrder::HWC:
-            case StorageOrder::CHW:
-            case StorageOrder::WHC:
-            case StorageOrder::HCW:
-            case StorageOrder::WCH:
-            case StorageOrder::CWH:
-                if(dims.size() < 3) {
-                    throw std::runtime_error("Not enough dimensions (needs at least 3) for the storage order in TensorInfo");
-                }
-                break;
-            case StorageOrder::NC:
-            case StorageOrder::CN:
-                if(dims.size() < 2) {
-                    throw std::runtime_error("Not enough dimensions (needs at least 2) for the storage order in TensorInfo");
-                }
-                break;
-            case StorageOrder::C:
-            case StorageOrder::H:
-            case StorageOrder::W:
-                if(dims.size() < 1) {
-                    throw std::runtime_error("Not enough dimensions (needs at least 1) for the storage order in TensorInfo");
-                }
-                break;
-            default:
-                throw std::runtime_error("Invalid storage order type in TensorInfo");
+        const auto required = requiredDimensions();
+        if(dims.size() < required) {
+            throw std::runtime_error("Not enough dimensions (needs at least " + std::to_string(required) + ") for the storage order in TensorInfo");
         }
     }
 
@@ -108,7 +78,7 @@ struct TensorInfo {
             case StorageOrder::CHW:
                 return dims[2];
             case StorageOrder::WHC:
-                return dims[1];
+                return dims[0];
             case StorageOrder::HCW:
                 return dims[2];
             case StorageOrder::WCH:
@@ -177,7 +147,14 @@ struct TensorInfo {
                 break;
             }
         }
-        return dims[i] * strides[i];
+        if(i >= strides.size() || i >= dims.size()) {
+            std::size_t elements = 1;
+            for(const auto d : dims) {
+                elements *= static_cast<std::size_t>(d);
+            }
+            return elements * static_cast<std::size_t>(getDataTypeSize());
+        }
+        return static_cast<std::size_t>(dims[i]) * static_cast<std::size_t>(strides[i]);
     }
 
     int getChannels() const {
@@ -215,7 +192,7 @@ struct TensorInfo {
     }
 
     size_t getChannelStride() const {
-        validateStorageOrder();
+        validateStrides();
         switch(order) {
             case StorageOrder::NHWC:
                 return strides[3];
@@ -228,7 +205,7 @@ struct TensorInfo {
             case StorageOrder::CHW:
                 return strides[0];
             case StorageOrder::WHC:
-                return strides[0];
+                return strides[2];
             case StorageOrder::HCW:
                 return strides[1];
             case StorageOrder::WCH:
@@ -249,7 +226,7 @@ struct TensorInfo {
     }
 
     size_t getWidthStride() const {
-        validateStorageOrder();
+        validateStrides();
         switch(order) {
             case StorageOrder::NHWC:
                 return strides[2];
@@ -264,7 +241,7 @@ struct TensorInfo {
             case StorageOrder::WHC:
                 return strides[0];
             case StorageOrder::HCW:
-                return strides[1];
+                return strides[2];
             case StorageOrder::WCH:
                 return strides[0];
             case StorageOrder::CWH:
@@ -281,7 +258,7 @@ struct TensorInfo {
     }
 
     size_t getHeightStride() const {
-        validateStorageOrder();
+        validateStrides();
         switch(order) {
             case StorageOrder::NHWC:
                 return strides[1];
@@ -298,9 +275,9 @@ struct TensorInfo {
             case StorageOrder::HCW:
                 return strides[0];
             case StorageOrder::WCH:
-                return strides[1];
+                return strides[2];
             case StorageOrder::CWH:
-                return strides[1];
+                return strides[2];
             case StorageOrder::H:
                 return strides[0];
             case StorageOrder::C:
@@ -323,6 +300,40 @@ struct TensorInfo {
     bool quantization = false;  // Dequantized value = (val - qpZp) * qpScale
     float qpScale = 1;
     float qpZp = 0;
+
+   private:
+    std::size_t requiredDimensions() const {
+        switch(order) {
+            case StorageOrder::NHWC:
+            case StorageOrder::NHCW:
+            case StorageOrder::NCHW:
+                return 4;
+            case StorageOrder::HWC:
+            case StorageOrder::CHW:
+            case StorageOrder::WHC:
+            case StorageOrder::HCW:
+            case StorageOrder::WCH:
+            case StorageOrder::CWH:
+                return 3;
+            case StorageOrder::NC:
+            case StorageOrder::CN:
+                return 2;
+            case StorageOrder::C:
+            case StorageOrder::H:
+            case StorageOrder::W:
+                return 1;
+            default:
+                throw std::runtime_error("Invalid storage order type in TensorInfo");
+        }
+    }
+
+    void validateStrides() const {
+        validateStorageOrder();
+        const auto required = requiredDimensions();
+        if(strides.size() < required) {
+            throw std::runtime_error("Not enough strides (needs at least " + std::to_string(required) + ") for the storage order in TensorInfo");
+        }
+    }
 };
 
 DEPTHAI_SERIALIZE_EXT_DECL(TensorInfo, order, dataType, numDimensions, dims, strides, name, offset, quantization, qpScale, qpZp);

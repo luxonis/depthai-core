@@ -124,7 +124,6 @@ if __name__ == "__main__":
             cv2.imshow(RGB_WINDOW, rgbDisplay)
             key = cv2.waitKey(1)
             if key == ord('q'):
-                pipeline.stop()
                 break
             if key == ord('c'):
                 selectedPoint = None

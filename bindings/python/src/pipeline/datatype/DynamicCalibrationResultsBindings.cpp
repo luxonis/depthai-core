@@ -1,18 +1,11 @@
-#include <pybind11/stl.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/datatype/DynamicCalibrationResults.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_dynamic_calibration_results(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
     using namespace pybind11::literals;
-    namespace py = pybind11;
 
     py::class_<CoverageData, Py<CoverageData>, Buffer, py::smart_holder> coverageData(m, "CoverageData");
     py::class_<CoverageData::MarkerCoverage>(coverageData, "MarkerCoverage", DOC(dai, CoverageData, MarkerCoverage))
@@ -35,8 +28,8 @@ void bind_dynamic_calibration_results(pybind11::module& m, void* pCallstack) {
 
     py::class_<CalibrationQuality::Data>(m, "CalibrationQualityData")
         .def(py::init<>())
-        .def_readwrite("rotationChange", &CalibrationQuality::Data::rotationChange)              // std::array<float,3>
-        .def_readwrite("depthErrorDifference", &CalibrationQuality::Data::depthErrorDifference)  // std::vector<float>
+        .def_readwrite("rotationChange", &CalibrationQuality::Data::rotationChange)
+        .def_readwrite("depthErrorDifference", &CalibrationQuality::Data::depthErrorDifference)
         .def_readwrite("sampsonErrorCurrent", &CalibrationQuality::Data::sampsonErrorCurrent)
         .def_readwrite("sampsonErrorNew", &CalibrationQuality::Data::sampsonErrorNew)
         .def_readwrite("pairwiseRotationDifference", &CalibrationQuality::Data::pairwiseRotationDifference);
@@ -45,7 +38,7 @@ void bind_dynamic_calibration_results(pybind11::module& m, void* pCallstack) {
         .def(py::init<>())
         .def(py::init<CalibrationQuality::Data, std::string>(), "qualityData"_a, "info"_a)
         .def(py::init<std::string>(), "info"_a)
-        .def_readwrite("qualityData", &CalibrationQuality::qualityData)  // std::optional<CalibrationQuality::Data>
+        .def_readwrite("qualityData", &CalibrationQuality::qualityData)
         .def_readwrite("info", &CalibrationQuality::info);
 
     py::class_<CalibrationMetrics, Py<CalibrationMetrics>, Buffer, py::smart_holder>(m, "CalibrationMetrics")
@@ -55,16 +48,16 @@ void bind_dynamic_calibration_results(pybind11::module& m, void* pCallstack) {
 
     py::class_<DynamicCalibrationResult::Data>(m, "DynamicCalibrationResultData")
         .def(py::init<>())
-        .def_readwrite("newCalibration", &DynamicCalibrationResult::Data::newCalibration)                // dai::CalibrationHandler
-        .def_readwrite("currentCalibration", &DynamicCalibrationResult::Data::currentCalibration)        // dai::CalibrationHandler
-        .def_readwrite("calibrationDifference", &DynamicCalibrationResult::Data::calibrationDifference)  // CalibrationQuality::Data
+        .def_readwrite("newCalibration", &DynamicCalibrationResult::Data::newCalibration)
+        .def_readwrite("currentCalibration", &DynamicCalibrationResult::Data::currentCalibration)
+        .def_readwrite("calibrationDifference", &DynamicCalibrationResult::Data::calibrationDifference)
         .def_readwrite("dataConfidence", &DynamicCalibrationResult::Data::dataConfidence);
 
     py::class_<DynamicCalibrationResult, Py<DynamicCalibrationResult>, Buffer, py::smart_holder>(m, "DynamicCalibrationResult")
         .def(py::init<>())
         .def(py::init<DynamicCalibrationResult::Data, std::string>(), "data"_a, "info"_a)
         .def(py::init<std::string>(), "info"_a)
-        .def_readwrite("calibrationData", &DynamicCalibrationResult::calibrationData)  // std::optional<Data>
+        .def_readwrite("calibrationData", &DynamicCalibrationResult::calibrationData)
         .def_readwrite("info", &DynamicCalibrationResult::info);
 
     Callstack* callstack = (Callstack*)pCallstack;

@@ -16,13 +16,13 @@ void validateDistortionRefinement(const DistortionRefinement& refinement);
 
 std::optional<DistortionRefinement> findDistortionRefinement(const EepromData& eeprom, CameraBoardSocket socket);
 
-bool hasCalibratedDistortion(const EepromData& eeprom, CameraBoardSocket socket, std::vector<float> imageDistortion);  // False for a rectified image
+bool hasCalibratedDistortion(const EepromData& eeprom, CameraBoardSocket socket, std::vector<float> imageDistortion);
 
 class DistortionRefinementEvaluator {
    public:
     DistortionRefinementEvaluator(DistortionRefinement refinement, const std::array<std::array<float, 3>, 3>& intrinsicMatrix);
 
-    std::array<double, 2> refine(const std::array<double, 2>& pixel) const;  // Nonfinite or vanishing-line pixels pass through unchanged
+    std::array<double, 2> refine(const std::array<double, 2>& pixel) const;
 
    private:
     DistortionRefinement refinement;

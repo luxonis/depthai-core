@@ -7,13 +7,14 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
-#include <opencv2/imgcodecs.hpp>
 #include <optional>
 #include <stdexcept>
+#include <tuple>
 #include <unordered_map>
 
 #include "../utility/Platform.hpp"
 #include "../utility/RecordReplayImpl.hpp"
+#include "ReplayInternal.hpp"
 #include "depthai/device/Platform.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
@@ -135,8 +136,8 @@ static std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> bestRes
     {"IMX586", {{320, 240}, {640, 480}, {960, 720}, {1280, 960}, {1440, 1080}, {1920, 1440}, {4000, 3000}, {8000, 6000}}},
     {"OV9282", {{640, 400}, {1280, 800}}},
     {"OV9782", {{640, 400}, {1280, 800}}},
-    {"IMX766", {{320, 240}, {640, 480}, {960, 720}, {1280, 960}, {1440, 1080}, {1920, 1440}, {4000, 3000}}},   // HDK sensor
-    {"OV64B40", {{320, 240}, {640, 480}, {960, 720}, {1280, 960}, {1440, 1080}, {1920, 1440}, {4000, 3000}}},  // HDK sensor
+    {"IMX766", {{320, 240}, {640, 480}, {960, 720}, {1280, 960}, {1440, 1080}, {1920, 1440}, {4000, 3000}}},
+    {"OV64B40", {{320, 240}, {640, 480}, {960, 720}, {1280, 960}, {1440, 1080}, {1920, 1440}, {4000, 3000}}},
     {"AR0234", {{1920, 1080}}},
 
 };
@@ -156,14 +157,14 @@ void getCameraRecordSize(const std::shared_ptr<dai::node::Camera>& cam, Pipeline
     auto cams = pipeline.getDefaultDevice()->getConnectedCameraFeatures();
     for(const auto& cf : cams) {
         if(cf.socket == cam->getBoardSocket()) {
-            if(legacy) {  // RVC2
+            if(legacy) {
                 for(const auto& cfg : cf.configs) {
                     if(cfg.width > (int32_t)requestWidth && cfg.height > (int32_t)requestHeight) {
                         width = std::min((size_t)cfg.width, width);
                         height = std::min((size_t)cfg.height, height);
                     }
                 }
-            } else {  // RVC4
+            } else {
                 auto res = bestResolutionsRVC4.find(cf.sensorName);
                 if(res != bestResolutionsRVC4.end()) {
                     for(auto& r : res->second) {
@@ -542,10 +543,7 @@ MediaProbe probeFrameMedia(const std::vector<std::filesystem::path>& local,
             configured.has_value() ? static_cast<double>(configured.value()) : std::round(1.0 / nominalFromDai(local.front(), local.back(), frameCount));
 #endif
     } else {
-        const auto image = cv::imread(local.front().string(), cv::IMREAD_UNCHANGED | cv::IMREAD_IGNORE_ORIENTATION);
-        if(image.empty()) throw std::runtime_error("ReplayVideo image cannot be read: " + local.front().string());
-        probe.width = image.cols;
-        probe.height = image.rows;
+        std::tie(probe.width, probe.height) = replay::imageFileSize(local.front());
         const auto configured = configuredStreamFps(config, name);
         probe.fps = configured.has_value() ? static_cast<double>(configured.value()) : 30.0;
     }
@@ -614,12 +612,16 @@ void applyMockIspSize(const std::shared_ptr<Node>& node, int width, int height, 
     DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
 }
 
-bool setupHolisticReplayDevice(Pipeline& pipeline, const std::filesystem::path& replayPath, bool legacy, const std::optional<HolisticReplayOnEnd>& requested) {
+bool setupHolisticReplayDevice(Pipeline& pipeline,
+                               const std::filesystem::path& replayPath,
+                               std::filesystem::path& scratch,
+                               bool legacy,
+                               const std::optional<HolisticReplayOnEnd>& requested) {
     const bool archive = !platform::checkPathExists(replayPath, true);
     const auto index = indexRecording(replayPath, archive);
     const auto recordConfig = readRecordConfig(replayPath, index);
     const auto onEnd = resolveHolisticOnEnd(recordConfig, requested);
-    const auto scratch = replay::uniqueReplayTempDirectory();
+    if(scratch.empty()) scratch = replay::uniqueReplayTempDirectory();
     const auto probeDir = scratch / "probe";
     std::filesystem::create_directories(probeDir);
     struct ProbeCleanup {
@@ -639,8 +641,10 @@ bool setupHolisticReplayDevice(Pipeline& pipeline, const std::filesystem::path& 
         auto source = std::dynamic_pointer_cast<SourceNode>(node);
         if(source == nullptr) throw std::runtime_error("Node is listed as a source node but does not implement the SourceNode interface.");
         const auto name = source->getNodeRecordParams().name;
+        DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
         const bool camera = std::dynamic_pointer_cast<node::Camera>(node) || std::dynamic_pointer_cast<node::ColorCamera>(node)
                             || std::dynamic_pointer_cast<node::MonoCamera>(node);
+        DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
         const auto selected = replay::selectNamedArchiveEntry(index.names, name, !camera);
         const auto layout = layoutOf(selected);
         if(!camera) {
@@ -684,7 +688,7 @@ bool setupHolisticReplayDevice(Pipeline& pipeline, const std::filesystem::path& 
             probe.width = static_cast<int>(std::get<0>(metadataSize.value()));
             probe.height = static_cast<int>(std::get<1>(metadataSize.value()));
             const auto configured = configuredStreamFps(recordConfig, name);
-            probe.fps = configured.has_value() ? configured.value() : 30.0;
+            probe.fps = configured.has_value() ? static_cast<double>(configured.value()) : 30.0;
         }
         probes[name] = probe;
     }
@@ -729,7 +733,7 @@ bool setupHolisticReplay(Pipeline pipeline,
                          std::filesystem::path replayPath,
                          const std::string& deviceId,
                          RecordConfig& recordConfig,
-                         std::unordered_map<std::string, std::filesystem::path>& outFilenames,
+                         std::filesystem::path& scratch,
                          bool legacy,
                          std::optional<HolisticReplayOnEnd> onEnd) {
     UNUSED(deviceId);
@@ -739,7 +743,7 @@ bool setupHolisticReplay(Pipeline pipeline,
     }
 
     const bool onRvc4 = pipeline.getDefaultDevice()->getPlatform() == Platform::RVC4;
-    if(onRvc4) return setupHolisticReplayDevice(pipeline, replayPath, legacy, onEnd);
+    if(onRvc4) return setupHolisticReplayDevice(pipeline, replayPath, scratch, legacy, onEnd);
 
     auto sources = pipeline.getSourceNodes();
     try {
@@ -747,7 +751,7 @@ bool setupHolisticReplay(Pipeline pipeline,
         const auto index = indexRecording(replayPath, useTar);
         const auto savedConfig = readRecordConfig(replayPath, index);
         const auto replayOnEnd = resolveHolisticOnEnd(savedConfig, onEnd);
-        const auto scratch = useTar ? replay::uniqueReplayTempDirectory() : replayPath;
+        if(useTar && scratch.empty()) scratch = replay::uniqueReplayTempDirectory();
         auto place = [&](const std::vector<std::string>& relatives) {
             std::vector<std::filesystem::path> placed;
             placed.reserve(relatives.size());
@@ -799,7 +803,6 @@ bool setupHolisticReplay(Pipeline pipeline,
             planned.push_back(std::move(item));
         }
 
-        std::unordered_map<std::string, std::filesystem::path> published;
         for(const auto& item : planned) {
             auto nodeS = std::dynamic_pointer_cast<SourceNode>(item.node);
             const auto& nodeName = item.name;
@@ -818,7 +821,6 @@ bool setupHolisticReplay(Pipeline pipeline,
                     const double fps = configured.has_value() ? static_cast<double>(configured.value()) : 30.0;
                     applyMockIspSize(item.node, static_cast<int>(std::get<0>(metadataSize.value())), static_cast<int>(std::get<1>(metadataSize.value())), fps);
                 }
-                published.emplace(nodeName, metadata.parent_path() / metadata.stem());
                 replay->out.link(nodeS->getReplayInput());
                 continue;
             }
@@ -844,7 +846,6 @@ bool setupHolisticReplay(Pipeline pipeline,
                     }
                 }
                 applyMockIspSize(item.node, static_cast<int>(vidWidth), static_cast<int>(vidHeight), vidFps);
-                published.emplace(nodeName, video.parent_path() / video.stem());
                 replay->out.link(nodeS->getReplayInput());
                 continue;
             }
@@ -859,10 +860,8 @@ bool setupHolisticReplay(Pipeline pipeline,
             replay->setOutFrameType(legacy ? ImgFrame::Type::YUV420p : ImgFrame::Type::NV12);
             applyHolisticOnEnd(replay, replayOnEnd);
             applyMockIspSize(item.node, probed.width, probed.height, probed.fps);
-            published.emplace(nodeName, placed.front().parent_path());
             replay->out.link(nodeS->getReplayInput());
         }
-        for(const auto& entry : published) outFilenames[entry.first] = entry.second;
         recordConfig.state = RecordConfig::RecordReplayState::REPLAY;
         return true;
     } catch(const std::exception& e) {

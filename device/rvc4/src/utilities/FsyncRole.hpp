@@ -21,22 +21,22 @@ enum class PinProblem { Busy, ConnectorNotReady, ConnectorFailed };
 
 struct ProcessHolder {
     pid_t pid;
-    std::string comm;  // "" when /proc/<pid>/comm cannot be read
+    std::string comm;
 };
 struct KernelHolder {
     std::string name;
 };
 struct LineHolder {
     std::string line;
-    std::string consumer;  // "" when unknown
+    std::string consumer;
 };
 using Holder = std::variant<ProcessHolder, KernelHolder, LineHolder>;
 
 struct Applied {};
 struct PinUnavailable {
     PinProblem problem;
-    std::string pinLabel;          // "" when the connector cannot be read
-    std::optional<Holder> holder;  // Busy only, empty when the connector shows no holder
+    std::string pinLabel;
+    std::optional<Holder> holder;
 };
 struct ControllerFailure {
     int err;

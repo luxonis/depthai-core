@@ -162,8 +162,8 @@ void Timesync::startSync(std::chrono::milliseconds period, int numSamples, bool 
         struct timespec* pTDevice1 = (struct timespec*)malloc(sizeof(struct timespec));  // Heap-allocated so it is aligned for XLinkWriteData
         assert(pTDevice1 != nullptr);
 
-        struct timespec tDevice2;  // device times
-        struct timespec tHost;     // host timestamp
+        struct timespec tDevice2;
+        struct timespec tHost;
 
         streamPacketDesc_t* pPacket = nullptr;
 
@@ -191,7 +191,7 @@ void Timesync::startSync(std::chrono::milliseconds period, int numSamples, bool 
         filter_alpha_final = 0.003f;
         filter_beta_final = 0.003f;
 
-        convergence_window = 10;  // original 500
+        convergence_window = 10;
 
         max_rtt_sample = 10;
         max_deviation_sample = 10;
@@ -210,7 +210,7 @@ void Timesync::startSync(std::chrono::milliseconds period, int numSamples, bool 
                     if(RANDOM) return milliseconds(std::rand() % 400 + 100);
                     return milliseconds(500);
                 }
-            };  // 100-500ms
+            };
 
             if(NUM_SAMPLES > 0) {
                 samples.resize(NUM_SAMPLES);
@@ -393,7 +393,7 @@ struct timespec Timesync::getSyncTime() const {
 void Timesync::add_timesync_observation(int64_t offset_ns, uint64_t rtt_ns, uint64_t remote_time_ns) {
     uint64_t deviation = llabs(int64_t(time_offset) - offset_ns);
 
-    if(rtt_ns < max_rtt_sample * 1000000ULL) {  // Only use samples with low RTT
+    if(rtt_ns < max_rtt_sample * 1000000ULL) {
         if(sync_converged() && (deviation > max_deviation_sample * 1000000ULL)) {
             high_deviation_count++;
 
@@ -432,21 +432,12 @@ void Timesync::add_timesync_observation(int64_t offset_ns, uint64_t rtt_ns, uint
             high_rtt_count = 0;
         }
     }
-
-    // TODO(themarpe) - if needed or logging
-    // // Publish timesync status
-    // auto timesync_status = mavros_msgs::msg::TimesyncStatus();
-    // timesync_status.header.stamp = node->now();
-    // timesync_status.remote_timestamp_ns = remote_time_ns;
-    // timesync_status.observed_offset_ns = offset_ns;
-    // timesync_status.estimated_offset_ns = time_offset;
-    // timesync_status.round_trip_time_ms = static_cast<float>(rtt_ns / 1000000.0);
 }
 
 void Timesync::add_sample(int64_t offset_ns) {  // See https://en.wikipedia.org/wiki/Exponential_smoothing#Double_exponential_smoothing
     double time_offset_prev = time_offset;
 
-    if(sequence == 0) {  // First offset sample
+    if(sequence == 0) {
         time_offset = offset_ns;
     } else {
         time_offset = filter_alpha * offset_ns + (1.0 - filter_alpha) * (time_offset + time_skew);

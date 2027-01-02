@@ -3,7 +3,6 @@
 
 #include "depthai/depthai.hpp"
 
-// Every PointCloudConfig field keeps its value through a device roundtrip
 TEST_CASE("PointCloudConfig survives a device roundtrip", "[PointCloudConfig]") {
     dai::Pipeline pipeline;
     auto script = pipeline.create<dai::node::Script>();

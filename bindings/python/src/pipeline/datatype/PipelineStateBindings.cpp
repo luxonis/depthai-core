@@ -1,9 +1,3 @@
-#include <pybind11/cast.h>
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/PipelineState.hpp"
 

@@ -8,10 +8,10 @@
 #include "depthai/pipeline/datatype/ImageAlignConfig.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/node/ImageAlign.hpp"
+#include "imgproc/Image.hpp"
 #include "pipeline/Pool.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/node/Warp/rvc4/WarpDispatcherRvc4.hpp"
-#include "utilities/RemapMaps.hpp"
 
 namespace dai {
 namespace gate {
@@ -29,8 +29,6 @@ class ImageAlign : public ::dai::node::ImageAlign {
     void run() override;
 
    private:
-    static const bool PRINT_DEBUG;
-
     std::pair<bool, std::string> allocatePools(
         int width, int height, int alignWidth, int alignHeight, ImgFrame::Type inputFrameType, uint32_t warp1MinSize, uint32_t warp2MinSize);
     void initialize(const std::shared_ptr<ImgFrame>& inputImg,
@@ -39,7 +37,7 @@ class ImageAlign : public ::dai::node::ImageAlign {
                     bool& hwSupportedFrameType,
                     bool& warpInited);
     void extractCalibrationData(int depthWidth, int depthHeight);
-    void shiftMesh(cv::Mat& meshX, int shiftX);
+    void shiftMesh(imgproc::Image& meshX, int shiftX);
 
     CalibrationHandler calibHandler;
     std::array<std::array<float, 3>, 3> depthSourceIntrinsics;
@@ -62,9 +60,8 @@ class ImageAlign : public ::dai::node::ImageAlign {
 
     std::shared_ptr<Pool<ImgFrame>> up_plgWarpPool1, up_plgWarpPool2;
 
-    cv::Mat map_x_1, map_y_1;
-    cv::Mat map_x_2, map_y_2;
-    FrameMaps rectifyMaps, alignMaps;  // map_*_1 and map_*_2 for remapFrame
+    imgproc::Image map_x_1, map_y_1;
+    imgproc::Image map_x_2, map_y_2;
     std::vector<float> rectifiedRayZ;
     std::vector<float> alignedDepthScales;
     float alignedDepthOffset = 0.0f;

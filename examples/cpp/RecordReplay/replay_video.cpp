@@ -51,7 +51,6 @@ int main(int argc, char** argv) {
             cv::imshow("video", outFrame->getCvFrame());
             if(cv::waitKey(1) == 'q') {
                 std::cout << "Stopping pipeline\n";
-                pipeline.stop();
                 break;
             }
         }

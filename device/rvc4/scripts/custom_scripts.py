@@ -41,7 +41,7 @@ def read_led_color_from_conf(key, default=(255, 0, 0, 168)):
                     if val.startswith("0x"):
                         hexval = val[2:]
                         if len(hexval) == 8:
-                            a = int(hexval[0:2], 16)  # brightness
+                            a = int(hexval[0:2], 16)
                             r = int(hexval[2:4], 16)
                             g = int(hexval[4:6], 16)
                             b = int(hexval[6:8], 16)
@@ -166,10 +166,10 @@ def add_udo_prepare_directory(env):
 
     prepare_dir = current_dir.parent / '.depthai-udo-prepare'
     try:
-        shutil.rmtree(prepare_dir, ignore_errors=True)  # Libraries of an earlier session that ended without on_destroy
+        shutil.rmtree(prepare_dir, ignore_errors=True)
         prepare_dir.mkdir(mode=0o700)
     except OSError as e:
-        print(f"Cannot create {prepare_dir}: {e}")  # The firmware reports the missing directory if an archive needs it
+        print(f"Cannot create {prepare_dir}: {e}")
         return
     library_path = env.get('LD_LIBRARY_PATH', '')
     env['LD_LIBRARY_PATH'] = f"{library_path}:{prepare_dir}" if library_path else str(prepare_dir)

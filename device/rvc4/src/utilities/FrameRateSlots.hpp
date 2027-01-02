@@ -13,7 +13,7 @@ class FrameRateSlots {  // Output periods follow the device clock: synced camera
     FrameRateSlots(double inputFps, double outputFps) : inputFps(inputFps), outputFps(outputFps) {}
 
     bool keep(std::chrono::nanoseconds timestamp) {
-        repeats = timestamp == lastTimestamp ? repeats + 1 : 0;  // Frames without own timestamps are counted
+        repeats = timestamp == lastTimestamp ? repeats + 1 : 0;
         lastTimestamp = timestamp;
         const double seconds = std::chrono::duration<double>(timestamp).count() + (repeats + 0.5) / inputFps;
         const auto slot = static_cast<int64_t>(std::floor(seconds * outputFps));

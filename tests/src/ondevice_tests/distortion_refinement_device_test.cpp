@@ -1,5 +1,3 @@
-// Distortion refinements cross the host/firmware wire format intact. Only the device's runtime calibration changes:
-// nothing is written to its EEPROM.
 #include <catch2/catch_all.hpp>
 
 #include "depthai/device/Device.hpp"
@@ -17,7 +15,7 @@ dai::DistortionRefinement smallRefinement() {
 
 TEST_CASE("A distortion refinement reaches the device's runtime calibration and comes back unchanged") {
     dai::Device device;
-    auto calibration = device.readCalibration();  // Also proves that calibration without refinements still reads
+    auto calibration = device.readCalibration();
     const auto refinement = smallRefinement();
     calibration.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, refinement);
 
@@ -27,12 +25,6 @@ TEST_CASE("A distortion refinement reaches the device's runtime calibration and 
     CHECK(back->nx == 4);
     CHECK(back->gridBounds == refinement.gridBounds);
     CHECK(back->coefficients == refinement.coefficients);
-}
 
-TEST_CASE("flashCalibration refuses distortion refinements on a device that cannot store them") {
-    dai::Device device;
-    if(device.getPlatform() == dai::Platform::RVC4) SKIP("RVC4 stores refinements next to its EEPROM");
-    auto calibration = device.readCalibration();
-    calibration.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, smallRefinement());
-    CHECK_THROWS_AS(device.flashCalibration(calibration), dai::EepromError);  // Thrown before anything is sent to the EEPROM
+    if(device.getPlatform() != dai::Platform::RVC4) CHECK_THROWS_AS(device.flashCalibration(calibration), dai::EepromError);
 }

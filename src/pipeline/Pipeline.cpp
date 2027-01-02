@@ -14,10 +14,8 @@
 #include <XLink/XLinkPublicDefines.h>
 
 #include <algorithm>
-#include <cassert>
 #include <cctype>
 #include <cmath>
-#include <cstdlib>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -30,7 +28,6 @@
 
 #include "depthai/pipeline/NodeConnectionSchema.hpp"
 #include "depthai/pipeline/node/IMU.hpp"
-#include "depthai/pipeline/node/ImageManip.hpp"
 #include "depthai/pipeline/node/StereoDepth.hpp"
 #include "depthai/pipeline/node/host/Record.hpp"
 #include "depthai/pipeline/node/internal/PipelineEventAggregation.hpp"
@@ -44,7 +41,6 @@
 #include "pipeline/node/host/ReplayPrepare.hpp"
 #include "properties/GlobalProperties.hpp"
 #include "spdlog/fmt/fmt.h"
-#include "utility/Compression.hpp"
 #include "utility/DistortionRefinementUtils.hpp"
 #include "utility/Environment.hpp"
 #include "utility/ErrorMacros.hpp"
@@ -391,7 +387,7 @@ void PipelineImpl::clearMultiDeviceCalibration() {
 }
 
 void PipelineImpl::applyMultiDeviceCalibration(const std::optional<std::vector<MultiDeviceExtrinsics>>& graph) {
-    std::optional<beta::MultiDeviceCalibrationHandler> handler;  // Validates the graph structure on the host, built or not
+    std::optional<beta::MultiDeviceCalibrationHandler> handler;
     if(graph.has_value()) {
         handler.emplace(*graph);
     }
@@ -860,7 +856,7 @@ void PipelineImpl::validateDistortionRefinement() const {
     bool hasRefinement = false;
     if(const auto eeprom = getEepromData()) {
         hasRefinement = !eeprom->distortionRefinements.empty();
-        for(const auto& entry : eeprom->distortionRefinements) utility::findDistortionRefinement(*eeprom, entry.first);  // Throws when one is invalid
+        for(const auto& entry : eeprom->distortionRefinements) utility::findDistortionRefinement(*eeprom, entry.first);
     }
     for(const auto& node : getAllNodes()) {
         if(openCvModelNodes.count(node->getName()) != 0) {
@@ -962,7 +958,7 @@ void PipelineImpl::setEepromData(const std::optional<EepromData>& eepromData) {
     } else if(defaultDeviceProperties != nullptr) {
         std::lock_guard<std::mutex> lock(calibMtx);
         defaultDeviceProperties->calibData = eepromData;
-        defaultDeviceProperties->eepromId += 1;  // Increment eepromId to indicate that eeprom data has changed
+        defaultDeviceProperties->eepromId += 1;
     }
 }
 
@@ -1128,7 +1124,7 @@ std::shared_ptr<Device> PipelineImpl::registerDevice(std::shared_ptr<Device> dev
     if(running) {  // Monitor threads read the device set while running, so it must not grow
         throw std::runtime_error("Cannot add a device to a running pipeline");
     }
-    const auto deviceId = device->getDeviceInfo().getDeviceId();  // Per-device schemas and tuning assets are keyed by device id
+    const auto deviceId = device->getDeviceInfo().getDeviceId();
     auto sameId = [&deviceId](const std::shared_ptr<Device>& other) { return other != nullptr && other->getDeviceInfo().getDeviceId() == deviceId; };
     if(sameId(defaultDevice) || std::any_of(devices.begin(), devices.end(), sameId)) {
         if(deviceId.empty()) {
@@ -1196,7 +1192,7 @@ std::vector<std::shared_ptr<Device>> PipelineImpl::getDevices() const {
 }
 
 std::shared_ptr<Device> PipelineImpl::getInputSourceDevice(const Node::Input* input) const {
-    auto resolve = [input](const std::vector<std::shared_ptr<Device>>& sources) -> std::shared_ptr<Device> {  // A nullptr source is a host producer
+    auto resolve = [input](const std::vector<std::shared_ptr<Device>>& sources) -> std::shared_ptr<Device> {
         std::shared_ptr<Device> device;
         for(const auto& source : sources) {
             if(source == nullptr) continue;
@@ -1208,7 +1204,7 @@ std::shared_ptr<Device> PipelineImpl::getInputSourceDevice(const Node::Input* in
         return device;
     };
     if(isBuild) {
-        auto it = inputSourceDevices.find(input);  // Filled from the user graph at build(), before the bridges are inserted
+        auto it = inputSourceDevices.find(input);
         if(it == inputSourceDevices.end()) {
             return nullptr;
         }
@@ -1218,7 +1214,7 @@ std::shared_ptr<Device> PipelineImpl::getInputSourceDevice(const Node::Input* in
     for(const auto& connection : getConnectionsInternal()) {
         if(connection.in != input) continue;
         auto outNode = connection.outputNode.lock();
-        std::shared_ptr<Device> device = nullptr;  // host
+        std::shared_ptr<Device> device = nullptr;
         if(outNode != nullptr && !outNode->runOnHost()) {
             device = getAssignedDevice(outNode);
         }
@@ -1286,7 +1282,7 @@ void PipelineImpl::adoptSubtree(std::shared_ptr<Node> root) {
             }
         }
         for(auto& n : curNode->nodeMap) {
-            n->parentId = curNode->id;  // Set node parent id
+            n->parentId = curNode->id;
         }
     }
 }
@@ -1303,7 +1299,7 @@ void PipelineImpl::add(const std::shared_ptr<Node>& node) {
         }
     }
 
-    adoptSubtree(node);  // BFS: ids, parent weak_ptr, default device for DeviceNodes
+    adoptSubtree(node);
 
     nodes.push_back(node);
 }
@@ -1504,7 +1500,7 @@ void PipelineImpl::build() {
     inputSourceDevices.clear();  // Before bridge insertion, which rewires connections through XLink bridge nodes
     for(auto& connection : getConnectionsInternal()) {
         auto outNode = connection.outputNode.lock();
-        std::shared_ptr<Device> sourceDevice = nullptr;  // host
+        std::shared_ptr<Device> sourceDevice = nullptr;
         if(outNode != nullptr && !outNode->runOnHost()) {
             sourceDevice = getAssignedDevice(outNode);
         }
@@ -1579,7 +1575,7 @@ void PipelineImpl::build() {
                 inBridge.xLinkOutHost->in.setMaxSize(8);
                 connection.out->unlink(*connection.in);
                 outBridge.xLinkInHost->out.link(inBridge.xLinkOutHost->in);
-                fatalDevices.insert(inDevice.get());  // Losing the producing device stops the pipeline (see onDeviceStateChanged)
+                fatalDevices.insert(inDevice.get());
                 Logging::getInstance().logger.info("Inserted host relay '__x_{}_{}_{}': device {} -> device {}",
                                                    outNode->id,
                                                    connection.outputGroup,
@@ -1592,7 +1588,7 @@ void PipelineImpl::build() {
             if(outDevice == nullptr) {
                 throw std::runtime_error(fmt::format("Device node '{}' has no assigned device", outNode->getName()));
             }
-            if(bridgesOut.count(connection.out) == 0) {  // If the bridge does not already exist, create one
+            if(bridgesOut.count(connection.out) == 0) {
                 bridgesOut[connection.out] = dai::node::internal::XLinkOutBridge{
                     create<node::internal::XLinkOut>(shared_from_this(), outDevice),
                     create<node::internal::XLinkInHost>(shared_from_this()),
@@ -1614,14 +1610,14 @@ void PipelineImpl::build() {
                 connection.out->xLinkBridge = std::make_shared<dai::node::internal::XLinkOutBridge>(xLinkBridge);
             }
             auto xLinkBridge = bridgesOut[connection.out];
-            connection.out->unlink(*connection.in);  // Unlink the connection
+            connection.out->unlink(*connection.in);
             xLinkBridge.xLinkInHost->out.link(*connection.in);
         } else if(!inNode->runOnHost() && outNode->runOnHost()) {
             auto inDevice = getAssignedDevice(inNode);
             if(inDevice == nullptr) {
                 throw std::runtime_error(fmt::format("Device node '{}' has no assigned device", inNode->getName()));
             }
-            if(bridgesIn.count(connection.in) == 0) {  // If the bridge does not already exist, create one
+            if(bridgesIn.count(connection.in) == 0) {
                 bridgesIn[connection.in] = dai::node::internal::XLinkInBridge{
                     create<node::internal::XLinkOutHost>(shared_from_this()),
                     create<node::internal::XLinkIn>(shared_from_this(), inDevice),
@@ -1644,7 +1640,7 @@ void PipelineImpl::build() {
                 connection.in->xLinkBridge = std::make_shared<dai::node::internal::XLinkInBridge>(xLinkBridge);
             }
             auto xLinkBridge = bridgesIn[connection.in];
-            connection.out->unlink(*connection.in);  // Unlink the original connection
+            connection.out->unlink(*connection.in);
             connection.out->link(xLinkBridge.xLinkOutHost->in);
         }
     }
@@ -1682,7 +1678,7 @@ void PipelineImpl::build() {
                     queueConnection.output->xLinkBridge = std::make_shared<dai::node::internal::XLinkOutBridge>(xLinkBridge);
                 }
                 auto xLinkBridge = bridgesOut[queueConnection.output];
-                queueConnection.output->unlink(queueConnection.queue);  // Unlink the original connection
+                queueConnection.output->unlink(queueConnection.queue);
                 xLinkBridge.xLinkInHost->out.link(queueConnection.queue);
             }
         }
@@ -1711,15 +1707,8 @@ void PipelineImpl::start() {
     std::lock_guard<std::mutex> lock(stateMtx);
     // TODO(themarpe) - add mutex and set running up ahead
 
-    // TODO(Morato) - add back in when more nodes are tested
-    // for(const auto& node : getAllNodes()) {
-    //     if (node->needsBuild()) {
-    //         throw std::runtime_error(fmt::format("Node '{}' was not built", node->getName()));
-    //     }
-    // }
-
     for(const auto& node : getAllNodes()) {
-        if(auto* threaded = dynamic_cast<ThreadedNode*>(node.get())) threaded->pimpl->useProcessLogPool();  // build stages log too
+        if(auto* threaded = dynamic_cast<ThreadedNode*>(node.get())) threaded->pimpl->useProcessLogPool();
     }
 
     build();
@@ -1736,7 +1725,7 @@ void PipelineImpl::start() {
     }
 
     const auto devices = getAllAssignedDevices();
-    std::vector<std::shared_ptr<Device>> pipelineDevices = getDevices();  // All are monitored and closed; only 'devices' get a device-side pipeline
+    std::vector<std::shared_ptr<Device>> pipelineDevices = getDevices();
     for(const auto& device : devices) {
         if(std::find(pipelineDevices.begin(), pipelineDevices.end(), device) == pipelineDevices.end()) {
             pipelineDevices.push_back(device);
@@ -1801,6 +1790,9 @@ void PipelineImpl::start() {
                     startThreads.emplace_back([this, &devices, &startErrors, &started, i]() {
                         try {
                             devices[i]->startPipeline(Pipeline(shared_from_this()));
+                            if(devices[i]->isClosing) {
+                                throw std::runtime_error("Device " + devices[i]->getDeviceInfo().getDeviceId() + " was closed during the pipeline start");
+                            }
                             started[i] = true;
                         } catch(...) {
                             startErrors[i] = std::current_exception();
@@ -2052,7 +2044,7 @@ void PipelineImpl::disconnectXLinkHosts(DeviceBase* device) {
 }
 
 void PipelineImpl::onDeviceStateChanged(DeviceBase* device, DeviceState state) {
-    std::shared_ptr<Device> devicePtr;  // getDevices() holds every device that carries a node (see adoptSubtree)
+    std::shared_ptr<Device> devicePtr;
     for(const auto& d : getDevices()) {
         if(static_cast<DeviceBase*>(d.get()) == device) {
             devicePtr = d;
@@ -2117,7 +2109,7 @@ DeviceState PipelineImpl::getDeviceState(const std::shared_ptr<Device>& device) 
     std::lock_guard<std::mutex> lock(deviceStateMtx);
     auto it = deviceStates.find(device.get());
     if(it == deviceStates.end()) {
-        return DeviceState::RUNNING;  // no transition recorded yet
+        return DeviceState::RUNNING;
     }
     return it->second;
 }
@@ -2144,7 +2136,7 @@ void PipelineImpl::wait() {
 void PipelineImpl::stopAsync() {
     std::lock_guard<std::mutex> lock(asyncStopMtx);  // Owns no pipeline reference: wait(), start() and the destructor join this thread
     if(!asyncStopThread.joinable()) {
-        asyncStopThread = std::thread([this]() {
+        asyncStopThread = std::thread([this]() noexcept {
             try {
                 stop();
             } catch(const std::exception& ex) {
@@ -2197,7 +2189,7 @@ void PipelineImpl::flushInputQueues() {
     for(const auto& node : getAllNodes()) {
         if(auto feeder = std::dynamic_pointer_cast<InputQueue::InputQueueNode>(node)) feeders.push_back(std::move(feeder));
     }
-    for(const auto& feeder : feeders) feeder->stop();  // Closes its own queue: a send() from now on throws
+    for(const auto& feeder : feeders) feeder->stop();
     const auto deadline = std::chrono::steady_clock::now() + INPUT_QUEUE_FLUSH_TIMEOUT;
     size_t dropped = 0;
     for(const auto& feeder : feeders) {
@@ -2217,7 +2209,7 @@ void PipelineImpl::flushInputQueues() {
                 try {
                     delivered &= target->send(message, std::max(left, std::chrono::milliseconds(0)));
                 } catch(const MessageQueue::QueueException&) {
-                    delivered = false;  // Its node closed it
+                    delivered = false;
                 }
             }
             if(!delivered) {
@@ -2554,8 +2546,9 @@ void PipelineImpl::stop() {
         }
     }
     std::vector<std::thread> closeThreads;
+    closeThreads.reserve(devicesToClose.size());
     for(const auto& device : devicesToClose) {
-        closeThreads.emplace_back([device]() {
+        closeThreads.emplace_back([device]() noexcept {
             try {  // An exception that escapes a std::thread terminates the process
                 device->close();
             } catch(const std::exception& ex) {
@@ -2600,9 +2593,9 @@ static fs::path getAbsUri(fs::path& uri, fs::path& cwd) {
     int colonLocation = uriString.find(":");
     std::string resourceType = uriString.substr(0, colonLocation + 1);
     fs::path absAssetUri;
-    if(uriString[colonLocation + 1] == '/') {  // Absolute path
+    if(uriString[colonLocation + 1] == '/') {
         absAssetUri = uri;
-    } else {  // Relative path
+    } else {
         absAssetUri = fs::path{resourceType + cwdString + uriString.substr(colonLocation + 1)};
     }
     return absAssetUri;

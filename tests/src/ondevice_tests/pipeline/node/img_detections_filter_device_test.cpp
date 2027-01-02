@@ -78,7 +78,6 @@ while True:
     const auto output = script->outputs["out"].createOutputQueue();
     const auto config = makeConfig(nondefaultSettings());
     config->setSequenceNum(42);
-    // Set both clocks explicitly to exercise metadata preservation.
     config->ts = {10, 123456000};
     config->tsDevice = {9, 987654000};
     config->tsSystem = dai::Timestamp{1700000000, 123456000};

@@ -11,28 +11,11 @@
 #include "camera/HalBufferMemory.hpp"
 #include "depthai/pipeline/datatype/EncodedFrame.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
-#include "depthai/utility/OffsetMemory.hpp"
 #include "depthai/utility/VectorMemory.hpp"
 #include "pipeline/NodeTiming.hpp"
 #include "utilities/AcceleratorMemory.hpp"
 #include "utilities/DmaBufSyncGuard.hpp"
 #include "utilities/ErrorMacros.hpp"
-
-#undef DEBUG
-#ifdef DEBUG_ON
-    #define DEBUG(A) fprintf(stderr, "VideoEncoder: " A "\n")
-    #define DEBUG_V(A, ...) fprintf(stderr, "VideoEncoder: " A "\n", __VA_ARGS__)
-#else
-    #define DEBUG(...)
-    #define DEBUG_V(...)
-#endif
-
-#undef DAI_PRINTF_TIME
-#ifdef TIME_DEBUG_ON
-    #define DAI_PRINTF_TIME(...) printf(__VA_ARGS__)
-#else
-    #define DAI_PRINTF_TIME(...)
-#endif
 
 namespace dai {
 namespace gate {
@@ -116,12 +99,7 @@ std::tuple<bool, std::string> VideoEncoder::copyFrame(std::shared_ptr<dai::ImgFr
         return {false, "Empty input frame data"};
     }
     auto data = frame->data;
-    const auto rawSpan = [&data]() -> span<const std::uint8_t> {
-        if(const auto* offsetMem = dynamic_cast<const OffsetMemory*>(data.get()); offsetMem != nullptr) {
-            return offsetMem->getOffsetData();
-        }
-        return data->getData();
-    }();
+    const auto rawSpan = getReadableMemorySpan(*data);
     if(rawSpan.data() == nullptr || rawSpan.empty()) {
         return {false, "Empty input frame data"};
     }
@@ -149,24 +127,37 @@ std::tuple<bool, std::string> VideoEncoder::copyFrame(std::shared_ptr<dai::ImgFr
 }
 
 void VideoEncoder::sendBuffer(const ImgFrame& frameMeta, const uint8_t* buffer, std::size_t bufferSize, EncodedFrame::FrameType frameType) {
-    DAI_LOG_TIME_START(sendBuffer);
     const bool sendBitstream = !bitstream.getConnections().empty();
     const bool sendOut = !out.getConnections().empty();
-    auto makePayload = [buffer, bufferSize]() {
-        auto payload = std::make_shared<VectorMemory>();
+    std::shared_ptr<VectorMemory> payload;
+    if(sendBitstream || sendOut) {
+        payload = std::make_shared<VectorMemory>();
         if(bufferSize > 0) {
-            DAI_LOG_TIME_START(sendBufferMEMCPY);
             payload->assign(buffer, buffer + bufferSize);
-            DAI_LOG_TIME_END(sendBufferMEMCPY);
         }
-        return payload;
-    };
+    }
+    sendEncodedMemory(frameMeta, std::move(payload), frameType);
+}
+
+void VideoEncoder::sendEncodedMemory(const ImgFrame& frameMeta, std::shared_ptr<VectorMemory> payload, EncodedFrame::FrameType frameType) {
+    const bool sendBitstream = !bitstream.getConnections().empty();
+    const bool sendOut = !out.getConnections().empty();
+    const std::size_t bufferSize = payload ? payload->size() : 0U;
+    std::shared_ptr<VectorMemory> outPayload;
+    if(sendBitstream && sendOut) {
+        outPayload = std::make_shared<VectorMemory>();
+        if(payload && !payload->empty()) {
+            outPayload->assign(payload->begin(), payload->end());
+        }
+    } else if(sendOut) {
+        outPayload = std::move(payload);
+    }
     if(sendBitstream) {
         auto bitstream_frame = std::make_shared<dai::ImgFrame>();
         bitstream_frame->setMetadata(frameMeta);
         bitstream_frame->setSize(frameMeta.getWidth(), frameMeta.getHeight());
         bitstream_frame->setType(dai::ImgFrame::Type::BITSTREAM);
-        bitstream_frame->data = makePayload();
+        bitstream_frame->data = std::move(payload);
 
         {
             auto blockEvent = this->outputBlockEvent();
@@ -196,14 +187,15 @@ void VideoEncoder::sendBuffer(const ImgFrame& frameMeta, const uint8_t* buffer, 
                 profile = EncodedFrame::Profile::HEVC;
                 break;
             case VideoEncoderProperties::Profile::MJPEG:
+            case VideoEncoderProperties::Profile::JPEG_TURBO:
                 profile = EncodedFrame::Profile::JPEG;
                 break;
         }
         bitstream_frame->profile = profile;
-        bitstream_frame->lossless = properties.lossless;
+        bitstream_frame->lossless = (properties.profile == VideoEncoderProperties::Profile::MJPEG) && properties.lossless;
         bitstream_frame->type = frameType;
         bitstream_frame->frameSize = static_cast<std::uint32_t>(bufferSize);
-        bitstream_frame->data = makePayload();
+        bitstream_frame->data = std::move(outPayload);
 
         {
             auto blockEvent = this->outputBlockEvent();
@@ -211,11 +203,9 @@ void VideoEncoder::sendBuffer(const ImgFrame& frameMeta, const uint8_t* buffer, 
         }
     }
     this->pipelineEventDispatcher->endTrackedEvent(PipelineEvent::Type::LOOP, "_mainLoop", frameMeta.getSequenceNum());
-    DAI_LOG_TIME_END(sendBuffer);
 }
 
-void VideoEncoder::notifyJpegData(JpegJob* job, uint32_t encodedSize) {
-    DAI_LOG_TIME_START(notifyJpegData);
+void VideoEncoder::notifyJpegData(JpegJob* job, uint32_t encodedSize) noexcept {
     std::unique_ptr<JpegJob> ownedJob(job);
     if(!ownedJob) {
         logger->error("JPEG completion received with null job.");
@@ -231,7 +221,6 @@ void VideoEncoder::notifyJpegData(JpegJob* job, uint32_t encodedSize) {
     const auto& frame = ownedJob->msg.frame;
     const std::size_t maxSize = outputBuffer->getMaxSize();
     const std::size_t copySize = std::min<std::size_t>(encodedSize, maxSize);
-    DEBUG_V("End compressing, encodedSize: %d", encodedSize);
     try {
         const DmaBufSyncGuard outReadSync(outputBuffer->fd(), DMA_BUF_SYNC_READ);
         if(!outReadSync.ok()) {
@@ -248,7 +237,6 @@ void VideoEncoder::notifyJpegData(JpegJob* job, uint32_t encodedSize) {
     }
     jpegOutputPool.release(std::move(outputBuffer));
     jpegInputStagingPool.release(std::move(inputStaging));
-    DAI_LOG_TIME_END(notifyJpegData);
 }
 
 void VideoEncoder::initialize(int width, int height) {
@@ -268,8 +256,11 @@ void VideoEncoder::run() {
         logger->warn("Both bitrate and maxBitrate are set, bitrate will be ignored.");
         properties.bitrate = properties.maxBitrate;
     }
-    const bool useV4l2 = (properties.profile != VideoEncoderProperties::Profile::MJPEG);
+    const bool useTurboJpeg = (properties.profile == VideoEncoderProperties::Profile::JPEG_TURBO);
+    const bool useHwJpeg = (properties.profile == VideoEncoderProperties::Profile::MJPEG);
+    const bool useV4l2 = (!useTurboJpeg && !useHwJpeg);
     std::shared_ptr<V4l2EncRvc4> activePipeline;
+    std::shared_ptr<TurboJpegEncRvc4> activeTurboJpeg;
     if(useV4l2) {
         activePipeline = std::make_shared<V4l2EncRvc4>(
             properties, logger, [this](const V4l2EncRvc4::PendingMeta& meta, const std::uint8_t* data, std::size_t size, std::uint32_t v4l2Flags) {
@@ -281,11 +272,21 @@ void VideoEncoder::run() {
             std::lock_guard<std::mutex> lock(encodePipelineMutex);
             encodePipeline = activePipeline;
         }
+    } else if(useTurboJpeg) {
+        if(properties.lossless) {
+            logger->warn("VideoEncoder JPEG_TURBO does not support lossless mode; encoding lossy JPEG.");
+        }
+        activeTurboJpeg = std::make_shared<TurboJpegEncRvc4>(logger);
+        {
+            std::lock_guard<std::mutex> lock(encodePipelineMutex);
+            turboJpegEncoder = activeTurboJpeg;
+        }
     }
 
     struct PipelineCleanupGuard {
         VideoEncoder& owner;
         std::shared_ptr<V4l2EncRvc4>& pipeline;
+        std::shared_ptr<TurboJpegEncRvc4>& turboJpeg;
         ~PipelineCleanupGuard() {
             if(owner.isRunning()) {
                 try {
@@ -296,13 +297,18 @@ void VideoEncoder::run() {
             if(pipeline != nullptr) {
                 pipeline->stop();
             }
+            if(turboJpeg != nullptr) {
+                turboJpeg->stop();
+            }
             {
                 std::lock_guard<std::mutex> lock(owner.encodePipelineMutex);
                 owner.encodePipeline.reset();
+                owner.turboJpegEncoder.reset();
             }
             pipeline.reset();
+            turboJpeg.reset();
         }
-    } cleanupGuard{*this, activePipeline};
+    } cleanupGuard{*this, activePipeline, activeTurboJpeg};
 
     bool first_frame = false;
     while(isRunning()) {
@@ -314,8 +320,6 @@ void VideoEncoder::run() {
         }
         auto tGotInput = std::chrono::steady_clock::now();
         this->pipelineEventDispatcher->startTrackedEvent(PipelineEvent::Type::LOOP, "_mainLoop", inputFrame->getSequenceNum(), startTs);
-        DAI_LOG_TIME_START(getFrame);
-        DEBUG("VideoEncoder Got frame from queue\n");
         auto tProcessed = std::chrono::steady_clock::now();
         if(useV4l2) {
             bool ok = false;
@@ -327,6 +331,18 @@ void VideoEncoder::run() {
                 }
                 throw std::runtime_error(fmt::format("Could not encode the frame, error occured: {}", errorMsg));
             }
+        } else if(useTurboJpeg) {
+            auto encodedData = std::make_shared<VectorMemory>();
+            bool ok = false;
+            std::string errorMsg;
+            std::tie(ok, errorMsg) = activeTurboJpeg->encode(inputFrame, properties.quality, *encodedData);
+            if(!ok) {
+                if(!isRunning()) {
+                    break;
+                }
+                throw std::runtime_error(fmt::format("Could not encode the frame, error occured: {}", errorMsg));
+            }
+            sendEncodedMemory(*inputFrame, std::move(encodedData));
         } else {
             if(!inputFrame || !inputFrame->data) {
                 throw std::runtime_error("VideoEncoder received an empty frame");
@@ -373,15 +389,11 @@ void VideoEncoder::run() {
             }
             const int outputFd = outputBuffer->fd();
             passthroughMessage.frame = ImgFrame().setMetadata(*inputFrame);
-            DEBUG("Before encode()");
             job->outputBuffer = std::move(outputBuffer);
             job->msg = std::move(passthroughMessage);
             JpegJob* jobTag = job.release();  // From here the encoder owns the job and hands it back through notifyJpegData()
-            DAI_LOG_TIME_START(getFrameJpegEncode);
             const bool encoded = (inputHandle != nullptr) ? jpegEncoder.encode(inputHandle, outputFd, inputFrame->getSequenceNum(), quality, jobTag)
                                                           : jpegEncoder.encode(inputFd, outputFd, inputFrame->getSequenceNum(), quality, jobTag);
-            DAI_LOG_TIME_END(getFrameJpegEncode);
-            DEBUG("After encode()");
             if(!encoded) {
                 std::unique_ptr<JpegJob> failedJob(jobTag);
                 jpegOutputPool.release(std::move(failedJob->outputBuffer));
@@ -389,13 +401,12 @@ void VideoEncoder::run() {
                 DAI_CHECK_IN(false);
             }
         }
-        DAI_LOG_TIME_END(getFrame);
         auto tAbsoluteEnd = std::chrono::steady_clock::now();
         dai::gate::logTiming(logger, this->getName(), startTs, tGotInput, tProcessed, tAbsoluteEnd);
     }
 }
 void VideoEncoder::requestKeyframe() {
-    if(properties.profile == VideoEncoderProperties::Profile::MJPEG) return;
+    if(properties.profile == VideoEncoderProperties::Profile::MJPEG || properties.profile == VideoEncoderProperties::Profile::JPEG_TURBO) return;
     std::lock_guard<std::mutex> lock(encodePipelineMutex);
     if(!encodePipeline) {
         logger->debug("VideoEncoder keyframe request arrived before the encoder was ready");
@@ -409,12 +420,17 @@ void VideoEncoder::stop() {
     jpegOutputPool.stop();
     jpegInputStagingPool.stop();
     std::shared_ptr<V4l2EncRvc4> pipeline;
+    std::shared_ptr<TurboJpegEncRvc4> turboJpeg;
     {
         std::lock_guard<std::mutex> lock(encodePipelineMutex);
         pipeline = encodePipeline;
+        turboJpeg = turboJpegEncoder;
     }
     if(pipeline != nullptr) {
         pipeline->requestStop();
+    }
+    if(turboJpeg != nullptr) {
+        turboJpeg->requestStop();
     }
 }
 

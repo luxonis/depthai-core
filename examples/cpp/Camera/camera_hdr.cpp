@@ -56,8 +56,6 @@ int main() {
     pipeline.start();
     while(pipeline.isRunning()) {
         auto videoIn = videoQueue->get<dai::ImgFrame>();
-        if(videoIn == nullptr) continue;
-
         cv::imshow("video", videoIn->getCvFrame());
         int key = cv::waitKey(1);
         auto ctrl = std::make_shared<dai::CameraControl>();

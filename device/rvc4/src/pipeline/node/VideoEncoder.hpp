@@ -13,11 +13,13 @@
 #include "depthai/pipeline/datatype/EncodedFrame.hpp"
 #include "depthai/pipeline/node/VideoEncoder.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "rvc4/TurboJpegEncRvc4.hpp"
 #include "rvc4/V4l2EncRvc4.hpp"
 #include "utilities/DmaHeapMemory.hpp"
 #include "utilities/ErrorMacros.hpp"
 
 namespace dai {
+class VectorMemory;
 namespace gate {
 
 class VideoEncoder : public node::VideoEncoder {
@@ -44,6 +46,7 @@ class VideoEncoder : public node::VideoEncoder {
     };
 
     std::shared_ptr<V4l2EncRvc4> encodePipeline;
+    std::shared_ptr<TurboJpegEncRvc4> turboJpegEncoder;
     std::mutex encodePipelineMutex;
 
    public:
@@ -70,11 +73,14 @@ class VideoEncoder : public node::VideoEncoder {
     void stop() override;
     void requestKeyframe();
 
-    void notifyJpegData(JpegJob* job, uint32_t encodedSize);
+    void notifyJpegData(JpegJob* job, uint32_t encodedSize) noexcept;
     void sendBuffer(const ImgFrame& frameMeta,
                     const uint8_t* buffer,
                     std::size_t bufferSize,
                     EncodedFrame::FrameType frameType = EncodedFrame::FrameType::Unknown);
+    void sendEncodedMemory(const ImgFrame& frameMeta,
+                           std::shared_ptr<VectorMemory> sharedData,
+                           EncodedFrame::FrameType frameType = EncodedFrame::FrameType::Unknown);
 
    private:
     DmaBufferPool jpegOutputPool{4};

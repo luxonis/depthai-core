@@ -1,9 +1,6 @@
 #include "Warp.hpp"
 
 #include <chrono>
-#include <fstream>
-#include <iostream>
-#include <sstream>
 
 #include "pipeline/NodeTiming.hpp"
 #include "utilities/AcceleratorMemory.hpp"
@@ -17,8 +14,6 @@ T ALIGN_UP(T value, uintptr_t align) {
 
 namespace dai {
 namespace gate {
-
-void printImgFrame(const dai::ImgFrame& img);
 
 void Warp::run() {
     using namespace std::chrono;
@@ -91,20 +86,9 @@ void Warp::run() {
         logger->info("Image sent out.");
         auto tAbsoluteEnd = steady_clock::now();
         dai::gate::logTiming(logger, this->getName(), tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);
-    }  // while running
+    }
 
     warpDispatcher->Close();
-}
-
-void printImgFrame(const dai::ImgFrame& img) {
-    printf("fb: p1: 0x%08lX, w: %d, h: %d, stride: %d, planeStride: %d, Bpp: %d, type: %d\n",
-           (uintptr_t)img.data.get()->getData().data(),
-           img.fb.width,
-           img.fb.height,
-           img.fb.stride,
-           0,
-           img.fb.bytesPP,
-           (int)img.fb.type);
 }
 
 }  // namespace gate

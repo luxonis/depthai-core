@@ -1,12 +1,10 @@
 #include "depthai/pipeline/node/host/Replay.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <exception>
 #include <fstream>
 #include <functional>
@@ -36,16 +34,16 @@
 namespace dai {
 namespace node {
 
-namespace {
-
-using Steady = std::chrono::steady_clock;
-using SteadyTime = Steady::time_point;
-
 struct FileSnap {
     std::filesystem::path path;
     std::uintmax_t size = 0;
     std::filesystem::file_time_type mtime{};
 };
+
+namespace {
+
+using Steady = std::chrono::steady_clock;
+using SteadyTime = Steady::time_point;
 
 FileSnap snapOf(const std::filesystem::path& path) {
     FileSnap snap;
@@ -502,7 +500,7 @@ void writeDecodedCache(ReplayRuntime& runtime,
             char name[32];
             std::snprintf(name, sizeof(name), "frame_%08d.dai", index);
             measured.frames[static_cast<std::size_t>(index)]->save(slot.path / name);
-            const auto done = static_cast<std::uint64_t>(index + 1);
+            const auto done = static_cast<std::uint64_t>(index) + 1;
             if(runtime.count < 10 || done == total || (index + 1) % std::max(runtime.count / 10, 1) == 0) {
                 logProgress(logger, "decode", hash, done, total);
             }
@@ -668,11 +666,6 @@ void ReplayVideo::releaseAfterStop() {
     if(runtime == nullptr) return;
     releaseRuntime(*runtime, pimpl->logger);
     rearmPipelineStop = false;
-    prepared = false;
-    runtime.reset();
-}
-
-void ReplayVideo::invalidatePrepare() {
     prepared = false;
     runtime.reset();
 }
@@ -1133,11 +1126,6 @@ void ReplayMetadataOnly::releaseAfterStop() {
     runtime.reset();
 }
 
-void ReplayMetadataOnly::invalidatePrepare() {
-    prepared = false;
-    runtime.reset();
-}
-
 std::filesystem::path ReplayMetadataOnly::getReplayFile() const {
     return properties.sourcePath;
 }
@@ -1327,7 +1315,7 @@ void ReplayMetadataOnly::run() {
 #ifndef DEPTHAI_ENABLE_PROTOBUF
     throw std::runtime_error("ReplayMetadataOnly of .mcap recordings requires protobuf support");
 #else
-    rearmPipelineStop = true;  // As in ReplayVideo::run()
+    rearmPipelineStop = true;
     const replay::LoopClock::Run loopRun(*runtime->clock);
     utility::BytePlayer player;
     std::optional<std::int32_t> datatype;

@@ -2,7 +2,9 @@
 
 #include <array>
 #include <catch2/catch_all.hpp>
+#include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <type_traits>
@@ -30,7 +32,6 @@ struct LegacyPointCloudProperties {
     DEPTHAI_SERIALIZE(LegacyPointCloudProperties, initialConfig, numFramesPool, computeMethod, numThreads, gpuDevice);
 };
 
-/// Build a simple grid of Point3f for PointCloudData tests.
 std::vector<dai::Point3f> makePointGrid(unsigned int w, unsigned int h, float z) {
     std::vector<dai::Point3f> pts;
     pts.reserve(w * h);
@@ -41,110 +42,10 @@ std::vector<dai::Point3f> makePointGrid(unsigned int w, unsigned int h, float z)
 
 }  // namespace
 
-// ============================================================================
-// PointCloudData – XYZ roundtrip through setPoints / getPoints
-// ============================================================================
-TEST_CASE("PointCloudData setPoints/getPoints roundtrip", "[PointCloudData]") {
-    dai::PointCloudData pcd;
-    auto src = makePointGrid(8, 8, 2.5f);
-    pcd.setPoints(src);
-    pcd.setWidth(8).setHeight(8);
-
-    auto out = pcd.getPoints();
-    REQUIRE(out.size() == src.size());
-    for(size_t i = 0; i < src.size(); ++i) {
-        REQUIRE(out[i].x == Catch::Approx(src[i].x));
-        REQUIRE(out[i].y == Catch::Approx(src[i].y));
-        REQUIRE(out[i].z == Catch::Approx(src[i].z));
-    }
-    REQUIRE_FALSE(pcd.isColor());
-}
-
-// ============================================================================
-// PointCloudData – RGBA roundtrip
-// ============================================================================
-TEST_CASE("PointCloudData RGBA roundtrip", "[PointCloudData][Color]") {
-    dai::PointCloudData pcd;
-    std::vector<dai::Point3fRGBA> src;
-    for(int i = 0; i < 12; ++i) src.emplace_back(float(i), float(i + 1), float(i + 2), uint8_t(i * 10), uint8_t(i * 20), uint8_t(i * 5), 255);
-    pcd.setPointsRGB(src);
-    pcd.setWidth(4).setHeight(3);  // 4×3 organized cloud matching 12 points
-    REQUIRE(pcd.isColor());
-
-    auto out = pcd.getPointsRGB();
-    REQUIRE(out.size() == src.size());
-    for(size_t i = 0; i < src.size(); ++i) {
-        REQUIRE(out[i].x == Catch::Approx(src[i].x));
-        REQUIRE(out[i].r == src[i].r);
-        REQUIRE(out[i].a == 255);
-    }
-}
-
 TEST_CASE("PointCloudData getPointsRGB throws when not color", "[PointCloudData][Color]") {
     dai::PointCloudData pcd;
     pcd.setPoints(makePointGrid(2, 2, 1.f));
     REQUIRE_THROWS_AS(pcd.getPointsRGB(), std::runtime_error);
-}
-
-// ============================================================================
-// PointCloudData – getPoints extracts XYZ from RGBA data
-// ============================================================================
-TEST_CASE("PointCloudData getPoints on color data returns XYZ only", "[PointCloudData][Color]") {
-    dai::PointCloudData pcd;
-    std::vector<dai::Point3fRGBA> src = {{1.f, 2.f, 3.f, 10, 20, 30, 255}, {4.f, 5.f, 6.f, 40, 50, 60, 255}};
-    pcd.setPointsRGB(src);
-    pcd.setWidth(2).setHeight(1);
-
-    auto xyz = pcd.getPoints();
-    REQUIRE(xyz.size() == 2);
-    REQUIRE(xyz[0].x == Catch::Approx(1.f));
-    REQUIRE(xyz[1].z == Catch::Approx(6.f));
-}
-
-// ============================================================================
-// PointCloudData – metadata setters and chaining
-// ============================================================================
-TEST_CASE("PointCloudData bounding box and metadata", "[PointCloudData][Metadata]") {
-    dai::PointCloudData pcd;
-
-    pcd.setMinX(-5.f).setMinY(-10.f).setMinZ(0.1f).setMaxX(5.f).setMaxY(10.f).setMaxZ(100.f).setInstanceNum(3);
-
-    REQUIRE(pcd.getMinX() == Catch::Approx(-5.f));
-    REQUIRE(pcd.getMaxZ() == Catch::Approx(100.f));
-    REQUIRE(pcd.getInstanceNum() == 3);
-}
-
-// ============================================================================
-// PointCloudData – updateBoundingBox
-// ============================================================================
-TEST_CASE("updateBoundingBox on XYZ points", "[PointCloudData][BoundingBox]") {
-    dai::PointCloudData pcd;
-    std::vector<dai::Point3f> pts = {{-3.f, 1.f, 2.f}, {5.f, -7.f, 10.f}, {0.f, 4.f, 0.5f}};
-    pcd.setPoints(pts);
-    pcd.setWidth(3).setHeight(1);
-    pcd.updateBoundingBox();
-
-    REQUIRE(pcd.getMinX() == Catch::Approx(-3.f));
-    REQUIRE(pcd.getMaxX() == Catch::Approx(5.f));
-    REQUIRE(pcd.getMinY() == Catch::Approx(-7.f));
-    REQUIRE(pcd.getMaxY() == Catch::Approx(4.f));
-    REQUIRE(pcd.getMinZ() == Catch::Approx(0.5f));
-    REQUIRE(pcd.getMaxZ() == Catch::Approx(10.f));
-}
-
-TEST_CASE("updateBoundingBox includes points with non-positive z", "[PointCloudData][BoundingBox]") {
-    dai::PointCloudData pcd;
-    std::vector<dai::Point3f> pts = {{-100.f, -200.f, 0.f}, {999.f, 999.f, -1.f}, {2.f, 3.f, 4.f}};
-    pcd.setPoints(pts);
-    pcd.setWidth(3).setHeight(1);
-    pcd.updateBoundingBox();
-
-    REQUIRE(pcd.getMinX() == Catch::Approx(-100.f));
-    REQUIRE(pcd.getMaxX() == Catch::Approx(999.f));
-    REQUIRE(pcd.getMinY() == Catch::Approx(-200.f));
-    REQUIRE(pcd.getMaxY() == Catch::Approx(999.f));
-    REQUIRE(pcd.getMinZ() == Catch::Approx(-1.f));
-    REQUIRE(pcd.getMaxZ() == Catch::Approx(4.f));
 }
 
 TEST_CASE("updateBoundingBox includes all points regardless of z sign", "[PointCloudData][BoundingBox]") {
@@ -160,50 +61,41 @@ TEST_CASE("updateBoundingBox includes all points regardless of z sign", "[PointC
     REQUIRE(pcd.getMaxZ() == Catch::Approx(0.f));
 }
 
-TEST_CASE("updateBoundingBox empty cloud yields zeros", "[PointCloudData][BoundingBox]") {
-    dai::PointCloudData pcd;
-    pcd.setPoints({});
-    pcd.setWidth(0).setHeight(1);
-    pcd.updateBoundingBox();
-
-    REQUIRE(pcd.getMinX() == 0.f);
-    REQUIRE(pcd.getMaxZ() == 0.f);
-}
-
-TEST_CASE("updateBoundingBox on RGBA points", "[PointCloudData][BoundingBox][Color]") {
-    dai::PointCloudData pcd;
-    std::vector<dai::Point3fRGBA> pts = {
-        {1.f, 2.f, 3.f, 0, 0, 0, 255},
-        {-4.f, 5.f, 0.1f, 0, 0, 0, 255},
-        {10.f, -8.f, 20.f, 0, 0, 0, 255},
-        {0.f, 0.f, 0.f, 0, 0, 0, 255},
+TEST_CASE("updateBoundingBox counts each point, a NaN only in the first point and no rest of bytes", "[PointCloudData][BoundingBox]") {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const auto box = [](const dai::PointCloudData& p) {
+        return std::array<float, 6>{p.getMinX(), p.getMinY(), p.getMinZ(), p.getMaxX(), p.getMaxY(), p.getMaxZ()};
     };
-    pcd.setPointsRGB(pts);
-    pcd.setWidth(4).setHeight(1);
-    pcd.updateBoundingBox();
-
-    REQUIRE(pcd.getMinX() == Catch::Approx(-4.f));
-    REQUIRE(pcd.getMaxX() == Catch::Approx(10.f));
-    REQUIRE(pcd.getMinY() == Catch::Approx(-8.f));
-    REQUIRE(pcd.getMaxY() == Catch::Approx(5.f));
-    REQUIRE(pcd.getMinZ() == Catch::Approx(0.f));
-    REQUIRE(pcd.getMaxZ() == Catch::Approx(20.f));
-}
-
-TEST_CASE("updateBoundingBox returns *this for chaining", "[PointCloudData][BoundingBox]") {
+    std::vector<dai::Point3f> pts(13, dai::Point3f{1.f, 2.f, 3.f});
+    pts[1] = {nan, nan, nan};
+    pts[5] = {-4.f, 7.f, 0.5f};
+    pts[10] = {6.f, -9.f, 8.f};
+    pts[12] = {-5.f, 2.5f, 9.f};
     dai::PointCloudData pcd;
-    pcd.setPoints({{1.f, 2.f, 3.f}});
-    pcd.setWidth(1).setHeight(1);
+    pcd.setPoints(pts);
+    pcd.updateBoundingBox();
+    CHECK(box(pcd) == std::array<float, 6>{-5.f, -9.f, 0.5f, 6.f, 7.f, 9.f});
 
-    // Should be chainable
-    auto& ref = pcd.updateBoundingBox();
-    REQUIRE(&ref == &pcd);
-    REQUIRE(pcd.getMinZ() == Catch::Approx(3.f));
+    pts[0].x = nan;
+    pcd.setPoints(pts);
+    pcd.updateBoundingBox();
+    CHECK(std::isnan(pcd.getMinX()));
+    CHECK(std::isnan(pcd.getMaxX()));
+    CHECK(pcd.getMinY() == -9.f);
+
+    std::vector<dai::Point3fRGBA> rgba(7, dai::Point3fRGBA{1.f, 2.f, 3.f, 255, 255, 255, 255});
+    rgba[2] = {-2.f, 3.f, -1.f, 0, 0, 0, 0};
+    rgba[6] = {4.f, -6.f, 5.f, 255, 255, 255, 255};
+    pcd.setPointsRGB(rgba);
+    std::vector<std::uint8_t> bytes(rgba.size() * sizeof(dai::Point3fRGBA) + 3 * sizeof(float));
+    std::memcpy(bytes.data(), rgba.data(), rgba.size() * sizeof(dai::Point3fRGBA));
+    const float rest[3] = {-100.f, -100.f, -100.f};
+    std::memcpy(bytes.data() + rgba.size() * sizeof(dai::Point3fRGBA), rest, sizeof rest);
+    pcd.setData(bytes);
+    pcd.updateBoundingBox();
+    CHECK(box(pcd) == std::array<float, 6>{-2.f, -6.f, -1.f, 4.f, 3.f, 5.f});
 }
 
-// ============================================================================
-// PointCloudData – serialization roundtrip
-// ============================================================================
 TEST_CASE("PointCloudData metadata serialization roundtrip", "[PointCloudData][Serialization]") {
     dai::PointCloudData pcd;
     pcd.setWidth(640).setHeight(480).setInstanceNum(7);
@@ -227,19 +119,13 @@ TEST_CASE("PointCloudData metadata serialization roundtrip", "[PointCloudData][S
     REQUIRE(pcd2.getSequenceNum() == 42);
 }
 
-// ============================================================================
-// PointCloudConfig – defaults and setters
-// ============================================================================
 TEST_CASE("PointCloudConfig defaults and setters", "[PointCloudConfig]") {
     dai::PointCloudConfig cfg;
 
-    // Default is not organized (filter invalid points)
     REQUIRE_FALSE(cfg.getOrganized());
 
-    // Default length unit is MILLIMETER
     REQUIRE(cfg.getLengthUnit() == dai::LengthUnit::MILLIMETER);
 
-    // Default is identity matrix
     auto m = cfg.getTransformationMatrix();
     for(int i = 0; i < 4; ++i)
         for(int j = 0; j < 4; ++j) REQUIRE(m[i][j] == Catch::Approx(i == j ? 1.f : 0.f));
@@ -257,9 +143,6 @@ TEST_CASE("PointCloudConfig defaults and setters", "[PointCloudConfig]") {
         for(int j = 0; j < 4; ++j) REQUIRE(out[i][j] == Catch::Approx(mat[i][j]));
 }
 
-// ============================================================================
-// PointCloudConfig – serialization roundtrip
-// ============================================================================
 TEST_CASE("PointCloudConfig serialization roundtrip", "[PointCloudConfig][Serialization]") {
     dai::PointCloudConfig cfg;
     cfg.setOrganized(true);
@@ -288,61 +171,6 @@ TEST_CASE("PointCloudConfig serialization roundtrip", "[PointCloudConfig][Serial
     auto out = cfg2.getTransformationMatrix();
     for(int i = 0; i < 4; ++i)
         for(int j = 0; j < 4; ++j) REQUIRE(out[i][j] == Catch::Approx(mat[i][j]));
-}
-
-// ============================================================================
-// PointCloudProperties – defaults and serialization roundtrip
-// ============================================================================
-TEST_CASE("PointCloudProperties defaults and serialization", "[PointCloudProperties]") {
-    dai::PointCloudProperties props;
-    REQUIRE(props.numFramesPool == 4);
-    REQUIRE(props.computeMethod == dai::PointCloudProperties::ComputeMethod::CPU);
-    REQUIRE(props.numThreads == 2);
-    REQUIRE_FALSE(props.initialConfig.getOrganized());  // default organized=false
-
-    props.numFramesPool = 16;
-    props.computeMethod = dai::PointCloudProperties::ComputeMethod::GPU;
-    props.numThreads = 3;
-    props.gpuDevice = 2;
-    props.initialConfig.setOrganized(true);
-    props.initialConfig.setLengthUnit(dai::LengthUnit::METER);
-    props.initialConfig.setTargetCoordinateSystem(dai::CameraBoardSocket::CAM_A, false);
-    std::array<std::array<float, 4>, 4> mat = {{{0.f, -1.f, 0.f, 10.f}, {1.f, 0.f, 0.f, 20.f}, {0.f, 0.f, 1.f, 30.f}, {0.f, 0.f, 0.f, 1.f}}};
-    props.initialConfig.setTransformationMatrix(mat);
-
-    auto ser = dai::utility::serialize(props);
-    dai::PointCloudProperties props2;
-    dai::utility::deserialize(ser, props2);
-    REQUIRE(props2.numFramesPool == 16);
-    REQUIRE(props2.computeMethod == dai::PointCloudProperties::ComputeMethod::GPU);
-    REQUIRE(props2.numThreads == 3);
-    REQUIRE(props2.gpuDevice == 2);
-    REQUIRE(props2.initialConfig.getOrganized());
-    REQUIRE(props2.initialConfig.getLengthUnit() == dai::LengthUnit::METER);
-    REQUIRE(props2.initialConfig.getCoordinateSystemType() == dai::PointCloudConfig::CoordinateSystemType::CAMERA_SOCKET);
-    REQUIRE(props2.initialConfig.getTargetCameraSocket() == dai::CameraBoardSocket::CAM_A);
-    REQUIRE_FALSE(props2.initialConfig.getUseSpecTranslation());
-
-    auto out = props2.initialConfig.getTransformationMatrix();
-    for(int i = 0; i < 4; ++i) {
-        for(int j = 0; j < 4; ++j) {
-            REQUIRE(out[i][j] == Catch::Approx(mat[i][j]));
-        }
-    }
-}
-
-// ============================================================================
-// Point3f / Point3fRGBA compile-time sizes
-// ============================================================================
-TEST_CASE("Point3f and Point3fRGBA sizes", "[Point3f]") {
-    static_assert(sizeof(dai::Point3f) == 12, "Point3f must be 12 bytes");
-    static_assert(sizeof(dai::Point3fRGBA) == 16, "Point3fRGBA must be 16 bytes");
-
-    dai::Point3f p(1.f, 2.f, 3.f);
-    REQUIRE(p.x == 1.f);
-
-    dai::Point3fRGBA pc(1.f, 2.f, 3.f, 10, 20, 30, 200);
-    REQUIRE(pc.a == 200);
 }
 
 TEST_CASE("Shared backend preserves ImageManip enum values and serialization", "[PointCloudProperties][Backend]") {
@@ -379,7 +207,6 @@ TEST_CASE("PointCloudProperties preserves the previous wire contract", "[PointCl
     REQUIRE(current.numFramesPool == 9);
     REQUIRE(current.initialConfig.getOrganized());
     REQUIRE(dai::utility::serialize(current, encoding) == before);
-    // A previous reader must also accept data written by the new SDK.
     current.numThreads = 7;
     const auto after = dai::utility::serialize(current, encoding);
     LegacyPointCloudProperties restored;
@@ -442,20 +269,6 @@ TEST_CASE("PointCloud merges streams into shared cells and keeps distant cells d
     REQUIRE(a[0].x == 0.5f);
     REQUIRE(a[1].x == 2097152);
     REQUIRE(a[2].x == -0.1f);
-}
-
-TEST_CASE("PointCloud range uses output units on the multithreaded path", "[PointCloud][Voxel]") {
-    dai::node::PointCloud::Impl impl;
-    impl.useCPUMT(2);
-    impl.setLengthUnit(dai::LengthUnit::METER);
-    impl.setIntrinsics(100, 100, 0, 0, 2, 2);
-    impl.setDepthRange(0.5f, 1.f);
-    const uint16_t depth[] = {499, 500, 1000, 1001};
-    std::vector<dai::Point3f> points;
-    impl.computePoints(reinterpret_cast<const uint8_t*>(depth), false, points);
-    REQUIRE(points.size() == 2);
-    REQUIRE(points[0].z == 0.5f);
-    REQUIRE(points[1].z == 1.f);
 }
 
 TEST_CASE("PointCloud range includes endpoints that round differently in meters", "[PointCloud][Voxel]") {

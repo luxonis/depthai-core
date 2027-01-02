@@ -39,7 +39,7 @@ class Transformable {
 template <class Derived>
 class TransformableCRTP : public Transformable {
    public:
-    Derived transformTo(const ImgTransformation& target) const {  // Throws if the message has no source transformation
+    Derived transformTo(const ImgTransformation& target) const {
         Derived out(static_cast<const Derived&>(*this));
         out.transformToInternal(target);
         return out;

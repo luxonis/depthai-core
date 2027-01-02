@@ -3,6 +3,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -37,7 +38,7 @@ float Measurements::getAvgCpuLoad(const cpuData& entry1, const cpuData& entry2) 
 }
 
 float Measurements::getProcessAvgCpuLoad(const cpuData& totalStart, const cpuData& totalEnd) {
-    const size_t currentProcessCpuTicks = readProcessCpuTicks();
+    const double currentProcessCpuTicks = readProcessCpuTicks();
     const float activeTime = static_cast<float>(getCpuActiveTime(totalEnd) - getCpuActiveTime(totalStart));
     const float idleTime = static_cast<float>(getCpuIdleTime(totalEnd) - getCpuIdleTime(totalStart));
     const float systemDelta = activeTime + idleTime;
@@ -50,42 +51,8 @@ float Measurements::getProcessAvgCpuLoad(const cpuData& totalStart, const cpuDat
     return average;
 }
 
-size_t Measurements::readProcessCpuTicks() {
-    pid_t pid = getpid();
-    std::string statPath = "/proc/" + std::to_string(pid) + "/stat";
-    std::ifstream statFile(statPath);
-
-    if(!statFile) {
-        logger->error("Failed to open {}", statPath);
-        return 0;
-    }
-
-    std::string line;
-    if(!std::getline(statFile, line)) {
-        logger->error("Failed to read from {}", statPath);
-        return 0;
-    }
-
-    size_t startComm = line.find('(');  // comm in the parentheses can contain spaces: parse after the last ')'
-    size_t endComm = line.rfind(')');
-    if(startComm == std::string::npos || endComm == std::string::npos) {
-        logger->error("Invalid format in {}", statPath);
-        return 0;
-    }
-
-    std::istringstream iss(line.substr(endComm + 2));  // Skip ") "
-    std::string state;
-    size_t field;
-    iss >> state;  // Field 3: state
-
-    for(int i = 4; i <= 13; ++i) {
-        iss >> field;
-    }
-
-    size_t utime, stime;
-    iss >> utime >> stime;
-
-    return utime + stime;
+double Measurements::readProcessCpuTicks() {
+    return static_cast<double>(std::clock()) / CLOCKS_PER_SEC * sysconf(_SC_CLK_TCK);
 }
 
 void Measurements::readStatsCpu(std::vector<cpuData>& entries, cpuData& total) {
@@ -93,7 +60,7 @@ void Measurements::readStatsCpu(std::vector<cpuData>& entries, cpuData& total) {
     std::string fileStatName = "/proc/stat";
     std::ifstream fileStat(fileStatName);
 
-    if(!fileStat) {  // Check if file was opened successfully
+    if(!fileStat) {
         logger->warn("Cannot get info about CPU load");
         logger->warn("Couldn't open file: {}", fileStatName);
         return;
@@ -124,37 +91,9 @@ void Measurements::readStatsCpu(std::vector<cpuData>& entries, cpuData& total) {
 
             if(entry.cpu == strTot) {
                 total = entry;
-                entries.pop_back();  // Store total separately
+                entries.pop_back();
             }
         }
-    }
-}
-
-void Measurements::printCpuStats(const std::vector<cpuData>& entries1, const std::vector<cpuData>& entries2) {
-    const size_t numEntries = entries1.size();
-
-    for(size_t i = 0; i < numEntries; ++i) {
-        const cpuData& e1 = entries1[i];
-        const cpuData& e2 = entries2[i];
-
-        std::cout.width(3);
-        std::cout << e1.cpu << "] ";
-
-        const float activeTime = static_cast<float>(getCpuActiveTime(e2) - getCpuActiveTime(e1));
-        const float idleTime = static_cast<float>(getCpuIdleTime(e2) - getCpuIdleTime(e1));
-        const float totalTime = activeTime + idleTime;
-
-        std::cout << "active: ";
-        std::cout.setf(std::ios::fixed, std::ios::floatfield);
-        std::cout.width(6);
-        std::cout.precision(2);
-        std::cout << (100.f * activeTime / totalTime) << "%";
-
-        std::cout << " - idle: ";
-        std::cout.setf(std::ios::fixed, std::ios::floatfield);
-        std::cout.width(6);
-        std::cout.precision(2);
-        std::cout << (100.f * idleTime / totalTime) << "%" << std::endl;
     }
 }
 
@@ -176,7 +115,7 @@ dai::MemoryInfo Measurements::getMemoryInfo() {
         std::string value;
         if(iss >> name >> value) {
             name.pop_back();
-            params[name] = std::stol(value) * 1024;  // Convert to bytes from kilobytes
+            params[name] = std::stol(value) * 1024;
         } else {
             std::cout << meminfoFileName << "has wrong format: " << line << '\n';
             return memoryInfo;
@@ -240,7 +179,7 @@ dai::ChipTemperatureRVC4 Measurements::getChipTemperature() {
         chipTemp.video = chipTemps.at("video");
         chipTemp.ddr = chipTemps.at("ddr");
         chipTemp.camera = chipTemps.at("camera-0");
-        chipTemp.average = .0f;  // Init average to 0
+        chipTemp.average = .0f;
         for(auto& el : chipTemps) {
             chipTemp.average += el.second;
         }
@@ -261,12 +200,12 @@ void Measurements::readSystemInformation(dai::SystemInformationRVC4& pSysInfo,
     using namespace std::chrono;
 
     dai::CpuUsage cpuAvgUsage;
-    cpuAvgUsage.average = getAvgCpuLoad(totalStart, totalEnd);  // Between 0..1
+    cpuAvgUsage.average = getAvgCpuLoad(totalStart, totalEnd);
     cpuAvgUsage.msTime = static_cast<int32_t>(duration_cast<milliseconds>(sleepPeriod).count());
     pSysInfo.cpuAvgUsage = cpuAvgUsage;
 
     dai::CpuUsage processCpuAvgUsage;
-    processCpuAvgUsage.average = getProcessAvgCpuLoad(totalStart, totalEnd);  // Between 0..1
+    processCpuAvgUsage.average = getProcessAvgCpuLoad(totalStart, totalEnd);
     processCpuAvgUsage.msTime = static_cast<int32_t>(duration_cast<milliseconds>(sleepPeriod).count());
     pSysInfo.processCpuAvgUsage = processCpuAvgUsage;
 
@@ -274,7 +213,7 @@ void Measurements::readSystemInformation(dai::SystemInformationRVC4& pSysInfo,
         dai::CpuUsage cpuUsage;
         auto start = entriesStart[i];
         auto end = entriesEnd[i];
-        cpuUsage.average = getAvgCpuLoad(start, end);  // Between 0..1
+        cpuUsage.average = getAvgCpuLoad(start, end);
         cpuUsage.msTime = static_cast<int32_t>(duration_cast<milliseconds>(sleepPeriod).count());
         pSysInfo.cpuUsages.push_back(cpuUsage);
     }

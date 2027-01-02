@@ -185,7 +185,7 @@ class SpatialLocationCalculatorConfig : public Buffer {
      */
     std::vector<SpatialLocationCalculatorConfigData> getConfigData() const;
 
-    std::pair<int32_t, int32_t> getDepthThresholds() const;  // Lower and upper thresholds in depth units (millimeter by default)
+    std::pair<int32_t, int32_t> getDepthThresholds() const;
 
     SpatialLocationCalculatorAlgorithm getCalculationAlgorithm() const;
 

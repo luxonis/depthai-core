@@ -99,7 +99,7 @@ void SpatialLocationCalculator::run() {
 
             imgFrame = inputDepth.get<dai::ImgFrame>();
             if(!isValidDepth(imgFrame)) continue;
-            if(inputDetections.isConnected()) {  // detections are connected and need to be processed
+            if(inputDetections.isConnected()) {
                 imgDetections = inputDetections.get<dai::ImgDetections>();
                 if(imgDetections != nullptr && calculationConfig->getConfigData().empty()) {
                     depthTiming.update(*imgFrame);
@@ -138,7 +138,7 @@ void SpatialLocationCalculator::run() {
             outputSpatial->spatialLocations = std::move(spatialLocations);
         }
 
-        if(imgDetections != nullptr) {  // process imgDetections
+        if(imgDetections != nullptr) {
             start = high_resolution_clock::now();
             utilities::SpatialUtils::computeSpatialDetections(*imgFrame, *calculationConfig, *imgDetections, *outputSpatialImgDetections, logger);
 

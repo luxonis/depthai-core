@@ -1,10 +1,5 @@
 #include "RemoteConnectionBindings.hpp"
 
-#include <pybind11/attr.h>
-#include <pybind11/cast.h>
-#include <pybind11/functional.h>
-#include <pybind11/gil.h>
-
 #include "depthai/pipeline/InputQueue.hpp"
 #include "depthai/remote_connection/RemoteConnection.hpp"
 

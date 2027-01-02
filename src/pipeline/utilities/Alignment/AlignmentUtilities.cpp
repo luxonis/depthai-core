@@ -24,6 +24,8 @@ std::array<std::array<float, 3>, 3> makeRotXY(float tauX, float tauY) {
     return {{{cTy, sTy * sTx, -sTy * cTx}, {0.0f, cTx, sTx}, {sTy, -cTy * sTx, cTy * cTx}}};
 }
 
+}  // namespace
+
 std::array<std::array<float, 3>, 3> makeTiltMatrix(float tauX, float tauY) {
     const auto rotXY = makeRotXY(tauX, tauY);
     const float r22 = rotXY[2][2];
@@ -49,8 +51,6 @@ std::array<std::array<float, 3>, 3> makeInvTiltMatrix(float tauX, float tauY) {
 
     return dai::matrix::matMul(rotXYT, invProjZ);
 }
-
-}  // namespace
 
 std::array<float, 3> pixelToRay(dai::Point2f px, const dai::ImgTransformation& transformation) {
     std::array<float, 3> pxHomogeneous = {px.x, px.y, 1.0f};
@@ -221,7 +221,9 @@ std::array<float, 3> undistortPerspective(std::array<float, 3> point, const std:
         }
 
         float r2 = x * x + y * y;
-        const float icdist = (1.0f + ((k6 * r2 + k5) * r2 + k4) * r2) / (1.0f + ((k3 * r2 + k2) * r2 + k1) * r2);
+        const float numerator = 1.0f + ((k6 * r2 + k5) * r2 + k4) * r2;
+        const float denominator = 1.0f + ((k3 * r2 + k2) * r2 + k1) * r2;
+        const float icdist = denominator == 0.0f ? numerator * std::numeric_limits<float>::infinity() : numerator / denominator;
         if(icdist < 0.0f) {
             x = u;
             y = v;

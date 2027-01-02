@@ -2,7 +2,6 @@ import depthai as dai
 
 # Capture Ctrl+C and set a flag to stop the loop
 import time
-import cv2
 import threading
 import signal
 import sys
@@ -76,7 +75,6 @@ with dai.Pipeline() as pipeline:
     pipeline.start()
     print("Started to save video to video.encoded")
     print("Press Ctrl+C to stop")
-    timeStart = time.monotonic()
     while pipeline.isRunning() and not quitEvent.is_set():
         time.sleep(1)
     pipeline.stop()

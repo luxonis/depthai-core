@@ -27,6 +27,12 @@ XFeatMonoParser::Properties& XFeatMonoParser::getProperties() {
     return properties;
 }
 
+void XFeatMonoParser::buildStage1() {
+    BetaNode::buildStage1();
+    DAI_CHECK(runOnHost() || !trigger.load(),
+              "XFeatMonoParser::setTrigger() requires the parser to run on the host; on RVC4 call setRunOnHost(true) before starting the pipeline.");
+}
+
 NNArchive XFeatMonoParser::createNNArchive(NNModelDescription& modelDesc) {
     if(modelDesc.platform.empty()) {
         auto device = getParentPipeline().getDefaultDevice();
@@ -108,7 +114,7 @@ void XFeatMonoParser::setConfig(const dai::nn_archive::v1::Head& head) {
     DAI_CHECK_V(head.parser == NAME, "The provided head is not an XFeatMonoParser head, got '{}'.", head.parser);
 
     const std::size_t numOutputs = head.outputs.has_value() ? head.outputs->size() : 0;
-    DAI_CHECK_V(numOutputs == 3, "Only three output layers supported for XFeat, got {} layers.", numOutputs);
+    DAI_CHECK_V(head.outputs.has_value() && numOutputs == 3, "Only three output layers supported for XFeat, got {} layers.", numOutputs);
     for(const auto& layer : *head.outputs) {
         if(layer.find("feats") != std::string::npos) {
             setOutputLayerFeats(layer);
@@ -183,6 +189,8 @@ int XFeatMonoParser::getMaxKeypoints() const {
 }
 
 void XFeatMonoParser::setTrigger() {
+    DAI_CHECK(runOnHost() || !getParentPipeline().isBuilt(),
+              "XFeatMonoParser::setTrigger() requires the parser to run on the host; on RVC4 call setRunOnHost(true) before starting the pipeline.");
     trigger = true;
 }
 

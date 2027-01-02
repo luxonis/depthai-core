@@ -375,11 +375,15 @@ void FastSAMParser::run() {
                                                                         configSnapshot.iouThreshold,
                                                                         configSnapshot.maskConfidence,
                                                                         promptConfig);
+        if(result.ignoredInstances > 0) {
+            logger->warn("FastSAMParser can encode at most 255 instances in SegmentationMask; ignoring {} lowest-scoring instances.", result.ignoredInstances);
+        }
 
         auto message = std::make_shared<dai::SegmentationMask>();
         message->setMask(result.mergedMask, result.width, result.height);
-        if(nnData->transformation.has_value()) {
-            message->setTransformation(*nnData->transformation);
+        const auto& transformation = nnData->transformation;
+        if(transformation.has_value()) {
+            message->setTransformation(*transformation);
         }
         message->setBufferMetadataFrom(nnData);
 

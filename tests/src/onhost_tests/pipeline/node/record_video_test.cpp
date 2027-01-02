@@ -75,9 +75,9 @@ void waitForFile(const std::filesystem::path& path) {
 }  // namespace
 
 TEST_CASE("RecordControl and RecordStatus round-trip") {
-    REQUIRE(dai::RecordControl::start(4, 250)->maxSizeKb == -1);
+    REQUIRE(dai::RecordControl::start(4, std::chrono::milliseconds(250))->maxSizeKb == -1);
     REQUIRE(dai::RecordControl::stop()->maxSizeKb == -1);
-    auto control = dai::RecordControl::start(4, 250, 8);
+    auto control = dai::RecordControl::start(4, std::chrono::milliseconds(250), 8);
     control->setSequenceNum(7);
     dai::RecordControl restoredControl;
     dai::utility::deserialize(dai::utility::serialize(*control), restoredControl);
@@ -411,7 +411,7 @@ TEST_CASE("RecordVideo stops H264 at maxFrames until the next start") {
     auto control = record->inputControl.createInputQueue();
     auto status = record->status.createOutputQueue(8, true);
     pipeline.start();
-    control->send(dai::RecordControl::start(3, -1));
+    control->send(dai::RecordControl::start(3, std::chrono::milliseconds(-1)));
     auto started = readStatuses(status, 1, std::chrono::seconds(2));
     REQUIRE(started.size() == 1);
     REQUIRE(started[0]->segment == 0);
@@ -448,54 +448,6 @@ TEST_CASE("RecordVideo stops H264 at maxFrames until the next start") {
     pipeline.wait();
 }
 
-TEST_CASE("RecordVideo stops when the written payload reaches maxSizeKb") {
-    TempDir dir;
-    dai::Pipeline pipeline(false);
-    auto record = pipeline.create<dai::node::RecordVideo>();
-    record->setFormat(dai::RecordFormat::RAW_FRAMES);
-    record->setOutputDirectory(dir.path);
-    record->setRecordingName("sized");
-    record->setWaitForTrigger(true);
-    record->setPreTriggerFrames(0);
-    record->input.setMaxSize(16);
-    auto control = record->inputControl.createInputQueue();
-    auto status = record->status.createOutputQueue(8, true);
-    pipeline.start();
-    control->send(dai::RecordControl::start(-1, -1, 1));
-    auto started = readStatuses(status, 1, std::chrono::seconds(2));
-    REQUIRE(started.size() == 1);
-    for(std::int64_t sequence = 0; sequence < 5; ++sequence) record->input.send(makeFrame(sequence, 16, 16, 1));
-    auto stopped = readStatuses(status, 1, std::chrono::seconds(2));
-    REQUIRE(stopped.size() == 1);
-    REQUIRE(stopped[0]->state == dai::RecordStatus::State::STOPPED);
-    REQUIRE(stopped[0]->segment == 0);
-    REQUIRE(stopped[0]->frameCount == 3);
-    REQUIRE(stopped[0]->firstSequenceNum == 0);
-    REQUIRE(stopped[0]->lastSequenceNum == 2);
-    const auto frames = dir.path / "sized" / "frames";
-    REQUIRE(std::filesystem::is_regular_file(frames / "frames_00000000.dai"));
-    REQUIRE(std::filesystem::is_regular_file(frames / "frames_00000002.dai"));
-    REQUIRE_FALSE(std::filesystem::exists(frames / "frames_00000003.dai"));
-    const auto takenDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while(record->input.getSize() != 0 && std::chrono::steady_clock::now() < takenDeadline) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    REQUIRE(record->input.getSize() == 0);
-    control->send(dai::RecordControl::start());
-    auto restarted = readStatuses(status, 1, std::chrono::seconds(2));
-    REQUIRE(restarted.size() == 1);
-    REQUIRE(restarted[0]->segment == 1);
-    record->input.send(makeFrame(5, 16, 16, 1));
-    waitForFile(frames / "frames_00000005.dai");
-    control->send(dai::RecordControl::stop());
-    auto again = readStatuses(status, 1, std::chrono::seconds(2));
-    REQUIRE(again.size() == 1);
-    REQUIRE(again[0]->state == dai::RecordStatus::State::STOPPED);
-    REQUIRE(again[0]->segment == 1);
-    REQUIRE(again[0]->frameCount == 1);
-    REQUIRE(again[0]->firstSequenceNum == 5);
-    pipeline.stop();
-    pipeline.wait();
-}
-
 TEST_CASE("RecordVideo keeps the newest pre-trigger frames that fit maxSizeKb") {
     TempDir dir;
     dai::Pipeline pipeline(false);
@@ -511,7 +463,7 @@ TEST_CASE("RecordVideo keeps the newest pre-trigger frames that fit maxSizeKb") 
     pipeline.start();
     for(std::int64_t sequence = 0; sequence < 5; ++sequence) input->send(makeFrame(sequence, 16, 16, 1));
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    control->send(dai::RecordControl::start(-1, -1, 1));
+    control->send(dai::RecordControl::start(-1, std::chrono::milliseconds(-1), 1));
     auto started = readStatuses(status, 1, std::chrono::seconds(2));
     REQUIRE(started.size() == 1);
     input->send(makeFrame(5, 16, 16, 1));

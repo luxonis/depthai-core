@@ -67,7 +67,7 @@ TEST_CASE("With the pipeline's distortion refinement on, DynamicCalibration gets
 TEST_CASE("DynamicCalibration uses the distortion refinement when the camera has no OpenCV distortion") {
     auto calib = calibrationWithRefinement();
     const auto refinement = *calib.getDistortionRefinement(dai::CameraBoardSocket::CAM_B);
-    calib.setDistortionCoefficients(dai::CameraBoardSocket::CAM_B, std::vector<float>(14, 0.0f));  // Clears the refinement
+    calib.setDistortionCoefficients(dai::CameraBoardSocket::CAM_B, std::vector<float>(14, 0.0f));
     calib.setDistortionRefinement(dai::CameraBoardSocket::CAM_B, refinement);
     CHECK(std::holds_alternative<dcl::RefinedPerspectiveDistortion>(dclDistortion(calib, true)));
 }

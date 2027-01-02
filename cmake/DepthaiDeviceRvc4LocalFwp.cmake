@@ -14,7 +14,6 @@
 #   <version variable>        in: DEPTHAI_DEVICE_RVC4_VERSION (gives the base version), out: version of the local package
 #   <resource list variable>  out: files to embed
 function(DepthaiDeviceRvc4LocalFwp fwp_path output_dir version_var resource_list_var)
-    # A relative path is relative to the source directory
     get_filename_component(_fwp "${fwp_path}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
     if(NOT EXISTS "${_fwp}" OR IS_DIRECTORY "${_fwp}")
         message(FATAL_ERROR "DEPTHAI_DEVICE_RVC4_FWP_PATH: '${_fwp}' is not a file")
@@ -35,7 +34,6 @@ function(DepthaiDeviceRvc4LocalFwp fwp_path output_dir version_var resource_list
     configure_file("${_fwp}" "${_embedded_fwp}" COPYONLY)
     set(_resources "${_embedded_fwp}")
 
-    # License bundle that the firmware build writes next to the package (depthai-device-rvc4-fwp-LICENSE)
     get_filename_component(_fwp_dir "${_fwp}" DIRECTORY)
     get_filename_component(_fwp_name "${_fwp}" NAME)
     string(REGEX REPLACE "\\.tar\\.xz$" "" _fwp_stem "${_fwp_name}")

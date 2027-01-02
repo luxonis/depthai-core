@@ -21,7 +21,7 @@ namespace dai {
  */
 class Device : public DeviceBase {
    public:
-    using DeviceBase::DeviceBase;  // inherit the ctors
+    using DeviceBase::DeviceBase;
     using DeviceBase::ReconnectionStatus;
 
     /**

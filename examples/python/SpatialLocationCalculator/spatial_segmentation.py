@@ -64,7 +64,6 @@ with dai.Pipeline(device) as pipeline:
 
         colorizedDepth = dai.utility.colorizeDepthFrame(depthFrame).getCvFrame()
         image = rgbFrame.getCvFrame()
-        segmentationMask = cv2.Mat(np.zeros((spatialDetections.getSegmentationMaskHeight(), spatialDetections.getSegmentationMaskWidth()), dtype=np.uint8))
         segmentationMask = spatialDetections.getCvSegmentationMask()
 
         if segmentationMask is not None and useSegmentation:

@@ -214,7 +214,7 @@ std::string telemetryFsyncModeName(lux_sc_camera_fsync_t fsyncMode) {
 
 }  // namespace
 
-constexpr float NEUTRAL_KELVINS = 6500.0f;  // D65
+constexpr float NEUTRAL_KELVINS = 6500.0f;
 
 std::mutex CameraSensor::buildMtx;
 std::optional<CameraSensor::MetaCacheItem> CameraSensor::popMetaCache(uint64_t sequenceNumber, const std::string& output) {
@@ -292,7 +292,6 @@ CameraSensor::CameraSensor(const CameraDescription cam,
     {  // All camera nodes are constructed before any opens, so run() sees the whole fleet
         IspSensorRequest allocReq;
         allocReq.socket = static_cast<int>(cam.camera.socket);
-        allocReq.socketName = toString(cam.camera.socket);
         allocReq.fps = wantedFps;
         allocReq.rawOnly = isEagleSensor;  // camx only captures its raw frames, the Seek SDK processes them
         const auto allocFeatures = CameraDiscovery::getInstance().getCameraFeatures("", cam.camera.socket);
@@ -512,8 +511,6 @@ void CameraSensor::build(dai::CameraSensorType type) {
         fsyncId = 2;  // FSYNC PIN index 2 == PA1
     } else if(1 == (int)cameraId || 2 == (int)cameraId) {
         fsyncId = 4;  // FSYNC PIN index 4 == PA8
-    } else {
-        // DAI_CHECK_IN(false); // TODO(Morato) fix this once the inforomation is available from the OS
     }
     auto ret = dai::DeviceTreeDiscovery::getInstance().getFsyncPin((uint32_t)cameraId);
     if(ret.has_value()) {
@@ -661,7 +658,7 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
     {
         std::lock_guard lock(streamsToCallbacksLock);
         logger->trace("streamsToCallback[{:p}] = XXX", static_cast<void*>(newStream));
-        streamsToCallbacks[newStream] = [this, outputName](const camera3_stream_buffer_t* buffer, const camera3_capture_result_t* result) {
+        streamsToCallbacks[newStream] = [this, outputName](const camera3_stream_buffer_t* buffer, const camera3_capture_result_t* result) noexcept {
 #ifdef ENABLE_TIMING_DEBUG
             uint64_t nekStartTime;
             asm volatile("mrs %0, cntvct_el0" : "=r"(nekStartTime));
@@ -713,7 +710,7 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                 }
                 auto stride = gbm_bo_get_stride(bo);
                 if(buffer->stream->format == HAL_PIXEL_FORMAT_RAW_OPAQUE && isEagleSensor) {
-                    const int rowStride = CameraPool::camxRawOpaqueStride(static_cast<int>(buffer->stream->width));  // the stride the camera writes rows with
+                    const int rowStride = CameraPool::camxRawOpaqueStride(static_cast<int>(buffer->stream->width));
                     if(!eagleRawLayoutLogged) {
                         eagleRawLayoutLogged = true;
                         logger->info("Seek Eagle: raw buffer {}x{}, gbm stride {}, row stride {}, size {}",
@@ -775,15 +772,15 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                     logger->trace("RAW dims: {}x{}, dims_unaligned: {}x{}, size: {}",
                                   halData->privHnd->width,
                                   halData->privHnd->height,
-                                  ALIGN_UP(halData->privHnd->width, WSTRIDE_ALIGN_RAW) * 10 / 8,  // stride,
-                                  ALIGN_UP(halData->privHnd->height, HSTRIDE_ALIGN),              // halData->getSize() / stride,
+                                  ALIGN_UP(halData->privHnd->width, WSTRIDE_ALIGN_RAW) * 10 / 8,
+                                  ALIGN_UP(halData->privHnd->height, HSTRIDE_ALIGN),
                                   halData->getSize());
                     handleBuffer({data,
                                   halData->privHnd->width,
                                   halData->privHnd->height,
                                   static_cast<int>(halData->getSize()),
-                                  ALIGN_UP(halData->privHnd->width, WSTRIDE_ALIGN_RAW) * 10 / 8,  // stride,
-                                  ALIGN_UP(halData->privHnd->height, HSTRIDE_ALIGN),              // halData->getSize() / stride,
+                                  ALIGN_UP(halData->privHnd->width, WSTRIDE_ALIGN_RAW) * 10 / 8,
+                                  ALIGN_UP(halData->privHnd->height, HSTRIDE_ALIGN),
                                   std::string("RAW10"),
                                   ts,
                                   outputName,
@@ -825,48 +822,6 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
         };
     }  // namespace gate
 }  // namespace dai
-
-namespace {
-void PrintAfAvailableModes(const android::hardware::camera::common::V1_0::helper::CameraMetadata& meta,
-                           int cameraId,
-                           const std::shared_ptr<spdlog::async_logger>& logger) {
-    auto AfModeToStr = [](uint8_t mode) -> const char* {
-        switch(mode) {
-            case ANDROID_CONTROL_AF_MODE_OFF:
-                return "OFF";
-            case ANDROID_CONTROL_AF_MODE_AUTO:
-                return "AUTO";
-            case ANDROID_CONTROL_AF_MODE_MACRO:
-                return "MACRO";
-            case ANDROID_CONTROL_AF_MODE_CONTINUOUS_VIDEO:
-                return "CONTINUOUS_VIDEO";
-            case ANDROID_CONTROL_AF_MODE_CONTINUOUS_PICTURE:
-                return "CONTINUOUS_PICTURE";
-            case ANDROID_CONTROL_AF_MODE_EDOF:
-                return "EDOF";
-            default:
-                return "UNKNOWN";
-        }
-    };
-    if(!logger) {
-        return;
-    }
-    if(!meta.exists(ANDROID_CONTROL_AF_AVAILABLE_MODES)) {
-        logger->warn("cameraId {}: ANDROID_CONTROL_AF_AVAILABLE_MODES not available", cameraId);
-        return;
-    }
-    auto entry = meta.find(ANDROID_CONTROL_AF_AVAILABLE_MODES);
-    std::string modes;
-    modes.reserve(entry.count * 16);
-    for(uint32_t i = 0; i < entry.count; ++i) {
-        if(i != 0) {
-            modes += ",";
-        }
-        modes += AfModeToStr(entry.data.u8[i]);
-    }
-    logger->warn("cameraId {}: ANDROID_CONTROL_AF_AVAILABLE_MODES = [{}]", cameraId, modes);
-}
-}  // namespace
 
 void CameraSensor::run() {
     if(isEagleSensor && hasRaw) {
@@ -918,8 +873,6 @@ void CameraSensor::run() {
     auto res = camM->common.methods->open(&camM->common, std::to_string(cameraId).c_str(), (hw_device_t**)(&mDevice));
     DAI_CHECK_V(0 == res && mDevice != nullptr, "Opening the camera {} failed", cameraId);
     res = mDevice->ops->initialize(mDevice, this);
-    int specIndex{0};
-    float fps{0.0f};
     std::vector<camera3_stream_t*> curStreamsPtrs;
     int allStreamsSize = outputSpecs.size() + hasRaw;
     curStreams.reserve(allStreamsSize);
@@ -1063,7 +1016,7 @@ std::optional<std::pair<int32_t, int32_t>> CameraSensor::readActiveArraySize() c
     return std::make_pair(activeArray.data.i32[2], activeArray.data.i32[3]);
 }
 
-uint32_t CameraSensor::readHfrBatchSize(uint32_t width, uint32_t height) const {  // As the HAL picks it; 1 when none matches
+uint32_t CameraSensor::readHfrBatchSize(uint32_t width, uint32_t height) const {
     using CameraMetadata = android::hardware::camera::common::V1_0::helper::CameraMetadata;
     CameraMetadata staticMeta;
     staticMeta = CameraSingleton::getInstance().cameraInfos[cameraId].static_camera_characteristics;
@@ -1270,9 +1223,9 @@ void CameraSensor::applyCameraControl(dai::CameraControl control) {
                         lux_sc_camera_lens_pos_set_t msg;
                         msg.camera_id = cameraId;
                         msg.lens_pos = rawLensPosition;
-                        auto cb = LuxonisSidechannel::getInstance().ops.camera_lens_pos_set;
-                        if(cb) {
-                            cb(msg);
+                        auto setLensPosition = LuxonisSidechannel::getInstance().ops.camera_lens_pos_set;
+                        if(setLensPosition) {
+                            setLensPosition(msg);
                         } else {
                             LuxonisSidechannel::getInstance().sendMessage(msg);
                         }
@@ -1323,9 +1276,9 @@ void CameraSensor::applyCameraControl(dai::CameraControl control) {
                             lux_sc_camera_lens_pos_set_t msg;
                             msg.camera_id = cameraId;
                             msg.lens_pos = -1.0f;
-                            auto cb = LuxonisSidechannel::getInstance().ops.camera_lens_pos_set;
-                            if(cb) {
-                                cb(msg);
+                            auto setLensPosition = LuxonisSidechannel::getInstance().ops.camera_lens_pos_set;
+                            if(setLensPosition) {
+                                setLensPosition(msg);
                             } else {
                                 LuxonisSidechannel::getInstance().sendMessage(msg);
                             }
@@ -1409,7 +1362,7 @@ void CameraSensor::applyCameraControl(dai::CameraControl control) {
         int32_t sensor_register_control[32] = {0};
 
         if(name == "beta-full-ife" || name == "beta-shared-isp") {
-            continue;  // Consumed at camera open for explicit ISP routing
+            continue;
         }
 
         std::cout << "Misc Control: [" << name << " : " << value << "]" << std::endl;
@@ -1440,9 +1393,9 @@ void CameraSensor::applyCameraControl(dai::CameraControl control) {
         lux_sc_sensor_register_control_t msg;
         msg.camera_id = cameraId;
         std::memcpy(msg.sensor_register_control, sensor_register_control, sizeof(msg.sensor_register_control));
-        auto cb = LuxonisSidechannel::getInstance().ops.sensor_register_control;
-        if(cb) {
-            cb(msg);
+        auto setSensorRegisters = LuxonisSidechannel::getInstance().ops.sensor_register_control;
+        if(setSensorRegisters) {
+            setSensorRegisters(msg);
         } else {
             LuxonisSidechannel::getInstance().sendMessage(msg);
         }
@@ -1480,7 +1433,7 @@ void CameraSensor::returnStreamBuffersCb(const struct camera3_callback_ops* ops,
     printf("ERROR: HAL return_stream_buffers() called!!!\n");
 }
 
-void CameraSensor::processCaptureResult(const camera3_capture_result_t* result) {
+void CameraSensor::processCaptureResult(const camera3_capture_result_t* result) noexcept {
 #ifdef ENABLE_TIMING_DEBUG
     const auto startTime = std::chrono::high_resolution_clock::now();
 #endif
@@ -1620,8 +1573,12 @@ void CameraSensor::processCaptureResult(const camera3_capture_result_t* result) 
             {
                 std::lock_guard lock(streamsToCallbacksLock);
                 auto it = streamsToCallbacks.find(outBuf->stream);
-                DAI_CHECK_IN(it != streamsToCallbacks.end());
-                cb = it->second;
+                if(it != streamsToCallbacks.end()) cb = it->second;
+            }
+            if(!cb) {
+                logger->error("Buffer for frame {} has no stream callback, dropping", result->frame_number);
+                cameraPool->returnBuffer(outBuf);
+                continue;
             }
             cb(outBuf, result);
         }

@@ -1,8 +1,5 @@
 
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/UVC.hpp"
 
 void bind_uvc(pybind11::module& m, void* pCallstack) {

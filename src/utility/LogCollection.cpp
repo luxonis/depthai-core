@@ -6,6 +6,8 @@
     #include <cpr/cpr.h>
 #endif
 
+#include <chrono>
+#include <cstdint>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <system_error>
@@ -96,8 +98,12 @@ std::string calculateSHA1(const std::string& input) {
 }
 
 #ifdef DEPTHAI_ENABLE_CURL
+constexpr std::chrono::milliseconds UPLOAD_CONNECT_TIMEOUT{std::chrono::seconds(10)};
+constexpr std::int32_t UPLOAD_LOW_SPEED_LIMIT_BYTES_PER_SEC = 1000;
+constexpr std::int32_t UPLOAD_LOW_SPEED_TIME_SEC = 30;
+
 bool sendLogsToServer(const std::optional<FileWithSHA1>& pipelineData, const std::optional<FileWithSHA1>& crashDumpData, const dai::DeviceInfo& deviceInfo) {
-    (void)deviceInfo;  // Unused for now
+    (void)deviceInfo;
     if(!pipelineData && !crashDumpData) {
         logger::error("Incorrect usage of sendLogsToServer, at least one of the files must be present");
         return false;
@@ -121,7 +127,10 @@ bool sendLogsToServer(const std::optional<FileWithSHA1>& pipelineData, const std
     std::string daiVersion = fmt::format("{}-{}", build::VERSION, build::COMMIT);
     multipart.parts.emplace_back("depthAiVersion", std::move(daiVersion));
     multipart.parts.emplace_back("productId", deviceInfo.getDeviceId());
-    auto response = cpr::Post(cpr::Url{LOG_ENDPOINT}, multipart);
+    auto response = cpr::Post(cpr::Url{LOG_ENDPOINT},
+                              multipart,
+                              cpr::ConnectTimeout{UPLOAD_CONNECT_TIMEOUT},
+                              cpr::LowSpeed{UPLOAD_LOW_SPEED_LIMIT_BYTES_PER_SEC, UPLOAD_LOW_SPEED_TIME_SEC});
     if(response.status_code != 200) {
         logger::info("Failed to send logs, status code: {}, {}", response.status_code, response.text);
         return false;

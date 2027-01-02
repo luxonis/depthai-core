@@ -1,13 +1,9 @@
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/ImageAlign.hpp"
 
 void bind_imagealign(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     using namespace dai::node;
-    using namespace pybind11::literals;
 
     py::class_<ImageAlignProperties> imageAlignProperties(m, "ImageAlignProperties", DOC(dai, ImageAlignProperties));
     auto imageAlign = ADD_NODE(ImageAlign);

@@ -20,60 +20,53 @@
 #include <unordered_map>
 #include <utility>
 
+#include "IMU.hpp"
+#include "ImuExtrinsicsData.hpp"
+#include "Logging.hpp"
+#include "Timesync.hpp"
+#include "XLink/XLink.h"
+#include "XLinkRpc.hpp"
+#include "camera/LuxonisSidechannel.hpp"
+#include "camera/SeekEagle.hpp"
 #include "depthai/build/version.hpp"
-
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/EepromData.hpp"
 #include "depthai/common/ExternalFrameSyncRoles.hpp"
-#include "depthai/common/StereoPair.hpp"
 #include "depthai/common/UsbSpeed.hpp"
 #include "depthai/device/BoardConfig.hpp"
 #include "depthai/log/LogLevel.hpp"
 #include "depthai/pipeline/Assets.hpp"
 #include "depthai/pipeline/PipelineSchema.hpp"
+#include "depthai/pipeline/datatype/SystemInformationRVC4.hpp"
 #include "depthai/properties/GlobalProperties.hpp"
 #include "depthai/utility/Checksum.hpp"
 #include "depthai/utility/Initialization.hpp"
 #include "depthai/xlink/XLinkConstants.hpp"
-
-#include "XLink/XLink.h"
-#include "pipeline/node/NeuralNetwork/NeuralNetwork.hpp"
-#include "pipeline/node/NeuralNetwork/rvc4/UdoRuntime.hpp"
-#include "spdlog/fmt/chrono.h"
-#include "spdlog/spdlog.h"
-
-#include "IMU.hpp"
-#include "ImuExtrinsicsData.hpp"
-#include "Logging.hpp"
-#include "Timesync.hpp"
-#include "XLinkRpc.hpp"
 #include "eeprom.h"
+#include "luxonis_sidechannel_data.h"
 #include "pipeline/MultiDeviceCalibrationStore.hpp"
 #include "pipeline/PipelineBuilder.hpp"
-#include "utilities/MatrixUtils.hpp"
+#include "pipeline/Pool.hpp"
+#include "pipeline/node/Measurements.hpp"
+#include "pipeline/node/NeuralNetwork/NeuralNetwork.hpp"
+#include "pipeline/node/NeuralNetwork/rvc4/UdoRuntime.hpp"
+#include "pipeline/node/Record/Record.hpp"
+#include "pipeline/node/Replay/Replay.hpp"
+#include "spdlog/fmt/chrono.h"
+#include "spdlog/spdlog.h"
 #include "utilities/AnonymousTelemetryId.hpp"
 #include "utilities/CalibrationAccess.hpp"
 #include "utilities/CameraDiscovery.hpp"
-#include "utilities/DeviceTelemetry.hpp"
 #include "utilities/DeviceModel.hpp"
+#include "utilities/DeviceTelemetry.hpp"
+#include "utilities/FsyncController.hpp"
 #include "utilities/GpuAvailability.hpp"
 #include "utilities/IMUDiscovery.hpp"
+#include "utilities/MatrixUtils.hpp"
 #include "utilities/OSUtils.hpp"
-#include "utilities/StereoPairs.hpp"
-#include "vendor/dai_device_calibration.h"
-#include "pipeline/node/Record/Record.hpp"
-#include "pipeline/node/Replay/Replay.hpp"
-#include "utility/ReplayCacheStore.hpp"
 #include "utilities/RecordingStoreDevice.hpp"
-
-#include "depthai/pipeline/datatype/SystemInformationRVC4.hpp"
-#include "pipeline/node/Measurements.hpp"
-
-#include "pipeline/Pool.hpp"
-#include "utilities/FsyncController.hpp"
-#include "camera/LuxonisSidechannel.hpp"
-#include "camera/SeekEagle.hpp"
-#include "luxonis_sidechannel_data.h"
+#include "utility/ReplayCacheStore.hpp"
+#include "vendor/dai_device_calibration.h"
 
 namespace {
 template <typename R, typename... Args>
@@ -159,11 +152,6 @@ nlohmann::json rvc4DeviceUsageProperties(const dai::SystemInformationRVC4& info)
     };
 }
 }  // namespace
-
-static std::atomic<bool> isFlashed{false};
-bool isFlashBootedMode() {
-    return isFlashed;
-}
 
 XLinkGlobalHandler_t g_xlink_glob_handler = {
     .profEnable = 0,
@@ -261,12 +249,10 @@ void patchIMUCalibration(dai::EepromData& board_data_config) {
     dai::Extrinsics imuExtrinsics = hasBoardConfigExtrinsics ? it->second : dai::Extrinsics{};
     if(hasFwSpecTranslation) {
         if(!hasBoardConfigExtrinsics) {
-            pipelineBuilder.getSystemLogger()->debug(
-                "No board-config IMU extrinsics found for IMU type: {}. Using local FW IMU specTranslation override only.",
-                imuDescription.imuType);
+            pipelineBuilder.getSystemLogger()->debug("No board-config IMU extrinsics found for IMU type: {}. Using local FW IMU specTranslation override only.",
+                                                     imuDescription.imuType);
         } else {
-            pipelineBuilder.getSystemLogger()->debug(
-                "Using local FW IMU specTranslation override for device model and IMU type: {}", imuDescription.imuType);
+            pipelineBuilder.getSystemLogger()->debug("Using local FW IMU specTranslation override for device model and IMU type: {}", imuDescription.imuType);
         }
         imuExtrinsics.specTranslation = fwExtrinsics->specTranslation;
         imuExtrinsics.translation = fwExtrinsics->specTranslation;
@@ -358,7 +344,8 @@ std::function<std::tuple<bool, std::string>(std::optional<std::vector<dai::Multi
 std::function<std::tuple<bool, std::string>(dai::EepromData, bool, bool, dai::CameraBoardSocket)> storeToEeprom =
     [](dai::EepromData localEepromData, bool factoryPermissions, bool protectedPermissions, dai::CameraBoardSocket skt) -> std::tuple<bool, std::string> {
     pipelineBuilder.getSystemLogger()->info("Store to EEPROM");
-    eeprom_status res = eeprom_store_config(localEepromData, EEPROM_AREA_USER, factoryPermissions, protectedPermissions, skt);
+    std::string errorDetail;
+    eeprom_status res = eeprom_store_config(localEepromData, EEPROM_AREA_USER, factoryPermissions, protectedPermissions, skt, &errorDetail);
     if(res == EEPROM_NO_PROTECTED_PERMISSIONS) {
         return {false, "No PROTECTED permissions to override protected EEPROM fields"};
     }
@@ -375,8 +362,9 @@ std::function<std::tuple<bool, std::string>(dai::EepromData, bool, bool, dai::Ca
         pipelineBuilder.getSystemLogger()->info("Setting EEPROM data succesfull");
         return {true, ""};
     } else {
-        pipelineBuilder.getSystemLogger()->warn("Setting EEPROM data unsuccesfull, return code: {}", eeprom_status_to_str(res));
-        return {false, "Error flashing calibration to USER area, error: " + std::string(eeprom_status_to_str(res))};
+        const std::string detailSuffix = errorDetail.empty() ? "" : " (" + errorDetail + ")";
+        pipelineBuilder.getSystemLogger()->warn("Setting EEPROM data unsuccesfull, return code: {}{}", eeprom_status_to_str(res), detailSuffix);
+        return {false, "Error flashing calibration to USER area, error: " + std::string(eeprom_status_to_str(res)) + detailSuffix};
     }
 };
 
@@ -384,7 +372,8 @@ std::function<std::tuple<bool, std::string>(dai::EepromData, bool, bool, dai::Ca
     [](dai::EepromData localEepromData, bool factoryPermissions, bool protectedPermissions, dai::CameraBoardSocket skt) -> std::tuple<bool, std::string> {
     pipelineBuilder.getSystemLogger()->info("Storing factory eeprom data");
 
-    eeprom_status res = eeprom_store_config(localEepromData, EEPROM_AREA_FACTORY, factoryPermissions, protectedPermissions, skt);
+    std::string errorDetail;
+    eeprom_status res = eeprom_store_config(localEepromData, EEPROM_AREA_FACTORY, factoryPermissions, protectedPermissions, skt, &errorDetail);
     if(res == EEPROM_OK) {
         return {true, ""};
     } else if(res == EEPROM_NO_PROTECTED_PERMISSIONS) {
@@ -392,7 +381,8 @@ std::function<std::tuple<bool, std::string>(dai::EepromData, bool, bool, dai::Ca
     } else if(res == EEPROM_NO_FACTORY_PERMISSIONS) {
         return {false, "No FACTORY permissions to flash FACTORY area"};
     } else {
-        return {false, "Error flashing calibration to FACTORY area, error: " + std::string(eeprom_status_to_str(res))};
+        const std::string detailSuffix = errorDetail.empty() ? "" : " (" + errorDetail + ")";
+        return {false, "Error flashing calibration to FACTORY area, error: " + std::string(eeprom_status_to_str(res)) + detailSuffix};
     }
 };
 
@@ -421,8 +411,7 @@ std::function<std::tuple<bool, std::string, dai::EepromData>(dai::CameraBoardSoc
     return {true, "", board_data_config};
 };
 
-std::function<std::tuple<bool, std::string>(dai::CameraBoardSocket)> eepromFactoryReset =
-    [](dai::CameraBoardSocket skt) -> std::tuple<bool, std::string> {
+std::function<std::tuple<bool, std::string>(dai::CameraBoardSocket)> eepromFactoryReset = [](dai::CameraBoardSocket skt) -> std::tuple<bool, std::string> {
     return eeprom_factory_reset(skt);
 };
 
@@ -436,17 +425,15 @@ std::function<std::tuple<bool, std::string>(bool, bool, dai::CameraBoardSocket)>
     return eeprom_clear(EEPROM_AREA_FACTORY, protectedPermissions, factoryPermissions, skt);
 };
 
-std::function<std::tuple<bool, std::string, std::vector<uint8_t>>(dai::CameraBoardSocket)> readFromEepromFactoryRaw =
-    [](dai::CameraBoardSocket skt) {
-        printf("Reading raw FACTORY EEPROM contents...\n");
-        return eeprom_read_raw(EEPROM_AREA_FACTORY, skt);
-    };
+std::function<std::tuple<bool, std::string, std::vector<uint8_t>>(dai::CameraBoardSocket)> readFromEepromFactoryRaw = [](dai::CameraBoardSocket skt) {
+    printf("Reading raw FACTORY EEPROM contents...\n");
+    return eeprom_read_raw(EEPROM_AREA_FACTORY, skt);
+};
 
-std::function<std::tuple<bool, std::string, std::vector<uint8_t>>(dai::CameraBoardSocket)> readFromEepromRaw =
-    [](dai::CameraBoardSocket skt) {
-        printf("Reading raw USER EEPROM contents...\n");
-        return eeprom_read_raw(EEPROM_AREA_USER, skt);
-    };
+std::function<std::tuple<bool, std::string, std::vector<uint8_t>>(dai::CameraBoardSocket)> readFromEepromRaw = [](dai::CameraBoardSocket skt) {
+    printf("Reading raw USER EEPROM contents...\n");
+    return eeprom_read_raw(EEPROM_AREA_USER, skt);
+};
 
 std::function<std::tuple<bool, std::string, std::vector<uint8_t>>(dai::CameraBoardSocket, int, int)> readCcmEepromRaw =
     [](dai::CameraBoardSocket skt, int size, int offset) -> std::tuple<bool, std::string, std::vector<uint8_t>> {
@@ -494,7 +481,7 @@ void parseAssetsToAssetManager(dai::Pipeline& pipeline, dai::Assets& assets) {
         auto assetName = assetView.first;
         std::string parent;
 
-        assetName = assetName.substr(1);  // Remove the first slash
+        assetName = assetName.substr(1);
         int identifierPosition = assetName.find('/');
         std::string identifier = assetName.substr(0, identifierPosition);
 
@@ -512,9 +499,7 @@ void parseAssetsToAssetManager(dai::Pipeline& pipeline, dai::Assets& assets) {
             auto node = pipeline.getNode(nodeID);
             auto neuralNetwork = std::dynamic_pointer_cast<dai::gate::NeuralNetwork>(node);
             if(neuralNetwork != nullptr && assetNameLocal == "__model") {
-                neuralNetwork->setModelDataView(assetView.second.data,
-                                                assetView.second.size,
-                                                assetStorageVector);
+                neuralNetwork->setModelDataView(assetView.second.data, assetView.second.size, assetStorageVector);
             } else {
                 auto& assetManager = node->getAssetManager();
                 auto builtAsset = parseAssetView(assetNameLocal, assetView.second);
@@ -526,18 +511,14 @@ void parseAssetsToAssetManager(dai::Pipeline& pipeline, dai::Assets& assets) {
     }
 }
 
-std::function<std::tuple<bool, std::string>()> waitForDeviceReady = []() -> std::tuple<bool, std::string>  {
+std::function<std::tuple<bool, std::string>()> waitForDeviceReady = []() -> std::tuple<bool, std::string> {
     try {
         dai::gate::FsyncController::getInstance().applyPendingRole();
-        if (dai::gate::FsyncController::getInstance().supportsExternalFrameSyncMode() &&
-            dai::gate::FsyncController::getInstance().isOk())
-        {
+        if(dai::gate::FsyncController::getInstance().supportsExternalFrameSyncMode() && dai::gate::FsyncController::getInstance().isOk()) {
             auto ret = dai::gate::FsyncController::getInstance().getExternalFrameSyncRole();
 
-            if (ret == dai::ExternalFrameSyncRole::SLAVE) {
-                for (auto start = std::chrono::system_clock::now();
-                    std::chrono::system_clock::now() - start < std::chrono::seconds(20);)
-                {
+            if(ret == dai::ExternalFrameSyncRole::SLAVE) {
+                for(auto start = std::chrono::system_clock::now(); std::chrono::system_clock::now() - start < std::chrono::seconds(20);) {
                     if(dai::gate::FsyncController::getInstance().isExternalFrameSyncSignalPresent()) {
                         break;
                     }
@@ -550,52 +531,48 @@ std::function<std::tuple<bool, std::string>()> waitForDeviceReady = []() -> std:
                 }
             }
         }
-    } catch (std::exception& ex) {
+    } catch(std::exception& ex) {
         return {false, ex.what()};
     }
     return {true, ""};
 };
 
 std::function<std::tuple<bool, std::string>(dai::ExternalFrameSyncRole)> setExternalFrameSyncRole =
-[](dai::ExternalFrameSyncRole role) -> std::tuple<bool, std::string> {
+    [](dai::ExternalFrameSyncRole role) -> std::tuple<bool, std::string> {
     if(pipeline.isRunning()) {  // A CONFIG change while the cameras stream can stop the frames and abort CamX
         return {false,
                 fmt::format("Cannot set external frame sync role {} while a pipeline runs. Set the role before the pipeline starts.", dai::toString(role))};
     }
     try {
         dai::gate::FsyncController::getInstance().setExternalFrameSyncRole(role);
-    } catch (const std::exception& ex) {
+    } catch(const std::exception& ex) {
         return {false, ex.what()};
     }
     return {true, ""};
 };
 
-std::function<dai::ExternalFrameSyncRole()> getExternalFrameSyncRole =
-[]() -> dai::ExternalFrameSyncRole {
+std::function<dai::ExternalFrameSyncRole()> getExternalFrameSyncRole = []() -> dai::ExternalFrameSyncRole {
     return dai::gate::FsyncController::getInstance().getExternalFrameSyncRole();
 };
 
-std::function<std::tuple<bool, std::string>(float, float)> setExternalStrobeRelativeLimits =
-[](float minDutyCycle, float maxDutyCycle) -> std::tuple<bool, std::string> {
+std::function<std::tuple<bool, std::string>(float, float)> setExternalStrobeRelativeLimits = [](float minDutyCycle,
+                                                                                                float maxDutyCycle) -> std::tuple<bool, std::string> {
     try {
         dai::gate::FsyncController::getInstance().setExternalStrobeRelativeLimits(minDutyCycle, maxDutyCycle);
-    } catch (const std::exception& ex) {
+    } catch(const std::exception& ex) {
         return {false, ex.what()};
     }
     return {true, ""};
 };
 
-std::function<void(bool)> setExternalStrobeEnable = [](bool enable) {
-    return dai::gate::FsyncController::getInstance().setExternalStrobeEnable(enable);
-};
+std::function<void(bool)> setExternalStrobeEnable = [](bool enable) { return dai::gate::FsyncController::getInstance().setExternalStrobeEnable(enable); };
 
 std::function<void(dai::CameraBoardSocket)> setExternalStrobeEnableExposureMaster = [](dai::CameraBoardSocket socket) {
     dai::gate::FsyncController::getInstance().setExternalStrobeEnable(true);
     return dai::gate::FsyncController::getInstance().setExternalStrobeExposureMasterCamera(socket);
 };
 
-std::function<std::vector<std::tuple<std::string, int, int>>()> getIrDrivers =
-[]() -> std::vector<std::tuple<std::string, int, int>> {
+std::function<std::vector<std::tuple<std::string, int, int>>()> getIrDrivers = []() -> std::vector<std::tuple<std::string, int, int>> {
     std::vector<std::tuple<std::string, int, int>> drivers;
 
     bool success = false;
@@ -649,10 +626,6 @@ std::function<void(void)> crashDevice = []() {  // Only for crash dump tests: in
 
 std::function<void(void)> startPipeline = []() { pipelineBuilder.start(pipeline); };
 
-std::function<void(std::uint32_t, std::uint32_t)> setAssetStorage = [](std::uint32_t storageAddress, std::uint32_t size) {
-    printf("TODO - implement set asset storage\n");
-};
-
 std::function<void(void)> watchdogResetTimer = []() {
     // TODO(themarpe)
     // watchdog_keepalive();
@@ -666,87 +639,6 @@ std::function<void(void)> watchdogKeepalive = []() {
 
     watchdogResetTimer();
 };
-
-/*
-
-// TODO(themarpe) - use IPC Ping to detect if LeonRT crashed (timeout/etc..) and
-call shutdown
-// Shutdown and reset. Graceful specifies whether it was intentional or not
-(error or not) auto shutdownReset = [](bool graceful, bool stayInBootloader){
-
-    printf("About to shutdown and reset the device. Is this a graceful shutdown:
-%d, xlink_allow_soft_reset: %d\n", (int) graceful, xlink_allow_soft_reset);
-
-    if(stayInBootloader){
-        // Else sets stay in bootloader flag
-        *bootFlags = (*bootFlags) | STAY_IN_BOOTLOADER;
-    } else {
-        // disable STAY_IN_BOOTLOADER flag
-        *bootFlags = (*bootFlags) &~ STAY_IN_BOOTLOADER;
-    }
-
-    // Do easy to do things first
-    if(graceful){
-
-        // Set previous BL CMX config
-        // Modify with any additional found DHCPd settings
-        {
-            auto& op1 = parsedBootloaderConfig.options1.config;
-            // Apply IP options
-            uint32_t ipv4Gateway = 0;
-            std::tie(op1.ipv4, op1.ipv4Mask, ipv4Gateway) =
-network::getIpConfiguration();
-            // If gateway was not set by DHCP (either static or prevCmxConfig)
-            // No re0.lease will be available to parse it from, just use
-prevCmxConfig if(ipv4Gateway) parsedBootloaderConfig.options2.config.ipv4Gateway
-= ipv4Gateway;
-            // Set config direction flag
-            parsedBootloaderConfig.options2.config.flags |=
-BootloaderConfig::Options2::DIRECTION_CONFIG_APP_TO_BL;
-            // Finalize Config structure
-            BootloaderConfig::finalize(parsedBootloaderConfig);
-
-            printf("Finalized following bootloader config:\n");
-            printf("ipv4: %08X mask: %08X, gateway: %08X\n", op1.ipv4,
-op1.ipv4Mask, parsedBootloaderConfig.options2.config.ipv4Gateway);
-
-            // Apply BL config
-            cmxBootloaderConfig = parsedBootloaderConfig;
-        }
-
-        // Shutdown XLink connection
-        XLinkDisconnect(0);
-
-        // Checks if usb inited, and stop the device (lets OS know it was
-removed, allows for cleaner consecutive reconnects))
-        if(UsbPumpDataPumpRtemsApi_GetDevice() != nullptr){
-            printf("Disconnecting USB\n");
-            UsbPumpDataPumpRtemsApi_DeviceStop();
-        } else {
-            printf("USB not preset (inited), no need to disconnect\n");
-        }
-
-        // TODO(themarpe) - shutdown other things like volatile storage, etc..
-(SDCard, ...) } else {
-        // Reset as soon as possible
-        // TODO(themarpe) - shutdown other things like volatile storage, etc..
-(SDCard, ...)
-    }
-
-    printf("Graceful shutdown finished...\n");
-
-    // if (xlink_allow_soft_reset) {
-    //     // Reset afterwards
-    //     SET_REG_WORD(CPR_MAS_RESET_ADR, 0);
-    // } else {
-    //     printf("Ignoring soft reset request. Halting!\n");
-    //     asm("ta 1");
-    // }
-    // while(1);
-
-};
-
-*/
 
 std::atomic<bool> isRunning{true};
 
@@ -813,6 +705,8 @@ int main(int argc, char** args) {
     std::thread systemLogThread;
     std::atomic<bool> isLowMemoryCheckRunning{true};
     std::thread lowMemoryCheckThread;
+    std::mutex lowMemoryCheckMutex;
+    std::condition_variable lowMemoryCheckCv;
     using namespace std::chrono;
     std::atomic<float> loggingRateHz{1.0f};
     std::mutex loggingRateHzMtx;
@@ -834,22 +728,7 @@ int main(int argc, char** args) {
         std::cout << "App full path: " << appFullPath << std::endl;
         std::cout << "App parent folder full path: " << appParentFolderFullPath << std::endl;
 
-        const char* env_p;
-
-        if(0) {
-            env_p = std::getenv("DSP_LIBRARY_PATH");
-
-            if(env_p) {
-                std::string newPath = std::string(env_p) + ";" + appParentFolderFullPath;
-                setenv("DSP_LIBRARY_PATH", newPath.c_str(), 1);
-                std::cout << "Updated DSP_LIBRARY_PATH: " << newPath << '\n';
-            } else {
-                setenv("DSP_LIBRARY_PATH", appParentFolderFullPath.c_str(), 1);
-                std::cout << "Set DSP_LIBRARY_PATH to: " << appParentFolderFullPath << '\n';
-            }
-        }
-
-        env_p = std::getenv("ADSP_LIBRARY_PATH");
+        const char* env_p = std::getenv("ADSP_LIBRARY_PATH");
 
         if(env_p) {
             std::string newPath = std::string(env_p) + ";" + appParentFolderFullPath;
@@ -943,7 +822,7 @@ int main(int argc, char** args) {
 
     pipelineBuilder.setNodeHandler(pipelineBuilder.getDefaultNodeHandler());
 
-    if(!isFlashed) {
+    {
         int is_connected_via_usb = 0;
 
         {
@@ -962,7 +841,7 @@ int main(int argc, char** args) {
             XLinkHandler_t handler;
 
             std::string path;
-            if (is_connected_via_usb == 0) {
+            if(is_connected_via_usb == 0) {
                 printf("Starting XLink via TCP/IP...\n");
                 path = "0.0.0.0";
                 handler.devicePath = (char*)path.c_str();
@@ -1004,7 +883,7 @@ int main(int argc, char** args) {
                     XLinkReleaseData(streamId);
                     if(watchdogFd != -1) {
                         std::string message{"ALIVE"};
-                        ssize_t ret = write(watchdogFd, message.c_str(), message.size());  // Bump gate
+                        ssize_t ret = write(watchdogFd, message.c_str(), message.size());
                         if(ret <= 0) {
                             std::cout << "Bumping the watchdog failed. Couldn't write to file, error: " << ret << std::endl;
                         }
@@ -1037,27 +916,8 @@ int main(int argc, char** args) {
         // TODO(themarpe) - expose implementation
         timesync = std::make_unique<Timesync>(dai::device::XLINK_CHANNEL_TIMESYNC, Timesync::DEFAULT);
 
-        // auto actualUsbSpeed = dai::UsbSpeed::UNKNOWN;
-        // // TODO - fix getUSBSpeed instead
-        // if(!networkAvailable){
-        //     // After logging is active, check usb speed set explicitly and actual
-        //     actualUsbSpeed = getUSBSpeed();
-        // }
-
         mainRpc = std::make_unique<XLinkRpc>(dai::device::XLINK_CHANNEL_MAIN_RPC, pipelineBuilder.getSystemLogger());
         dai::DeviceTelemetry::getInstance().start();
-
-        rpcHandle(*mainRpc, "hello", []() {
-            printf("hello called!\n");
-            return "Hello World!";
-        });
-
-        rpcHandle(*mainRpc, "sum", [](std::vector<int> numbers) {
-            printf("sum called!\n");
-            int sum = 0;
-            for(const auto& i : numbers) sum += i;
-            return sum;
-        });
 
         rpcHandle(*mainRpc, "isRunning", []() { return true; });
         rpcHandle(*mainRpc, "recordStoreList", []() { return dai::gate::recordingStore()->list(); });
@@ -1171,55 +1031,50 @@ int main(int argc, char** args) {
         rpcHandle(*mainRpc, "getOSVersion", []() { return dai::gate::getOSVersionString(); });
         rpcHandle(*mainRpc, "onInit", onInit);
 
-        // TODO(themarpe) - deprecate
-        // rpcHandle(*mainRpc, "memAlloc", [](uint32_t size){
-        //     return (std::uint32_t) lpb::Ddr::malloc(size);
-        // });
-
-        // TODO(themarpe) - deprecate
-        rpcHandle(*mainRpc, "readFromXLink", [](std::string streamName, std::uint32_t mem, std::uint32_t size) {
-            std::uint8_t* dest = (std::uint8_t*)mem;
-
-            auto streamId = XLinkOpenStream(0, streamName.c_str(), 1);
-            std::uint32_t offset = 0;
-            do {
-                std::uint32_t toRead = std::min((std::uint32_t)dai::device::XLINK_USB_BUFFER_MAX_SIZE, size - offset);
-                streamPacketDesc_t* packet = nullptr;
-                auto status = XLinkReadData(streamId, &packet);
-                if(status == X_LINK_SUCCESS) {
-                    watchdogKeepalive();  // RPC handlers are not preemptive: a long one would let the watchdog expire
-                    memcpy(dest + offset, packet->data, packet->length);
-                    XLinkReleaseData(streamId);
-                    offset += toRead;
-                } else {
-                    using namespace std::chrono_literals;
-                    std::this_thread::sleep_for(10ms);
-                    continue;
-                }
-            } while(offset < size);
-        });
-
         std::function<void(std::string, std::uint32_t)> readAssetStorageFromXLink = [](std::string streamName, std::uint32_t size) {
-            assetStorageVector = std::make_shared<std::vector<uint8_t>>(std::vector<uint8_t>(size));
-            std::uint8_t* dest = (std::uint8_t*)assetStorageVector->data();
+            if(size == 0) {
+                assetStorageVector.reset();
+                assets.setStorage(nullptr);
+                return;
+            }
 
-            auto streamId = XLinkOpenStream(0, streamName.c_str(), 1);
+            auto storage = std::make_shared<std::vector<uint8_t>>(size);
+            std::uint8_t* dest = storage->data();
+
+            const streamId_t streamId = XLinkOpenStream(0, streamName.c_str(), 1);
+            if(streamId == INVALID_STREAM_ID) {
+                throw std::runtime_error("Failed to open asset storage XLink stream: " + streamName);
+            }
+
             std::uint32_t offset = 0;
-            do {
-                std::uint32_t toRead = std::min((std::uint32_t)dai::device::XLINK_USB_BUFFER_MAX_SIZE, size - offset);
-                streamPacketDesc_t* packet = nullptr;
-                auto status = XLinkReadData(streamId, &packet);
-                if(status == X_LINK_SUCCESS) {
-                    watchdogKeepalive();  // RPC handlers are not preemptive: a long one would let the watchdog expire
-                    memcpy(dest + offset, packet->data, packet->length);
-                    XLinkReleaseData(streamId);
-                    offset += toRead;
-                } else {
-                    using namespace std::chrono_literals;
-                    std::this_thread::sleep_for(10ms);
-                    continue;
+            while(offset < size) {
+                if(!isRunning) {
+                    throw std::runtime_error("Device shutting down during asset storage transfer");
                 }
-            } while(offset < size);
+                streamPacketDesc_t* packet = nullptr;
+                const auto status = XLinkReadData(streamId, &packet);
+                if(status != X_LINK_SUCCESS) {
+                    throw std::runtime_error("Failed to read asset storage from XLink stream: " + streamName);
+                }
+                if(packet == nullptr) {
+                    XLinkReleaseData(streamId);
+                    throw std::runtime_error("Asset storage XLink stream returned null packet");
+                }
+                const auto packetLength = static_cast<std::uint64_t>(packet->length);
+                if(packetLength == 0 || packet->data == nullptr) {
+                    XLinkReleaseData(streamId);
+                    throw std::runtime_error("Asset storage XLink stream received empty packet");
+                }
+                if(packetLength > static_cast<std::uint64_t>(size - offset)) {
+                    XLinkReleaseData(streamId);
+                    throw std::runtime_error("Asset storage XLink stream sent more bytes than announced");
+                }
+                std::memcpy(dest + offset, packet->data, static_cast<std::size_t>(packetLength));
+                XLinkReleaseData(streamId);
+                offset += static_cast<std::uint32_t>(packetLength);
+            }
+
+            assetStorageVector = std::move(storage);
             assets.setStorage(dest);
         };
 
@@ -1233,7 +1088,6 @@ int main(int argc, char** args) {
 
         rpcHandle(*mainRpc, "setPipelineSchema", setPipelineSchema);
         rpcHandle(*mainRpc, "setAssets", setAssets);
-        rpcHandle(*mainRpc, "setAssetStorage", setAssetStorage);
         mainRpc->getServer().handle("overrideCameraFeatures", overrideCameraFeatures);
         rpcHandle(*mainRpc, "waitForDeviceReady", waitForDeviceReady);
         rpcHandle(*mainRpc, "setExternalFrameSyncRole", setExternalFrameSyncRole);
@@ -1257,11 +1111,7 @@ int main(int argc, char** args) {
         mainRpc->getServer().handle("writeCcmEepromRaw", writeCcmEepromRaw);
         rpcHandle(*mainRpc, "readAssetStorageFromXLink", readAssetStorageFromXLink);
 
-        rpcHandle(*mainRpc, "timestampEcho", [](std::uint64_t ts) { return ts; });
         rpcHandle(*mainRpc, "enableCrashDump", dai::gate::enableCrashDump);
-        rpcHandle(*mainRpc, "reset", []() {
-            // TODO(themarpe) - port
-        });
         mainRpc->getServer().handle("setCalibration", setCalibration);
         mainRpc->getServer().handle("setMultiDeviceCalibration", setMultiDeviceCalibration);
 
@@ -1274,17 +1124,17 @@ int main(int argc, char** args) {
             }
         });
 
-        rpcHandle(*mainRpc, "isCalibrationAvailable", []() -> bool {
-            return pipeline.getEepromData().has_value() && pipeline.getEepromData().value().version != 0;
-        });
-        rpcHandle(*mainRpc, "getStereoPairs", []() { return dai::gate::getStereoPairs(getCalibration()); });
+        rpcHandle(
+            *mainRpc, "isCalibrationAvailable", []() -> bool { return pipeline.getEepromData().has_value() && pipeline.getEepromData().value().version != 0; });
 
         rpcHandle(*mainRpc, "setLogLevel", [](dai::LogLevel level) { pipelineBuilder.setLogLevelCallback(level); });
         rpcHandle(*mainRpc, "setNodeLogLevel", [](int64_t nodeId, dai::LogLevel level) { pipelineBuilder.setNodeLogLevelCallback(nodeId, level); });
         printf("Added setLogLevel to be handled\n");
         rpcHandle(*mainRpc, "getLogLevel", []() { return pipelineBuilder.getLogLevelCallback(); });
         rpcHandle(*mainRpc, "getNodeLogLevel", [](int64_t nodeId) { return pipelineBuilder.getNodeLogLevelCallback(nodeId); });
-        mainRpc->getServer().handle("setProperties", [](dai::DeviceProperties properties) { if(!pipeline.isBuilt()) deviceProperties.setFrom(properties); });
+        mainRpc->getServer().handle("setProperties", [](dai::DeviceProperties properties) {
+            if(!pipeline.isBuilt()) deviceProperties.setFrom(properties);
+        });
         mainRpc->getServer().handle("getProperties", []() { return deviceProperties; });
         mainRpc->getServer().handle("setCameraTuningBlob", [](std::string uri, uint32_t size) {
             if(!pipeline.isBuilt()) {
@@ -1304,9 +1154,6 @@ int main(int argc, char** args) {
             // TODO - port
             timesync->startSyncWait(std::chrono::milliseconds(period), numSamples, random);
         });
-        rpcHandle(*mainRpc, "getState", []() {
-            throw std::runtime_error("Getting current device state is not supported on RVC4");
-        });
         rpcHandle(*mainRpc, "setXLinkChunkSize", [](int sizeBytes) {
             // TODO(themarpe) - port
             if(!pipeline.isBuilt()) deviceProperties.xlinkChunkSize = sizeBytes;
@@ -1316,9 +1163,13 @@ int main(int argc, char** args) {
             return deviceProperties.xlinkChunkSize;
         });
 
-        mainRpc->getServer().handle("setSippBufferSize", [](int sizeBytes) { if(!pipeline.isBuilt()) deviceProperties.sippBufferSize = sizeBytes; });
+        mainRpc->getServer().handle("setSippBufferSize", [](int sizeBytes) {
+            if(!pipeline.isBuilt()) deviceProperties.sippBufferSize = sizeBytes;
+        });
 
-        mainRpc->getServer().handle("setSippDmaBufferSize", [](int sizeBytes) { if(!pipeline.isBuilt()) deviceProperties.sippDmaBufferSize = sizeBytes; });
+        mainRpc->getServer().handle("setSippDmaBufferSize", [](int sizeBytes) {
+            if(!pipeline.isBuilt()) deviceProperties.sippDmaBufferSize = sizeBytes;
+        });
         rpcHandle(*mainRpc, "getDdrUsage", []() { return Measurements(pipelineBuilder.getSystemLogger()).getMemoryInfo(); });
         rpcHandle(*mainRpc, "getCmxUsage", []() {
             // TODO(themarpe) - port
@@ -1350,19 +1201,19 @@ int main(int argc, char** args) {
             return memory.value_or(0);
         });
         rpcHandle(*mainRpc, "getSupportedDeviceModels", []() {
-                  const std::array<dai::DeviceModelZoo, 11> modelOrder = {
-                      dai::DeviceModelZoo::NEURAL_DEPTH_1248X780,
-                      dai::DeviceModelZoo::NEURAL_DEPTH_1056X660,
-                      dai::DeviceModelZoo::NEURAL_DEPTH_960X600,
-                      dai::DeviceModelZoo::NEURAL_DEPTH_864X540,
-                      dai::DeviceModelZoo::NEURAL_DEPTH_768X480,
-                      dai::DeviceModelZoo::NEURAL_DEPTH_576X360,
-                      dai::DeviceModelZoo::NEURAL_DEPTH_480X300,
-                      dai::DeviceModelZoo::NEURAL_DEPTH_384X240,
-                      dai::DeviceModelZoo::NEURAL_DEPTH_288X180,
-                      dai::DeviceModelZoo::NEURAL_DEPTH_192X120,
-                      dai::DeviceModelZoo::TOF_NEURAL_FUSION_672X804,
-                    };
+            const std::array<dai::DeviceModelZoo, 11> modelOrder = {
+                dai::DeviceModelZoo::NEURAL_DEPTH_1248X780,
+                dai::DeviceModelZoo::NEURAL_DEPTH_1056X660,
+                dai::DeviceModelZoo::NEURAL_DEPTH_960X600,
+                dai::DeviceModelZoo::NEURAL_DEPTH_864X540,
+                dai::DeviceModelZoo::NEURAL_DEPTH_768X480,
+                dai::DeviceModelZoo::NEURAL_DEPTH_576X360,
+                dai::DeviceModelZoo::NEURAL_DEPTH_480X300,
+                dai::DeviceModelZoo::NEURAL_DEPTH_384X240,
+                dai::DeviceModelZoo::NEURAL_DEPTH_288X180,
+                dai::DeviceModelZoo::NEURAL_DEPTH_192X120,
+                dai::DeviceModelZoo::TOF_NEURAL_FUSION_672X804,
+            };
             std::vector<dai::DeviceModelZoo> supportedModels;
             supportedModels.reserve(modelOrder.size());
             for(const auto& model : modelOrder) {
@@ -1380,20 +1231,11 @@ int main(int argc, char** args) {
                 dai::DeviceModelZoo::NEURAL_DEPTH_384X240,
             };  // Only the models that were added in 1.20.5
 
-            return std::all_of(requiredModels.begin(), requiredModels.end(), [](const auto& model) {
-                return dai::gate::NeuralNetwork::isModelAvailable(model);
-            });
+            return std::all_of(
+                requiredModels.begin(), requiredModels.end(), [](const auto& model) { return dai::gate::NeuralNetwork::isModelAvailable(model); });
         });
         rpcHandle(*mainRpc, "hasGPU", []() { return dai::utils::hasGPU(); });
 
-#if 0  // Note: these are no longer exposed in depthai-core !!!
-        rpcHandle(*mainRpc, "irWriteReg", [](int reg, int value){
-            ir_write(reg, value);
-        });
-        rpcHandle(*mainRpc, "irReadReg", [](int reg){
-            return ir_read(reg);
-        });
-#endif
         rpcHandle(*mainRpc, "setIrLaserDotProjectorBrightness", [](float mAOrIntensity, int mask, bool useIntensity) {
             auto systemLogger = pipelineBuilder.getSystemLogger();
             float max = (useIntensity ? 1 : 1200);
@@ -1458,10 +1300,10 @@ int main(int argc, char** args) {
             loggingRateHzCv.notify_all();
         });
         rpcHandle(*mainRpc, "getSystemInformationLoggingRate", [&loggingRateHz]() { return loggingRateHz.load(); });
-        lowMemoryCheckThread = std::thread([&isLowMemoryCheckRunning]() {
+        lowMemoryCheckThread = std::thread([&isLowMemoryCheckRunning, &lowMemoryCheckMutex, &lowMemoryCheckCv]() {
             const auto systemLogger = pipelineBuilder.getSystemLogger();
             Measurements measurements(systemLogger);
-            const auto LOW_DDR_MEMORY_CHECK_PERIOD = std::chrono::duration<float>(1.0f / 30.0f);
+            constexpr auto LOW_DDR_MEMORY_CHECK_PERIOD = std::chrono::seconds(1);
             constexpr auto LOW_DDR_MEMORY_WARNING_PERIOD = std::chrono::seconds(60);
             constexpr int64_t LOW_DDR_FREE_MEMORY_THRESHOLD_PERCENT = 5;
             auto lastLowMemoryWarning = std::chrono::steady_clock::now() - LOW_DDR_MEMORY_WARNING_PERIOD;
@@ -1472,14 +1314,14 @@ int main(int argc, char** args) {
                 constexpr float mB = 1.0f / 1024.f / 1024.f;
                 const bool isLowDdrMemory = ddr.total > 0 && ddr.remaining >= 0 && ddr.remaining * 100 < ddr.total * LOW_DDR_FREE_MEMORY_THRESHOLD_PERCENT;
                 if(isLowDdrMemory && now - lastLowMemoryWarning >= LOW_DDR_MEMORY_WARNING_PERIOD) {
-                    systemLogger->warn(
-                        "Low memory: {:.2f} MiB free out of {:.2f} MiB ({:.2f}% free).",
-                        ddr.remaining * mB,
-                        ddr.total * mB,
-                        ddr.remaining * 100.0f / ddr.total);
+                    systemLogger->warn("Low memory: {:.2f} MiB free out of {:.2f} MiB ({:.2f}% free).",
+                                       ddr.remaining * mB,
+                                       ddr.total * mB,
+                                       ddr.remaining * 100.0f / ddr.total);
                     lastLowMemoryWarning = now;
                 }
-                std::this_thread::sleep_for(LOW_DDR_MEMORY_CHECK_PERIOD);
+                std::unique_lock<std::mutex> lock(lowMemoryCheckMutex);
+                lowMemoryCheckCv.wait_for(lock, LOW_DDR_MEMORY_CHECK_PERIOD, [&isLowMemoryCheckRunning]() { return !isLowMemoryCheckRunning; });
             }
         });
         systemLogThread = std::thread([&isSystemLogRunning, &loggingRateHz, &loggingRateHzMtx, &loggingRateHzCv, &systemLogSleepCv, &systemLogSleepMutex]() {
@@ -1551,148 +1393,6 @@ int main(int argc, char** args) {
                                    pSysInfo.processCpuAvgUsage.average * 100.0f);
             }
         });
-
-        //  TODO(themarpe) - add get LEDs which describe each individual LED
-        //  rpcHandle(*mainRpc, "getLeds", []() { return getLeds(); });
-
-        /*
-        rpcHandle(*mainRpc, "setSystemInformationLoggingRate", [](float rateHz) {
-            // TODO(themarpe) - port
-        });
-
-                // Create a measurement logging thread
-                auto loggingRateHz = std::make_shared<std::atomic<float>>(0);
-                auto loggingRateHzMtx = std::make_shared<std::mutex>();
-                auto loggingRateHzCv = std::make_shared<std::condition_variable>();
-                rpcHandle(*mainRpc, "setSystemInformationLoggingRate",
-           [loggingRateHz, loggingRateHzMtx, loggingRateHzCv](float rateHz){
-                    // Notifies logging thread about the rate change
-                    std::unique_lock<std::mutex> l(*loggingRateHzMtx);
-                    *loggingRateHz = rateHz;
-                    loggingRateHzCv->notify_all();
-                });
-                rpcHandle(*mainRpc, "getSystemInformationLoggingRate",
-           [loggingRateHz](){ return loggingRateHz->load();
-                });
-                auto systemLogger = pipelineBuilder.getSystemLogger();
-                if(eeprom_found()){
-                    if (eeprom_version == EEPROM_VERSION_UNPROGRAMMED)
-                    {
-                        systemLogger->warn("Calibration Data on device is empty");
-                    }
-                    else if (eeprom_version >= EEPROM_VERSION_LAST){
-                        systemLogger->warn("Device contains calibration data of
-           version {} which is not supported in this version of depthai",
-           eeprom_version);
-                    }
-                } else {
-                    // Some OAK-1 don't have an EEPROM. Show the error only if at
-           least one of L/R are connected if (detected_cams[1] || detected_cams[2])
-           { systemLogger->error("EEPROM chip not detected");
-                    }
-                }
-                measurementThread = std::thread([systemLogger, loggingRateHz,
-           loggingRateHzMtx, loggingRateHzCv](){
-                    // Get measurement instance
-                    auto& measurementInstance = Measurements::getInstance();
-
-                    while(true){
-
-                        // Retrieve current set rate
-                        float rateHz = *loggingRateHz;
-
-                        // if rate <= 0 - block until new change
-                        if(rateHz <= 0) {
-                            // get lock and wait until a new change happens (rate >
-           0, predicate) std::unique_lock<std::mutex> lock(*loggingRateHzMtx);
-                            loggingRateHzCv->wait(lock, [&loggingRateHz](){ return
-           *loggingRateHz > 0; });
-
-                            // set new rate (guranteed to be > 0)
-                            float rateHz = *loggingRateHz;
-                        }
-
-                        // rate is now guranteed > 0, so below sleep function is
-           okay to call
-                        std::this_thread::sleep_for(std::chrono::duration<float>(1.0f
-           / rateHz));
-
-                        auto ddr = measurementInstance.getMemoryInfoDdr();
-                        auto cmx = measurementInstance.getMemoryInfoCmx();
-                        auto leonOs = measurementInstance.getMemoryInfoLeonOs();
-                        auto leonRt = measurementInstance.getMemoryInfoLeonRt();
-                        auto temp = measurementInstance.getChipTemperature();
-                        auto cpuLeonOs = measurementInstance.getCpuUsageLeonOs();
-                        auto cpuLeonRt = measurementInstance.getCpuUsageLeonRt();
-
-                        float ddrUsed = ddr.used / (float(1024*1024));
-                        float ddrTotal = ddr.total / (float(1024*1024));
-
-                        float cmxUsed = cmx.used / (float(1024*1024));
-                        float cmxTotal = cmx.total / (float(1024*1024));
-
-                        float leonOsUsed = leonOs.used / (float(1024*1024));
-                        float leonOsTotal = leonOs.total / (float(1024*1024));
-
-                        float leonRtUsed = leonRt.used / (float(1024*1024));
-                        float leonRtTotal = leonRt.total / (float(1024*1024));
-
-                        systemLogger->info(
-                            "Memory Usage - DDR: {:.2f} / {:.2f} MiB, CMX: {:.2f} /
-           {:.2f} MiB, LeonOS Heap: {:.2f} / {:.2f} MiB, LeonRT Heap: {:.2f} /
-           {:.2f} MiB", ddrUsed, ddrTotal, cmxUsed, cmxTotal, leonOsUsed,
-           leonOsTotal, leonRtUsed, leonRtTotal);
-
-                        systemLogger->info(
-                            "Temperatures - Average: {:.2f} °C, CSS: {:.2f} °C, MSS
-           {:.2f} °C, UPA: {:.2f} °C, DSS: {:.2f} °C", temp.average, temp.css,
-           temp.mss, temp.upa, temp.dss);
-
-                        systemLogger->info(
-                            "Cpu Usage - LeonOS {:.2f}%, LeonRT: {:.2f}%",
-           cpuLeonOs.average * 100, cpuLeonRt.average * 100);
-
-                    }
-                });
-
-                // Add a warning and graceful shutdown when temperature goes beyond
-           junction temperatureProtectionThread = std::thread([systemLogger](){
-
-                    // Get measurement instance
-                    auto& measurementInstance = Measurements::getInstance();
-                    int maxCounter = 0;
-                    while(true){
-                        // 1s pooling interval
-                        std::this_thread::sleep_for(1s);
-
-                        auto chipTemp = measurementInstance.getChipTemperature();
-
-                        // MAX temperature 105C
-                        // Maximum 4s (3 x critical -> shutdown)
-                        bool overMax = false;
-                        constexpr auto MAXIMUM_CHIP_TEMPERATURE = 105.0;
-                        const auto& readings = {chipTemp.css, chipTemp.mss,
-           chipTemp.upa, chipTemp.dss}; for(const auto& temp : readings){ if(temp >
-           MAXIMUM_CHIP_TEMPERATURE){ overMax = true; break;
-                            }
-                        }
-                        if(overMax) {
-                            maxCounter++;
-                            systemLogger->critical("Temperature above {}C. Device
-           will shutdown if not reduced. Note: If this is unexpected please reach
-           out to support@luxonis.com to discuss/debug.", MAXIMUM_CHIP_TEMPERATURE);
-                        } else {
-                            maxCounter = 0;
-                        }
-
-                        if(maxCounter >= 4){
-                            shutdownReset(true, true);
-                        }
-                    }
-
-                });
-
-                */
         {
             try {
                 for(const auto& camera : dai::gate::CameraDiscovery::getInstance().getConnectedCameraFeatures()) {
@@ -1715,109 +1415,6 @@ int main(int argc, char** args) {
         }
 
         mainRpc->start();
-
-        // TODO(themarpe) - port
-        // // Start timesync (sync every 5s)
-        // timesync.startSync(std::chrono::milliseconds(5000), true);
-
-        // TODO(themarpe) - port
-        // // Issue a warning if watchdog was capped
-        // if(actualWatchdogTimeout != WATCHDOG_TIMEOUT){
-        //     pipelineBuilder.getSystemLogger()->warn("Watchdog was capped from {}
-        //     to {}", WATCHDOG_TIMEOUT, actualWatchdogTimeout);
-        // }
-
-    } else {
-        /*
-
-        // Start watchdog thread, which checks both LeonOS and LeonRT are still
-        alive watchdogThread = std::thread([](){ if(actualWatchdogTimeout > 0ms){
-                while(true){
-                    watchdogKeepalive();
-                    std::this_thread::sleep_for(actualWatchdogTimeout / 2);
-                }
-            }
-        });
-        sched_param priority_param;
-        priority_param.sched_priority = 254;
-        pthread_setschedparam(watchdogThread.native_handle(), SCHED_RR,
-        &priority_param);
-
-        // Steps to start depthai when flashed
-
-        // Read raw SBR
-        uint8_t rawSbr[SBR_RAW_SIZE];
-        read_spi_flash(flashFd, rawSbr, SBR_RAW_SIZE, sbrOffset);
-
-        // Parse SBR
-        SBR sbr;
-        sbr_parse(rawSbr, SBR_RAW_SIZE, &sbr);
-
-        // TODO(themarpe) - depthai can define the section names
-        (pipeline/assets/asset_storage)
-        // Find all required sections
-        SBR_SECTION *pPipelineSection = nullptr, *pAssetsSection = nullptr,
-        *pAssetStorageSection = nullptr; for(int i = 0; i < SBR_MAX_NUM_SECTIONS;
-        i++){ std::string n(sbr.sections[i].name);
-            if(sbr_section_is_valid(&sbr.sections[i])){
-                if(n == "pipeline"){
-                    pPipelineSection = &sbr.sections[i];
-                } else if(n == "assets"){
-                    pAssetsSection = &sbr.sections[i];
-                } else if(n == "asset_storage"){
-                    pAssetStorageSection = &sbr.sections[i];
-                }
-            }
-        }
-
-        // One of the sections wasn't found (all are required even assetStorage if
-        size = 0) if(pPipelineSection == nullptr || pAssetsSection == nullptr ||
-        pAssetStorageSection == nullptr){
-            // Graceful shutdown and stay in bootloader as this is an exception case
-            printf("One of sections is a nullptr - pipeline: %08X, assets: %08X,
-        assetStorage: %08X\n", pPipelineSection, pAssetsSection,
-        pAssetStorageSection); shutdownReset(true, true);
-        }
-
-        // Read data
-        // Pipeline description msgpack
-        std::vector<std::uint8_t> pipelineDescMsgpack;
-        pipelineDescMsgpack.resize(pPipelineSection->size);
-        watchdog_enable(false);
-        read_spi_flash(flashFd, pipelineDescMsgpack.data(), pPipelineSection->size,
-        sbrOffset + pPipelineSection->offset); watchdog_enable(true);
-
-        // Assets msgpack
-        std::vector<std::uint8_t> assetsMsgpack;
-        assetsMsgpack.resize(pAssetsSection->size);
-        watchdog_enable(false);
-        read_spi_flash(flashFd, assetsMsgpack.data(), assetsMsgpack.size(),
-        sbrOffset + pAssetsSection->offset); watchdog_enable(true);
-
-        // Allocate space for asset storage (if assets storage size > 0)
-        std::uint8_t* assetStorage = nullptr;
-        std::uint32_t assetStorageSize = pAssetStorageSection->size;
-        if(pAssetStorageSection->size > 0){
-            assetStorage = (std::uint8_t*)
-        lpb::Ddr::malloc(pAssetStorageSection->size); watchdog_enable(false);
-            read_spi_flash(flashFd, assetStorage, assetStorageSize, sbrOffset +
-        pAssetStorageSection->offset); watchdog_enable(true);
-        }
-
-        // Parse msgpack binary data
-        parsePipeline(pipelineDescMsgpack);
-        parseAssets(assetsMsgpack);
-        setAssetStorage((std::uint32_t) assetStorage, assetStorageSize);
-
-        // Build and start pipeline
-        bool success;
-        std::string errorMsg;
-        std::tie(success, errorMsg) = buildPipeline();
-        if(success) startPipeline();
-        else printf("Couldn't build pipeline, error message: %s\n",
-        errorMsg.c_str());
-
-        */
     }
 
     while(isRunning) {
@@ -1832,6 +1429,10 @@ int main(int argc, char** args) {
     {
         std::lock_guard<std::mutex> lock(loggingRateHzMtx);  // Notify under the lock, so the predicate wait cannot miss the stop
         loggingRateHzCv.notify_all();
+    }
+    {
+        std::lock_guard<std::mutex> lock(lowMemoryCheckMutex);
+        lowMemoryCheckCv.notify_all();
     }
     systemLogSleepCv.notify_all();
     if(systemLogThread.joinable()) systemLogThread.join();
@@ -1854,31 +1455,3 @@ int main(int argc, char** args) {
     fflush(stdout);
     _exit(0);
 }
-
-/*
-bool checkBootAndInitFlash(int& flashFd, uint32_t& sbrOffset){
-
-    // check if booted from bootloader
-    flashFd = -1;
-    sbrOffset = 0;
-
-    bool bootedByBootloader = *bootFlags & BOOTED_BY_BOOTLOADER;
-
-    if(bootedByBootloader){
-        // Booted from bootloader = false (TODO, SBR location: flash / emmc /
-...)
-        // Init SPI device, and read from SBR
-        flashFd = init_spi_flash();
-        sbrOffset = GET_REG_WORD_VAL(AON_RETENTION7_ADR);
-        printf("Initing flash... (sbrOffset = 0x%08X)\n", (unsigned) sbrOffset);
-
-        // if init failed
-        if(flashFd < 0){
-            bootedByBootloader = false;
-        }
-    }
-
-    return bootedByBootloader;
-
-}
-*/

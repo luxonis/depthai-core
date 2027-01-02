@@ -14,7 +14,7 @@ namespace beta {
 
 namespace {
 
-constexpr double FONT_SIZE_PER_HEIGHT = 1.0 / 30.0;  // Match the depthai-nodes implementation
+constexpr double FONT_SIZE_PER_HEIGHT = 1.0 / 30.0;
 const Color FONT_COLOR{1.0f, 1.0f, 1.0f, 1.0f};
 const Color FONT_BACKGROUND_COLOR{0.0f, 0.0f, 0.0f, 0.0f};
 
@@ -55,7 +55,7 @@ dai::VisualizeType Predictions::getVisualizationMessage() const {
         return std::monostate{};
     }
 
-    const double fontSize = FONT_SIZE_PER_HEIGHT * static_cast<double>(height);  // Double precision like the Python source; narrowed to float on store
+    const double fontSize = FONT_SIZE_PER_HEIGHT * static_cast<double>(height);
     const double relativeFontSize = fontSize / static_cast<double>(height);
     const double xOffset = 3.0 / static_cast<double>(width);
     const double yOffset = 3.0 / static_cast<double>(height);

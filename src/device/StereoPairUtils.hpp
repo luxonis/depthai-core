@@ -139,7 +139,7 @@ class StereoPairCalculator {
 
 enum class StereoPairSearch { DONE, NO_CALIBRATION, FAILED };
 
-template <typename GetCalibration, typename ReadFactoryCalibration, typename GetCameraFeatures>  // Runtime calibration, else factory one; empty on failure
+template <typename GetCalibration, typename ReadFactoryCalibration, typename GetCameraFeatures>
 std::vector<StereoPair> findStereoPairs(GetCalibration&& getCalibration,
                                         ReadFactoryCalibration&& readFactoryCalibration,
                                         GetCameraFeatures&& getCameraFeatures,

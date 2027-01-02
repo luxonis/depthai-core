@@ -24,7 +24,6 @@ struct FilterSettings {
 
 inline std::shared_ptr<dai::ImgDetectionsFilterConfig> makeConfig(const FilterSettings& s) {
     auto c = std::make_shared<dai::ImgDetectionsFilterConfig>();
-    // This public API exposes fields for the options without setters/getters.
     c->labelsToKeep = s.keep;
     c->labelsToReject = s.reject;
     if(s.minConfidence || s.maxConfidence) c->setConfidenceRange(s.minConfidence.value_or(0), s.maxConfidence.value_or(c->maxConfidence));
@@ -179,7 +178,7 @@ class FilterHarness {
     std::map<std::string, std::shared_ptr<dai::InputQueue>> inputs;
     std::shared_ptr<dai::InputQueue> referenceQueue;
     std::shared_ptr<dai::MessageQueue> output;
-    dai::Node::Input* unlinked = nullptr;  // Owned by node; captured before build.
+    dai::Node::Input* unlinked = nullptr;
 };
 
 }  // namespace filtertest

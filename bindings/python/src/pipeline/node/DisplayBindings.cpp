@@ -1,5 +1,4 @@
 #include "Common.hpp"
-#include "NodeBindings.hpp"
 #include "depthai/pipeline/node/host/Display.hpp"
 
 void bind_display(pybind11::module& m, void* pCallstack) {

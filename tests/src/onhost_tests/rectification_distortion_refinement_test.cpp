@@ -23,7 +23,6 @@ std::vector<float> distortion(float k1) {
 }
 constexpr std::array<dai::CameraBoardSocket, 2> SOCKETS = {{dai::CameraBoardSocket::CAM_B, dai::CameraBoardSocket::CAM_C}};
 
-/** Smooth refinement of up to ~8 px: where the raw pixel sits relative to the OpenCV model */
 dai::DistortionRefinement smoothRefinement() {
     dai::DistortionRefinement c;
     c.nx = 14;
@@ -38,7 +37,6 @@ dai::DistortionRefinement smoothRefinement() {
     return c;
 }
 
-/** Both cameras have the OpenCV distortion k1; the first `refined` cameras have a refinement */
 dai::CalibrationHandler calibration(int refined, float k1) {
     dai::CalibrationHandler result;
     const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
@@ -67,7 +65,6 @@ std::shared_ptr<dai::ImgFrame> renderedFrame(const dai::CalibrationHandler& cali
     std::vector<std::uint8_t> pixels(width * height);
     for(int y = 0; y < height; ++y) {
         for(int x = 0; x < width; ++x) {
-            // OpenCV pixel p whose refined pixel is (x, y), then the pinhole pixel the OpenCV model maps it from
             std::array<double, 2> p{{double(x), double(y)}};
             for(int i = 0; evaluator && i < 20; ++i) {
                 const auto raw = evaluator->refine(p);
@@ -108,7 +105,6 @@ double meanPatternError(const dai::ImgFrame& rectified, int scale) {
     return error / count;
 }
 
-/** Error for each calibration in turn on one running pipeline; a calibration is its number of cameras with a refinement */
 std::vector<double> rectifiedErrors(bool refinement, int scale, const std::vector<int>& calibrations, float k1 = -0.05f, bool setCalibration = true) {
     dai::Pipeline pipeline(false);
     if(setCalibration) pipeline.setCalibrationData(calibration(calibrations.front(), k1));
@@ -198,7 +194,7 @@ TEST_CASE("Rectification applies the distortion refinement to a pair that OpenCV
 TEST_CASE("ImageManip undistorts with the distortion refinement, on the luma and chroma planes") {
     const bool refinement = GENERATE(true, false);
     CAPTURE(refinement);
-    const auto calib = calibration(1, -0.05f);  // Only the first camera has a refinement
+    const auto calib = calibration(1, -0.05f);
     dai::Pipeline pipeline(false);
     pipeline.setCalibrationData(calib);
     pipeline.enableDistortionRefinement(refinement);
@@ -230,7 +226,7 @@ TEST_CASE("ImageManip undistorts with the distortion refinement, on the luma and
         chroma.setData(u);
         return std::array<double, 2>{{meanPatternError(*frame, 1), meanPatternError(chroma, 2)}};
     };
-    for(const auto socket : {SOCKETS[0], SOCKETS[1], SOCKETS[0]}) {  // The refinement follows the camera of the frame
+    for(const auto socket : {SOCKETS[0], SOCKETS[1], SOCKETS[0]}) {
         const auto [luma, chroma] = errors(renderedFrame(calib, socket, 1), *renderedFrame(calib, socket, 2));
         CAPTURE(socket, luma, chroma);
         const bool matches = refinement || socket == SOCKETS[1];
@@ -238,5 +234,5 @@ TEST_CASE("ImageManip undistorts with the distortion refinement, on the luma and
         CHECK((chroma < 4.0) == matches);
     }
     const auto pinhole = calibration(0, 0.0f);
-    CHECK(errors(renderedFrame(pinhole, SOCKETS[0], 1), *renderedFrame(pinhole, SOCKETS[0], 2))[0] < 2.0);  // Undistorted before: not refined again
+    CHECK(errors(renderedFrame(pinhole, SOCKETS[0], 1), *renderedFrame(pinhole, SOCKETS[0], 2))[0] < 2.0);
 }

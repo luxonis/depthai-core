@@ -15,7 +15,7 @@ namespace gate {
 ImgTransformation getCalibratedTransformation(
     const CalibrationHandler& calib, CameraBoardSocket socket, size_t sourceWidth, size_t sourceHeight, const std::shared_ptr<spdlog::logger>& logger);
 
-ImgTransformation prepareMultiDeviceTransformation(ImgTransformation transformation,  // multiDeviceCalibration: nullptr when no graph is set
+ImgTransformation prepareMultiDeviceTransformation(ImgTransformation transformation,
                                                    const std::string& deviceId,
                                                    const beta::MultiDeviceCalibrationHandler* multiDeviceCalibration,
                                                    bool& warnedForMismatch,

@@ -25,5 +25,4 @@ dai_status dai_device_tof_output_get(const dai_device_tof*, dai_device_tof_outpu
     if(out != nullptr) *out = dai_device_tof_output{};
     return DAI_STATUS_UNSUPPORTED;
 }
-
-}  // extern "C"
+}

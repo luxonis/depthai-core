@@ -29,6 +29,7 @@ fi
 
 pip install numpy pytest pytest-html  > /dev/null 2>&1
 export VCPKG_BINARY_SOURCES="files,/tmp/vcpkg_binaries,readwrite"
+export DEPTHAI_RUST_CACHE_DIR="${DEPTHAI_RUST_CACHE_DIR:-/tmp/depthai_rust_cache}"
 rm -rf build
 CMAKE_ARGS=(
   -S . -B build

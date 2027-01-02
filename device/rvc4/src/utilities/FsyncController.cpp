@@ -6,19 +6,12 @@
 #include <errno.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdint>
 #include <filesystem>
-#include <iostream>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
-#include <thread>
-#include <unordered_map>
-#include <fcntl.h>
-#include <sys/ioctl.h>
-#include <unistd.h>
 
 #include <spdlog/fmt/fmt.h>
 #include <spdlog/spdlog.h>
@@ -270,7 +263,7 @@ std::optional<RoleState> FsyncController::getRoleState() const {
 }
 
 FsyncController& FsyncController::getInstance() {
-    static FsyncController instance;  // Guaranteed to be destroyed, instantiated on first use.
+    static FsyncController instance;
     return instance;
 }
 
@@ -332,7 +325,7 @@ void FsyncController::setFps(int id, float fps) {
     configCount++;
 
     FsyncDescription& desc = fsync[id];
-    desc.isFsyncStm = std::filesystem::exists("/dev/fsync-stm");  // if /dev/fsync-stm exists, then we have fsync STM controller available
+    desc.isFsyncStm = std::filesystem::exists("/dev/fsync-stm");
     desc.id = id;
     desc.fps = fps;
 
@@ -517,13 +510,6 @@ void FsyncController::setExternalStrobeExposureMasterCamera(CameraBoardSocket so
         .cameraId = ret
     };
     DAI_INFO("Setting external strobe exposure master camera to socket {}, camera id {}", toString(socket), ret);
-}
-
-std::optional<CameraBoardSocket> FsyncController::getLedExposureMasterCamera() {
-    if (!m_ledExposureMasterCamera.has_value()) {
-        return std::nullopt;
-    }
-    return m_ledExposureMasterCamera->socket;
 }
 
 std::optional<CameraBoardSocket> FsyncController::getExternalStrobeExposureMasterCamera() {

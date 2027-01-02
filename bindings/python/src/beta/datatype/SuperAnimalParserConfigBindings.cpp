@@ -1,6 +1,5 @@
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/SuperAnimalParserConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_beta_superanimalparserconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;

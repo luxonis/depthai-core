@@ -24,12 +24,10 @@
 
 namespace {
 
-// Runs the OC-SORT tracker without a pipeline, one frame per step, with at most one object.
 class SingleObjectTracker {
    public:
     explicit SingleObjectTracker(bool spatial = false) : tracker(properties(spatial)) {}
 
-    // An empty box is a frame where the object is not detected.
     std::vector<dai::Tracklet> step(const std::optional<dai::Rect>& box, const dai::Point3f& spatialPoint = dai::Point3f(0, 0, 0)) {
         std::vector<dai::impl::TrackerDetection> detections;
         std::vector<dai::Point3f> spatialData;
@@ -82,13 +80,12 @@ TEST_CASE("ObjectTracker memory does not grow with the age of a track", "[object
     const dai::Rect box(40, 40, 40, 40, false);
     const auto id = tracker.step(box).at(0).id;
     int index = 1;
-    // The object is lost for 5 of every 100 frames, so the Kalman filter also freezes and replays.
     const auto run = [&](int frames) {
         for(const int end = index + frames; index < end; ++index) {
             tracker.step(index % 100 >= 50 && index % 100 < 55 ? std::nullopt : std::optional<dai::Rect>(box));
         }
     };
-    run(999);  // Fills the per-track buffers, which have a fixed size limit.
+    run(999);
     const auto before = heapBytesInUse();
     run(10000);
     const auto after = heapBytesInUse();
@@ -119,7 +116,6 @@ TEST_CASE("ObjectTracker keeps the ID of a moving object across repeated losses"
     int32_t id = -1;
     for(int index = 0; index < 300; ++index) {
         CAPTURE(index);
-        // A 10 frame loss, then single frame detections between single frame losses.
         const bool lost = (index >= 30 && index < 40) || (index >= 60 && index % 2 == 1);
         const auto tracklets = tracker.step(lost ? std::nullopt : std::optional<dai::Rect>(boxAt(index)), spatialPoint);
         REQUIRE(tracklets.size() == 1);
@@ -188,12 +184,10 @@ TEST_CASE("ObjectTracker preserves source detections", "[object-tracker]") {
         auto spatialDetections = std::make_shared<dai::SpatialImgDetections>();
         if(frameIndex < 3) {
             expected.clear();
-            // A filtered detection verifies that source association survives filtering.
             detections->detections.emplace_back(dai::RotatedRect(dai::Rect(0.5f, 0.5f, 0.1f, 0.1f, true)), 0.1f, 99);
             spatialDetections->detections.emplace_back(detections->detections.front().getBoundingBox(), dai::Point3f(0, 0, 2000), 0.1f, 99);
             for(int i = 0; i < 2; ++i) {
                 auto box = dai::RotatedRect(dai::Rect(-8.0f + 64.0f * i + 2.0f * frameIndex, 12, 32, 24, false));
-                // Mix representations in each message, then switch them on the same tracks.
                 if((i + frameIndex) % 2 == 0) box = box.normalize(160, 120);
                 dai::ImgDetection detection(box, "object", 0.9f, i + 1);
                 detection.setKeypoints(std::vector<dai::Point2f>{box.center});
@@ -227,7 +221,6 @@ TEST_CASE("ObjectTracker preserves source detections", "[object-tracker]") {
             if(frameIndex == 0) ids[index] = tracklet.id;
             REQUIRE(tracklet.id == ids[index]);
             REQUIRE(tracklet.roi.isNormalized());
-            // Tracking still uses remapped, clipped pixels, independently of the source representation.
             const float x = -16.0f + 128.0f * index + 4.0f * std::min(frameIndex, 2);
             REQUIRE(tracklet.roi.x == Catch::Approx(std::max(0.0f, x) / 320.0f));
             REQUIRE(tracklet.roi.y == Catch::Approx(0.1f));
@@ -238,4 +231,254 @@ TEST_CASE("ObjectTracker preserves source detections", "[object-tracker]") {
         }
     }
     pipeline.stop();
+}
+
+TEST_CASE("ObjectTracker duplicate tracklet removal and max_age=0 do not underflow tracker count", "[object-tracker]") {
+    auto makeFrame = [](int64_t idx) {
+        dai::ImgFrame frame;
+        frame.setTimestamp(std::chrono::steady_clock::time_point{} + std::chrono::microseconds(16667LL * idx));
+        return frame;
+    };
+    auto makeDet = [](const dai::Rect& roi) { return dai::impl::TrackerDetection{dai::ImgDetection(dai::RotatedRect(roi), 0.95f, 0), roi}; };
+
+    SECTION("Duplicate IDs in configure() and repeated configure() keep num_trackers consistent") {
+        dai::ObjectTrackerProperties props;
+        props.maxObjectsToTrack = 2;
+        props.trackletBirthThreshold = 1;
+        props.trackletMaxLifespan = 10;
+        props.trackerIdAssignmentPolicy = dai::TrackerIdAssignmentPolicy::UNIQUE_ID;
+
+        dai::impl::OCSTracker tracker(props);
+        const dai::Rect boxA(10, 10, 40, 40, false);
+        tracker.init(makeFrame(0), {makeDet(boxA)}, {dai::Point3f(0, 0, 0)});
+        const auto initial = tracker.getTracklets();
+        REQUIRE(initial.size() == 1);
+        const int32_t removedId = initial.front().id;
+
+        dai::ObjectTrackerConfig cfg;
+        cfg.trackletIdsToRemove = {removedId, removedId};
+        tracker.configure(cfg);
+        tracker.configure(cfg);
+
+        const dai::Rect boxB(100, 100, 40, 40, false);
+        const dai::Rect boxC(200, 200, 40, 40, false);
+        tracker.update(makeFrame(1), {makeDet(boxB), makeDet(boxC)}, {dai::Point3f(0, 0, 0), dai::Point3f(0, 0, 0)});
+        const auto after = tracker.getTracklets();
+        REQUIRE(after.size() == 2);
+    }
+
+    SECTION("trackletMaxLifespan == 0 with unmatched NEW tracklet does not underflow num_trackers") {
+        dai::ObjectTrackerProperties props;
+        props.maxObjectsToTrack = 2;
+        props.trackletBirthThreshold = 2;
+        props.trackletMaxLifespan = 0;
+        props.trackerIdAssignmentPolicy = dai::TrackerIdAssignmentPolicy::UNIQUE_ID;
+
+        dai::impl::OCSTracker tracker(props);
+        const dai::Rect boxA(10, 10, 40, 40, false);
+        tracker.init(makeFrame(0), {makeDet(boxA)}, {dai::Point3f(0, 0, 0)});
+        REQUIRE(tracker.getTracklets().size() == 1);
+
+        tracker.update(makeFrame(1), {}, {});
+
+        const dai::Rect boxB(100, 100, 40, 40, false);
+        const dai::Rect boxC(200, 200, 40, 40, false);
+        tracker.update(makeFrame(2), {makeDet(boxB), makeDet(boxC)}, {dai::Point3f(0, 0, 0), dai::Point3f(0, 0, 0)});
+        REQUIRE(tracker.getTracklets().size() == 2);
+    }
+}
+
+TEST_CASE("ObjectTracker IoU rematch preserves IDs on overlap and rejects non-overlapping or zero-area boxes", "[object-tracker]") {
+    auto makeFrame = [](int64_t idx) {
+        dai::ImgFrame frame;
+        frame.setTimestamp(std::chrono::steady_clock::time_point{} + std::chrono::microseconds(16667LL * idx));
+        return frame;
+    };
+    auto makeDet = [](const dai::Rect& roi) { return dai::impl::TrackerDetection{dai::ImgDetection(dai::RotatedRect(roi), 0.95f, 0), roi}; };
+
+    dai::ObjectTrackerProperties props;
+    props.occlusionRatioThreshold = 0.3f;
+    props.trackletBirthThreshold = 1;
+    props.trackletMaxLifespan = 10;
+    props.trackerIdAssignmentPolicy = dai::TrackerIdAssignmentPolicy::UNIQUE_ID;
+
+    dai::impl::OCSTracker tracker(props);
+    tracker.init(makeFrame(0), {makeDet(dai::Rect(0, 0, 40, 40, false))}, {dai::Point3f(0, 0, 0)});
+    tracker.update(makeFrame(1), {makeDet(dai::Rect(0, 0, 40, 40, false))}, {dai::Point3f(0, 0, 0)});
+    const auto t1 = tracker.getTracklets();
+    REQUIRE(t1.size() == 1);
+    const int32_t originalId = t1.front().id;
+    REQUIRE(t1.front().status == dai::Tracklet::TrackingStatus::TRACKED);
+
+    tracker.update(makeFrame(2), {makeDet(dai::Rect(40, 0, 40, 40, false))}, {dai::Point3f(0, 0, 0)});
+    const auto t2 = tracker.getTracklets();
+    REQUIRE(t2.size() == 2);
+    bool originalLost = false;
+    bool foundNewTracklet = false;
+    for(const auto& trk : t2) {
+        if(trk.id == originalId) {
+            REQUIRE(trk.status == dai::Tracklet::TrackingStatus::LOST);
+            originalLost = true;
+        } else {
+            REQUIRE(trk.status == dai::Tracklet::TrackingStatus::NEW);
+            foundNewTracklet = true;
+        }
+    }
+    REQUIRE(originalLost);
+    REQUIRE(foundNewTracklet);
+
+    REQUIRE_NOTHROW(tracker.update(makeFrame(3), {makeDet(dai::Rect(10, 10, 0, 0, false))}, {dai::Point3f(0, 0, 0)}));
+    REQUIRE_NOTHROW(tracker.update(makeFrame(4), {makeDet(dai::Rect(500, 10, 0, 0, false))}, {dai::Point3f(0, 0, 0)}));
+    for(const auto& trk : tracker.getTracklets()) {
+        REQUIRE(std::isfinite(trk.roi.x));
+        REQUIRE(std::isfinite(trk.roi.y));
+        REQUIRE(std::isfinite(trk.roi.width));
+        REQUIRE(std::isfinite(trk.roi.height));
+    }
+}
+
+TEST_CASE("ObjectTracker does not rematch NEW tracklet sentinel last_observation (-1, -1)", "[object-tracker]") {
+    auto makeFrame = [](int64_t idx) {
+        dai::ImgFrame frame;
+        frame.setTimestamp(std::chrono::steady_clock::time_point{} + std::chrono::microseconds(16667LL * idx));
+        return frame;
+    };
+    auto makeDet = [](const dai::Rect& roi) { return dai::impl::TrackerDetection{dai::ImgDetection(dai::RotatedRect(roi), 0.95f, 0), roi}; };
+
+    dai::ObjectTrackerProperties props;
+    props.occlusionRatioThreshold = 0.3f;
+    props.trackletBirthThreshold = 1;
+    props.trackletMaxLifespan = 10;
+    props.trackerIdAssignmentPolicy = dai::TrackerIdAssignmentPolicy::UNIQUE_ID;
+
+    SECTION("NEW tracklet sentinel last_observation (-1, -1) does not match a collinear zero-area detection") {
+        dai::impl::OCSTracker tracker(props);
+        tracker.init(makeFrame(0), {makeDet(dai::Rect(10, 10, 40, 40, false))}, {dai::Point3f(0, 0, 0)});
+        const int32_t originalId = tracker.getTracklets().front().id;
+
+        tracker.update(makeFrame(1), {makeDet(dai::Rect(500, -1, 0, 0, false))}, {dai::Point3f(0, 0, 0)});
+        const auto after = tracker.getTracklets();
+        for(const auto& trk : after) {
+            if(trk.id == originalId) {
+                REQUIRE(trk.status != dai::Tracklet::TrackingStatus::TRACKED);
+            }
+        }
+    }
+
+    SECTION("NEW tracklet sentinel last_observation (-1, -1) does not rematch an unrelated positive-area detection") {
+        dai::ObjectTrackerProperties defaultThreshProps;
+        defaultThreshProps.trackletBirthThreshold = 1;
+        defaultThreshProps.trackletMaxLifespan = 10;
+        defaultThreshProps.trackerIdAssignmentPolicy = dai::TrackerIdAssignmentPolicy::UNIQUE_ID;
+
+        dai::impl::OCSTracker tracker(defaultThreshProps);
+        tracker.init(makeFrame(0), {makeDet(dai::Rect(200, 200, 40, 40, false))}, {dai::Point3f(0, 0, 0)});
+        const auto initial = tracker.getTracklets();
+        REQUIRE(initial.size() == 1);
+        const int32_t originalId = initial.front().id;
+
+        tracker.update(makeFrame(1), {makeDet(dai::Rect(0, 0, 40, 40, false))}, {dai::Point3f(0, 0, 0)});
+        const auto after = tracker.getTracklets();
+        bool foundNewTracklet = false;
+        for(const auto& trk : after) {
+            if(trk.id == originalId) {
+                REQUIRE(trk.status != dai::Tracklet::TrackingStatus::TRACKED);
+            } else {
+                foundNewTracklet = true;
+                REQUIRE(trk.status == dai::Tracklet::TrackingStatus::NEW);
+            }
+        }
+        REQUIRE(foundNewTracklet);
+    }
+}
+
+TEST_CASE("ObjectTracker LAPJV handles multi-object competing tracks with column-minimum collisions", "[object-tracker]") {
+    auto makeFrame = [](int64_t idx) {
+        dai::ImgFrame frame;
+        frame.setTimestamp(std::chrono::steady_clock::time_point{} + std::chrono::microseconds(16667LL * idx));
+        return frame;
+    };
+    auto makeDet = [](const dai::Rect& roi) { return dai::impl::TrackerDetection{dai::ImgDetection(dai::RotatedRect(roi), 0.95f, 0), roi}; };
+
+    dai::ObjectTrackerProperties props;
+    props.occlusionRatioThreshold = 0.2f;
+    props.trackletBirthThreshold = 1;
+    props.trackletMaxLifespan = 10;
+    props.maxObjectsToTrack = 10;
+    props.trackerIdAssignmentPolicy = dai::TrackerIdAssignmentPolicy::UNIQUE_ID;
+
+    dai::impl::OCSTracker tracker(props);
+    const std::vector<dai::Rect> initialBoxes = {
+        dai::Rect(0, 0, 40, 40, false),
+        dai::Rect(15, 0, 40, 40, false),
+        dai::Rect(120, 0, 40, 40, false),
+        dai::Rect(240, 0, 40, 40, false),
+    };
+    const std::vector<dai::Point3f> zeroSpatial(4, dai::Point3f(0, 0, 0));
+
+    std::vector<dai::impl::TrackerDetection> initDets;
+    for(const auto& box : initialBoxes) {
+        initDets.push_back(makeDet(box));
+    }
+    tracker.init(makeFrame(0), initDets, zeroSpatial);
+    tracker.update(makeFrame(1), initDets, zeroSpatial);
+
+    auto idForX = [](const std::vector<dai::Tracklet>& tracklets, float expectedX) -> int32_t {
+        for(const auto& trk : tracklets) {
+            if(std::abs(trk.roi.x - expectedX) < 1.0f) {
+                return trk.id;
+            }
+        }
+        FAIL("No tracklet found near expected x=" << expectedX);
+        return -1;
+    };
+
+    const auto established = tracker.getTracklets();
+    REQUIRE(established.size() == 4);
+    const std::array<int32_t, 4> ids = {
+        idForX(established, 0.0f),
+        idForX(established, 15.0f),
+        idForX(established, 120.0f),
+        idForX(established, 240.0f),
+    };
+
+    // Both Track 0 (x=0) and Track 1 (x=15) have their highest IoU with Det 0 (x=8), creating a column-minimum
+    // collision in LAPJV _ccrrt_dense (unique[i] = 0). Global optimum assigns Det 0 -> Track 0 and Det 1 (x=25) -> Track 1.
+    const std::vector<dai::Rect> competingBoxes = {
+        dai::Rect(8, 0, 40, 40, false),
+        dai::Rect(25, 0, 40, 40, false),
+        dai::Rect(122, 0, 40, 40, false),
+        dai::Rect(242, 0, 40, 40, false),
+    };
+    std::vector<dai::impl::TrackerDetection> competingDets;
+    for(const auto& box : competingBoxes) {
+        competingDets.push_back(makeDet(box));
+    }
+    tracker.update(makeFrame(2), competingDets, zeroSpatial);
+
+    const auto afterCompete = tracker.getTracklets();
+    REQUIRE(afterCompete.size() == 4);
+    for(const auto& trk : afterCompete) {
+        REQUIRE(trk.status == dai::Tracklet::TrackingStatus::TRACKED);
+    }
+    REQUIRE(idForX(afterCompete, 8.0f) == ids[0]);
+    REQUIRE(idForX(afterCompete, 25.0f) == ids[1]);
+    REQUIRE(idForX(afterCompete, 122.0f) == ids[2]);
+    REQUIRE(idForX(afterCompete, 242.0f) == ids[3]);
+
+    const std::vector<dai::impl::TrackerDetection> threeDets = {
+        makeDet(dai::Rect(10, 0, 40, 40, false)),
+        makeDet(dai::Rect(27, 0, 40, 40, false)),
+        makeDet(dai::Rect(244, 0, 40, 40, false)),
+    };
+    tracker.update(makeFrame(3), threeDets, std::vector<dai::Point3f>(3, dai::Point3f(0, 0, 0)));
+    const auto afterRect = tracker.getTracklets();
+    REQUIRE(afterRect.size() == 4);
+    for(const auto& trk : afterRect) {
+        if(trk.id == ids[2]) {
+            REQUIRE(trk.status == dai::Tracklet::TrackingStatus::LOST);
+        } else {
+            REQUIRE(trk.status == dai::Tracklet::TrackingStatus::TRACKED);
+        }
+    }
 }

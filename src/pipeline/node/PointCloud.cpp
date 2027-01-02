@@ -39,11 +39,11 @@
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "pipeline/node/VoxelGrid.hpp"
 #include "pipeline/utilities/Alignment/AlignmentUtilities.hpp"
-#include "pipeline/utilities/PointCloudNeon.hpp"
 
 #ifdef DEPTHAI_ENABLE_KOMPUTE
     #include "depthai/shaders/depth2pointcloud.hpp"
 #endif
+#include "imgproc/Points.hpp"
 #include "utility/PimplImpl.hpp"
 
 namespace dai {
@@ -52,14 +52,6 @@ namespace node {
 namespace {
 bool isValidDepth(float z) {
     return z > 0.0f;
-}
-
-Point3f pixelToPoint(const uint8_t* depthData, size_t i, float scale, const std::vector<Point2f>& rays, uint32_t minDepth, uint32_t maxDepth) {
-    uint16_t depthValue = 0;
-    std::memcpy(&depthValue, depthData + i * sizeof(uint16_t), sizeof(depthValue));
-    if(depthValue < minDepth || depthValue > maxDepth) depthValue = 0;
-    const float z = static_cast<float>(depthValue) * scale;
-    return isValidDepth(z) ? Point3f{rays[i].x * z, rays[i].y * z, z} : Point3f{0.0f, 0.0f, z};
 }
 
 template <typename Matrix, typename PointT>
@@ -266,50 +258,35 @@ template std::vector<Point3fRGBA> PointCloud::Impl::filterValidPoints(const std:
 template <typename PointT>
 size_t PointCloud::Impl::writeRows(
     const uint8_t* depthData, const uint8_t* colorData, unsigned int startRow, unsigned int endRow, bool organized, bool transform, PointT* out) const {
+    static_assert(sizeof(Point2f) == 3 * sizeof(float) && sizeof(PointT) == (std::is_same_v<PointT, Point3fRGBA> ? 4 : 3) * sizeof(float),
+                  "dai::imgproc::pointCloud reads rays of 3 floats and writes points of 3 or 4 floats");
+    if(endRow <= startRow || width == 0) return 0;
     const bool applyExtrinsics = transform && hasExtrinsics;
-    std::array<std::array<float, 4>, 3> e{};  // Read in the loop: a flat copy, not the nested vectors
+    std::array<float, 12> e{};
     if(applyExtrinsics) {
         for(int r = 0; r < 3; ++r)
-            for(int c = 0; c < 4; ++c) e[r][c] = extrinsics[r][c];
+            for(int c = 0; c < 4; ++c) e[r * 4 + c] = extrinsics[r][c];
     }
     const auto [minDepth, maxDepth] = rawDepthRange();
-    PointT* next = out;
-    for(unsigned int row = startRow; row < endRow; ++row) {
-        size_t i = static_cast<size_t>(row) * width;
-        const size_t rowEnd = i + width;
-#ifdef DEPTHAI_HAVE_POINT_CLOUD_NEON
-        if constexpr(std::is_same_v<PointT, Point3f>) {
-            if(!organized) {
-                const unsigned int columnsLeftOver = row + 1 == endRow ? 1 : 0;  // The last store must stay inside the rows of this thread
-                const Point2f* rays = undistortedRays.data();
-                i += utility::writeValidPointsNeon(depthData + i * sizeof(uint16_t),
-                                                   width,
-                                                   columnsLeftOver,
-                                                   hasDistortion ? rays + i : rays,  // Without distortion every row has the x of the first one
-                                                   hasDistortion ? nullptr : &rays[i].y,
-                                                   scaleFactor,
-                                                   applyExtrinsics ? &e : nullptr,
-                                                   minDepth,
-                                                   maxDepth,
-                                                   next);
-            }
-        }
-#endif
-        for(; i < rowEnd; ++i) {
-            Point3f p = pixelToPoint(depthData, i, scaleFactor, undistortedRays, minDepth, maxDepth);
-            if(isValidDepth(p.z)) {
-                if(applyExtrinsics) transformPoint(e, p);
-            } else if(!organized) {
-                continue;
-            }
-            if constexpr(std::is_same_v<PointT, Point3fRGBA>) {
-                *next++ = Point3fRGBA{p.x, p.y, p.z, colorData[i * 3 + 0], colorData[i * 3 + 1], colorData[i * 3 + 2]};
-            } else {
-                *next++ = p;
-            }
-        }
+    const size_t first = static_cast<size_t>(startRow) * width, count = static_cast<size_t>(endRow - startRow) * width;
+    const auto w = static_cast<int>(width), h = static_cast<int>(endRow - startRow);
+    const auto depth = imgproc::ConstImageView::wrap(depthData + first * 2, count * 2, 2 * w, h, 2 * static_cast<int64_t>(w), imgproc::Elem::U8, 1);
+    const auto rays = imgproc::ConstImageView::wrap(
+        undistortedRays.data() + first, count * sizeof(Point2f), w, h, w * static_cast<int64_t>(sizeof(Point2f)), imgproc::Elem::F32, 3);
+    imgproc::ConstImageView color;
+    if constexpr(std::is_same_v<PointT, Point3fRGBA>) {
+        color = imgproc::ConstImageView::wrap(colorData + first * 3, count * 3, w, h, 3 * static_cast<int64_t>(w), imgproc::Elem::U8, 3);
     }
-    return static_cast<size_t>(next - out);
+    return imgproc::pointCloud(depth,
+                               rays,
+                               color.empty() ? nullptr : &color,
+                               applyExtrinsics ? e.data() : nullptr,
+                               scaleFactor,
+                               minDepth,
+                               maxDepth,
+                               organized,
+                               !hasDistortion,
+                               reinterpret_cast<float*>(out));
 }
 
 template <typename PointT>
@@ -750,7 +727,7 @@ uint32_t PointCloud::getNumThreads() const {
     return properties.computeMethod == Properties::ComputeMethod::CPU ? 1 : std::max(1u, properties.numThreads);
 }
 
-void PointCloud::useCPU() {  // Stored in properties to reach the device; applied at start by applyComputeSettings
+void PointCloud::useCPU() {
     properties.computeMethod = Properties::ComputeMethod::CPU;
 }
 
@@ -771,7 +748,7 @@ std::shared_ptr<internal::PointCloudGpuBackend> PointCloud::createGpuBackend(uin
 }
 
 void PointCloud::applyComputeSettings(Impl& impl) {
-    impl.setLogger(pimpl->logger);  // so that a failing GPU backend can report why
+    impl.setLogger(pimpl->logger);
     switch(properties.computeMethod) {
         case Properties::ComputeMethod::CPU:
             impl.useCPU();
@@ -941,7 +918,7 @@ CalibrationHandler PointCloud::getCalibrationFor(const std::string& deviceId) {
         }
     }
 #else
-    (void)deviceId;  // On device every frame comes from this device
+    (void)deviceId;
 #endif
     if(device) {
         return device->getCalibration();
@@ -1128,7 +1105,7 @@ void PointCloud::initialize(DepthStream& stream, const ImgFrame& depthFrame, con
     const auto fits = [](std::size_t size, std::size_t transformationSize, std::size_t padding) {
         return size == transformationSize || size == (transformationSize + padding - 1) / padding * padding;
     };
-    const bool sizesFit = fits(depthFrame.getWidth(), transformationWidth, 16) && fits(depthFrame.getHeight(), transformationHeight, 2);  // Decimation padding
+    const bool sizesFit = fits(depthFrame.getWidth(), transformationWidth, 16) && fits(depthFrame.getHeight(), transformationHeight, 2);
     if(!sizesFit && !frameSizeMismatchWarned) {
         pimpl->logger->warn(
             "PointCloud: the depth frame is {}x{}, but its transformation is for {}x{} -- the points can be in the wrong place. Update the transformation "
@@ -1170,6 +1147,15 @@ bool PointCloud::canColorize(const ImgFrame& depthFrame, const ImgFrame& colorFr
     }
     if(colorFrame.getType() != ImgFrame::Type::RGB888i) {
         pimpl->logger->warn("PointCloud: color frame type ({}) is not RGB888i -- skipping colorization", static_cast<int>(colorFrame.getType()));
+        return false;
+    }
+    const auto colorBytes = static_cast<std::size_t>(width) * height * 3;
+    if(colorFrame.getData().size() < colorBytes) {
+        pimpl->logger->warn("PointCloud: color frame has {} bytes of data, expected {} for {}x{} RGB888i -- skipping colorization",
+                            colorFrame.getData().size(),
+                            colorBytes,
+                            width,
+                            height);
         return false;
     }
     if(!depthFrame.transformation.getExtrinsics().isEqualExtrinsics(colorFrame.transformation.getExtrinsics())) {

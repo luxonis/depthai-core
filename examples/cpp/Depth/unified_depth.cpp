@@ -178,9 +178,9 @@ void configureDepth(const std::shared_ptr<dai::node::Depth>& depth, const CliOpt
     } else if(algorithm) {
         depth->build(*algorithm, fps, size);
     } else if(fps && size) {
-        depth->build(dai::node::Depth::Algorithm::AUTO, *fps, size);
+        depth->build(dai::node::Depth::Algorithm::AUTO, fps, size);
     } else if(fps) {
-        depth->build(*fps);
+        depth->build(fps);
     } else if(size) {
         depth->build(dai::node::Depth::Algorithm::AUTO, std::nullopt, size);
     }
@@ -294,12 +294,8 @@ int main(int argc, char** argv) {
             auto depthFrame = depthQueue->get<dai::ImgFrame>();
             auto confidenceFrame = confidenceQueue->get<dai::ImgFrame>();
 
-            if(depthFrame != nullptr) {
-                cv::imshow("depth", dai::utility::colorizeDepthFrame(*depthFrame).getCvFrame());
-            }
-            if(confidenceFrame != nullptr) {
-                cv::imshow("confidence", colorizeConfidence(confidenceFrame->getFrame()));
-            }
+            cv::imshow("depth", dai::utility::colorizeDepthFrame(*depthFrame).getCvFrame());
+            cv::imshow("confidence", colorizeConfidence(confidenceFrame->getFrame()));
 
             if(cv::waitKey(1) == 'q') {
                 pipeline.stop();

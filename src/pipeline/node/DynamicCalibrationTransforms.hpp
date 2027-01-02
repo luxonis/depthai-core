@@ -49,7 +49,7 @@ inline CameraBoardSocket stereoDepthReferenceCamera(const StereoPair& pair,
     throw std::invalid_argument("Invalid stereo depth alignment.");
 }
 
-inline CalibrationHandler assembleDynamicCalibration(const CalibrationHandler& current,  // Unobserved cameras follow the anchor camera via factory extrinsics
+inline CalibrationHandler assembleDynamicCalibration(const CalibrationHandler& current,
                                                      const CalibrationHandler& factory,
                                                      const std::vector<CameraBoardSocket>& sockets,
                                                      const std::map<CameraBoardSocket, std::vector<std::vector<float>>>& calibratedPoses,

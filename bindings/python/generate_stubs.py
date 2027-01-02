@@ -58,7 +58,7 @@ try:
                 with open(stub_path, 'r') as file:
                     contents = file.read()
                 with open(stub_path, 'w') as file:
-                    file.write(module_getattr.sub('', contents))  # Stub __getattr__ makes type checkers accept any name
+                    file.write(module_getattr.sub('', contents))
 
     with open(f'{DIRECTORY}/depthai/__init__.pyi' ,'r+') as file:
         contents = file.read()

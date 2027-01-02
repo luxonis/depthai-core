@@ -51,6 +51,12 @@ class CppCommentTests(unittest.TestCase):
             """
         self.assertEqual(kinds(source), [(3, "trailing"), (4, "namespace end"), (5, "namespace end")])
 
+    def test_namespace_end_comment_after_a_semicolon_or_code_that_does_not_parse(self):
+        self.assertEqual(kinds("namespace dai {\nint x;\n};  // namespace dai\n"), [(3, "namespace end")])
+        self.assertEqual(kinds("namespace a {\nnamespace b {\nint x;\n}}  // namespace a::b\n"), [(4, "namespace end")])
+        self.assertEqual(kinds("}  // namespace dai\n"), [(1, "namespace end")])
+        self.assertEqual(kinds("void f() {}  // namespace dai\n"), [(1, "trailing")])
+
     def test_doc_comments_on_public_declarations_in_include(self):
         source = """\
             namespace dai {
@@ -199,6 +205,62 @@ class CppCommentTests(unittest.TestCase):
         source = 'const char* url = "http://example.com // no";\nconst char* c = "/* no */";\n'
         self.assertEqual(kinds(source), [])
 
+    def test_todo_does_not_shield_commented_out_cpp_code(self):
+        source = """\
+            // TODO: clean up
+            int keep = 1;
+            // TODO: remove old path
+            // int dead = 1;
+            // foo(dead);
+
+            // TODO: remove indented old path
+            //       int still_dead = 2;
+            //       if (still_dead > 0) {
+            //           bar();
+            //       }
+
+            // int before_todo = 3;
+            // TODO: trailing todo cannot shield lines above
+            /*
+             * TODO: block comment with dead code
+             * int block_dead = 4;
+             */
+            // throw std::invalid_argument("TODO");
+            //     // TODO(nested): still commented out
+            //     int nested_dead = 5;
+            """
+        expected = [
+            (1, "todo"),
+            (3, "todo"),
+            (4, "comment"),
+            (7, "todo"),
+            (8, "comment"),
+            (13, "comment"),
+            (14, "todo"),
+            (15, "comment"),
+            (19, "comment"),
+        ]
+        self.assertEqual(kinds(source), expected)
+
+    def test_todo_without_body_or_unindented_follow_up_does_not_merge(self):
+        source = """\
+            // TODO(author)
+            // watchdog_keepalive();
+            // TODO: revisit
+            // this unindented note is flagged
+            // TODO: first item
+            // TODO: second item
+            """
+        expected = [
+            (1, "todo"),
+            (2, "comment"),
+            (3, "todo"),
+            (4, "comment"),
+            (5, "todo"),
+            (6, "todo"),
+        ]
+        self.assertEqual(kinds(source), expected)
+
 
 class PythonCommentTests(unittest.TestCase):
     def test_python_comments(self):
@@ -217,20 +279,87 @@ class PythonCommentTests(unittest.TestCase):
         expected = [(1, "directive"), (2, "directive"), (4, "directive"), (6, "comment"), (8, "trailing"), (9, "directive"), (10, "todo")]
         self.assertEqual(kinds(source, "scripts/tool.py"), expected)
 
+    def test_todo_does_not_shield_commented_out_python_code(self):
+        source = """\
+            # TODO: clean up
+            keep = 1
+            # TODO: remove old path
+            # dead = 1
+            # foo(dead)
+
+            # TODO: remove indented old path
+            #       if dead:
+            #           return dead
+
+            # old_call()
+            # TODO: bottom todo cannot shield code above
+            # TODO: remove after the next release
+            #       when the firmware supports it
+            # # TODO: doubly commented line
+            """
+        expected = [
+            (1, "todo"),
+            (3, "todo"),
+            (4, "comment"),
+            (7, "todo"),
+            (8, "comment"),
+            (11, "comment"),
+            (12, "todo"),
+            (13, "todo"),
+            (15, "comment"),
+        ]
+        self.assertEqual(kinds(source, "scripts/tool.py"), expected)
+
+
+class CMakeCommentTests(unittest.TestCase):
+    def test_cmake_comments(self):
+        source = """\
+            # Copyright 2024 Example
+            # cmake-format: off
+            # explains the next line
+            # and continues here
+            set(A 1) # why
+            # TODO: rename
+            foo(#[[inline]] b)
+            #[==[
+            block ]]
+            ]==]
+            set(B 2)
+            """
+        expected = [(1, "legal"), (2, "directive"), (3, "comment"), (5, "trailing"), (6, "todo"), (7, "trailing"), (8, "comment")]
+        self.assertEqual(kinds(source, "cmake/a.cmake"), expected)
+        blocks = [(comment.line, comment.end_line) for comment in checker.comments("CMakeLists.txt", textwrap.dedent(source).encode())]
+        self.assertEqual(blocks[2:], [(3, 4), (5, 5), (6, 6), (7, 7), (8, 10)])
+
+    def test_cmake_arguments_are_not_comments(self):
+        source = """\
+            set(A "# no \\" # no
+            # no")
+            set(B [=[ # no ]] # no
+            # no ]=])
+            set(C a\\#b $<1:x>)
+            string(REGEX MATCH "[^#]+" D "${E}")
+            set(F [0-9]) # yes
+            """
+        self.assertEqual(kinds(source, "tests/CMakeLists.txt"), [(7, "trailing")])
+
 
 class PathTests(unittest.TestCase):
     def test_checked_paths(self):
         skipped = [
-            "tests/src/a.cpp",
             "examples/python/a.py",
+            "tests/include/subprocess/subprocess.hpp",
+            "bindings/python/external/pybind11_json/CMakeLists.txt",
+            "cmake/ports/opencv4/portfile.cmake",
+            "cmake/sanitizers/FindASan.cmake",
+            "cmake/vcpkg.cmake",
+            "shared/depthai-shared.cmake",
             "src/3rdparty/x.hpp",
             "bindings/python/external/x.h",
             "shared/depthai-shared/x.hpp",
-            "ci/tests/test_comments.py",
             "src/bspatch/bspatch.c",
             "include/depthai/utility/span.hpp",
             "device/rvc4/src/vendor/dai_device_common.h",
-            "CMakeLists.txt",
             ".github/workflows/main.workflow.yml",
             "ci/check_format.sh",
             ".gitconfig",
@@ -246,6 +375,12 @@ class PathTests(unittest.TestCase):
             "device/rvc4/src/main.cpp",
             "device/rvc4/src/vendor_bridge.cpp",
             "src/tests_helper.cpp",
+            "tests/src/a.cpp",
+            "ci/tests/test_comments.py",
+            "CMakeLists.txt",
+            "cmake/Flags.cmake",
+            "cmake/depthaiConfig.cmake.in",
+            "examples/cpp/CMakeLists.txt",
         ]
         self.assertEqual([path for path in skipped if checker.checked(path)], [])
         self.assertEqual([path for path in checked if not checker.checked(path)], [])
@@ -292,14 +427,13 @@ class CommandLineTests(unittest.TestCase):
         return code, out.getvalue().splitlines(), err.getvalue()
 
     def test_only_changed_lines_are_reported(self):
-        self.write("src/a.cpp", "// old comment\nint a = 1;\nint b = 20;  // old trailing\nint c = 3;\n// new comment\nint d = 4;\n")
+        self.write("src/a.cpp", "// old comment\nint a = 1;\nint b = 20;  // new trailing\nint c = 3;\n// new comment\nint d = 4;\n")
         self.git("mv", "src/moved.cpp", "src/renamed.cpp")
         self.commit("change")
         with open(self.root / "src/a.cpp", "a") as file:
             file.write("int e;  // uncommitted\n")
         self.write("scripts/new.py", "# untracked comment\nx = 1\n")
-        with patch.object(checker, "ALLOWED_KINDS", checker.ALLOWED_KINDS - {"trailing"}):
-            code, out, err = self.run_checker("--base", "base")
+        code, out, err = self.run_checker("--base", "base")
         self.assertEqual(code, 1)
         self.assertEqual(out, [
             "scripts/new.py:1:1: comment not allowed",
@@ -309,15 +443,46 @@ class CommandLineTests(unittest.TestCase):
         ])
         self.assertIn("Remove these comments", err)
 
+    def test_trailing_comment_that_was_there_before_is_not_reported(self):
+        self.write("src/a.cpp", "// old comment\nint a = 1;\nint renamed = 20;      // old trailing\nint c = 3;\n")
+        self.commit("change")
+        code, out, _ = self.run_checker("--base", "base")
+        self.assertEqual((code, out), (0, ["No comments to remove (1 files checked)."]))
+
+    def test_copy_of_a_trailing_comment_is_reported(self):
+        self.write("src/a.cpp", "// old comment\nint a = 1;\nint b = 20;  // old trailing\nint c = 3;  // old trailing\n")
+        self.commit("change")
+        code, out, _ = self.run_checker("--base", "base")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["src/a.cpp:4:13: trailing comment not allowed"])
+
+    def test_trailing_comment_in_python_is_reported(self):
+        self.write("scripts/tool.py", "x = 1  # why\ny = 2  # noqa: E501\n")
+        self.commit("change")
+        code, out, _ = self.run_checker("--base", "base")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["scripts/tool.py:1:8: trailing comment not allowed"])
+
+    def test_comments_in_tests_and_cmake_files_are_reported(self):
+        self.write("tests/src/a_test.cpp", "// new comment\nint a;\n")
+        self.write("examples/cpp/CMakeLists.txt", "set(A 1) # why\n")
+        self.commit("change")
+        code, out, _ = self.run_checker("--base", "base")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, [
+            "examples/cpp/CMakeLists.txt:1:10: trailing comment not allowed",
+            "tests/src/a_test.cpp:1:1: comment not allowed",
+        ])
+
     def test_change_without_comments_passes(self):
         with open(self.root / "src/a.cpp", "a") as file:
-            file.write("int z = 4;\n")
+            file.write("// TODO: rename\nint z = 4;  // NOLINT\n")
         self.commit("change")
         code, out, _ = self.run_checker("--base", "base")
         self.assertEqual((code, out), (0, ["No comments to remove (1 files checked)."]))
 
     def test_file_names_that_git_quotes_or_ends_with_a_tab(self):
-        names = ["src/a b.cpp", 'src/q"uote.cpp', "src/tab\tname.cpp", "src/ü.cpp"]
+        names = ["src/a b.cpp", 'src/q"uote.cpp', "src/tab\tname.cpp", "src/ü.cpp", "src/back\\slash.cpp", "src/ctl\x01.cpp"]
         for name in names:
             self.write(name, "// new comment\nint x;\n")
         self.commit("names")
@@ -336,20 +501,22 @@ class CommandLineTests(unittest.TestCase):
             "::error file=src/x%2Cy.cpp,line=1,col=1,title=Comment lint::comment not allowed",
         ])
 
-    def test_unquote_path_decodes_git_escapes(self):
-        self.assertEqual(checker.unquote_path(r"b/a\tb\"c\\d\303\274.cpp"), 'b/a\tb"c\\dü.cpp')
-
     def test_paths_check_all_lines(self):
         code, out, _ = self.run_checker(str(self.root / "src/a.cpp"))
         self.assertEqual(code, 1)
-        self.assertEqual(out, ["src/a.cpp:1:1: comment not allowed"])
+        self.assertEqual(out, ["src/a.cpp:1:1: comment not allowed", "src/a.cpp:3:13: trailing comment not allowed"])
 
-    def test_unchecked_kinds_can_be_checked_later(self):
-        self.write("src/later.cpp", "// TODO: rename\nint t;  // trailing\n")
-        self.assertEqual(self.run_checker("--base", "base")[0], 0)
-        for kind, problem in (("todo", "src/later.cpp:1:1: TODO comment not allowed"), ("trailing", "src/later.cpp:2:9: trailing comment not allowed")):
-            with self.subTest(kind=kind), patch.object(checker, "ALLOWED_KINDS", checker.ALLOWED_KINDS - {kind}):
-                self.assertEqual(self.run_checker("--base", "base")[:2], (1, [problem]))
+    def test_todo_followed_by_commented_code_fails_cli(self):
+        self.write("src/todo_only.cpp", "// TODO: clean up\nint ok = 1;\n")
+        self.write("src/todo_code.cpp", "// TODO: remove old path\n// int dead = 1;\n// bar(dead);\nint ok = 1;\n")
+        self.write("scripts/todo_code.py", "# TODO: remove old path\n# dead = 1\n# bar(dead)\nok = 1\n")
+        self.commit("todo tests")
+        code, out, _ = self.run_checker("--base", "base")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, [
+            "scripts/todo_code.py:2:1: comment not allowed",
+            "src/todo_code.cpp:2:1: comment not allowed",
+        ])
 
     def test_errors_exit_with_two(self):
         self.assertEqual(self.run_checker("--base", "missing")[0], 2)

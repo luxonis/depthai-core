@@ -1,8 +1,5 @@
 #include "depthai/pipeline/datatype/NNData.hpp"
 
-#include <cassert>
-#include <limits>
-#include <unordered_map>
 #include <vector>
 
 #include "depthai/pipeline/datatype/ADatatype.hpp"
@@ -10,6 +7,7 @@
 
 #ifndef RVC2_FW
     #include "fp16/fp16.h"
+    #include "imgproc/Tensor.hpp"
 #endif
 
 #ifdef DEPTHAI_ENABLE_PROTOBUF
@@ -32,38 +30,18 @@ NNData::NNData(size_t size) : NNData() {
     data = mem;
 }
 
-//         // Add entry in tensors
-//         // TODO(themarpe) - refactor with proper way off specifying tensors
-//         TensorInfo info;
-//         info.dataType = dataType;
-//         info.numDimensions = 1;
-//         info.dims.push_back(kv.second.size());
-//         info.strides.push_back(sizeofTensorInfoDataType(dataType));
-//         info.name = kv.first;
-//         info.offset = static_cast<unsigned int>(offset);
-//         tensors.push_back(info);
-//     }
-
-//         // Add entry in tensors
-//         // TODO(themarpe) - refactor with proper way off specifying tensors
-//         TensorInfo info;
-//         info.dataType = dataType;
-//         info.numDimensions = 1;
-//         info.dims.push_back(kv.second.size());
-//         info.strides.push_back(sizeofTensorInfoDataType(dataType));
-//         info.name = kv.first;
-//         info.offset = static_cast<unsigned int>(offset);
-//         tensors.push_back(info);
-//     }
-
 #ifndef RVC2_FW
 uint16_t NNData::fp32_to_fp16(float value) {
     return fp16_ieee_from_fp32_value(value);
-};
+}
 
 float NNData::fp16_to_fp32(uint16_t value) {
     return fp16_ieee_to_fp32_value(value);
-};
+}
+
+void NNData::fp16_to_fp32(const uint16_t* src, float* dst, size_t count) {
+    imgproc::halfToFloat(src, dst, count);
+}
 #endif
 
 span<std::uint8_t> NNData::emplaceTensor(TensorInfo& tensor) {

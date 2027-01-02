@@ -97,7 +97,6 @@ struct SyntheticRecording {
         }
         metadata.close();
         video.release();
-        // A lossy codec could invalidate the pixel oracle before replay starts.
         cv::VideoCapture reader((directory / "landmarks.avi").string());
         cv::Mat decoded;
         REQUIRE(reader.read(decoded));
@@ -123,7 +122,7 @@ std::vector<cv::Point2f> detectLandmarks(const cv::Mat& image) {
         gray = image;
     cv::Mat labels, stats, centers;
     const int count = cv::connectedComponentsWithStats(gray > 40, labels, stats, centers);
-    REQUIRE(count == 10);  // Nine independently detected markers plus background.
+    REQUIRE(count == 10);
     std::vector<cv::Point2f> points;
     for(int label = 1; label < count; ++label) {
         auto region = cv::Rect(stats.at<int>(label, cv::CC_STAT_LEFT) - 3,
@@ -135,8 +134,6 @@ std::vector<cv::Point2f> detectLandmarks(const cv::Mat& image) {
         REQUIRE(moments.m00 > 0);
         points.emplace_back(region.x + moments.m10 / moments.m00, region.y + moments.m01 / moments.m00);
     }
-    // The constellation has three separated rows and columns in every output.
-    // Detection does not search near the metadata-predicted coordinates.
     std::sort(points.begin(), points.end(), [](const auto& a, const auto& b) { return a.y < b.y; });
     for(size_t row = 0; row < 3; ++row)
         std::sort(points.begin() + row * 3, points.begin() + (row + 1) * 3, [](const auto& a, const auto& b) { return a.x < b.x; });
@@ -192,7 +189,6 @@ void checkPixels(dai::ImgFrame& frame, const OutputCase& output) {
         }
         CHECK(cv::imwrite((std::filesystem::path(artifactDirectory) / (std::string(output.name) + ".png")).string(), annotated));
     }
-    // Prove this constellation rejects the original ~8.75% focal-length error.
     auto incorrectK = k;
     incorrectK[0][0] *= 3840.0f / 4208.0f;
     incorrectK[1][1] *= 3840.0f / 4208.0f;
@@ -268,7 +264,6 @@ TEST_CASE("Synthetic replay pixels agree with Camera output intrinsics", "[camer
         checkPixels(*frame, outputs[index]);
         returnedIntrinsics.push_back(frame->getTransformation().getIntrinsicMatrix());
     }
-    // Alpha 1 retains more FOV than alpha 0; both requests must be honoured.
     CHECK(returnedIntrinsics[4][0][0] > returnedIntrinsics[5][0][0]);
     CHECK(returnedIntrinsics[4][1][1] > returnedIntrinsics[5][1][1]);
     bool timedOut = false;

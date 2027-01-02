@@ -288,7 +288,7 @@ CalibrationHandler::CalibrationHandler(std::filesystem::path calibrationDataPath
 
     eepromData.cameraData[left].cameraType = CameraModel::Perspective;
     eepromData.cameraData[right].cameraType = CameraModel::Perspective;
-    eepromData.cameraData[CameraBoardSocket::CAM_A].cameraType = CameraModel::Perspective;  // 9*5 + 3
+    eepromData.cameraData[CameraBoardSocket::CAM_A].cameraType = CameraModel::Perspective;
 
     eepromData.cameraData[left].width = 1280;
     eepromData.cameraData[left].height = 800;
@@ -570,7 +570,7 @@ std::vector<std::vector<float>> CalibrationHandler::getExtrinsicsToOrigin(Camera
     }
 
     CameraBoardSocket currentCameraId = cameraId;
-    std::vector<CameraBoardSocket> path;  // To store the path of sockets
+    std::vector<CameraBoardSocket> path;
     path.push_back(currentCameraId);
 
     while(true) {
@@ -665,7 +665,7 @@ std::vector<std::vector<float>> CalibrationHandler::getHousingToHousingOriginExt
     translationHousingToHousingOrigin[3][3] = 1.0f;
 
     if(useSpecTranslation && housingCS != HousingCoordinateSystem::AUTO) {
-        if(const auto requestedDbTranslation = lookupHousingEntry(eepromData.productName, housingCS)) {  // Housing systems differ only in their origin
+        if(const auto requestedDbTranslation = lookupHousingEntry(eepromData.productName, housingCS)) {
             std::vector<std::vector<float>> translationSpecificHousingToHousing = {{1.0f, 0.0f, 0.0f, (*requestedDbTranslation)[0] * mmToUnitScale},
                                                                                    {0.0f, 1.0f, 0.0f, (*requestedDbTranslation)[1] * mmToUnitScale},
                                                                                    {0.0f, 0.0f, 1.0f, (*requestedDbTranslation)[2] * mmToUnitScale},
@@ -846,8 +846,12 @@ void CalibrationHandler::clearDistortionRefinement(CameraBoardSocket cameraId) {
 
 bool CalibrationHandler::eepromToJsonFile(std::filesystem::path destPath) const {
     std::ofstream ob(destPath);
+    if(!ob.is_open()) {
+        return false;
+    }
     ob << std::setw(4) << eepromToJson() << std::endl;
-    return true;
+    ob.close();
+    return ob.good();
 }
 
 nlohmann::json CalibrationHandler::eepromToJson() const {
@@ -1174,21 +1178,6 @@ void CalibrationHandler::setCameraExtrinsics(CameraBoardSocket srcCameraId,
         throw std::runtime_error(message);
     }
     return;
-}
-
-void CalibrationHandler::setHousingToHousingOriginExtrinsics(std::vector<std::vector<float>> rotationMatrix, std::vector<float> translation, LengthUnit unit) {
-    validateRotationMatrix3x3(rotationMatrix);
-    if(translation.size() != 3) {
-        throw std::runtime_error("Translation vector size should always be 3x1");
-    }
-    const float scale = getDistanceUnitScale(getEepromTranslationUnits(), unit);
-    if(scale != 1.0f) {
-        for(auto& value : translation) {
-            value *= scale;
-        }
-    }
-    eepromData.housingExtrinsics.rotationMatrix = rotationMatrix;
-    eepromData.housingExtrinsics.translation = dai::Point3f(translation[0], translation[1], translation[2]);
 }
 
 void CalibrationHandler::setImuExtrinsics(CameraBoardSocket destCameraId,

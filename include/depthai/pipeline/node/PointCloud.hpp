@@ -121,10 +121,10 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
         void cacheUndistortedRays();
         template <typename PointT>
         void transformPointsCPU(std::vector<PointT>& points);
-        template <typename PointT>  // Returns the number of points written to out
+        template <typename PointT>
         size_t writeRows(
             const uint8_t* depthData, const uint8_t* colorData, unsigned int startRow, unsigned int endRow, bool organized, bool transform, PointT* out) const;
-        template <typename PointT>  // writeRows over all rows, split across threads for CPU_MT
+        template <typename PointT>
         size_t computeRows(const uint8_t* depthData, const uint8_t* colorData, bool organized, bool transform, PointT* out);
         void computePointCloudDenseGPU(const uint8_t* depthData, std::vector<Point3f>& points);
 
@@ -149,7 +149,7 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
         std::pair<uint32_t, uint32_t> rawDepthRange() const;
         float minDistance = 0, maxDistance = 0;
         bool preserveTransformed = false;
-        float scaleFactor = DEFAULT_LENGTH_UNIT_MULTIPLIER / MM_MULTIPLIER;  // = 1.0 (mm to mm by default)
+        float scaleFactor = DEFAULT_LENGTH_UNIT_MULTIPLIER / MM_MULTIPLIER;
         float lengthUnitMultiplier = DEFAULT_LENGTH_UNIT_MULTIPLIER;
 
         float fx = 0.0f, fy = 0.0f, cx = 0.0f, cy = 0.0f;
@@ -414,7 +414,7 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
 
     Input inSync{*this, {"inSync", DEFAULT_GROUP, false, 0, {{DatatypeEnum::MessageGroup, true}}}};
 
-    struct DepthStream {  // The default stream uses pimplPointCloud; others own an Impl
+    struct DepthStream {
         std::unique_ptr<Impl> impl;
         bool initialized = false;
         std::optional<ImgTransformation> lastTransformation;
@@ -446,7 +446,7 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
     void setIntrinsicsFromFrame(Impl& impl, const ImgFrame& frame);
     void setCoordinateTransformation(DepthStream& stream, const ImgFrame& depthFrame, const PointCloudConfig& config);
     std::string getReferenceDeviceId(const Extrinsics& frameExtrinsics);
-    std::vector<std::vector<float>> getReferenceToDeviceOrigin(const std::string& referenceDeviceId,  // 4x4 matrix in `unit`
+    std::vector<std::vector<float>> getReferenceToDeviceOrigin(const std::string& referenceDeviceId,
                                                                CameraBoardSocket referenceSocket,
                                                                const std::string& targetDeviceId,
                                                                CameraBoardSocket& targetOriginSocket,
@@ -456,7 +456,7 @@ class PointCloud : public DeviceNodeCRTP<DeviceNode, PointCloud, PointCloudPrope
     bool canColorize(const ImgFrame& depthFrame, const ImgFrame& colorFrame);
     void computeColorized(Impl& impl, const ImgFrame& depthFrame, const ImgFrame& colorFrame, bool organized, std::vector<Point3fRGBA>& points);
 
-    template <typename PointT>  // Host: one thread per extra stream; device and GPU: sequential. Returns point count
+    template <typename PointT>
     size_t computeStreams(const std::vector<StreamFrames>& frames, bool organized, class VoxelGrid* grid, PointCloudData& output);
 
     bool runOnHostVar = true;

@@ -1,6 +1,5 @@
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/YuNetParserConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_beta_yunetparserconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;

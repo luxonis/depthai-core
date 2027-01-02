@@ -20,6 +20,7 @@
 #include "pipeline/datatype/RGBDData.hpp"
 #include "pipeline/datatype/SegmentationMask.hpp"
 
+// NOLINTBEGIN(bugprone-macro-parentheses): daiMsg is a type name, and C++ does not allow a type name in parentheses here
 #ifndef DEPTHAI_PROTO_IMPL
     #define DEPTHAI_PROTO_IMPL(daiMsg, protoMsg)                                             \
         template <>                                                                          \
@@ -45,6 +46,7 @@
             setProtoMessage(obj, &protoMessage);                                             \
         }
 #endif
+// NOLINTEND(bugprone-macro-parentheses)
 
 namespace dai {
 namespace utility {
@@ -480,17 +482,17 @@ void populateImgDetection(ImgDetection& detection, const proto::img_detections::
 }
 
 void populateEncodedFrameToProto(proto::encoded_frame::EncodedFrame* encodedFrame, const EncodedFrame* message, bool metadataOnly) {
-    encodedFrame->set_instancenum(message->instanceNum);  // instanceNum -> instancenum
+    encodedFrame->set_instancenum(message->instanceNum);
     encodedFrame->set_width(message->width);
     encodedFrame->set_height(message->height);
     encodedFrame->set_quality(message->quality);
     encodedFrame->set_bitrate(message->bitrate);
-    encodedFrame->set_profile(static_cast<proto::encoded_frame::Profile>(message->profile));  // Profile enum
+    encodedFrame->set_profile(static_cast<proto::encoded_frame::Profile>(message->profile));
     encodedFrame->set_lossless(message->lossless);
-    encodedFrame->set_type(static_cast<proto::encoded_frame::FrameType>(message->type));  // FrameType enum
-    encodedFrame->set_frameoffset(message->frameOffset);                                  // frameOffset -> frameoffset
-    encodedFrame->set_framesize(message->frameSize);                                      // frameSize -> framesize
-    encodedFrame->set_sequencenum(message->sequenceNum);                                  // sequenceNum -> sequencenum
+    encodedFrame->set_type(static_cast<proto::encoded_frame::FrameType>(message->type));
+    encodedFrame->set_frameoffset(message->frameOffset);
+    encodedFrame->set_framesize(message->frameSize);
+    encodedFrame->set_sequencenum(message->sequenceNum);
 
     proto::common::Timestamp* ts = encodedFrame->mutable_ts();
     ts->set_sec(message->ts.sec);
@@ -509,11 +511,11 @@ void populateEncodedFrameToProto(proto::encoded_frame::EncodedFrame* encodedFram
     }
 
     proto::common::CameraSettings* cam = encodedFrame->mutable_cam();
-    cam->set_exposuretimeus(message->cam.exposureTimeUs);    // exposureTimeUs -> exposuretimeus
-    cam->set_sensitivityiso(message->cam.sensitivityIso);    // sensitivityIso -> sensitivityiso
-    cam->set_lensposition(message->cam.lensPosition);        // lensPosition -> lensposition
-    cam->set_wbcolortemp(message->cam.wbColorTemp);          // wbColorTemp -> wbcolortemp
-    cam->set_lenspositionraw(message->cam.lensPositionRaw);  // lensPositionRaw -> lenspositionraw
+    cam->set_exposuretimeus(message->cam.exposureTimeUs);
+    cam->set_sensitivityiso(message->cam.sensitivityIso);
+    cam->set_lensposition(message->cam.lensPosition);
+    cam->set_wbcolortemp(message->cam.wbColorTemp);
+    cam->set_lenspositionraw(message->cam.lensPositionRaw);
     cam->set_fsync(static_cast<proto::common::CameraFsync>(message->cam.fsync));
     cam->set_sensormode(message->cam.sensorMode);
     cam->set_fps(message->cam.fps);

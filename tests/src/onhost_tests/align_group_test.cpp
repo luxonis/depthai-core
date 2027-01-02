@@ -51,7 +51,6 @@ TEST_CASE("Align MessageGroup preserves registered colors, depth and metadata", 
     std::vector<uint16_t> depths(64, 0);
     std::vector<uint8_t> gray(64, 0);
     std::vector<uint8_t> planar(64 * 3, 0);
-    // Distinct depth and color values exercise the shared remaps when scaling.
     depths[4 * 8 + 3] = 2000;
     depths[4 * 8 + 4] = 1000;
     gray[4 * 8 + 3] = 50;
@@ -99,7 +98,6 @@ TEST_CASE("Align MessageGroup preserves registered colors, depth and metadata", 
     CHECK(passthrough->get<dai::MessageGroup>(std::chrono::seconds(5), timedOut) == group);
     REQUIRE_FALSE(timedOut);
 
-    // A single frame following a group must use the same rectification state.
     reference->send(frame(dai::ImgFrame::Type::GRAY8, source, std::vector<uint8_t>(64)));
     input->send(frame(dai::ImgFrame::Type::GRAY8, source, gray));
     auto single = output->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
@@ -203,4 +201,41 @@ TEST_CASE("Grouped depth matches standalone depth and shifts coloring with it", 
     }
     pipeline.stop();
     pipeline.wait();
+}
+
+TEST_CASE("Align on host catches up with input frames queued before the first inputAlignTo frame", "[align]") {
+    const std::array<std::array<float, 3>, 3> k = {{{8, 0, 4}, {0, 8, 4}, {0, 0, 1}}};
+    const dai::Extrinsics extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation transform(8, 8, k, dai::CameraModel::Perspective, {}, extrinsics);
+
+    dai::Pipeline pipeline(false);
+    auto align = pipeline.create<dai::node::Align>();
+    align->setRunOnHost(true);
+    auto input = align->input.createInputQueue();
+    auto reference = align->inputAlignTo.createInputQueue();
+    auto output = align->outputAligned.createOutputQueue();
+    pipeline.start();
+
+    constexpr int early = 3, paired = 5;
+    const auto sendDepth = [&](int sequenceNum) {
+        auto depth = frame(dai::ImgFrame::Type::RAW16, transform, depthBytes(std::vector<uint16_t>(64, 1000)));
+        depth->setSequenceNum(sequenceNum);
+        input->send(depth);
+    };
+    for(int i = 0; i < early; ++i) sendDepth(i);
+    for(int i = early; i < early + paired; ++i) {
+        reference->send(frame(dai::ImgFrame::Type::GRAY8, transform, std::vector<uint8_t>(64)));
+        sendDepth(i);
+    }
+
+    int64_t last = -1;
+    while(last < early + paired - 1) {
+        bool timedOut = false;
+        auto aligned = output->get<dai::ImgFrame>(std::chrono::seconds(2), timedOut);
+        if(timedOut) break;
+        last = aligned->getSequenceNum();
+    }
+    pipeline.stop();
+    pipeline.wait();
+    CHECK(last == early + paired - 1);
 }

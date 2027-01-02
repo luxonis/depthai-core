@@ -2,7 +2,6 @@
 
 #include <chrono>
 #include <optional>
-#include <unordered_map>
 #include <vector>
 
 #include "depthai/common/optional.hpp"
@@ -123,74 +122,6 @@ struct IMUReportRotationVectorWAcc : public IMUReport {
 };
 DEPTHAI_SERIALIZE_EXT_DECL(IMUReportRotationVectorWAcc, i, j, k, real, rotationVectorAccuracy, sequence, accuracy, timestamp, tsDevice, tsSystem);
 
-#if 0
-
-/**
- * @brief Uncalibrated gyroscope
- *
- * See the SH-2 Reference Manual for more detail.
- */
-struct IMUReportGyroscopeUncalibrated : public IMUReport {
-    float x = 0;     /**< @brief [rad/s] */
-    float y = 0;     /**< @brief [rad/s] */
-    float z = 0;     /**< @brief [rad/s] */
-    float biasX = 0; /**< @brief [rad/s] */
-    float biasY = 0; /**< @brief [rad/s] */
-    float biasZ = 0; /**< @brief [rad/s] */
-};
-DEPTHAI_SERIALIZE_EXT(IMUReportGyroscopeUncalibrated, x, y, z, biasX, biasY, biasZ, sequence, accuracy, timestamp, tsDevice, tsSystem);
-
-
-
-/**
- * @brief Uncalibrated magnetic field
- *
- * See the SH-2 Reference Manual for more detail.
- */
-struct IMUReportMagneticFieldUncalibrated : public IMUReport {
-    float x = 0;     /**< @brief [uTesla] */
-    float y = 0;     /**< @brief [uTesla] */
-    float z = 0;     /**< @brief [uTesla] */
-    float biasX = 0; /**< @brief [uTesla] */
-    float biasY = 0; /**< @brief [uTesla] */
-    float biasZ = 0; /**< @brief [uTesla] */
-};
-DEPTHAI_SERIALIZE_EXT(IMUReportMagneticFieldUncalibrated, x, y, z, biasX, biasY, biasZ, sequence, accuracy, timestamp, tsDevice, tsSystem);
-
-
-
-/**
- * @brief Rotation Vector
- *
- * See the SH-2 Reference Manual for more detail.
- */
-struct IMUReportRotationVector : public IMUReport {
-    float i = 0;    /**< @brief Quaternion component i */
-    float j = 0;    /**< @brief Quaternion component j */
-    float k = 0;    /**< @brief Quaternion component k */
-    float real = 0; /**< @brief Quaternion component real */
-};
-DEPTHAI_SERIALIZE_EXT(IMUReportRotationVector, i, j, k, real, sequence, accuracy, timestamp, tsDevice, tsSystem);
-
-
-/**
- * @brief Gyro integrated rotation vector
- *
- * See SH-2 Reference Manual for details.
- */
-struct IMUReportGyroIntegratedRV : public IMUReport {
-    float i = 0;       /**< @brief Quaternion component i */
-    float j = 0;       /**< @brief Quaternion component j */
-    float k = 0;       /**< @brief Quaternion component k */
-    float real = 0;    /**< @brief Quaternion component real */
-    float angVelX = 0; /**< @brief Angular velocity about x [rad/s] */
-    float angVelY = 0; /**< @brief Angular velocity about y [rad/s] */
-    float angVelZ = 0; /**< @brief Angular velocity about z [rad/s] */
-};
-DEPTHAI_SERIALIZE_EXT(IMUReportGyroIntegratedRV, i, j, k, real, angVelX, angVelY, angVelZ, sequence, accuracy, timestamp, tsDevice, tsSystem);
-
-#endif
-
 /**
  * IMU output
  *
@@ -201,26 +132,6 @@ struct IMUPacket {
     IMUReportGyroscope gyroscope;
     IMUReportMagneticField magneticField;
     IMUReportRotationVectorWAcc rotationVector;
-
-#if 0
-    IMUReportAccelerometer rawAcceleroMeter;
-
-    IMUReportAccelerometer linearAcceleroMeter;
-    IMUReportAccelerometer gravity;
-
-    IMUReportGyroscope rawGyroscope;
-    IMUReportGyroscopeUncalibrated gyroscopeUncalibrated;
-
-    IMUReportMagneticField rawMagneticField;
-    IMUReportMagneticFieldUncalibrated magneticFieldUncalibrated;
-
-    IMUReportRotationVector gameRotationVector;
-    IMUReportRotationVectorWAcc geoMagRotationVector;
-
-    IMUReportRotationVectorWAcc arvrStabilizedRotationVector;
-    IMUReportRotationVector arvrStabilizedGameRotationVector;
-    IMUReportGyroIntegratedRV gyroIntegratedRotationVector;
-#endif
 };
 
 DEPTHAI_SERIALIZE_EXT_DECL(IMUPacket, acceleroMeter, gyroscope, magneticField, rotationVector);
@@ -242,23 +153,8 @@ class IMUData : public Buffer, public ProtoSerializable {
     }
 
 #ifdef DEPTHAI_ENABLE_PROTOBUF
-    /**
-     * Serialize message to proto buffer
-     *
-     * @returns serialized message
-     */
     std::vector<std::uint8_t> serializeProto(bool = false) const override;
-
-    /**
-     * @brief Set from a deserialized protobuf message of this object
-     */
     void deserializeProto(const std::vector<std::uint8_t>& bytes) override;
-
-    /**
-     * Serialize schema to proto buffer
-     *
-     * @returns serialized schema
-     */
     ProtoSerializable::SchemaPair serializeSchema() const override;
 #endif
 

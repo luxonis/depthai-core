@@ -3,6 +3,7 @@
 #if defined(__unix__) || defined(__APPLE__)
     #include <arpa/inet.h>
     #include <fcntl.h>
+    #include <httplib.h>
     #include <netinet/in.h>
     #include <poll.h>
     #include <sys/socket.h>
@@ -14,7 +15,9 @@
     #include <csignal>
     #include <cstdlib>
     #include <filesystem>
+    #include <mutex>
     #include <optional>
+    #include <set>
     #include <string>
     #include <thread>
     #include <vector>
@@ -135,5 +138,39 @@ TEST_CASE("telemetry does not hold the process exit when the server does not ans
     REQUIRE(*exitTime < std::chrono::seconds(5));
 #else
     SKIP("fork is only available on POSIX platforms");
+#endif
+}
+
+TEST_CASE("telemetry sends the events of one flush over one connection") {
+#if defined(__unix__) || defined(__APPLE__)
+    std::mutex mutex;
+    std::set<int> connections;
+    std::size_t requests = 0;
+    httplib::Server server;
+    server.Post("/capture/", [&](const httplib::Request& request, httplib::Response&) {
+        std::lock_guard<std::mutex> lock(mutex);
+        connections.insert(request.remote_port);
+        ++requests;
+    });
+    const auto port = server.bind_to_any_port("127.0.0.1");
+    REQUIRE(port > 0);
+    std::thread serverThread([&]() { server.listen_after_bind(); });
+
+    ChildCleanup cleanup;
+    cleanup.cacheDir = dai::platform::getTempPath();
+    const auto url = "http://127.0.0.1:" + std::to_string(port);
+    const auto envStatus = ::setenv("DEPTHAI_CACHE_DIR", cleanup.cacheDir.c_str(), 1) | ::setenv("DEPTHAI_TELEMETRY_URL", url.c_str(), 1)
+                           | ::setenv("DEPTHAI_TELEMETRY_API_KEY", "telemetry-exit-test", 1) | ::unsetenv("DEPTHAI_TELEMETRY");
+    const auto childStatus = std::system("echo g | \"" DEPTHAI_TELEMETRY_EXIT_TEST_CHILD_PATH "\" 1 0 > /dev/null");
+    server.stop();
+    serverThread.join();
+
+    REQUIRE(envStatus == 0);
+    REQUIRE(childStatus == 0);
+    CAPTURE(requests, connections.size());
+    REQUIRE(requests > 20);
+    REQUIRE(connections.size() < requests / 2);
+#else
+    SKIP("the child program is only available on POSIX platforms");
 #endif
 }

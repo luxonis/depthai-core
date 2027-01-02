@@ -1,13 +1,9 @@
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/Align.hpp"
 
 void bind_align(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     using namespace dai::node;
-    using namespace pybind11::literals;
 
     py::class_<AlignProperties> alignProperties(m, "AlignProperties", DOC(dai, AlignProperties));
     auto align = ADD_NODE(Align);

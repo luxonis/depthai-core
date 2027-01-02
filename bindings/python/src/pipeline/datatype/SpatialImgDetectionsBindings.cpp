@@ -1,13 +1,6 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/SpatialImgDetections.hpp"
 #include "ndarray_converter.h"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_spatialimgdetections(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -126,8 +119,7 @@ void bind_spatialimgdetections(pybind11::module& m, void* pCallstack) {
             "detections",
             [](SpatialImgDetections& det) -> std::vector<SpatialImgDetection>& { return det.detections; },
             [](SpatialImgDetections& det, std::vector<SpatialImgDetection>& val) { det.detections = val; },
-            DOC(dai, ImgDetectionsT, detections),
-            py::return_value_policy::reference_internal)
+            DOC(dai, ImgDetectionsT, detections))
         .def("getTransformation", [](SpatialImgDetections& msg) { return msg.transformation; })
         .def("setTransformation",
              [](SpatialImgDetections& msg, const std::optional<ImgTransformation>& transformation) { msg.transformation = transformation; })

@@ -57,7 +57,7 @@ class RpcExchange {
             .to_buffer();
     }
 
-    bool answerMissing = false;  // True after a request is written until its reply is read
+    bool answerMissing = false;
     std::uint32_t lastToken = nanorpc::version::core::protocol::value;
 };
 

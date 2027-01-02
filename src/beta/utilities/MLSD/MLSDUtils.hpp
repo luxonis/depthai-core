@@ -14,11 +14,11 @@ namespace utilities {
 namespace MLSDUtils {
 
 struct MlsdLines {
-    std::vector<std::array<float, 4>> lines;  // (startX, startY, endX, endY), normalized to the model input size
+    std::vector<std::array<float, 4>> lines;
     std::vector<float> scores;
 };
 
-MlsdLines computeMlsdLines(const std::vector<float>& tpMapValues,  // distanceThreshold in heat map grid units; lines ordered by descending score
+MlsdLines computeMlsdLines(const std::vector<float>& tpMapValues,
                            const std::vector<std::size_t>& tpMapDims,
                            const std::vector<float>& heatValues,
                            int topK,
@@ -27,7 +27,7 @@ MlsdLines computeMlsdLines(const std::vector<float>& tpMapValues,  // distanceTh
                            std::uint32_t inputWidth,
                            std::uint32_t inputHeight);
 
-std::shared_ptr<Lines> createLinesMessage(const MlsdLines& mlsdLines);  // Accepts confidences in [-0.1, 1.1] and clips them to [0, 1]
+std::shared_ptr<Lines> createLinesMessage(const MlsdLines& mlsdLines);
 
 std::vector<std::int64_t> topKIndicesByScore(const std::vector<float>& heatValues, int topK);  // Same order as np.argpartition + np.argsort, ties included
 

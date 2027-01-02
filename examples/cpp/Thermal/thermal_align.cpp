@@ -1,9 +1,6 @@
 #include <chrono>
 #include <depthai/depthai.hpp>
-#include <deque>
 #include <opencv2/opencv.hpp>
-
-#include "depthai/capabilities/ImgFrameCapability.hpp"
 
 // Simple FPS counter
 class FPSCounter {
@@ -57,7 +54,6 @@ int main() {
 
     // Create device and query connected cameras
     auto device = pipeline.getDefaultDevice();
-    int thermalWidth = -1, thermalHeight = -1;
     bool thermalFound = false;
     dai::CameraBoardSocket thermalSocket;
 
@@ -65,8 +61,6 @@ int main() {
         if(std::find(features.supportedTypes.begin(), features.supportedTypes.end(), dai::CameraSensorType::THERMAL) != features.supportedTypes.end()) {
             thermalFound = true;
             thermalSocket = features.socket;
-            thermalWidth = features.width;
-            thermalHeight = features.height;
             break;
         }
     }

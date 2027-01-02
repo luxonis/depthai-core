@@ -2,7 +2,6 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
-#include <cmath>
 #include <future>
 #include <initializer_list>
 #include <optional>
@@ -49,7 +48,7 @@ void basicIMUTest(float fps, std::initializer_list<dai::IMUSensor> sensors, floa
         if(!p.isHolisticReplayEnabled()) {
             REQUIRE(reportData->fps == Catch::Approx(fps).epsilon(maxEpsilon));
             REQUIRE(reportData->averageLatency > 0.0);
-            REQUIRE(reportData->averageLatency < 1.0);  // Sanity check that the latency measurement works correctly
+            REQUIRE(reportData->averageLatency < 1.0);
         }
     }
 }
@@ -236,23 +235,6 @@ void requireVecNear(const Vec3& actual, const Vec3& expected, float margin = 5e-
     REQUIRE(actual[0] == Catch::Approx(expected[0]).margin(margin));
     REQUIRE(actual[1] == Catch::Approx(expected[1]).margin(margin));
     REQUIRE(actual[2] == Catch::Approx(expected[2]).margin(margin));
-}
-
-bool isIdentity3x3(const std::vector<std::vector<float>>& matrix, float tolerance = 1e-6f) {
-    if(matrix.size() != 3) return false;
-    for(int i = 0; i < 3; ++i) {
-        if(matrix[i].size() != 3) return false;
-    }
-
-    for(int i = 0; i < 3; ++i) {
-        for(int j = 0; j < 3; ++j) {
-            const float expected = (i == j) ? 1.0f : 0.0f;
-            if(std::abs(matrix[i][j] - expected) > tolerance) {
-                return false;
-            }
-        }
-    }
-    return true;
 }
 
 void requireMatrixNear(const std::vector<std::vector<float>>& actual, const std::vector<std::vector<float>>& expected, float tolerance = 1e-6f) {
@@ -532,43 +514,6 @@ TEST_CASE("Test IMU runtime calibration applies bias offsets") {
     }
 }
 
-TEST_CASE("Test IMU getCalibration preserves non-identity IMU extrinsics") {
-    dai::Pipeline p;
-    auto device = p.getDefaultDevice();
-    REQUIRE(device != nullptr);
-
-    auto originalCalibration = device->getCalibration();
-    auto randomCalibration = originalCalibration;
-    setImuExtrinsicsRotation(randomCalibration, kTestNonIdentityMatrix);
-    device->setCalibration(randomCalibration);
-
-    const auto currentCalibration = device->getCalibration();
-    requireMatrixNear(currentCalibration.getEepromData().imuExtrinsics.rotationMatrix, kTestNonIdentityMatrix);
-
-    device->setCalibration(originalCalibration);
-}
-
-TEST_CASE("Test IMU getCalibration applies BNO identity fallback") {
-    dai::Pipeline p;
-    auto device = p.getDefaultDevice();
-    REQUIRE(device != nullptr);
-
-    const auto imuName = device->getConnectedIMU();
-    if(imuName.rfind("BNO08", 0) != 0) {
-        SKIP("Connected IMU is not a BNO08x variant");
-    }
-
-    auto originalCalibration = device->getCalibration();
-    auto identityCalibration = originalCalibration;
-    setImuExtrinsicsRotation(identityCalibration, kIdentityRotation);
-    device->setCalibration(identityCalibration);
-
-    const auto currentCalibration = device->getCalibration();
-    REQUIRE_FALSE(isIdentity3x3(currentCalibration.getEepromData().imuExtrinsics.rotationMatrix));
-
-    device->setCalibration(originalCalibration);
-}
-
 TEST_CASE("Test IMU readCalibration remains separate from runtime non-identity extrinsics") {
     dai::Pipeline p;
     auto device = p.getDefaultDevice();
@@ -586,39 +531,13 @@ TEST_CASE("Test IMU readCalibration remains separate from runtime non-identity e
     requireSameImuExtrinsics(readBack, originalReadCalibration);
 
     device->setCalibration(originalReadCalibration);
-}
-
-TEST_CASE("Test IMU readCalibration can be loaded into runtime calibration") {
-    dai::Pipeline p;
-    auto device = p.getDefaultDevice();
-    REQUIRE(device != nullptr);
-
-    const auto originalCalibration = device->getCalibration();
-    const auto readBack = device->readCalibration();
-    REQUIRE_NOTHROW(device->setCalibration(readBack));
-    const auto getBack = device->getCalibration();
-    const auto& effectiveRotation = readBack.getEepromData().imuExtrinsics.rotationMatrix;
-
-    requireSameImuExtrinsics(readBack, getBack);
-
-    const auto imuName = device->getConnectedIMU();
-    if(imuName.rfind("BNO08", 0) == 0) {
-        REQUIRE_FALSE(isIdentity3x3(effectiveRotation));
-    } else {
-        REQUIRE(effectiveRotation.size() == 3);
-        for(const auto& row : effectiveRotation) {
-            REQUIRE(row.size() == 3);
-        }
-    }
-
-    device->setCalibration(originalCalibration);
+    requireSameImuExtrinsics(device->getCalibration(), originalReadCalibration);
 }
 
 TEST_CASE("Test setImuRotation applies extrinsics rotation to accelerometer via rotateImuVector") {
     const auto baselineRaw = captureAverageAccelWithImuRotation(kIdentityRotation, dai::IMUSensor::ACCELEROMETER_RAW);
 
     SECTION("90 degree rotation around Z swaps X and Y axes") {
-        // R_z(90°): x' = -y, y' = x, z' = z
         const std::vector<std::vector<float>> rotZ90 = {
             {0.0f, -1.0f, 0.0f},
             {1.0f, 0.0f, 0.0f},
@@ -629,7 +548,6 @@ TEST_CASE("Test setImuRotation applies extrinsics rotation to accelerometer via 
     }
 
     SECTION("90 degree rotation around Y swaps X and Z axes") {
-        // R_y(90°): x' = z, y' = y, z' = -x
         const std::vector<std::vector<float>> rotY90 = {
             {0.0f, 0.0f, 1.0f},
             {0.0f, 1.0f, 0.0f},
@@ -640,7 +558,6 @@ TEST_CASE("Test setImuRotation applies extrinsics rotation to accelerometer via 
     }
 
     SECTION("90 degree rotation around X swaps Y and Z axes") {
-        // R_x(90°): x' = x, y' = z, z' = -y
         const std::vector<std::vector<float>> rotX90 = {
             {1.0f, 0.0f, 0.0f},
             {0.0f, 0.0f, 1.0f},

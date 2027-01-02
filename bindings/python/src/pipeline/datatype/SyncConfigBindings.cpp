@@ -1,10 +1,5 @@
-#include <pybind11/chrono.h>
-
-#include <memory>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/SyncConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_syncconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;

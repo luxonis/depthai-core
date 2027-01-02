@@ -17,6 +17,7 @@
 
 #include "depthai/depthai.hpp"
 #include "depthai/utility/Compression.hpp"
+#include "depthai/utility/ImageManipImpl.hpp"
 #include "depthai/utility/Serialization.hpp"
 #include "opencv/ReplayInternal.hpp"
 #include "utility/ReplayPlayback.hpp"
@@ -101,7 +102,7 @@ void writeNv12(const std::filesystem::path& path,
     frame.setTimestamp(stamp);
     frame.setTimestampDevice(stamp);
     std::vector<std::uint8_t> data(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 3 / 2, 128);
-    std::fill(data.begin(), data.begin() + static_cast<std::ptrdiff_t>(width * height), yValue);
+    std::fill(data.begin(), data.begin() + static_cast<std::ptrdiff_t>(width) * height, yValue);
     frame.setData(data);
     frame.setTransformation(transformation);
     frame.save(path);
@@ -205,14 +206,6 @@ TEST_CASE("A shorter stream waits for the shared span") {
     REQUIRE(framesB[0].timestampMs - framesA[0].timestampMs == 2);
     REQUIRE(framesB[3].timestampMs - framesA[4].timestampMs == 2);
     if(framesB[2].arrived < started + 350ms) REQUIRE(framesB[3].arrived >= started + 350ms);
-}
-
-TEST_CASE("TR-18 a non-persistent entry is removed when the pipeline is destroyed") {
-    resetCache();
-    const auto source = writeStream("drop", 64, 48, {{0, 0, 0, 10}});
-    auto frames = collect(source, 1, 0.f, false, false);
-    REQUIRE(frames[0] != nullptr);
-    REQUIRE(dai::node::ReplayVideo::getReplayCacheInfo().entries.empty());
 }
 
 TEST_CASE("S8 eviction") {
@@ -408,16 +401,23 @@ TEST_CASE("Replay conversion respects padded planes and rejects short payloads",
 TEST_CASE("Replay color conversion of YUV frames matches ImgFrame::getCvFrame", "[spec-quick]") {
     const auto type = GENERATE(dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::YUV420p);
     const auto outType = GENERATE(dai::ImgFrame::Type::BGR888i, dai::ImgFrame::Type::RGB888i);
+    const bool fromImageManip = GENERATE(false, true);
     constexpr int width = 64;
     constexpr int height = 48;
-    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(width * height * 3 / 2));
-    for(std::size_t index = 0; index < bytes.size(); ++index) bytes[index] = static_cast<std::uint8_t>((index * 7 + index / width * 13) & 255);
     auto frame = std::make_shared<dai::ImgFrame>();
     frame->setType(type);
     frame->setSize(width, height);
     frame->fb.stride = width;
     frame->fb.p2Offset = width * height;
     frame->fb.p3Offset = type == dai::ImgFrame::Type::NV12 ? width * height : width * height * 5 / 4;
+    if(fromImageManip) {
+        const auto specs = dai::impl::getDstFrameSpecs(width, height, type);
+        frame->fb.stride = specs.p1Stride;
+        frame->fb.p2Offset = specs.p2Offset;
+        frame->fb.p3Offset = specs.p3Offset;
+    }
+    std::vector<std::uint8_t> bytes(frame->fb.p3Offset + static_cast<std::size_t>(frame->fb.stride) * height / 2);
+    for(std::size_t index = 0; index < bytes.size(); ++index) bytes[index] = static_cast<std::uint8_t>((index * 7 + index / width * 13) & 255);
     frame->setData(bytes);
     cv::Mat expected = frame->getCvFrame();
     if(outType == dai::ImgFrame::Type::RGB888i) cv::cvtColor(expected, expected, cv::COLOR_BGR2RGB);

@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <opencv2/imgproc.hpp>
 #include <optional>
@@ -52,15 +53,12 @@ struct Square {
     int disparity;
 };
 
-// Asymmetric placement and different depths detect shifts, zoom, cropping and swaps.
 constexpr std::array<Square, 2> SQUARES = {{{256, 128, 128, 32}, {896, 448, 128, 16}}};
 
-/** Intrinsics for a scaled target, with an optional principal-point offset in target pixels. */
 Matrix intrinsics(float scale = 1.0f, float shiftX = 0.0f, float shiftY = 0.0f) {
     return {{{FOCAL * scale, 0, WIDTH * scale / 2 + shiftX}, {0, FOCAL * scale, HEIGHT * scale / 2 + shiftY}, {0, 0, 1}}};
 }
 
-/** Identity rectification and a 75 mm baseline, local to the pipeline (never EEPROM). */
 dai::CalibrationHandler calibration() {
     dai::CalibrationHandler result;
     const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
@@ -76,7 +74,6 @@ dai::CalibrationHandler calibration() {
     return result;
 }
 
-/** Deterministic textured planes rendered into left/right cameras with foreground occlusion. */
 std::array<std::vector<std::uint8_t>, 2> stereoImages() {
     std::array<std::vector<std::uint8_t>, 2> images;
     for(auto& image : images) image.resize(WIDTH * HEIGHT);
@@ -109,7 +106,6 @@ std::array<std::vector<std::uint8_t>, 2> stereoImages() {
     return images;
 }
 
-/** Packed (y, x) float mesh that maps every pixel to itself. */
 std::vector<std::uint8_t> identityMesh(int step) {
     std::vector<float> points;
     for(int y = 0; y <= HEIGHT; y += step) {
@@ -122,7 +118,6 @@ std::vector<std::uint8_t> identityMesh(int step) {
     return {bytes, bytes + points.size() * sizeof(float)};
 }
 
-/** Host input with explicit camera geometry and storage padding required by RVC4 stereo. */
 std::shared_ptr<dai::ImgFrame> frame(
     int width, int height, dai::CameraBoardSocket socket, const Matrix& k, const std::vector<std::uint8_t>& pixels, bool padRows = false) {
     auto result = std::make_shared<dai::ImgFrame>();
@@ -146,7 +141,6 @@ std::shared_ptr<dai::ImgFrame> frame(
     return result;
 }
 
-/** Independent scene oracle: depth coverage, misplaced foreground and centroids. */
 void checkSquarePixels(const dai::ImgFrame& depth, bool right, float scale, int shiftX, int shiftY) {
     REQUIRE(depth.getType() == dai::ImgFrame::Type::RAW16);
     const auto& bytes = depth.getData();
@@ -155,7 +149,6 @@ void checkSquarePixels(const dai::ImgFrame& depth, bool right, float scale, int 
     REQUIRE(bytes.size() >= stride * depth.getHeight());
     for(const auto& square : SQUARES) {
         CAPTURE(square.x, square.y, square.disparity);
-        // Independent oracle: render geometry, not the firmware's homography calculation.
         const float x0 = (square.x - (right ? square.disparity : 0)) * scale + shiftX;
         const float y0 = square.y * scale + shiftY;
         const float side = square.side * scale;
@@ -192,7 +185,6 @@ void checkSquarePixels(const dai::ImgFrame& depth, bool right, float scale, int 
     }
 }
 
-/** Disable smoothing so pixel geometry is measured independently of post-processing. */
 void configureStereo(dai::node::StereoDepth& stereo, int decimation) {
     stereo.setInputResolution(WIDTH, HEIGHT);
     stereo.useHomographyRectification(true);
@@ -212,15 +204,11 @@ void configureStereo(dai::node::StereoDepth& stereo, int decimation) {
     post.decimationFilter.decimationMode = dai::StereoDepthConfig::PostProcessing::DecimationFilter::DecimationMode::PIXEL_SKIPPING;
 }
 
-/** Run the real device alignment path, sharing the same scene and pixel oracle on both platforms. */
-void runAlignment(int decimation, bool right, bool explicitSize, bool fullSize, bool shifted, bool nativeOnly = false) {
-    CAPTURE(decimation, right, explicitSize, fullSize, shifted, nativeOnly);
-    dai::Pipeline pipeline;
+std::function<void()> addAlignment(
+    dai::Pipeline& pipeline, int decimation, bool right, bool explicitSize, bool fullSize, bool shifted, bool nativeOnly = false) {
     const auto platform = pipeline.getDefaultDevice()->getPlatform();
     REQUIRE((platform == dai::Platform::RVC2 || platform == dai::Platform::RVC4));
     const bool rvc4 = platform == dai::Platform::RVC4;
-    CAPTURE(platform);
-    // Pipeline-local calibration only: never flash or modify the device's EEPROM.
     pipeline.setCalibrationData(calibration());
     const int divisor = fullSize ? 1 : decimation;
     const float scale = 1.0f / divisor;
@@ -259,20 +247,27 @@ void runAlignment(int decimation, bool right, bool explicitSize, bool fullSize, 
         alignQueue = stereo->inputAlignTo.createInputQueue();
         output = stereo->depth.createOutputQueue();
     }
+    return [=] {
+        CAPTURE(platform, decimation, right, explicitSize, fullSize, shifted, nativeOnly);
+        const auto images = stereoImages();
+        if(alignQueue) {
+            alignQueue->send(frame(width, height, socket, intrinsics(scale, shiftX, shiftY), std::vector<std::uint8_t>(width * height)));
+        }
+        leftQueue->send(frame(WIDTH, HEIGHT, dai::CameraBoardSocket::CAM_B, intrinsics(), images[0], rvc4));
+        rightQueue->send(frame(WIDTH, HEIGHT, dai::CameraBoardSocket::CAM_C, intrinsics(), images[1], rvc4));
+        bool timedOut = false;
+        auto depth = output->get<dai::ImgFrame>(std::chrono::seconds(15), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(depth != nullptr);
+        REQUIRE(depth->getWidth() == static_cast<unsigned>(width));
+        REQUIRE(depth->getHeight() == static_cast<unsigned>(height));
+        checkSquarePixels(*depth, right, scale, shiftX, shiftY);
+    };
+}
+
+void runChecks(dai::Pipeline& pipeline, const std::vector<std::function<void()>>& checks) {
     pipeline.start();
-    const auto images = stereoImages();
-    if(alignQueue) {
-        alignQueue->send(frame(width, height, socket, intrinsics(scale, shiftX, shiftY), std::vector<std::uint8_t>(width * height)));
-    }
-    leftQueue->send(frame(WIDTH, HEIGHT, dai::CameraBoardSocket::CAM_B, intrinsics(), images[0], rvc4));
-    rightQueue->send(frame(WIDTH, HEIGHT, dai::CameraBoardSocket::CAM_C, intrinsics(), images[1], rvc4));
-    bool timedOut = false;
-    auto depth = output->get<dai::ImgFrame>(std::chrono::seconds(15), timedOut);
-    REQUIRE_FALSE(timedOut);
-    REQUIRE(depth != nullptr);
-    REQUIRE(depth->getWidth() == static_cast<unsigned>(width));
-    REQUIRE(depth->getHeight() == static_cast<unsigned>(height));
-    checkSquarePixels(*depth, right, scale, shiftX, shiftY);
+    for(const auto& check : checks) check();
     pipeline.stop();
 }
 }  // namespace
@@ -281,21 +276,19 @@ TEST_CASE("StereoDepth aligns synthetic depth squares to target pixels", "[stere
     const auto decimation = GENERATE(1, 2, 4);
     const auto right = GENERATE(false, true);
     const auto explicitSize = GENERATE(false, true);
-    SECTION("Target matches decimated depth size") {
-        runAlignment(decimation, right, explicitSize, false, false);
-    }
-    SECTION("Target retains original resolution") {
-        runAlignment(decimation, right, explicitSize, true, false);
-    }
-    SECTION("Target has a different principal point") {
-        runAlignment(decimation, right, explicitSize, false, true);
-    }
+    dai::Pipeline pipeline;
+    const auto decimatedSize = addAlignment(pipeline, decimation, right, explicitSize, false, false);
+    const auto originalResolution = addAlignment(pipeline, decimation, right, explicitSize, true, false);
+    const auto differentPrincipalPoint = addAlignment(pipeline, decimation, right, explicitSize, false, true);
+    runChecks(pipeline, {decimatedSize, originalResolution, differentPrincipalPoint});
 }
 
 TEST_CASE("StereoDepth native alignment preserves synthetic depth squares", "[stereo-alignment]") {
-    const auto decimation = GENERATE(1, 2, 4);
     const auto right = GENERATE(false, true);
-    runAlignment(decimation, right, true, false, false, true);
+    dai::Pipeline pipeline;
+    std::vector<std::function<void()>> checks;
+    for(const int decimation : {1, 2, 4}) checks.push_back(addAlignment(pipeline, decimation, right, true, false, false, true));
+    runChecks(pipeline, checks);
 }
 
 namespace {
@@ -309,8 +302,7 @@ struct FlippedCase {
     dai::CameraBoardSocket targetSocket;
     bool homography = true;
     bool alphaScaling = false;
-    bool rgbAtRight = false;  // CAM_A sits at the position of CAM_C instead of CAM_B
-    // Runs CAM_A in the pipeline with this setImageOrientation, on a device with this BoardConfig orientation
+    bool rgbAtRight = false;
     std::optional<dai::CameraImageOrientation> cameraOrientation = std::nullopt;
     std::optional<dai::CameraImageOrientation> boardOrientation = std::nullopt;
 };
@@ -328,7 +320,7 @@ void runFlipped(const FlippedCase& testCase) {
     dai::Pipeline pipeline(std::make_shared<dai::Device>(config));
     if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC2) SKIP("RVC2 only: RVC4 does not flip the sensors yet");
 
-    const auto k = intrinsics(1.0f, 20, -12);  // Off-centre, so that a flip moves the principal point
+    const auto k = intrinsics(1.0f, 20, -12);
     const std::vector<std::vector<float>> calibratedK = {{k[0].begin(), k[0].end()}, {k[1].begin(), k[1].end()}, {k[2].begin(), k[2].end()}};
     auto handler = calibration();
     for(const auto socket : {dai::CameraBoardSocket::CAM_A, dai::CameraBoardSocket::CAM_B, dai::CameraBoardSocket::CAM_C}) {
@@ -541,7 +533,6 @@ TEST_CASE("StereoDepth mesh rectification with identity calibration keeps pixel 
 }
 
 namespace {
-/** Matcher costs far from the defaults, so a config that reaches the matcher changes the disparity of the synthetic pair. */
 dai::StereoDepthConfig changedMatcherConfig(const dai::StereoDepthConfig& base, bool extended) {
     auto config = base;
     config.costAggregation.p1Config.enableAdaptive = false;
@@ -552,7 +543,6 @@ dai::StereoDepthConfig changedMatcherConfig(const dai::StereoDepthConfig& base, 
     return config;
 }
 
-/** Disparity of the same synthetic pair before and after a runtime config, one output per pair. */
 std::pair<std::vector<std::vector<std::uint8_t>>, std::vector<std::vector<std::uint8_t>>> disparityAroundRuntimeConfig(bool extended) {
     constexpr int pairs = 3;
     dai::Pipeline pipeline;

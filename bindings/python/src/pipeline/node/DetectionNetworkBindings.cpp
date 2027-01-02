@@ -1,15 +1,10 @@
-#include <pybind11/cast.h>
-
 #include <memory>
 
 #include "Common.hpp"
-#include "NodeBindings.hpp"
 #include "depthai/capabilities/ImgFrameCapability.hpp"
 #include "depthai/modelzoo/Zoo.hpp"
 #include "depthai/pipeline/DeviceNodeGroup.hpp"
-#include "depthai/pipeline/Node.hpp"
 #include "depthai/pipeline/NodeGroup.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/DetectionNetwork.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
 void bind_detectionnetwork(pybind11::module& m, void* pCallstack) {
@@ -27,10 +22,11 @@ void bind_detectionnetwork(pybind11::module& m, void* pCallstack) {
     detectionNetwork
 #define DETECTION_NETWORK_BUILD_ARGS Node::Output &input, NNArchive &nnArchive
 #define DETECTION_NETWORK_BUILD_PYARGS py::arg("input"), py::arg("nnArchive")
-#define DETECTION_NETWORK_ARGS float confidenceThreshold
-#define DETECTION_NETWORK_PYARGS py::arg("confidenceThreshold") = 0.5
+#define DETECTION_NETWORK_ARGS std::optional<float> confidenceThreshold
+#define DETECTION_NETWORK_PYARGS py::arg("confidenceThreshold") = std::nullopt
     // TODO (Zimamazim) Automatically fetch default arguments to avoid duplicity
-#define DETECTION_NETWORK_CODE(OP) self OP setConfidenceThreshold(confidenceThreshold);
+#define DETECTION_NETWORK_CODE(OP) \
+    if(confidenceThreshold.has_value()) self OP setConfidenceThreshold(*confidenceThreshold);
         .def(
             "build",
             [](DetectionNetwork& self, DETECTION_NETWORK_BUILD_ARGS, DETECTION_NETWORK_ARGS) {
@@ -183,35 +179,17 @@ void bind_detectionnetwork(pybind11::module& m, void* pCallstack) {
              DOC(dai, node, DetectionNetwork, setBackendProperties))
 
         .def_property_readonly(
-            "input",
-            [](const DetectionNetwork& n) { return &n.neuralNetwork->input; },
-            py::return_value_policy::reference_internal,
-            DOC(dai, node, NeuralNetwork, input))
+            "input", [](const DetectionNetwork& n) { return &n.neuralNetwork->input; }, DOC(dai, node, NeuralNetwork, input))
         .def_property_readonly(
-            "out",
-            [](const DetectionNetwork& n) { return &n.detectionParser->out; },
-            py::return_value_policy::reference_internal,
-            DOC(dai, node, DetectionNetwork, out))
+            "out", [](const DetectionNetwork& n) { return &n.detectionParser->out; }, DOC(dai, node, DetectionNetwork, out))
         .def_property_readonly(
-            "outNetwork",
-            [](const DetectionNetwork& n) { return &n.neuralNetwork->out; },
-            py::return_value_policy::reference_internal,
-            DOC(dai, node, DetectionNetwork, outNetwork))
+            "outNetwork", [](const DetectionNetwork& n) { return &n.neuralNetwork->out; }, DOC(dai, node, DetectionNetwork, outNetwork))
         .def_property_readonly(
-            "passthrough",
-            [](const DetectionNetwork& n) { return &n.neuralNetwork->passthrough; },
-            py::return_value_policy::reference_internal,
-            DOC(dai, node, NeuralNetwork, passthrough))
+            "passthrough", [](const DetectionNetwork& n) { return &n.neuralNetwork->passthrough; }, DOC(dai, node, NeuralNetwork, passthrough))
         .def_property_readonly(
-            "detectionParser",
-            [](DetectionNetwork& n) { return &(*n.detectionParser); },
-            py::return_value_policy::reference_internal,
-            DOC(dai, node, DetectionNetwork, detectionParser))
+            "detectionParser", [](DetectionNetwork& n) { return &(*n.detectionParser); }, DOC(dai, node, DetectionNetwork, detectionParser))
         .def_property_readonly(
-            "neuralNetwork",
-            [](DetectionNetwork& n) { return &(*n.neuralNetwork); },
-            py::return_value_policy::reference_internal,
-            DOC(dai, node, DetectionNetwork, neuralNetwork))
+            "neuralNetwork", [](DetectionNetwork& n) { return &(*n.neuralNetwork); }, DOC(dai, node, DetectionNetwork, neuralNetwork))
         .def("setConfidenceThreshold", &DetectionNetwork::setConfidenceThreshold, py::arg("thresh"), DOC(dai, node, DetectionNetwork, setConfidenceThreshold))
         .def("getClasses", &DetectionNetwork::getClasses, DOC(dai, node, DetectionNetwork, getClasses))
         .def("getConfidenceThreshold", &DetectionNetwork::getConfidenceThreshold, DOC(dai, node, DetectionNetwork, getConfidenceThreshold));

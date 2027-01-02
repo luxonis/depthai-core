@@ -46,9 +46,10 @@ class Align : public DeviceNodeCRTP<DeviceNode, Align, AlignProperties>, public 
 
     /**
      * Input align to message.
-     * Default queue is non-blocking with size 1.
+     * Default queue is non-blocking with size 1. Only the first message is waited for;
+     * after that the newest message is used, or the previous one if none arrived.
      */
-    Input inputAlignTo{*this, {"inputAlignTo", DEFAULT_GROUP, false, 1, {{DatatypeEnum::ImgFrame, false}, {DatatypeEnum::Transformable, true}}, true}};
+    Input inputAlignTo{*this, {"inputAlignTo", DEFAULT_GROUP, false, 1, {{DatatypeEnum::ImgFrame, false}, {DatatypeEnum::Transformable, true}}, false}};
 
     /**
      * Outputs the input message aligned to the inputAlignTo message. Output message will be of the same type as input message.

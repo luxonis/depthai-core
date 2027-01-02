@@ -12,10 +12,10 @@ namespace gate {
 
 namespace seek_eagle {
 
-constexpr int kOutputWidth = 320;  // size of the Seek SDK's temperature, color and raw frames
+constexpr int kOutputWidth = 320;
 constexpr int kOutputHeight = 240;
 constexpr unsigned kFlashPassthroughWidth = 324;
-constexpr uint32_t kFlashWireWidth = 2 * kFlashPassthroughWidth;  // sensor mode of the flash capture, which discovery hides
+constexpr uint32_t kFlashWireWidth = 2 * kFlashPassthroughWidth;
 constexpr uint32_t kFlashCaptureHeight = 492;
 
 void setup(CameraBoardSocket socket, bool temperature, bool color, bool raw, const dai::ThermalConfig& initialConfig);

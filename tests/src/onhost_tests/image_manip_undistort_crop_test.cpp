@@ -1,4 +1,3 @@
-// UndistortOpenCvImpl reuses the map of the frame while a crop moves: the pictures must stay those of cv::initUndistortRectifyMap and cv::remap
 #include <array>
 #include <catch2/catch_all.hpp>
 #include <cmath>
@@ -10,6 +9,9 @@
 #include "depthai/utility/ImageManipImpl.hpp"
 #include "depthai/utility/VectorMemory.hpp"
 #include "depthai/utility/matrixOps.hpp"
+#include "imgproc/Remap.hpp"
+#include "utility/CvMatViews.hpp"
+#include "utility/UndistortMap.hpp"
 
 namespace {
 
@@ -52,16 +54,14 @@ cv::Mat noise(cv::Size size, int type) {
 }
 
 cv::Mat expected(const cv::Mat& src, Matrix k, Matrix newK, const std::vector<float>& distCoeffs, const dai::DistortionRefinement* refinement, cv::Size size) {
-    const cv::Mat cameraMatrix(3, 3, CV_32F, k.data());
-    cv::Mat mapX, mapY, map1, map2, dst;
-    if(refinement != nullptr) {
-        cv::initUndistortRectifyMap(cameraMatrix, distCoeffs, cv::Mat(), cv::Mat(3, 3, CV_32F, newK.data()), size, CV_32FC1, mapX, mapY);
-        dai::impl::refineMaps(*refinement, dai::matrix::cvMatToMatrix3x3(cameraMatrix), mapX, mapY);
-        cv::convertMaps(mapX, mapY, map1, map2, CV_16SC2);
-    } else {
-        cv::initUndistortRectifyMap(cameraMatrix, distCoeffs, cv::Mat(), cv::Mat(3, 3, CV_32F, newK.data()), size, CV_16SC2, map1, map2);
-    }
-    cv::remap(src, dst, map1, map2, cv::INTER_LINEAR, cv::BORDER_CONSTANT, src.channels() == 2 ? cv::Scalar(127, 127) : cv::Scalar(0));
+    dai::imgproc::FixedMap map({size.width, size.height});
+    dai::impl::initUndistortMap(dai::impl::undistortParams(k, newK, distCoeffs, 1.f), refinement, map.xy(), map.frac());
+    cv::Mat dst(size, src.type());
+    dai::imgproc::remapLinear(dai::utility::constView(src),
+                              dai::utility::mutableView(dst),
+                              map.view(),
+                              dai::imgproc::Border::Constant,
+                              src.channels() == 2 ? dai::imgproc::BorderValue{127, 127} : dai::imgproc::BorderValue{});
     return dst;
 }
 

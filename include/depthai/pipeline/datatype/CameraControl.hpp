@@ -1,7 +1,6 @@
 #pragma once
 
 #include <chrono>
-#include <unordered_map>
 #include <vector>
 
 #include "depthai/common/ImgTransformations.hpp"
@@ -47,76 +46,58 @@ class CameraControl : public Buffer {
                         * [3] frame duration [us]
                         */
         AE_AUTO = 7,
-        AWB_MODE = 8,                  /* [1] awb_mode: AutoWhiteBalanceMode
-                                        */
-        SCENE_MODE = 9,                /* [1] scene_mode: SceneMode
-                                        */
-        ANTIBANDING_MODE = 10,         /* [1] antibanding_mode: AntiBandingMode
-                                        */
-        EXPOSURE_COMPENSATION = 11,    /* [1] value
-                                        */
-        AE_LOCK = 13,                  /* [1] ae_lock_mode: bool
-                                        */
-        AE_TARGET_FPS_RANGE = 14,      /* [1] min_fps
-                                        * [2] max_fps
-                                        */
-        AWB_LOCK = 16,                 /* [1] awb_lock_mode: bool
-                                        */
-        CAPTURE_INTENT = 17,           /* [1] capture_intent_mode: CaptureIntent
-                                        */
-        CONTROL_MODE = 18,             /* [1] control_mode: ControlMode
-                                        */
-        FRAME_DURATION = 21,           /* [1] frame_duration
-                                        */
-        SENSITIVITY = 23,              /* [1] iso_val
-                                        */
-        EFFECT_MODE = 24,              /* [1] effect_mode: EffectMode
-                                        */
-        AF_MODE = 26,                  /* [1] af_mode: AutoFocusMode
-                                        */
-        NOISE_REDUCTION_STRENGTH = 27, /* [1] value
-                                        */
-        SATURATION = 28,               /* [1] value
-                                        */
-        BRIGHTNESS = 31,               /* [1] value
-                                        */
-        STREAM_FORMAT = 33,            /* [1] format
-                                        */
-        RESOLUTION = 34,               /* [1] width
-                                        * [2] height
-                                        */
-        SHARPNESS = 35,                /* [1] value
-                                        */
-        CUSTOM_USECASE = 40,           /* [1] value
-                                        */
-        CUSTOM_CAPT_MODE = 41,         /* [1] value
-                                        */
-        CUSTOM_EXP_BRACKETS = 42,      /* [1] val1
-                                        * [2] val2
-                                        * [3] val3
-                                        */
-        CUSTOM_CAPTURE = 43,           /* [1] value
-                                        */
-        CONTRAST = 44,                 /* [1] value
-                                        */
-        AE_REGION = 45,                /* [1] x
-                                        * [2] y
-                                        * [3] width
-                                        * [4] height
-                                        * [5] priority
-                                        */
-        AF_REGION = 46,                /* [1] x
-                                        * [2] y
-                                        * [3] width
-                                        * [4] height
-                                        * [5] priority
-                                        */
-        LUMA_DENOISE = 47,             /* [1] value
-                                        */
-        CHROMA_DENOISE = 48,           /* [1] value
-                                        */
-        WB_COLOR_TEMP = 49,            /* [1] value
-                                        */
+        AWB_MODE = 8,          /* [1] awb_mode: AutoWhiteBalanceMode
+                                */
+        SCENE_MODE = 9,        /* [1] scene_mode: SceneMode
+                                */
+        ANTIBANDING_MODE = 10, /* [1] antibanding_mode: AntiBandingMode
+                                */
+        EXPOSURE_COMPENSATION = 11,
+        AE_LOCK = 13,             /* [1] ae_lock_mode: bool
+                                   */
+        AE_TARGET_FPS_RANGE = 14, /* [1] min_fps
+                                   * [2] max_fps
+                                   */
+        AWB_LOCK = 16,            /* [1] awb_lock_mode: bool
+                                   */
+        CAPTURE_INTENT = 17,      /* [1] capture_intent_mode: CaptureIntent
+                                   */
+        CONTROL_MODE = 18,        /* [1] control_mode: ControlMode
+                                   */
+        FRAME_DURATION = 21,
+        SENSITIVITY = 23,
+        EFFECT_MODE = 24, /* [1] effect_mode: EffectMode
+                           */
+        AF_MODE = 26,     /* [1] af_mode: AutoFocusMode
+                           */
+        NOISE_REDUCTION_STRENGTH = 27,
+        SATURATION = 28,
+        BRIGHTNESS = 31,
+        STREAM_FORMAT = 33,
+        RESOLUTION = 34, /* [1] width
+                          * [2] height
+                          */
+        SHARPNESS = 35,
+        CUSTOM_USECASE = 40,
+        CUSTOM_CAPT_MODE = 41,
+        CUSTOM_EXP_BRACKETS = 42,
+        CUSTOM_CAPTURE = 43,
+        CONTRAST = 44,
+        AE_REGION = 45, /* [1] x
+                         * [2] y
+                         * [3] width
+                         * [4] height
+                         * [5] priority
+                         */
+        AF_REGION = 46, /* [1] x
+                         * [2] y
+                         * [3] width
+                         * [4] height
+                         * [5] priority
+                         */
+        LUMA_DENOISE = 47,
+        CHROMA_DENOISE = 48,
+        WB_COLOR_TEMP = 49,
         EXTERNAL_TRIGGER = 50,
         AF_LENS_RANGE = 51,
         FRAME_SYNC = 52,

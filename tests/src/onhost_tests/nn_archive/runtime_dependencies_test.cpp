@@ -140,7 +140,6 @@ TEST_CASE("NNArchive sends the registration and DSP libraries as pipeline assets
     SECTION("Setting the archive again leaves one copy of each library") {
         network->setNNArchive(archive);
         checkConfigured();
-        // The argument may be the stored archive itself.
         network->setNNArchive(network->getNNArchive()->get());
         checkConfigured();
     }
@@ -215,7 +214,6 @@ TEST_CASE("A UDO package needs a DSP implementation") {
     auto network = dai::node::NeuralNetwork::create(std::shared_ptr<dai::Device>{});
     network->setOtherModelFormat(std::vector<uint8_t>{1, 2, 3});
     REQUIRE_THROWS_WITH(network->setNNArchive(archive), ContainsSubstring("has no implementation for the SNPE DSP runtime"));
-    // A rejected archive changes nothing.
     REQUIRE_FALSE(network->getNNArchive().has_value());
     REQUIRE(assetKeys(*network) == std::set<std::string>{"__model"});
     REQUIRE(network->getAssetManager().get("__model")->getData() == std::vector<uint8_t>{1, 2, 3});
@@ -245,7 +243,6 @@ TEST_CASE("Detection networks keep their parser settings when the network reject
     const auto check = [&](const auto& network) {
         network->setNNArchive(accepted);
         REQUIRE_THROWS_WITH(network->setNNArchive(rejected), ContainsSubstring("has no implementation for the SNPE DSP runtime"));
-        // The parser must not keep the classes, thresholds or config of the rejected archive.
         REQUIRE(network->getClasses().value_or(std::vector<std::string>{}) == std::vector<std::string>{"person"});
         REQUIRE(network->getConfidenceThreshold() == 0.25f);
         REQUIRE(network->detectionParser->getIouThreshold() == 0.25f);
@@ -271,7 +268,6 @@ TEST_CASE("Detection networks keep their model when the parser rejects an archiv
     acceptedFixture.close();
     const dai::NNArchive accepted(acceptedFixture.path);
 
-    // The network accepts both archives: they have no runtime dependencies.
     auto rejectedConfig = config(nullptr);
     std::string expectedError;
     SECTION("no heads") {
@@ -291,10 +287,8 @@ TEST_CASE("Detection networks keep their model when the parser rejects an archiv
         network->setNNArchive(accepted);
         const auto parserProperties = network->detectionParser->properties.parser;
         REQUIRE_THROWS_WITH(network->setNNArchive(rejected), ContainsSubstring(expectedError));
-        // The network must keep the accepted model and its UDO libraries.
         REQUIRE(network->neuralNetwork->properties.udoPackages.size() == 1);
         REQUIRE(assetKeys(*network->neuralNetwork).count(std::string("__udo/") + REGISTRATION) == 1);
-        // The parser must keep its settings and config.
         REQUIRE(network->getClasses().value_or(std::vector<std::string>{}) == std::vector<std::string>{"person"});
         REQUIRE(network->getConfidenceThreshold() == 0.25f);
         REQUIRE(network->detectionParser->properties.parser.nnFamily == parserProperties.nnFamily);
@@ -375,8 +369,8 @@ TEST_CASE("Runtime dependency paths follow the luxonis-ml rules") {
                                                     "//server/share/lib.so",
                                                     "C:/lib.so",
                                                     "C:lib.so",
-                                                    "\xC3\xA9:lib.so",              // é:lib.so, a drive with a two-byte character
-                                                    "\xE2\x82\xAC:runtime/lib.so",  // €:, three bytes
+                                                    "\xC3\xA9:lib.so",
+                                                    "\xE2\x82\xAC:runtime/lib.so",
                                                     "a\\lib.so",
                                                     "./lib.so",
                                                     "a/./lib.so",
@@ -451,14 +445,12 @@ TEST_CASE("NeuralNetwork accepts runtime dependencies only with a DLC model") {
     fixture.add("model.onnx", "onnx");
     fixture.addLibraries();
     fixture.close();
-    // The archive can still be opened and inspected, as before runtime dependencies were supported.
     const dai::NNArchive archive(fixture.path);
     REQUIRE(archive.getRuntimeLibraries().size() == 3);
     auto network = dai::node::NeuralNetwork::create(std::shared_ptr<dai::Device>{});
     network->setOtherModelFormat(std::vector<uint8_t>{1, 2, 3});
     REQUIRE_THROWS_WITH(network->setNNArchive(archive), ContainsSubstring("require an RVC4 SNPE DLC model"));
     REQUIRE_THROWS_WITH(network->setNNArchive(archive, 8), ContainsSubstring("require an RVC4 SNPE DLC model"));
-    // A rejected archive changes nothing.
     REQUIRE_FALSE(network->getNNArchive().has_value());
     REQUIRE(assetKeys(*network) == std::set<std::string>{"__model"});
     REQUIRE(network->getAssetManager().get("__model")->getData() == std::vector<uint8_t>{1, 2, 3});

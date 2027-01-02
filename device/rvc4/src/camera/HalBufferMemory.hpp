@@ -96,5 +96,3 @@ class HalBufferMemory : public Memory {
 
 }  // namespace gate
 }  // namespace dai
-
-#undef DEBUG

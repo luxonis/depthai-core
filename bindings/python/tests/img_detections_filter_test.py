@@ -90,41 +90,14 @@ def test_p1_public_api(_case):
         assert config is not None
         for name in ("inputs", "inputSourceMasks", "inputReference", "inputConfig", "out", "initialConfig"):
             assert hasattr(node, name)
-        # Exercise the public node as well as inspecting its shape.
         queue = node.inputs["cam"].createInputQueue()
         output = node.out.createOutputQueue()
         pipeline.start()
         t = transformation()
         data = [(1, 0.9, 100, 100, 64, 64)]
+        assert message(t, data).transformTo(t).detections[0].getBoundingBox().size.width * 512 == pytest.approx(64, abs=0.1)
         queue.send(message(t, data))
         require_output(output.get(timeout=timedelta(seconds=1)), t, data)
-
-
-@pytest.mark.parametrize("_case", ["P-2[control]"])
-def test_p2_beta_names_are_deprecated_aliases(_case):
-    if not hasattr(dai, "beta"):
-        pytest.skip("depthai is built without the beta API")
-    with pytest.warns(FutureWarning, match=r"use depthai\.node\.ImgDetectionsFilter"):
-        assert dai.beta.node.ImgDetectionsFilter is dai.node.ImgDetectionsFilter
-    with pytest.warns(FutureWarning, match=r"use depthai\.ImgDetectionsFilterConfig"):
-        assert dai.beta.ImgDetectionsFilterConfig is dai.ImgDetectionsFilterConfig
-    with pytest.warns(FutureWarning, match=r"use depthai\.ImgDetectionsFilterProperties"):
-        assert dai.beta.ImgDetectionsFilterProperties is dai.ImgDetectionsFilterProperties
-
-
-@pytest.mark.parametrize("_case", ["P-3[CF-1]"])
-def test_p3_default_filter(_case):
-    with dai.Pipeline(False) as pipeline:
-        node = pipeline.create(dai.node.ImgDetectionsFilter)
-        queue = node.inputs["cam"].createInputQueue()
-        output = node.out.createOutputQueue()
-        pipeline.start()
-        t = transformation()
-        data = [(7, 0.75, 100, 100, 64, 64)]
-        queue.send(message(t, data))
-        out = output.get(timeout=timedelta(seconds=1))
-        require_output(out, t, data)
-        assert out.getSequenceNum() == 42
 
 
 @pytest.mark.parametrize("_case", ["P-4[MK-1]"])

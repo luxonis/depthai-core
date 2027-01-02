@@ -39,18 +39,10 @@ def run_child(body):
     return result.stdout
 
 
-def test_remote_connection_drops_topic_with_queued_message():
-    run_child('''
-    queue.send(dai.ImgFrame())
-    visualizer = None
-    queue = None
-    ''')
-
-
-def test_remote_connection_drops_topic_while_python_override_runs():
-    run_child('''
-    queue.send(PyFrame())
-    assert override_entered.wait(5)
+@pytest.mark.parametrize("send", ["queue.send(dai.ImgFrame())", "queue.send(PyFrame()); assert override_entered.wait(5)"])
+def test_remote_connection_drops_topic_while_python_override_runs(send):
+    run_child(f'''
+    {send}
     visualizer = None
     queue = None
     ''')
