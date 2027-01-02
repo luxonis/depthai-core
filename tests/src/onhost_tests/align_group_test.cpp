@@ -98,7 +98,7 @@ TEST_CASE("Align MessageGroup preserves registered colors, depth and metadata", 
     CHECK(passthrough->get<dai::MessageGroup>(std::chrono::seconds(5), timedOut) == group);
     REQUIRE_FALSE(timedOut);
 
-    reference->send(frame(dai::ImgFrame::Type::GRAY8, source, std::vector<uint8_t>(81)));
+    align->inputAlignTo.send(frame(dai::ImgFrame::Type::GRAY8, source, std::vector<uint8_t>(81)));
     input->send(frame(dai::ImgFrame::Type::GRAY8, source, gray));
     auto single = output->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
     REQUIRE_FALSE(timedOut);
