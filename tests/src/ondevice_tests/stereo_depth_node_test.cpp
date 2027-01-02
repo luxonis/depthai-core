@@ -58,6 +58,35 @@ void testStereoDepthPreset(dai::node::StereoDepth::PresetMode preset, dai::Proce
     }
 }
 
+TEST_CASE("A StereoDepth preset gives the same settings after each other preset") {
+    using Preset = dai::node::StereoDepth::PresetMode;
+    const auto presets = {
+        Preset::FAST_ACCURACY, Preset::FAST_DENSITY, Preset::DEFAULT, Preset::FACE, Preset::HIGH_DETAIL, Preset::ROBOTICS, Preset::DENSITY, Preset::ACCURACY};
+    dai::Pipeline p;
+    const auto settingsAfter = [&](const std::vector<Preset>& calls) {
+        auto stereo = p.create<dai::node::StereoDepth>();
+        auto& config = *stereo->initialConfig;
+        config.setDepthAlign(dai::StereoDepthConfig::AlgorithmControl::DepthAlign::CENTER);
+        config.postProcessing.temporalFilter.persistencyMode = dai::filters::params::TemporalFilter::PersistencyMode::VALID_8_OUT_OF_8;
+        config.postProcessing.holeFilling.invalidateDisparities = false;
+        config.costAggregation.p2Config.enableAdaptive = false;
+        for(const auto preset : calls) stereo->setDefaultProfilePreset(preset);
+        CHECK(config.algorithmControl.depthAlign == dai::StereoDepthConfig::AlgorithmControl::DepthAlign::CENTER);
+        CHECK(config.postProcessing.temporalFilter.persistencyMode == dai::filters::params::TemporalFilter::PersistencyMode::VALID_8_OUT_OF_8);
+        CHECK_FALSE(config.postProcessing.holeFilling.invalidateDisparities);
+        CHECK_FALSE(config.costAggregation.p2Config.enableAdaptive);
+        stereo->properties.initialConfig = *stereo->initialConfig;
+        return nlohmann::json(stereo->properties);
+    };
+    for(const auto preset : presets) {
+        const auto alone = settingsAfter({preset});
+        for(const auto earlier : presets) {
+            CAPTURE(earlier, preset);
+            CHECK(nlohmann::json::diff(alone, settingsAfter({earlier, preset})) == nlohmann::json::array());
+        }
+    }
+}
+
 TEST_CASE("Test StereoDepth node ACCURACY preset") {
     testStereoDepthPreset(dai::node::StereoDepth::PresetMode::ACCURACY);
 }
