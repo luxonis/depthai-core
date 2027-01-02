@@ -9,7 +9,8 @@ static void check(const std::vector<std::string>& outputs,
                   const std::function<void(Node&)>& layers,
                   const std::function<void(Node&)>& values = {},
                   const std::function<void(Node&)>& size = {}) {
-    static_assert(std::is_base_of_v<dai::beta::BetaNode, Node>, "It moves the parser to the host of an RVC2 camera");
+    static_assert(std::is_base_of_v<dai::beta::BetaNode, Node> || std::is_same_v<Node, dai::node::SCRFDParser>,
+                  "It moves the parser to the host of an RVC2 camera");
     INFO(Node::NAME);
     dai::Pipeline p(false);
     const auto wire = [&p](const Node& n) { return p.getPipelineSchema().nodes.at(n.id).properties; };
@@ -58,14 +59,14 @@ static void check(const std::vector<std::string>& outputs,
         CHECK_THROWS_AS(p.create<Node>()->setNNArchiveHead(bad), std::runtime_error);
     };
     if(outputs.size() <= 3
-       && !std::is_same_v<Node, node::PPTextDetectionParser> && !std::is_same_v<Node, node::FastSAMParser> && !std::is_same_v<Node, node::SCRFDParser>) {
+       && !std::is_same_v<Node, node::PPTextDetectionParser> && !std::is_same_v<Node, node::FastSAMParser> && !std::is_same_v<Node, dai::node::SCRFDParser>) {
         auto more = outputs;
         more.insert(more.end(), {"more", "more2"});
         refusesHead(more, metadata);
         if(!std::is_same_v<Node, node::RFDETRParser> && !std::is_same_v<Node, node::YuNetParser>)
             refusesHead(outputs, metadata, true), refusesHead({}, metadata);
     }
-    if(std::is_same_v<Node, node::SCRFDParser>)
+    if(std::is_same_v<Node, dai::node::SCRFDParser>)
         for(const auto& names : {std::vector<std::string>{"score_8", "bbox_8"}, {"score_8", "kps_8"}, {"bbox_8", "kps_8"}}) refusesHead(names, metadata);
     const std::set<std::string> common{"classes", "n_classes", "is_softmax", "conf_threshold", "iou_threshold", "max_det", "n_keypoints"};
     for(const auto& [key, good] : metadata.items())  // The archive reader reads the common keys, the parser reads the others
@@ -181,7 +182,7 @@ TEST_CASE("the head of a parser in an NN archive gives the same settings as the 
         [](auto& n) { n.setOutputLayerNames({"a", "b"}); },
         [&](auto& n) { n.setConfidenceThreshold(.25f), n.setMaxDetections(5), n.setMaskConfidence(.75f), n.setLabelNames(names); },
         size);
-    check<node::SCRFDParser>(
+    check<dai::node::SCRFDParser>(
         {"score_8", "bbox_8", "kps_8"},
         {{"conf_threshold", .25}, {"iou_threshold", .125}, {"max_det", 5}, {"feat_stride_fpn", {8}}, {"num_anchors", 3}, {"classes", labels}},
         [](auto& n) { n.setOutputLayerNames({"score_8", "bbox_8", "kps_8"}); },
@@ -258,7 +259,8 @@ static void checkDomain(const char* setting, Set set, const std::vector<T>& vali
         CHECK(wire() == last);
     }
 }
-#define CHECK_DOMAIN(parser, setting, ...) checkDomain<node::parser##Parser>(#setting, &node::parser##Parser::set##setting, __VA_ARGS__)
+#define CHECK_DOMAIN_OF(Node, setting, ...) checkDomain<Node>(#setting, &Node::set##setting, __VA_ARGS__)
+#define CHECK_DOMAIN(parser, setting, ...) CHECK_DOMAIN_OF(node::parser##Parser, setting, __VA_ARGS__)
 TEST_CASE("a setter of a parser accepts the limits of its domain and refuses the values outside") {
     using Ints = std::vector<int>;
     using Longs = std::vector<int64_t>;
@@ -277,8 +279,8 @@ TEST_CASE("a setter of a parser accepts the limits of its domain and refuses the
     CHECK_DOMAIN(PPTextDetection, MaskThreshold, limits, outside);
     CHECK_DOMAIN(RFDETR, ConfidenceThreshold, limits, outside);
     CHECK_DOMAIN(RFDETR, MaskConfidence, limits, outside);
-    CHECK_DOMAIN(SCRFD, ConfidenceThreshold, limits, outside);
-    CHECK_DOMAIN(SCRFD, IouThreshold, limits, outside);
+    CHECK_DOMAIN_OF(dai::node::SCRFDParser, ConfidenceThreshold, limits, outside);
+    CHECK_DOMAIN_OF(dai::node::SCRFDParser, IouThreshold, limits, outside);
     CHECK_DOMAIN(YuNet, ConfidenceThreshold, limits, outside);
     CHECK_DOMAIN(YuNet, IouThreshold, limits, outside);
 
@@ -286,7 +288,7 @@ TEST_CASE("a setter of a parser accepts the limits of its domain and refuses the
     CHECK_DOMAIN(LaneDetection, InputSize, sizes, noSizes);
     CHECK_DOMAIN(MLSD, InputSize, sizes, noSizes);
     CHECK_DOMAIN(RFDETR, InputSize, sizes, noSizes);
-    CHECK_DOMAIN(SCRFD, InputSize, sizes, noSizes);
+    CHECK_DOMAIN_OF(dai::node::SCRFDParser, InputSize, sizes, noSizes);
     CHECK_DOMAIN(YuNet, InputSize, sizes, noSizes);
     CHECK_DOMAIN(XFeatMono, InputSize, sizes, noSizes);
     CHECK_DOMAIN(XFeatMono, OriginalSize, sizes, noSizes);
@@ -300,7 +302,7 @@ TEST_CASE("a setter of a parser accepts the limits of its domain and refuses the
     CHECK_DOMAIN(MPPalmDetection, MaxDetections, counts, noCounts);
     CHECK_DOMAIN(PPTextDetection, MaxDetections, counts, noCounts);
     CHECK_DOMAIN(RFDETR, MaxDetections, counts, noCounts);
-    CHECK_DOMAIN(SCRFD, MaxDetections, counts, noCounts);
+    CHECK_DOMAIN_OF(dai::node::SCRFDParser, MaxDetections, counts, noCounts);
     CHECK_DOMAIN(YuNet, MaxDetections, Ints{1, 0, -1}, Ints{});
     CHECK_DOMAIN(XFeatMono, MaxKeypoints, counts, noCounts);
     CHECK_DOMAIN(XFeatStereo, MaxKeypoints, counts, noCounts);
@@ -313,7 +315,7 @@ TEST_CASE("a setter of a parser accepts the limits of its domain and refuses the
     CHECK_DOMAIN(Keypoint, ScaleFactor, Floats{2, 1e-30f}, Floats{0, -1, NAN});
     CHECK_DOMAIN(MLSD, DistanceThreshold, Floats{1, 0}, Floats{-1e-45f, NAN});
     CHECK_DOMAIN(LaneDetection, RowAnchors, std::vector<Longs>{{5, 9}}, std::vector<Longs>{{}});
-    CHECK_DOMAIN(SCRFD, FeatStrideFPN, std::vector<Longs>{{4, 64}, {1}}, std::vector<Longs>{{8, 0}, {-8}});
+    CHECK_DOMAIN_OF(dai::node::SCRFDParser, FeatStrideFPN, std::vector<Longs>{{4, 64}, {1}}, std::vector<Longs>{{8, 0}, {-8}});
     CHECK_DOMAIN(ClassificationSequence, IgnoredIndexes, std::vector<Ints>{{3, 0}, {}}, std::vector<Ints>{{-1}, {2, -5}});
     using Names = std::vector<std::string>;
     CHECK_DOMAIN(MPPalmDetection, OutputLayerNames, std::vector<Names>{{"a", "b"}}, std::vector<Names>{{"a"}, {"a", "b", "c"}});

@@ -10,8 +10,8 @@
 
 #include "beta/utilities/Detection/DetectionUtils.hpp"
 #include "beta/utilities/Detection/MaskUtils.hpp"
-#include "beta/utilities/MLSD/MLSDUtils.hpp"
 #include "utility/ErrorMacros.hpp"
+#include "utility/NumpyArgsort.hpp"
 
 namespace dai {
 namespace beta {
@@ -94,7 +94,7 @@ RfDetrDetections computeRfDetrDetections(const ClassificationUtils::ShapedTensor
         labels[query] = maxIndex;
     }
 
-    auto sortedIdx = MLSDUtils::argsortAscending(scores);  // As np.argsort(scores)[::-1], numpy tie order included
+    auto sortedIdx = utility::argsortAscending(scores);  // As np.argsort(scores)[::-1], numpy tie order included
     std::reverse(sortedIdx.begin(), sortedIdx.end());
 
     const auto maxDet = static_cast<std::size_t>(maxDetections);

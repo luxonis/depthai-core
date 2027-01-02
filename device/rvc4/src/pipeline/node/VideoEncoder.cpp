@@ -318,6 +318,9 @@ void VideoEncoder::run() {
             auto blockEvent = this->inputBlockEvent();
             inputFrame = input.get<dai::ImgFrame>();
         }
+        if(!inputFrame || !inputFrame->data) {
+            throw std::runtime_error("VideoEncoder received an empty frame");
+        }
         auto tGotInput = std::chrono::steady_clock::now();
         this->pipelineEventDispatcher->startTrackedEvent(PipelineEvent::Type::LOOP, "_mainLoop", inputFrame->getSequenceNum(), startTs);
         auto tProcessed = std::chrono::steady_clock::now();
@@ -344,9 +347,6 @@ void VideoEncoder::run() {
             }
             sendEncodedMemory(*inputFrame, std::move(encodedData));
         } else {
-            if(!inputFrame || !inputFrame->data) {
-                throw std::runtime_error("VideoEncoder received an empty frame");
-            }
             auto passthroughMessage = PassthroughMessage();
             if(!first_frame) {
                 first_frame = true;

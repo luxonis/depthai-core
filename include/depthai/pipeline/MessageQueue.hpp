@@ -32,13 +32,13 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
     LockingQueue<std::shared_ptr<ADatatype>> queue;
     std::string name;
 
-    std::mutex notifierMtx;
+    mutable std::mutex notifierMtx;
     std::unordered_map<CallbackId, std::shared_ptr<utility::WaitAnyNotifier>> notifiers;
     CallbackId uniqueNotifierId{0};
 
    public:
     using Callback = std::function<void(std::string, std::shared_ptr<ADatatype>)>;
-    std::recursive_mutex callbacksMtx;                                          // Only public for the Python bindings
+    mutable std::recursive_mutex callbacksMtx;                                  // Only public for the Python bindings
     std::unordered_map<CallbackId, std::shared_ptr<const Callback>> callbacks;  // Only public for the Python bindings
     CallbackId uniqueCallbackId{0};
 
@@ -57,43 +57,10 @@ class MessageQueue : public std::enable_shared_from_this<MessageQueue> {
                           bool blocking = true,
                           utility::PipelineEventDispatcherInterface* pipelineEventDispatcher = nullptr);
 
-    MessageQueue(const MessageQueue& c)
-        : enable_shared_from_this(c),
-          queue(c.queue),
-          name(c.name),
-          callbacks(c.callbacks),
-          uniqueCallbackId(c.uniqueCallbackId),
-          pipelineEventDispatcher(c.pipelineEventDispatcher){};
-    MessageQueue(MessageQueue&& m) noexcept
-        : enable_shared_from_this(m),
-          queue(std::move(m.queue)),
-          name(std::move(m.name)),
-          callbacks(std::move(m.callbacks)),
-          uniqueCallbackId(m.uniqueCallbackId),
-          pipelineEventDispatcher(m.pipelineEventDispatcher){};
-
-    MessageQueue& operator=(const MessageQueue& c) {
-        if(this == &c) {
-            return *this;
-        }
-        queue = c.queue;
-        name = c.name;
-        callbacks = c.callbacks;
-        uniqueCallbackId = c.uniqueCallbackId;
-        pipelineEventDispatcher = c.pipelineEventDispatcher;
-        return *this;
-    }
-
-    MessageQueue& operator=(MessageQueue&& m) noexcept {
-        queue = std::move(m.queue);
-        name = std::move(m.name);
-        callbacks = std::move(m.callbacks);
-        notifiers = std::move(m.notifiers);
-        uniqueCallbackId = m.uniqueCallbackId;
-        uniqueNotifierId = m.uniqueNotifierId;
-        pipelineEventDispatcher = m.pipelineEventDispatcher;
-        return *this;
-    }
+    MessageQueue(const MessageQueue& c);
+    MessageQueue(MessageQueue&& m) noexcept;
+    MessageQueue& operator=(const MessageQueue& c);
+    MessageQueue& operator=(MessageQueue&& m) noexcept;
 
     /**
      * Blocks until any of the queues contains a message, all queues are closed, or the timeout expires

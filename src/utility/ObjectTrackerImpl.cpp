@@ -1678,7 +1678,7 @@ void OCSTracker::track(const ImgFrame& frame) {
 }
 void OCSTracker::configure(const ObjectTrackerConfig& config) {
     if(!this->state) {
-        throw std::runtime_error("OCSTracker is not initialized. Call init() first.");
+        return;
     }
     this->state->remove_tracklets(config.trackletIdsToRemove);
 }

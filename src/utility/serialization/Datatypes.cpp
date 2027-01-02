@@ -36,6 +36,7 @@
 #include "depthai/pipeline/datatype/PointCloudConfig.hpp"
 #include "depthai/pipeline/datatype/PointCloudData.hpp"
 #include "depthai/pipeline/datatype/RGBDData.hpp"
+#include "depthai/pipeline/datatype/SCRFDParserConfig.hpp"
 #include "depthai/pipeline/datatype/SegmentationMask.hpp"
 #include "depthai/pipeline/datatype/SegmentationParserConfig.hpp"
 #include "depthai/pipeline/datatype/SpatialImgDetections.hpp"
@@ -152,6 +153,7 @@ DEPTHAI_SERIALIZE_DEFINE(PipelineState)
 DEPTHAI_SERIALIZE_DEFINE(PointCloudConfig)
 DEPTHAI_SERIALIZE_DEFINE(PointCloudData)
 DEPTHAI_SERIALIZE_DEFINE(RGBDData)
+DEPTHAI_SERIALIZE_DEFINE(SCRFDParserConfig)
 DEPTHAI_SERIALIZE_DEFINE(SegmentationMask)
 DEPTHAI_SERIALIZE_DEFINE(SegmentationParserConfig)
 DEPTHAI_SERIALIZE_DEFINE(SpatialImgDetection)

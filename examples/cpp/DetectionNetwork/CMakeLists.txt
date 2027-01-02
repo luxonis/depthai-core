@@ -26,3 +26,6 @@ dai_set_example_test_labels(detection_and_segmentation rvc2_all rvc4 ci_weekly)
 
 dai_add_example(detection_and_keypoints detection_and_keypoints.cpp ON OFF)
 dai_set_example_test_labels(detection_and_keypoints rvc2_all rvc4 ci)
+
+dai_add_example(scrfd_parser scrfd_parser.cpp ON OFF)
+dai_set_example_test_labels(scrfd_parser ondevice rvc2_all rvc4 ci_weekly)

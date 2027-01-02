@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -38,11 +39,13 @@ std::vector<std::array<double, 2>> refinePixels(const DistortionRefinement& refi
 
 class ImageRefinementLookup {
    public:
-    explicit ImageRefinementLookup(std::function<std::optional<EepromData>()> readCalibration);
+    ImageRefinementLookup(std::function<std::optional<EepromData>()> readCalibration, std::function<uint32_t()> readEepromId);
     std::shared_ptr<const DistortionRefinement> find(CameraBoardSocket socket, const std::vector<float>& imageDistortion);
 
    private:
     std::function<std::optional<EepromData>()> readCalibration;
+    std::function<uint32_t()> readEepromId;
+    std::optional<uint32_t> lastEepromId;
     std::optional<CameraBoardSocket> lastSocket;
     std::vector<float> lastDistortion;
     std::shared_ptr<const DistortionRefinement> refinement;

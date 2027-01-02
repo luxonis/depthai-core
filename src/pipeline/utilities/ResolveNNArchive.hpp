@@ -17,9 +17,7 @@
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
-namespace beta {
-namespace node {
-namespace detail {
+namespace utilities {
 
 using ParserModel = std::variant<NNModelDescription, NNArchive, std::string>;
 
@@ -72,7 +70,5 @@ inline const nn_archive::v1::Head& findSingleHead(const NNArchiveVersionedConfig
     return *matchedHead;
 }
 
-}  // namespace detail
-}  // namespace node
-}  // namespace beta
+}  // namespace utilities
 }  // namespace dai

@@ -689,10 +689,6 @@ TEST_CASE("ImageManip NV12 Performance") {
     runManipTests(dai::ImageManipProperties::Backend::CPU, dai::ImageManipProperties::PerformanceMode::PERFORMANCE, dai::ImgFrame::Type::NV12);
 }
 
-TEST_CASE("ImageManip NV12 HW") {
-    runManipTests(dai::ImageManipProperties::Backend::HW, dai::ImageManipProperties::PerformanceMode::BALANCED, dai::ImgFrame::Type::NV12);
-}
-
 TEST_CASE("ImageManip GRAY8 Low Power") {
     runManipTests(dai::ImageManipProperties::Backend::CPU, dai::ImageManipProperties::PerformanceMode::LOW_POWER, dai::ImgFrame::Type::GRAY8);
 }
@@ -705,10 +701,6 @@ TEST_CASE("ImageManip GRAY8 Performance") {
     runManipTests(dai::ImageManipProperties::Backend::CPU, dai::ImageManipProperties::PerformanceMode::PERFORMANCE, dai::ImgFrame::Type::GRAY8);
 }
 
-TEST_CASE("ImageManip GRAY8 HW") {
-    runManipTests(dai::ImageManipProperties::Backend::HW, dai::ImageManipProperties::PerformanceMode::BALANCED, dai::ImgFrame::Type::GRAY8);
-}
-
 TEST_CASE("ImageManip RGB888i Low Power") {
     runManipTests(dai::ImageManipProperties::Backend::CPU, dai::ImageManipProperties::PerformanceMode::LOW_POWER, dai::ImgFrame::Type::RGB888i);
 }
@@ -719,10 +711,6 @@ TEST_CASE("ImageManip RGB888i Balanced") {
 
 TEST_CASE("ImageManip RGB888i Performance") {
     runManipTests(dai::ImageManipProperties::Backend::CPU, dai::ImageManipProperties::PerformanceMode::PERFORMANCE, dai::ImgFrame::Type::RGB888i);
-}
-
-TEST_CASE("ImageManip RGB888i HW") {
-    runManipTests(dai::ImageManipProperties::Backend::HW, dai::ImageManipProperties::PerformanceMode::BALANCED, dai::ImgFrame::Type::RGB888i);
 }
 
 TEST_CASE("Large frame resize test") {

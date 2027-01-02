@@ -34,6 +34,7 @@
 #include "pipeline/Pool.hpp"
 #include "spdlog/spdlog.h"
 #include "utilities/AcceleratorMemory.hpp"
+#include "utilities/WorkerScope.hpp"
 #include "utility/DistortionRefinementUtils.hpp"
 #include "vendor/DeviceError.hpp"
 #include "vendor/dai_device_dsp.h"
@@ -177,7 +178,7 @@ namespace gate {
 
 using namespace std::chrono;
 
-void StereoDepth::_ThreadWarp() {
+void StereoDepth::_ThreadWarp(const WorkerScope& workers) {
     int fps = 30;  // todo
     float syncThresholdMs = 1000.f / fps / 2;
     std::shared_ptr<Pool<ImgFrame>> rectifiedFrameLeftPool, rectifiedFrameRightPool;
@@ -189,7 +190,7 @@ void StereoDepth::_ThreadWarp() {
 
     uint32_t currentEepromId = getParentPipeline().getEepromId();
 
-    while(isRunning() && threadsRunning) {
+    while(isRunning() && !workers.isCancelled()) {
         auto startTs = std::chrono::steady_clock::now();
         auto warpBlock = this->blockEvent(PipelineEvent::Type::CUSTOM, "warp");
 
@@ -346,7 +347,7 @@ void StereoDepth::disparityToDepth(std::shared_ptr<dai::ImgFrame>& disparityFram
     imgproc::disparityToDepth(u16View(*disparityFrame), u16View(*depthFrame), depthTable.data());
 }
 
-void StereoDepth::_ThreadStereo() {
+void StereoDepth::_ThreadStereo(const WorkerScope& workers) {
     auto disparityFramePool = std::make_shared<Pool<ImgFrame>>(std::max(4, properties.numFramesPool), outDisparityFrameSize);
     std::shared_ptr<Pool<ImgFrame>> alignedDisparityFramePool = nullptr;
     std::shared_ptr<Pool<ImgFrame>> disparityDsFramePool =
@@ -392,7 +393,7 @@ void StereoDepth::_ThreadStereo() {
 
     decltype(high_resolution_clock::now()) startTimer, stopTimer;
 
-    while(isRunning() && threadsRunning) {
+    while(isRunning() && !workers.isCancelled()) {
         auto warpBlock = this->blockEvent(PipelineEvent::Type::CUSTOM, "stereo");
 
         WarpOut warpIn;
@@ -930,7 +931,7 @@ std::array<std::array<float, 3>, 3> getIntrinsicsWithCalibrationFallback(
     return intrinsicsFromVec(calib.getCameraIntrinsics(socket, width, height));
 }
 
-void StereoDepth::_ThreadPostProcessing() {
+void StereoDepth::_ThreadPostProcessing(const WorkerScope& workers) {
     auto depthFramePool = std::make_shared<Pool<ImgFrame>>(properties.numFramesPool, outDisparityFrameSize);
     std::shared_ptr<Pool<ImgFrame>> decimatedDisparityFramePool = nullptr;
     std::shared_ptr<Pool<ImgFrame>> medianDisparityFramePool = nullptr;
@@ -952,7 +953,7 @@ void StereoDepth::_ThreadPostProcessing() {
     auto inConfigData = AcceleratorMemory::create(sizeof(StereoDepthDspConfig));
     auto& dspConfig = *reinterpret_cast<StereoDepthDspConfig*>(inConfigData->data());
 
-    while(isRunning() && threadsRunning) {
+    while(isRunning() && !workers.isCancelled()) {
         auto postBlock = this->blockEvent(PipelineEvent::Type::CUSTOM, "postProcessing");
 
         int scaleFactor = 1;
@@ -1770,27 +1771,21 @@ void StereoDepth::run() {
     stereoOut.setMaxSize(queueSize);
     stereoOut.setBlocking(blocking);
 
-    auto runAndCatchExceptions = [this](auto func) {
-        try {
-            (this->*func)();
-        } catch(const dai::MessageQueue::QueueException& e) {
-            logger->debug("Queue closed - {}", e.what());
-        } catch(const std::exception& e) {
+    WorkerScope workers(
+        [this]() {
+            this->warpOut.destruct();
+            this->stereoOut.destruct();
+        },
+        [this](const std::exception& e) {
             logger->error("Node threw exception {}", e.what());
             this->stopPipeline();
-        }
-        this->threadsRunning = false;
-        this->warpOut.destruct();
-        this->stereoOut.destruct();
-    };
+        },
+        [this](const dai::MessageQueue::QueueException& e) { logger->debug("Queue closed - {}", e.what()); });
 
-    std::thread threadWarp(runAndCatchExceptions, &StereoDepth::_ThreadWarp);
-    std::thread threadStereo(runAndCatchExceptions, &StereoDepth::_ThreadStereo);
-    std::thread threadPostProcessing(runAndCatchExceptions, &StereoDepth::_ThreadPostProcessing);
-
-    if(threadWarp.joinable()) threadWarp.join();
-    if(threadStereo.joinable()) threadStereo.join();
-    if(threadPostProcessing.joinable()) threadPostProcessing.join();
+    workers.spawn([this, &workers]() { _ThreadWarp(workers); });
+    workers.spawn([this, &workers]() { _ThreadStereo(workers); });
+    workers.spawn([this, &workers]() { _ThreadPostProcessing(workers); });
+    workers.join();
 
     while(isRunning()) {
         std::this_thread::sleep_for(1s);
@@ -1802,9 +1797,6 @@ void StereoDepth::run() {
     pyrImg.Close();
 
     warp.Close();
-}
-void StereoDepth::stop() {
-    ThreadedNode::stop();
 }
 
 }  // namespace gate
