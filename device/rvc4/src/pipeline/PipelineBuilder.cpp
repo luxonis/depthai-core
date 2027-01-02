@@ -361,6 +361,7 @@ void PipelineBuilder::build(const PipelineSchema& schema, Pipeline& pipeline) {
 
 void PipelineBuilder::start(Pipeline& pipeline) {
     validateFsync1();
+    FsyncController::getInstance().resetPinPolarity();
     pipeline.buildDevice();
     validateFsync2();
 

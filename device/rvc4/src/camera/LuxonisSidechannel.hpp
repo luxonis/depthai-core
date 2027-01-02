@@ -1,11 +1,14 @@
 #pragma once
 
+#include <cstdint>
 #include <iostream>
 #include <mutex>
 #include <optional>
 #include <thread>
 
 #include "luxonis_sidechannel_data.h"
+
+using lux_sc_sensor_get_fsync_falling_edge_fn = int32_t (*)(const uint32_t depthai_socket);  // 1 falling, 0 rising, -1 no sensor
 #include "utilities/ErrorMacros.hpp"
 #include "camera/CameraSingleton.hpp"
 
@@ -22,6 +25,7 @@ class LuxonisSidechannel {
         lux_sc_sensor_get_error_gpio_cb_t sensor_get_error_gpio;
         lux_sc_sensor_err_cb_add_t sensor_err_cb_add;
         lux_sc_sensor_err_cb_rm_t sensor_err_cb_rm;
+        lux_sc_sensor_get_fsync_falling_edge_fn sensor_get_fsync_falling_edge;  // NULL on a CamX without it
     };
 
     operations ops{};

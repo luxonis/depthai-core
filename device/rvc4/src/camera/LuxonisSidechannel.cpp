@@ -84,6 +84,7 @@ LuxonisSidechannel::LuxonisSidechannel(void* camxDlopenHandle) {
         ops.sensor_get_error_gpio = (lux_sc_sensor_get_error_gpio_cb_t)dlsym(camxDlopenHandle, "lux_sc_sensor_get_error_gpio");
         ops.sensor_err_cb_add = (lux_sc_sensor_err_cb_add_t)dlsym(camxDlopenHandle, "lux_sc_sensor_err_cb_add");
         ops.sensor_err_cb_rm = (lux_sc_sensor_err_cb_rm_t)dlsym(camxDlopenHandle, "lux_sc_sensor_err_cb_rm");
+        ops.sensor_get_fsync_falling_edge = (lux_sc_sensor_get_fsync_falling_edge_fn)dlsym(camxDlopenHandle, "lux_sc_sensor_get_fsync_falling_edge");
     } else {
         sidechannelThread = std::thread(&LuxonisSidechannel::listenToLuxonisSidechannel, this);  // Not in the initializer list: thread would start too early
     }
