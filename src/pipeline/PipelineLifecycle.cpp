@@ -144,6 +144,14 @@ void PipelineImpl::start() {
         bool active = true;
         ~StartGuard() {
             if(!active) return;
+            bool startedHost = false;
+            {
+                std::lock_guard<std::mutex> lock(self.lifecycleMtx);
+                startedHost = (self.lifecycleState == LifecycleState::STARTING_HOST);
+            }
+            if(!startedHost) {
+                self.clearFrozenPipelineSchemas();
+            }
             std::lock_guard<std::mutex> lock(self.lifecycleMtx);
             if(self.lifecycleState == LifecycleState::STARTING_DEVICES) {
                 self.lifecycleState = LifecycleState::IDLE;
@@ -181,6 +189,8 @@ void PipelineImpl::start() {
     for(const auto& node : getAllNodes()) {
         node->postBuildStage();
     }
+
+    freezePipelineSchemas();
 
     if(Logging::getInstance().logger.should_log(spdlog::level::debug)) {
         Logging::getInstance().logger.debug("Full schema dump: {}", nlohmann::json(getPipelineSchema(SerializationType::JSON, false)).dump());
@@ -647,6 +657,7 @@ void PipelineImpl::executeStop() {
     struct FinishStop {
         PipelineImpl& self;
         ~FinishStop() {
+            self.clearFrozenPipelineSchemas();
             std::lock_guard<std::mutex> lock(self.lifecycleMtx);
             self.lifecycleState = LifecycleState::IDLE;
             self.coordinatorMode = CoordinatorMode::NONE;
