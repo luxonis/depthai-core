@@ -305,7 +305,6 @@ nlohmann::json ZooManager::fetchModelDownloadLinks() {
 
     cpr::Response response = cpr::Get(cpr::Url{dai::modelzoo::getDownloadEndpoint()}, headers, params);
     if(checkIsErrorHub(response)) {
-        removeModelCacheFolder();
         throw std::runtime_error(generateErrorMessageHub(response));
     }
 
