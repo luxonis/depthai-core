@@ -455,16 +455,6 @@ dai_add_test(nn_archive_runtime_dependencies_test src/onhost_tests/nn_archive/ru
 target_link_libraries(nn_archive_runtime_dependencies_test PRIVATE LibArchive::LibArchive liblzma::liblzma)
 dai_set_test_labels(nn_archive_runtime_dependencies_test onhost ci)
 
-if(DEPTHAI_FETCH_ARTIFACTS)
-    dai_add_test(nn_archive_test src/onhost_tests/nn_archive/nn_archive_test.cpp)
-    target_compile_definitions(nn_archive_test PRIVATE
-        BLOB_ARCHIVE_PATH="${yolo_blob_nnarchive_path}"
-        SUPERBLOB_ARCHIVE_PATH="${yolo_superblob_nnarchive_path}"
-        ONNX_ARCHIVE_PATH="${yolo_onnx_nnarchive_path}"
-    )
-    dai_set_test_labels(nn_archive_test onhost ci)
-endif()
-
 dai_add_test(naming_test src/onhost_tests/naming_test.cpp)
 dai_set_test_labels(naming_test onhost ci)
 
@@ -767,8 +757,25 @@ if(DEPTHAI_ENABLE_CURL)
     set_tests_properties(model_zoo_download_test PROPERTIES FAIL_REGULAR_EXPRESSION "\\[warning\\]")
 endif()
 
-dai_add_test(model_slug_test src/onhost_tests/model_slug_test.cpp)
-dai_set_test_labels(model_slug_test onhost ci)
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    foreach(name model_slug_law_test nn_archive_config_law_test tensor_round_trip_law_test)
+        if(NOT name STREQUAL "tensor_round_trip_law_test" OR DEPTHAI_XTENSOR_SUPPORT)
+            dai_add_test(${name} src/onhost_tests/laws/neural_network/${name}.cpp)
+            dai_set_test_labels(${name} onhost ci)
+        endif()
+    endforeach()
+    target_link_libraries(nn_archive_config_law_test PRIVATE LibArchive::LibArchive liblzma::liblzma)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND DEPTHAI_ENABLE_CURL)
+        foreach(name model_zoo_cache_law_test network_build_law_test)
+            if(NOT name STREQUAL "network_build_law_test" OR DEPTHAI_MERGED_TARGET)
+                dai_add_test(${name} src/onhost_tests/laws/neural_network/${name}.cpp)
+                target_link_libraries(${name} PRIVATE httplib::httplib LibArchive::LibArchive liblzma::liblzma)
+                dai_set_test_labels(${name} onhost ci)
+                set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "DEPTHAI_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/law_cache/${name}")
+            endif()
+        endforeach()
+    endif()
+endif()
 
 dai_add_test(gpu_stereo_node_test src/onhost_tests/pipeline/node/gpu_stereo_node_test.cpp)
 dai_set_test_labels(gpu_stereo_node_test onhost ci)

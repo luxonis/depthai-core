@@ -311,13 +311,6 @@ TEST_CASE("Camera capability build: fields come from the capability, SpatialDete
     }
 }
 
-// | Condition                                             | Result                                                       |
-// |-------------------------------------------------------|--------------------------------------------------------------|
-// | Archive resize_mode is not CROP, STRETCH or LETTERBOX | The archive does not load: Invalid preprocessing resize_mode |
-TEST_CASE("NNArchive does not load an archive with an unsupported resize_mode") {
-    REQUIRE_THROWS_WITH(loadQuasiArchive("quasi.dlc", "FOO"), ContainsSubstring("Invalid preprocessing resize_mode: FOO"));
-}
-
 // Decision matrix: errors
 // | Condition                                                        | Result                                                                        |
 // |------------------------------------------------------------------|-------------------------------------------------------------------------------|
