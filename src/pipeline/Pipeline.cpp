@@ -271,9 +271,25 @@ Node::Id PipelineImpl::getNextUniqueId() {
     return latestId++;
 }
 
-Pipeline::Pipeline(bool createImplicitDevice) : pimpl(std::make_shared<PipelineImpl>(createImplicitDevice)) {}
+struct Pipeline::Owner {
+    std::shared_ptr<PipelineImpl> impl;
 
-Pipeline::Pipeline(std::shared_ptr<Device> device) : pimpl(std::make_shared<PipelineImpl>(device)) {}
+    explicit Owner(std::shared_ptr<PipelineImpl> impl) : impl(std::move(impl)) {}
+
+    ~Owner() {
+        try {
+            impl->shutdown();
+        } catch(const std::exception& ex) {
+            Logging::getInstance().logger.error("Failed to stop pipeline during destruction: {}", ex.what());
+        } catch(...) {
+            Logging::getInstance().logger.error("Failed to stop pipeline during destruction: unknown exception");
+        }
+    }
+};
+
+Pipeline::Pipeline(bool createImplicitDevice) : pimpl(std::make_shared<PipelineImpl>(createImplicitDevice)), owner(std::make_shared<Owner>(pimpl)) {}
+
+Pipeline::Pipeline(std::shared_ptr<Device> device) : pimpl(std::make_shared<PipelineImpl>(std::move(device))), owner(std::make_shared<Owner>(pimpl)) {}
 
 Pipeline::Pipeline(std::shared_ptr<PipelineImpl> pimpl) : pimpl(std::move(pimpl)) {}
 
@@ -1121,8 +1137,11 @@ std::shared_ptr<Device> PipelineImpl::registerDevice(std::shared_ptr<Device> dev
             return device;
         }
     }
-    if(running) {  // Monitor threads read the device set while running, so it must not grow
-        throw std::runtime_error("Cannot add a device to a running pipeline");
+    {
+        std::lock_guard<std::mutex> lock(lifecycleMtx);
+        if(lifecycleState != LifecycleState::IDLE) {
+            throw std::runtime_error("Cannot add a device to a running pipeline");
+        }
     }
     const auto deviceId = device->getDeviceInfo().getDeviceId();
     auto sameId = [&deviceId](const std::shared_ptr<Device>& other) { return other != nullptr && other->getDeviceInfo().getDeviceId() == deviceId; };
@@ -1304,8 +1323,24 @@ void PipelineImpl::add(const std::shared_ptr<Node>& node) {
     nodes.push_back(node);
 }
 
+bool PipelineImpl::isActive() const {
+    std::lock_guard<std::mutex> lock(lifecycleMtx);
+    return (lifecycleState == LifecycleState::RUNNING || lifecycleState == LifecycleState::STARTING_HOST) && !stopRequestedDuringStart;
+}
+
 bool PipelineImpl::isRunning() const {
-    return running;
+    LifecycleState currentState;
+    {
+        std::lock_guard<std::mutex> lock(lifecycleMtx);
+        currentState = lifecycleState;
+    }
+    if(currentState == LifecycleState::RUNNING || currentState == LifecycleState::STARTING_HOST) {
+        return true;
+    }
+    if(currentState == LifecycleState::STOPPING) {
+        return !onHostNodeThread();
+    }
+    return false;
 }
 
 bool PipelineImpl::isBuilt() const {
@@ -1692,11 +1727,40 @@ void PipelineImpl::build() {
 }
 
 void PipelineImpl::start() {
-    DAI_CHECK_V(!running, "Pipeline is already running");
-    joinDevicePipelineMonitor();
-    joinAsyncStop();  // An async stop may still run and takes stateMtx itself: join it before locking
+    {
+        std::unique_lock<std::mutex> lock(lifecycleMtx);
+        lifecycleCv.wait(lock, [this]() {
+            return lifecycleState != LifecycleState::STARTING_DEVICES && lifecycleState != LifecycleState::STARTING_HOST
+                   && lifecycleState != LifecycleState::STOPPING;
+        });
+        DAI_CHECK_V(lifecycleState == LifecycleState::IDLE, "Pipeline is already running");
+        lifecycleState = LifecycleState::STARTING_DEVICES;
+        coordinatorMode = CoordinatorMode::NONE;
+        stopRequestedDuringStart = false;
+    }
+
+    struct StartGuard {
+        PipelineImpl& self;
+        bool active = true;
+        ~StartGuard() {
+            if(!active) return;
+            std::lock_guard<std::mutex> lock(self.lifecycleMtx);
+            if(self.lifecycleState == LifecycleState::STARTING_DEVICES) {
+                self.lifecycleState = LifecycleState::IDLE;
+            } else if(self.lifecycleState == LifecycleState::STARTING_HOST) {
+                self.lifecycleState = LifecycleState::RUNNING;
+            }
+            self.stopRequestedDuringStart = false;
+            self.lifecycleCv.notify_all();
+        }
+    } startGuard{*this};
+
+    joinCoordinator();
     for(const auto& node : getAllNodes()) {
         if(node->runOnHost()) node->wait();
+    }
+    if(tasks.isDestroyed()) {
+        tasks = LockingQueue<std::function<void()>>();
     }
     {
         std::lock_guard<std::mutex> transferLock(recordTransferMtx);
@@ -1704,8 +1768,6 @@ void PipelineImpl::start() {
         holisticRecordPacked = false;
         recordTransferFailed = false;
     }
-    std::lock_guard<std::mutex> lock(stateMtx);
-    // TODO(themarpe) - add mutex and set running up ahead
 
     for(const auto& node : getAllNodes()) {
         if(auto* threaded = dynamic_cast<ThreadedNode*>(node.get())) threaded->pimpl->useProcessLogPool();
@@ -1839,7 +1901,7 @@ void PipelineImpl::start() {
         }
     }
 
-    std::vector<std::shared_ptr<Device>> failedDuringStart;  // A monitor may already have recorded FAILED (pipelinePtr is set first): do not clobber it
+    std::vector<std::shared_ptr<Device>> failedDuringStart;
     {
         std::lock_guard<std::mutex> stateLock(deviceStateMtx);
         for(const auto& device : pipelineDevices) {
@@ -1850,7 +1912,11 @@ void PipelineImpl::start() {
                 failedDuringStart.push_back(device);
             }
         }
-        running = true;  // Set under the snapshot lock: later monitor transitions get the full onDeviceStateChanged handling
+        {
+            std::lock_guard<std::mutex> lifecycleLock(lifecycleMtx);
+            lifecycleState = LifecycleState::STARTING_HOST;
+        }
+        lifecycleCv.notify_all();
     }
 
     for(const auto& device : failedDuringStart) {
@@ -1891,7 +1957,46 @@ void PipelineImpl::start() {
             });
         }
     }
-    startDevicePipelineMonitor();
+    std::vector<std::shared_ptr<Device>> replayDevices;
+    std::vector<std::shared_ptr<Device>> recordDevices;
+    const bool monitorDevices = buildingOnHost && !getAllAssignedDevices().empty();
+    if(monitorDevices) {
+        auto addDevice = [](std::vector<std::shared_ptr<Device>>& target, std::shared_ptr<Device> device) {
+            if(device && std::find(target.begin(), target.end(), device) == target.end()) target.push_back(std::move(device));
+        };
+        for(const auto& node : getAllNodes()) {
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+            if(!node->runOnHost()
+               && (std::dynamic_pointer_cast<node::ReplayVideo>(node) != nullptr || std::dynamic_pointer_cast<node::ReplayMetadataOnly>(node) != nullptr)) {
+                addDevice(replayDevices, getAssignedDevice(node));
+            }
+#endif
+#if defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || defined(DEPTHAI_CORE_RECORD_SUPPORT)
+            if(std::dynamic_pointer_cast<node::RecordVideo>(node) != nullptr) addDevice(recordDevices, getAssignedDevice(node));
+#endif
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(lifecycleMtx);
+        if(stopRequestedDuringStart) {
+            stopRequestedDuringStart = false;
+            lifecycleState = LifecycleState::STOPPING;
+            coordinatorMode = CoordinatorMode::STOPPING;
+            coordinatorThread = std::thread([self = shared_from_this()]() { self->runAsyncStop(); });
+        } else {
+            lifecycleState = LifecycleState::RUNNING;
+            if(monitorDevices) {
+                coordinatorMode = CoordinatorMode::MONITORING;
+                coordinatorThread =
+                    std::thread([self = shared_from_this(), replayDevices = std::move(replayDevices), recordDevices = std::move(recordDevices)]() mutable {
+                        self->runDeviceMonitor(std::move(replayDevices), std::move(recordDevices));
+                    });
+            }
+        }
+        startGuard.active = false;
+        lifecycleCv.notify_all();
+    }
 }
 
 void PipelineImpl::mirrorDeviceReplayRunning(bool active) {
@@ -1911,30 +2016,11 @@ void PipelineImpl::mirrorDeviceReplayRunning(bool active) {
 #endif
 }
 
-void PipelineImpl::startDevicePipelineMonitor() {
-    if(!buildingOnHost) return;
-    auto addDevice = [](std::vector<std::shared_ptr<Device>>& devices, std::shared_ptr<Device> device) {
-        if(device && std::find(devices.begin(), devices.end(), device) == devices.end()) devices.push_back(std::move(device));
-    };
-    std::vector<std::shared_ptr<Device>> replayDevices;
-    std::vector<std::shared_ptr<Device>> recordDevices;
-    for(const auto& node : getAllNodes()) {
-#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-        if(!node->runOnHost()
-           && (std::dynamic_pointer_cast<node::ReplayVideo>(node) != nullptr || std::dynamic_pointer_cast<node::ReplayMetadataOnly>(node) != nullptr)) {
-            addDevice(replayDevices, getAssignedDevice(node));
-        }
-#endif
-#if defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || defined(DEPTHAI_CORE_RECORD_SUPPORT)
-        if(std::dynamic_pointer_cast<node::RecordVideo>(node) != nullptr) addDevice(recordDevices, getAssignedDevice(node));
-#endif
-    }
-    if(getAllAssignedDevices().empty()) return;
-
-    std::lock_guard<std::mutex> lock(devicePipelineMonitorMtx);
-    devicePipelineMonitorThread = std::thread([this, replayDevices = std::move(replayDevices), recordDevices = std::move(recordDevices)]() {
+void PipelineImpl::runDeviceMonitor(std::vector<std::shared_ptr<Device>> replayDevices, std::vector<std::shared_ptr<Device>> recordDevices) {
+    bool shouldRunStop = false;
+    {
         auto pipelineStopped = [this](const std::shared_ptr<Device>& device, const char* purpose) {
-            if(!running || stopping) return false;
+            if(!isActive()) return false;
             if(!device || device->isClosed() || device->getDeviceState() != DeviceState::RUNNING) return false;
             try {
                 if(device->isPipelineRunning()) return false;
@@ -1942,13 +2028,28 @@ void PipelineImpl::startDevicePipelineMonitor() {
                 Logging::getInstance().logger.debug("Could not query {} pipeline state: {}", purpose, ex.what());
                 return false;
             }
-            return !device->isClosed() && device->getDeviceState() == DeviceState::RUNNING && running && !stopping;
+            return !device->isClosed() && device->getDeviceState() == DeviceState::RUNNING && isActive();
         };
+
         std::unordered_set<const Device*> recordTransferStarted;
         constexpr int OTHER_DEVICE_CHECK_PERIOD = 10;
-        for(int iteration = 0; running && !stopping; iteration++) {
+        for(int iteration = 0;; ++iteration) {
+            {
+                std::unique_lock<std::mutex> lock(lifecycleMtx);
+                if(iteration > 0) {
+                    lifecycleCv.wait_for(lock, std::chrono::milliseconds(100), [this]() { return lifecycleState != LifecycleState::RUNNING; });
+                }
+                if(lifecycleState != LifecycleState::RUNNING) {
+                    shouldRunStop = (coordinatorMode == CoordinatorMode::STOPPING);
+                    if(!shouldRunStop) {
+                        coordinatorMode = CoordinatorMode::NONE;
+                    }
+                    break;
+                }
+            }
+
             for(const auto& device : recordDevices) {
-                if(!running || stopping) return;
+                if(!isActive()) break;
                 if(recordTransferStarted.count(device.get()) != 0 || !pipelineStopped(device, "record")) continue;
                 try {
                     transferRecordings(device.get());
@@ -1957,42 +2058,68 @@ void PipelineImpl::startDevicePipelineMonitor() {
                 }
                 if(deviceRecordingsTransferred(device.get())) recordTransferStarted.insert(device.get());
             }
+
+            bool deviceTriggerStop = false;
             for(const auto& device : replayDevices) {
-                if(!running || stopping) return;
-                if(!pipelineStopped(device, "replay")) continue;
-                try {
-                    stop();
-                } catch(const std::exception& ex) {
-                    Logging::getInstance().logger.error("Failed to stop pipeline after device replay completion: {}", ex.what());
+                if(!isActive()) break;
+                if(pipelineStopped(device, "replay")) {
+                    deviceTriggerStop = true;
+                    break;
                 }
-                return;
             }
-            if(iteration % OTHER_DEVICE_CHECK_PERIOD == 0) {
+            if(!deviceTriggerStop && iteration % OTHER_DEVICE_CHECK_PERIOD == 0) {
                 for(const auto& device : getAllAssignedDevices()) {
-                    if(!running || stopping) return;
+                    if(!isActive()) break;
                     if(std::find(replayDevices.begin(), replayDevices.end(), device) != replayDevices.end()
                        || std::find(recordDevices.begin(), recordDevices.end(), device) != recordDevices.end()) {
                         continue;
                     }
-                    if(!pipelineStopped(device, "device")) continue;
-                    Logging::getInstance().logger.error("The pipeline on device {} stopped, see the device log for the reason. Stopping the pipeline.",
-                                                        device->getDeviceId());
-                    try {
-                        stop();
-                    } catch(const std::exception& ex) {
-                        Logging::getInstance().logger.error("Failed to stop pipeline after the device pipeline stopped: {}", ex.what());
+                    if(pipelineStopped(device, "device")) {
+                        Logging::getInstance().logger.error("The pipeline on device {} stopped, see the device log for the reason. Stopping the pipeline.",
+                                                            device->getDeviceId());
+                        deviceTriggerStop = true;
+                        break;
                     }
-                    return;
                 }
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+            if(deviceTriggerStop) {
+                std::lock_guard<std::mutex> lock(lifecycleMtx);
+                if(lifecycleState == LifecycleState::RUNNING) {
+                    lifecycleState = LifecycleState::STOPPING;
+                    coordinatorMode = CoordinatorMode::STOPPING;
+                    shouldRunStop = true;
+                    lifecycleCv.notify_all();
+                } else {
+                    shouldRunStop = (coordinatorMode == CoordinatorMode::STOPPING);
+                    if(!shouldRunStop) {
+                        coordinatorMode = CoordinatorMode::NONE;
+                    }
+                }
+                break;
+            }
         }
-    });
+    }
+
+    if(shouldRunStop) {
+        runAsyncStop();
+    }
 }
 
-void PipelineImpl::joinDevicePipelineMonitor() {
-    std::lock_guard<std::mutex> lock(devicePipelineMonitorMtx);
-    if(devicePipelineMonitorThread.joinable()) devicePipelineMonitorThread.join();
+void PipelineImpl::joinCoordinator() {
+    std::thread thread;
+    {
+        std::lock_guard<std::mutex> lock(lifecycleMtx);
+        if(!coordinatorThread.joinable()) {
+            return;
+        }
+        if(coordinatorThread.get_id() == std::this_thread::get_id()) {
+            coordinatorThread.detach();
+            return;
+        }
+        thread = std::move(coordinatorThread);
+    }
+    thread.join();
 }
 
 void PipelineImpl::resetConnections(DeviceBase* device) {
@@ -2060,11 +2187,11 @@ void PipelineImpl::onDeviceStateChanged(DeviceBase* device, DeviceState state) {
     {
         std::lock_guard<std::mutex> lock(deviceStateMtx);
         deviceStates[device] = state;
-        active = running && !stopping;  // Read under the lock that start() flips 'running' with, so no transition falls in between
+        active = isActive();
         if(active) callback = deviceStateCallback;
     }
     if(state == DeviceState::FAILED) {
-        disconnectXLinkHosts(device);  // Also while stopping: a parked bridge node wakes only on disconnect(), and stop() joins it
+        disconnectXLinkHosts(device);
     }
     if(!active) return;
 
@@ -2100,7 +2227,7 @@ void PipelineImpl::onDeviceStateChanged(DeviceBase* device, DeviceState state) {
                                            fatal    ? "a fatal device"
                                            : strict ? "running nodes with stopOnDeviceLoss set"
                                                     : "the last device alive");
-        stopAsync();  // Runs on the device's monitor thread, which stop() joins indirectly
+        requestStop();
     }
 }
 
@@ -2120,59 +2247,69 @@ void PipelineImpl::setDeviceStateCallback(std::function<void(std::shared_ptr<Dev
 }
 
 void PipelineImpl::wait() {
-    joinDevicePipelineMonitor();
     for(const auto& node : getAllNodes()) {
         if(node->runOnHost()) {
             node->wait();
         }
     }
-    joinAsyncStop();
+    joinCoordinator();
+    {
+        std::unique_lock<std::mutex> lock(lifecycleMtx);
+        lifecycleCv.wait(lock, [this]() { return lifecycleState != LifecycleState::STOPPING; });
+    }
+    for(const auto& node : getAllNodes()) {
+        if(node->runOnHost()) {
+            node->wait();
+        }
+    }
     if(packRecordingOnWait) {
         utility::PipelineImplHelper::packHolisticRecording(this);
         packRecordingOnWait = false;
     }
 }
 
-void PipelineImpl::stopAsync() {
-    std::lock_guard<std::mutex> lock(asyncStopMtx);  // Owns no pipeline reference: wait(), start() and the destructor join this thread
-    if(!asyncStopThread.joinable()) {
-        asyncStopThread = std::thread([this]() noexcept {
-            try {
-                stop();
-            } catch(const std::exception& ex) {
-                Logging::getInstance().logger.error("Failed to stop pipeline: {}", ex.what());
-            } catch(...) {
-                Logging::getInstance().logger.error("Failed to stop pipeline: unknown exception");
-            }
-        });
+void PipelineImpl::requestStop() {
+    std::lock_guard<std::mutex> lock(lifecycleMtx);
+    if(lifecycleState == LifecycleState::STARTING_HOST) {
+        stopRequestedDuringStart = true;
+        lifecycleCv.notify_all();
+        return;
+    }
+    if(lifecycleState != LifecycleState::RUNNING) {
+        return;
+    }
+    lifecycleState = LifecycleState::STOPPING;
+    const bool alreadyMonitoring = (coordinatorMode == CoordinatorMode::MONITORING);
+    coordinatorMode = CoordinatorMode::STOPPING;
+    if(!alreadyMonitoring) {
+        coordinatorThread = std::thread([self = shared_from_this()]() { self->runAsyncStop(); });
+    }
+    lifecycleCv.notify_all();
+}
+
+void PipelineImpl::runAsyncStop() {
+    try {
+        executeStop();
+    } catch(const std::exception& ex) {
+        Logging::getInstance().logger.error("Failed to stop pipeline: {}", ex.what());
     }
 }
 
-void PipelineImpl::joinAsyncStop() {
-    std::thread thread;
-    {
-        std::lock_guard<std::mutex> lock(asyncStopMtx);
-        if(!asyncStopThread.joinable()) {
-            return;
-        }
-        if(asyncStopThread.get_id() == std::this_thread::get_id()) {
-            asyncStopThread.detach();  // The stop thread cannot join itself; let it run out
-            return;
-        }
-        thread = std::move(asyncStopThread);
-    }
-    thread.join();
-}
-
-void PipelineImpl::waitForHostRecordNodes() {
-#if defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || defined(DEPTHAI_CORE_RECORD_SUPPORT)
+void PipelineImpl::joinHostNodesBeforeDeviceClose() {
     for(const auto& node : getAllNodes()) {
         if(!node->runOnHost()) continue;
-        const auto record = std::dynamic_pointer_cast<node::RecordVideo>(node);
-        if(record == nullptr || record.get() == ThreadedNode::Impl::current()) continue;  // A node thread cannot join itself
-        record->wait();
-    }
+        if(!buildingOnHost) {
+#if defined(DEPTHAI_HAVE_OPENCV_SUPPORT) || defined(DEPTHAI_CORE_RECORD_SUPPORT) || defined(DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4)
+            if(!std::dynamic_pointer_cast<node::RecordVideo>(node)) continue;
+#else
+            continue;
 #endif
+        } else if(std::dynamic_pointer_cast<node::internal::XLinkInHost>(node) || std::dynamic_pointer_cast<node::internal::XLinkOutHost>(node)) {
+            continue;
+        }
+        Logging::getInstance().logger.debug("Pipeline stop: waiting for node {} (id {})", node->getName(), node->id);
+        node->wait();
+    }
 }
 
 bool PipelineImpl::onHostNodeThread() const {
@@ -2193,7 +2330,6 @@ void PipelineImpl::flushInputQueues() {
     const auto deadline = std::chrono::steady_clock::now() + INPUT_QUEUE_FLUSH_TIMEOUT;
     size_t dropped = 0;
     for(const auto& feeder : feeders) {
-        if(feeder.get() == ThreadedNode::Impl::current()) continue;  // A node thread cannot join itself
         while(!feeder->finished && std::chrono::steady_clock::now() < deadline) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
@@ -2201,7 +2337,7 @@ void PipelineImpl::flushInputQueues() {
             dropped += 1 + feeder->input.getSize();
             continue;
         }
-        feeder->wait();  // Its in-flight message went first, so the rest keeps the order
+        feeder->wait();
         while(auto message = MessageQueueAccess::popQueued(feeder->input)) {
             bool delivered = true;
             for(auto* target : feeder->output.connectedInputs) {
@@ -2234,18 +2370,12 @@ void PipelineImpl::releaseDeviceReplayNodes() {
 #endif
 }
 
-void PipelineImpl::waitForReplayNodes() {
+void PipelineImpl::releaseHostReplayNodes() {
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     for(const auto& node : getAllNodes()) {
         if(!node->runOnHost()) continue;
-        auto video = std::dynamic_pointer_cast<node::ReplayVideo>(node);
-        auto metadata = std::dynamic_pointer_cast<node::ReplayMetadataOnly>(node);
-        if(!video && !metadata) continue;
-        auto* threaded = dynamic_cast<ThreadedNode*>(node.get());
-        if(threaded == nullptr || threaded->thread.get_id() == std::this_thread::get_id()) continue;
-        node->wait();
-        if(video) video->releaseAfterStop();
-        if(metadata) metadata->releaseAfterStop();
+        if(auto video = std::dynamic_pointer_cast<node::ReplayVideo>(node)) video->releaseAfterStop();
+        if(auto metadata = std::dynamic_pointer_cast<node::ReplayMetadataOnly>(node)) metadata->releaseAfterStop();
     }
 #endif
 }
@@ -2476,18 +2606,39 @@ bool PipelineImpl::deviceRecordingsTransferred(const Device* device) {
 }
 
 void PipelineImpl::stop() {
-    std::unique_lock<std::mutex> lock(stateMtx, std::defer_lock);
-    if(!lock.try_lock()) {
-        if(onHostNodeThread()) {
-            stopAsync();
-            return;
-        }
-        lock.lock();
-    }
-    if(!running) {
+    if(ThreadedNode::Impl::current() != nullptr || MessageQueueAccess::callbackDepth > 0) {
+        requestStop();
         return;
     }
-    stopping = true;  // Monitors ignore the close transitions; 'running' stays set until the devices are closed
+
+    {
+        std::unique_lock<std::mutex> lock(lifecycleMtx);
+        lifecycleCv.wait(lock, [this]() { return lifecycleState != LifecycleState::STARTING_DEVICES && lifecycleState != LifecycleState::STARTING_HOST; });
+        if(lifecycleState == LifecycleState::IDLE) {
+            return;
+        }
+        if(lifecycleState == LifecycleState::STOPPING) {
+            lifecycleCv.wait(lock, [this]() { return lifecycleState == LifecycleState::IDLE; });
+            return;
+        }
+        lifecycleState = LifecycleState::STOPPING;
+        lifecycleCv.notify_all();
+    }
+
+    executeStop();
+}
+
+void PipelineImpl::executeStop() {
+    struct FinishStop {
+        PipelineImpl& self;
+        ~FinishStop() {
+            std::lock_guard<std::mutex> lock(self.lifecycleMtx);
+            self.lifecycleState = LifecycleState::IDLE;
+            self.coordinatorMode = CoordinatorMode::NONE;
+            self.stopRequestedDuringStart = false;
+            self.lifecycleCv.notify_all();
+        }
+    } finishStop{*this};
 
     if(telemetryPipelineStartedAt.has_value()) {
         const auto durationMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - *telemetryPipelineStartedAt).count();
@@ -2497,7 +2648,7 @@ void PipelineImpl::stop() {
             {"duration_ms", durationMs},
         };
         try {
-            if(defaultDevice) {  // Takes no pipeline ownership: the last reference must not drop on the device-loss thread
+            if(defaultDevice) {
                 properties["device_id"] = defaultDevice->getTemporaryTelemetryDeviceId();
             }
             dai::utility::Telemetry::getInstance().event("depthai_pipeline_stop", std::move(properties));
@@ -2507,17 +2658,17 @@ void PipelineImpl::stop() {
         telemetryPipelineStartedAt.reset();
     }
 
-    transferRecordings();  // Device writers close while host status receivers still run. Also releases recordings that stay on the device.
+    transferRecordings();
 
     releaseDeviceReplayNodes();
 
-    disconnectXLinkHosts();  // Wakes parked XLink host nodes: stop joins node threads and a parked node never exits
+    disconnectXLinkHosts();
 
     mirrorDeviceReplayRunning(false);
 
-    flushInputQueues();  // Before the linked nodes stop: a message sent before stop() is not lost
+    flushInputQueues();
 
-    for(const auto& node : getAllNodes()) {  // A failing node is logged and skipped, or run() and wait() never return
+    for(const auto& node : getAllNodes()) {
         if(node->runOnHost()) {
             try {
                 node->stop();
@@ -2533,13 +2684,13 @@ void PipelineImpl::stop() {
         queue->close();
     }
 
-    waitForHostRecordNodes();  // After the close: it wakes a record thread blocked on a full status queue
+    joinHostNodesBeforeDeviceClose();
 
-    waitForReplayNodes();
+    releaseHostReplayNodes();
 
     tasks.destruct();
 
-    auto devicesToClose = getDevices();  // Close in parallel: each close waits on its own watchdog and monitor threads
+    auto devicesToClose = getDevices();
     for(const auto& device : getAllAssignedDevices()) {
         if(std::find(devicesToClose.begin(), devicesToClose.end(), device) == devicesToClose.end()) {
             devicesToClose.push_back(device);
@@ -2549,7 +2700,7 @@ void PipelineImpl::stop() {
     closeThreads.reserve(devicesToClose.size());
     for(const auto& device : devicesToClose) {
         closeThreads.emplace_back([device]() noexcept {
-            try {  // An exception that escapes a std::thread terminates the process
+            try {
                 device->close();
             } catch(const std::exception& ex) {
                 Logging::getInstance().logger.error("Failed to close device {}: {}", device->getDeviceInfo().getDeviceId(), ex.what());
@@ -2563,21 +2714,22 @@ void PipelineImpl::stop() {
     }
 
     if(recordConfig.state == RecordConfig::RecordReplayState::RECORD) packRecordingOnWait = true;
-    running = false;
-    stopping = false;
+}
+
+void PipelineImpl::shutdown() {
+    stop();
+    wait();
 }
 
 PipelineImpl::~PipelineImpl() {
-    joinAsyncStop();
-    stop();
-    wait();
+    shutdown();
 
     utility::PipelineImplHelper::finishHolisticRecordAndReplay(this);
 }
 
 void PipelineImpl::run() {
     start();
-    while(isRunning() && !stopping) {
+    while(isActive()) {
         processTasks(true);
     }
     wait();

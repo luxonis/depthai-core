@@ -386,7 +386,7 @@ TEST_CASE("the callback of a queue can stop a pipeline with a replay, also on th
     CHECK((stops == 1 && !p.isRunning()));
 }
 
-TEST_CASE("stop() does not wait for the end of run(), but the next start() and wait() do") {
+TEST_CASE("stop() waits for the end of run(), and the next start() runs again") {
     dai::Pipeline p(false);
     Event release;
     std::atomic<int> active{0}, ended{0};
@@ -396,11 +396,13 @@ TEST_CASE("stop() does not wait for the end of run(), but the next start() and w
         --active, ++ended;
     });
     p.start();
-    p.stop();
-    auto again = std::async(std::launch::async, [&] { p.start(); });
-    CHECK_FALSE(soon([&] { return active == 2; }, 20ms));
+    auto stopping = std::async(std::launch::async, [&] { p.stop(); });
+    CHECK_FALSE(soon([&] { return stopping.wait_for(0ms) == std::future_status::ready; }, 20ms));
     release.set();
-    again.get();
+    stopping.get();
+    CHECK(ended == 1);
+    CHECK_FALSE(p.isRunning());
+    p.start();
     CHECK(p.isRunning());
     p.stop();
     p.wait();

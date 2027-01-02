@@ -632,9 +632,9 @@ size_t Node::ConnectionInternal::Hash::operator()(const dai::Node::ConnectionInt
 }
 
 void Node::stopPipeline() {
-    auto impl = parent.lock();  // Stops on a pipeline thread without a reference to it, that wait(), start() and ~Pipeline join
+    auto impl = parent.lock();
     if(impl != nullptr) {
-        impl->stopAsync();
+        impl->requestStop();
     }
 }
 

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -77,23 +78,14 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     std::unordered_map<std::string, std::filesystem::path> recordReplayFilenames;
     /// Folder with the unpacked or repacked files of a holistic replay. The destructor removes it.
     std::filesystem::path replayScratch;
-    /// A device recording download failed. Holistic packing must not build a partial archive.
     bool recordTransferFailed = false;
-    /// finishHolisticRecordAndReplay skips packing when wait() already packed the archive.
     bool holisticRecordPacked = false;
-    /// stop() sets this. wait() packs after it has joined the record threads and the device copy has finished.
     bool packRecordingOnWait = false;
-    /// Joins the host RecordVideo threads: their files are closed and getStatus() holds the final status.
-    void waitForHostRecordNodes();
-    /// Messages already given to a host InputQueue reach the linked input before that node stops.
+    void joinHostNodesBeforeDeviceClose();
     void flushInputQueues();
-    /// True on the thread of a host node of this pipeline. stop() joins those threads.
     bool onHostNodeThread() const;
-    /// Device replay nodes drop the cache holds from this start. stop() calls it while the host still reads the device
-    /// outputs: the device joins its replay threads first, and a thread that waits on a full XLink path never ends.
     void releaseDeviceReplayNodes();
-    /// Host replay nodes drop the cache holds from this start after their threads end. A later start prepares them again.
-    void waitForReplayNodes();
+    void releaseHostReplayNodes();
     /// Host stand-in for a replay node whose thread runs in the device process.
     /// The device object sets ThreadedNode::running itself. This updates the host object.
     void mirrorDeviceReplayRunning(bool active);
@@ -214,16 +206,20 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
 
     std::vector<std::shared_ptr<MessageQueue>> outputQueues;
 
-    AtomicBool running{false};    // Stays set until stop() completes, so isRunning()/run() cover the whole teardown
-    AtomicBool stopping{false};   // Set during stop(): state changes while closing devices must not re-trigger stop or callbacks
-    std::thread asyncStopThread;  // Owns no pipeline reference; wait(), start() and the destructor join it
-    std::mutex asyncStopMtx;
-    void stopAsync();
-    void joinAsyncStop();
-    std::thread devicePipelineMonitorThread;
-    std::mutex devicePipelineMonitorMtx;
-    void startDevicePipelineMonitor();
-    void joinDevicePipelineMonitor();
+    enum class LifecycleState { IDLE, STARTING_DEVICES, STARTING_HOST, RUNNING, STOPPING };
+    enum class CoordinatorMode { NONE, MONITORING, STOPPING };
+    mutable std::mutex lifecycleMtx;
+    std::condition_variable lifecycleCv;
+    LifecycleState lifecycleState = LifecycleState::IDLE;
+    CoordinatorMode coordinatorMode = CoordinatorMode::NONE;
+    bool stopRequestedDuringStart = false;
+    std::thread coordinatorThread;
+    bool isActive() const;
+    void requestStop();
+    void executeStop();
+    void runAsyncStop();
+    void runDeviceMonitor(std::vector<std::shared_ptr<Device>> replayDevices, std::vector<std::shared_ptr<Device>> recordDevices);
+    void joinCoordinator();
     struct RecordPull {
         bool copied = false;
         bool removed = false;
@@ -235,8 +231,6 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     std::optional<std::chrono::steady_clock::time_point> telemetryPipelineStartedAt;
 
     AtomicBool isBuild{false};
-
-    std::mutex stateMtx;
 
     mutable std::mutex calibMtx;
     mutable std::mutex multiDeviceCalibMtx;  // Held across read previous, push to devices, rollback and store
@@ -396,6 +390,7 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     void start();
     void wait();
     void stop();
+    void shutdown();
     void run();
 
     void resetConnections(DeviceBase* device = nullptr);
@@ -413,7 +408,10 @@ class Pipeline {
     friend class PipelineImpl;
     friend class Device;
 
+    struct Owner;
+
     std::shared_ptr<PipelineImpl> pimpl;
+    std::shared_ptr<void> owner;
 
    public:
     using AutoCalibrationMode = PipelineAutoCalibrationMode;
@@ -449,7 +447,7 @@ class Pipeline {
     explicit Pipeline(std::shared_ptr<Device> device);
 
     /**
-     * Creates a pipeline with specified device
+     * Creates a non-owning pipeline handle wrapping an existing implementation
      */
     explicit Pipeline(std::shared_ptr<PipelineImpl> pimpl);
 
@@ -810,6 +808,19 @@ class Pipeline {
     void wait() {
         impl()->wait();
     }
+    /**
+     * Stops the pipeline: signals host nodes to stop, waits for host node threads to return from run() (except
+     * internal XLink bridge threads), and then closes the devices.
+     *
+     * A host node must leave run() once mainLoop() or its isRunning() returns false, or stop() does not return.
+     * Any worker thread that a host node starts and joins must check the node's isRunning() (Pipeline::isRunning()
+     * stays true on non-node threads until the devices close) and call Node::stopPipeline() rather than
+     * Pipeline::stop() to request a stop.
+     *
+     * Called from a host node thread or a queue callback, stop() signals teardown asynchronously and returns at once.
+     * Call wait() from an external thread to wait for all host node threads, including XLink bridges and any
+     * asynchronous stop, to finish.
+     */
     void stop() {
         impl()->stop();
     }
