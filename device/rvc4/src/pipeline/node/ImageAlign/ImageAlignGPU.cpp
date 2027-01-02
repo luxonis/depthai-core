@@ -2,6 +2,7 @@
 
 #include <climits>
 #include <cmath>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 
@@ -49,14 +50,14 @@ __kernel void gather_depth(__global const int* map2, __global const uint* winner
 }
 )CLC";
 using utility::checkStatus;
-std::vector<int> indices(const cv::Mat& x, const cv::Mat& y, int width, int height) {
-    std::vector<int> result(x.total(), -1);
-    for(int row = 0; row < x.rows; ++row) {
-        for(int col = 0; col < x.cols; ++col) {
-            const float u = x.at<float>(row, col), v = y.at<float>(row, col);
+std::vector<int> indices(const imgproc::ConstImageView& x, const imgproc::ConstImageView& y, int width, int height) {
+    std::vector<int> result(static_cast<size_t>(x.width()) * x.height(), -1);
+    for(int row = 0; row < x.height(); ++row) {
+        for(int col = 0; col < x.width(); ++col) {
+            const float u = x.row<float>(row)[col], v = y.row<float>(row)[col];
             if(!std::isfinite(u) || !std::isfinite(v) || u < -1 || v < -1 || u > width || v > height) continue;
-            const int ix = cvRound(u), iy = cvRound(v);
-            if(ix >= 0 && iy >= 0 && ix < width && iy < height) result[row * x.cols + col] = iy * width + ix;
+            const int ix = static_cast<int>(std::lrint(u)), iy = static_cast<int>(std::lrint(v));
+            if(ix >= 0 && iy >= 0 && ix < width && iy < height) result[row * x.width() + col] = iy * width + ix;
         }
     }
     return result;
@@ -109,24 +110,26 @@ ImageAlignGPU::~ImageAlignGPU() {
     release();
 }
 
-void ImageAlignGPU::configure(const cv::Mat& x1,
-                              const cv::Mat& y1,
-                              const cv::Mat& x2,
-                              const cv::Mat& y2,
+void ImageAlignGPU::configure(const imgproc::ConstImageView& x1,
+                              const imgproc::ConstImageView& y1,
+                              const imgproc::ConstImageView& x2,
+                              const imgproc::ConstImageView& y2,
                               int inputWidth,
                               int inputHeight,
                               const std::vector<float>& rays,
                               const std::vector<float>& scales) {
-    CV_Assert(x1.type() == CV_32FC1 && y1.type() == CV_32FC1 && x2.type() == CV_32FC1 && y2.type() == CV_32FC1);
-    CV_Assert(!x1.empty() && !x2.empty() && x1.size() == y1.size() && x2.size() == y2.size());
-    CV_Assert(x1.cols <= kMaxWidth && x1.total() <= INT_MAX && x2.total() <= INT_MAX);
-    CV_Assert(inputWidth > 0 && inputHeight > 0 && int64_t(inputWidth) * inputHeight <= INT_MAX);
-    CV_Assert(rays.size() == x1.total() && scales.size() == x2.total());
+    const auto total1 = static_cast<int64_t>(x1.width()) * x1.height(), total2 = static_cast<int64_t>(x2.width()) * x2.height();
+    const bool f32 = x1.elem() == imgproc::Elem::F32 && y1.elem() == imgproc::Elem::F32 && x2.elem() == imgproc::Elem::F32 && y2.elem() == imgproc::Elem::F32;
+    if(!f32 || x1.empty() || x2.empty() || x1.size() != y1.size() || x2.size() != y2.size() || x1.width() > kMaxWidth || total1 > INT_MAX || total2 > INT_MAX
+       || inputWidth <= 0 || inputHeight <= 0 || int64_t(inputWidth) * inputHeight > INT_MAX || int64_t(rays.size()) != total1
+       || int64_t(scales.size()) != total2) {
+        throw std::invalid_argument("ImageAlign GPU: the maps, tables and input size do not fit together");
+    }
     auto map1 = indices(x1, y1, inputWidth, inputHeight);
-    auto map2 = indices(x2, y2, x1.cols, x1.rows);
-    width = x1.cols;
-    count = x1.total();
-    outputCount = x2.total();
+    auto map2 = indices(x2, y2, x1.width(), x1.height());
+    width = x1.width();
+    count = static_cast<int>(total1);
+    outputCount = static_cast<int>(total2);
     sourceCount = inputWidth * inputHeight;
     auto buffer = [&](cl_mem& target, size_t bytes, const void* data) {
         if(target) clReleaseMemObject(target);
@@ -144,9 +147,13 @@ void ImageAlignGPU::configure(const cv::Mat& x1,
     buffer(winners, count * sizeof(cl_uint), nullptr);
 }
 
-void ImageAlignGPU::run(const cv::Mat& input, cv::Mat output, float shift, float offset) {
-    CV_Assert(input.type() == CV_16UC1 && output.type() == CV_16UC1 && input.isContinuous() && output.isContinuous());
-    CV_Assert(input.total() == static_cast<size_t>(sourceCount) && output.total() == static_cast<size_t>(outputCount));
+void ImageAlignGPU::run(const imgproc::ConstImageView& input, const imgproc::ImageView& output, float shift, float offset) {
+    const auto tight = [](const imgproc::ConstImageView& image) {
+        return image.elem() == imgproc::Elem::U16 && image.channels() == 1 && image.stride() == static_cast<std::int64_t>(image.width()) * 2;
+    };
+    if(!tight(input) || !tight(output) || input.width() * input.height() != sourceCount || output.width() * output.height() != outputCount) {
+        throw std::invalid_argument("ImageAlign GPU: input and output must be tight U16 x 1 images of the configured sizes");
+    }
     if(!depthLut || cachedShift != shift) {
         std::vector<float> shifts(detail::kDepthShiftLutSize);
         detail::fillDepthShiftLut(shifts, shift);
@@ -157,7 +164,8 @@ void ImageAlignGPU::run(const cv::Mat& input, cv::Mat output, float shift, float
         cachedShift = shift;
     }
     try {
-        checkStatus(clEnqueueWriteBuffer(queue, source, CL_FALSE, 0, sourceCount * sizeof(uint16_t), input.data, 0, nullptr, nullptr), "ImageAlign GPU upload");
+        checkStatus(clEnqueueWriteBuffer(queue, source, CL_FALSE, 0, sourceCount * sizeof(uint16_t), input.data(), 0, nullptr, nullptr),
+                    "ImageAlign GPU upload");
         cl_uint zero = 0;
         checkStatus(clEnqueueFillBuffer(queue, winners, &zero, sizeof(zero), 0, count * sizeof(cl_uint), 0, nullptr, nullptr), "ImageAlign GPU clear");
         unsigned arg = 0;
@@ -174,7 +182,7 @@ void ImageAlignGPU::run(const cv::Mat& input, cv::Mat output, float shift, float
         set(gather, offset);
         global = outputCount;
         checkStatus(clEnqueueNDRangeKernel(queue, gather, 1, nullptr, &global, nullptr, 0, nullptr, nullptr), "ImageAlign GPU gather");
-        checkStatus(clEnqueueReadBuffer(queue, destination, CL_TRUE, 0, outputCount * sizeof(uint16_t), output.data, 0, nullptr, nullptr),
+        checkStatus(clEnqueueReadBuffer(queue, destination, CL_TRUE, 0, outputCount * sizeof(uint16_t), output.data(), 0, nullptr, nullptr),
                     "ImageAlign GPU download");
     } catch(...) {
         clFinish(queue);

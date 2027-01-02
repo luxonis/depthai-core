@@ -1,18 +1,12 @@
-#include <memory>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/Odometry.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_odometry(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
     py::class_<Odometry, Py<Odometry>, TransformData, py::smart_holder> odometry(m, "Odometry", DOC(dai, Odometry));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     odometry.def(py::init<>())
         .def(py::init<double, double, double, double, double, double, double, const Point3d&>(),

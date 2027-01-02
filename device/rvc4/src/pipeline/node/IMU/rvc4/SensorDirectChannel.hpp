@@ -12,12 +12,12 @@ namespace dai {
 namespace gate {
 
 enum class SensorChannelType {
-    STRUCTURED_MUX = 0,  // Fixed-size Android sensors_event_t records, one per sample
-    GENERIC = 1,         // Variable-length events, decoded with SensorEventReader
+    STRUCTURED_MUX = 0,
+    GENERIC = 1,
 };
 
 struct SensorStreamConfig {
-    std::string sensorDataType;  // One of "accel", "gyro", "mag", "rotv", "game_rv"
+    std::string sensorDataType;
 
     uint32_t sampleRateHz = 0;
 
@@ -28,7 +28,7 @@ struct SensorStreamConfig {
     SensorChannelType channelType = SensorChannelType::STRUCTURED_MUX;
 };
 
-class SensorDirectChannel {  // A moved-from object must not be used
+class SensorDirectChannel {
    public:
     SensorDirectChannel();
     ~SensorDirectChannel();
@@ -41,19 +41,17 @@ class SensorDirectChannel {  // A moved-from object must not be used
 
     int sensorsFound() const;
 
-    int queryAttributes(const SensorStreamConfig& config);  // Returns 0 on success; fills supportedSampleRates()
+    int queryAttributes(const SensorStreamConfig& config);
 
-    const std::vector<int>& supportedSampleRates() const;  // In Hz, ascending; filled by queryAttributes()
+    const std::vector<int>& supportedSampleRates() const;
 
     void adjustSampleRate(uint32_t sampleRateHz, bool resampled);
 
-    char* startStreaming(const SensorStreamConfig& config);  // Returns the shared buffer the sensor hub writes into, or nullptr on failure
+    char* startStreaming(const SensorStreamConfig& config);
 
     void stopStreaming(bool calibrated, bool resampled);
 
     void cleanup();
-
-    char* sharedBuffer() const;  // nullptr when not streaming
 
     static size_t sharedBufferSize();
 

@@ -5,6 +5,7 @@
 #include <iostream>
 
 #include "depthai/pipeline/datatype/ADatatype.hpp"
+#include "pipeline/MessageQueueAccess.hpp"
 #include "pipeline/datatype/StreamMessageParser.hpp"
 #include "spdlog/fmt/bin_to_hex.h"
 #include "spdlog/fmt/chrono.h"
@@ -17,6 +18,48 @@ MessageQueue::MessageQueue(std::string name, unsigned int maxSize, bool blocking
     : queue(maxSize, blocking), name(std::move(name)), pipelineEventDispatcher(pipelineEventDispatcher) {}
 
 MessageQueue::MessageQueue(unsigned int maxSize, bool blocking) : queue(maxSize, blocking) {}
+
+MessageQueue::MessageQueue(const MessageQueue& c)
+    : enable_shared_from_this(c), queue(c.queue), name(c.name), pipelineEventDispatcher(c.pipelineEventDispatcher) {
+    std::lock_guard<std::recursive_mutex> lock(c.callbacksMtx);
+    callbacks = c.callbacks;
+    uniqueCallbackId = c.uniqueCallbackId;
+}
+
+MessageQueue::MessageQueue(MessageQueue&& m) noexcept
+    : enable_shared_from_this(m),
+      queue(std::move(m.queue)),
+      name(std::move(m.name)),
+      callbacks(std::move(m.callbacks)),
+      uniqueCallbackId(m.uniqueCallbackId),
+      pipelineEventDispatcher(m.pipelineEventDispatcher) {}
+
+MessageQueue& MessageQueue::operator=(const MessageQueue& c) {
+    if(this == &c) {
+        return *this;
+    }
+    std::scoped_lock lock(callbacksMtx, c.callbacksMtx);
+    queue = c.queue;
+    name = c.name;
+    pipelineEventDispatcher = c.pipelineEventDispatcher;
+    callbacks = c.callbacks;
+    uniqueCallbackId = c.uniqueCallbackId;
+    return *this;
+}
+
+MessageQueue& MessageQueue::operator=(MessageQueue&& m) noexcept {
+    if(this == &m) {
+        return *this;
+    }
+    queue = std::move(m.queue);
+    name = std::move(m.name);
+    callbacks = std::move(m.callbacks);
+    notifiers = std::move(m.notifiers);
+    uniqueCallbackId = m.uniqueCallbackId;
+    uniqueNotifierId = m.uniqueNotifierId;
+    pipelineEventDispatcher = m.pipelineEventDispatcher;
+    return *this;
+}
 
 bool MessageQueue::isClosed() const {
     return queue.isDestroyed();
@@ -67,11 +110,11 @@ unsigned int MessageQueue::isFull() const {
 }
 
 int MessageQueue::addCallback(std::function<void(std::string, std::shared_ptr<ADatatype>)> callback) {
-    std::unique_lock<std::mutex> lock(callbacksMtx);
+    std::unique_lock<std::recursive_mutex> lock(callbacksMtx);
 
     int uniqueId = uniqueCallbackId++;
 
-    callbacks[uniqueId] = std::move(callback);
+    callbacks[uniqueId] = std::make_shared<const Callback>(std::move(callback));
 
     return uniqueId;
 }
@@ -95,7 +138,7 @@ int MessageQueue::addNotifier(std::shared_ptr<utility::WaitAnyNotifier> notifier
 }
 
 bool MessageQueue::removeCallback(int callbackId) {
-    std::unique_lock<std::mutex> lock(callbacksMtx);
+    std::unique_lock<std::recursive_mutex> lock(callbacksMtx);
 
     if(callbacks.count(callbackId) == 0) return false;
 
@@ -139,7 +182,14 @@ void MessageQueue::send(const std::shared_ptr<ADatatype>& msg) {
 
 bool MessageQueue::send(const std::shared_ptr<ADatatype>& msg, std::chrono::milliseconds timeout) {
     if(!msg) throw std::invalid_argument("Message passed is not valid (nullptr)");
+    if(queue.isDestroyed()) {
+        throw QueueException(CLOSED_QUEUE_MESSAGE);
+    }
     callCallbacks(msg);
+    return sendWithoutCallbacks(msg, timeout);
+}
+
+bool MessageQueue::sendWithoutCallbacks(const std::shared_ptr<ADatatype>& msg, std::chrono::milliseconds timeout) {
     if(queue.isDestroyed()) {
         throw QueueException(CLOSED_QUEUE_MESSAGE);
     }
@@ -163,18 +213,25 @@ bool MessageQueue::send(const std::shared_ptr<ADatatype>& msg, std::chrono::mill
 }
 
 bool MessageQueue::trySend(const std::shared_ptr<ADatatype>& msg) {
-    if(!msg) throw std::invalid_argument("Message passed is not valid (nullptr)");
-    if(queue.isDestroyed()) {
-        throw QueueException(CLOSED_QUEUE_MESSAGE);
-    }
     return send(msg, std::chrono::milliseconds(0));
 }
 
 void MessageQueue::callCallbacks(const std::shared_ptr<ADatatype>& message) {
-    std::lock_guard<std::mutex> lock(callbacksMtx);
+    std::lock_guard<std::recursive_mutex> lock(callbacksMtx);
+    if(callbacks.empty()) return;
 
-    for(auto& keyValue : callbacks) {
-        keyValue.second(name, message);
+    struct DepthGuard {
+        DepthGuard() {
+            ++MessageQueueAccess::callbackDepth;
+        }
+        ~DepthGuard() {
+            --MessageQueueAccess::callbackDepth;
+        }
+    } depthGuard;
+
+    const auto registered = callbacks;
+    for(const auto& [id, callback] : registered) {
+        if(callbacks.count(id) != 0) (*callback)(name, message);
     }
 }
 

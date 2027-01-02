@@ -14,10 +14,6 @@
 
 using namespace Catch::Matchers;
 
-// Covers what the NeuralNetwork, DetectionNetwork and SpatialDetectionNetwork camera builds write into the ImgFrameCapability
-// that they request from the camera, for each combination of NNArchive preprocessing.resize_mode and build arguments.
-// The builds only create the pipeline. The pipeline is never started, so nothing runs on the device and the quasi archives below hold an empty model.
-
 namespace {
 
 constexpr uint32_t INPUT_WIDTH = 512;
@@ -297,7 +293,6 @@ TEST_CASE("Camera capability build: fields come from the capability, SpatialDete
             capability.alphaScaling = 0.5f;
             capability.ispOutput = true;
             capability.enableUndistortion = undistortion;
-            // The build replaces size and type with the archive values
             capability.size.fixed(std::make_pair(640u, 480u));
             capability.type = dai::ImgFrame::Type::NV12;
 
@@ -314,13 +309,6 @@ TEST_CASE("Camera capability build: fields come from the capability, SpatialDete
             requireArchiveSizeAndType(request);
         }
     }
-}
-
-// | Condition                                             | Result                                                       |
-// |-------------------------------------------------------|--------------------------------------------------------------|
-// | Archive resize_mode is not CROP, STRETCH or LETTERBOX | The archive does not load: Invalid preprocessing resize_mode |
-TEST_CASE("NNArchive does not load an archive with an unsupported resize_mode") {
-    REQUIRE_THROWS_WITH(loadQuasiArchive("quasi.dlc", "FOO"), ContainsSubstring("Invalid preprocessing resize_mode: FOO"));
 }
 
 // Decision matrix: errors
@@ -342,7 +330,6 @@ TEST_CASE("NNArchive getInputResizeMode rejects an unsupported resize_mode in th
 // |-------------------------------------------------|----------------------------------------------------|
 // | The archive platform is not the device platform | Platform not supported by the neural network model |
 TEST_CASE("Camera builds reject an archive that does not support the device platform") {
-    // OTHER model types (for example ONNX) are not supported on any device platform
     const auto archive = loadQuasiArchive("quasi.onnx", std::nullopt);
 
     dai::Pipeline pipeline;

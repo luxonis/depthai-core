@@ -64,7 +64,7 @@ std::shared_ptr<Thermal> Thermal::build(CameraBoardSocket boardSocket, float fps
         if(!found && !usedSockets.empty()) {
             throw std::runtime_error("Thermal: every thermal camera of the device is already used by another Thermal node of the pipeline");
         }
-    } else {  // Try to find the manually specified socket and verify it has a thermal sensor
+    } else {
         if(inUse(boardSocket)) {
             throw std::runtime_error(fmt::format("Thermal: socket {} is already used by another Thermal node of the pipeline", toString(boardSocket)));
         }

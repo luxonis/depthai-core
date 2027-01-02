@@ -55,7 +55,7 @@ void BasaltVIO::buildInternal() {
     R << 0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0;
     Eigen::Quaterniond q(R);
     basalt::PoseState<double>::SE3 initialRotation(q, Eigen::Vector3d(0, 0, 0));
-    pimpl->localTransform = std::make_shared<basalt::PoseState<double>::SE3>(initTrans * initialRotation.inverse());  // Basalt output in FLU world coordinates
+    pimpl->localTransform = std::make_shared<basalt::PoseState<double>::SE3>(initTrans * initialRotation.inverse());
     setDefaultVIOConfig();
 }
 

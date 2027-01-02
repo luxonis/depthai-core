@@ -9,7 +9,7 @@
 
 class Measurements {
    public:
-    Measurements() = delete;  // Avoid checking if logger is present every time
+    Measurements() = delete;
     Measurements(std::shared_ptr<spdlog::logger> pLogger);
     static constexpr int NUM_CPU_STATES = 10;
     enum cpuStates { S_USER = 0, S_NICE, S_SYSTEM, S_IDLE, S_IOWAIT, S_IRQ, S_SOFTIRQ, S_STEAL, S_GUEST, S_GUEST_NICE };
@@ -21,7 +21,6 @@ class Measurements {
     void readStatsCpu(std::vector<cpuData>& entries, cpuData& data);
     float getAvgCpuLoad(const cpuData& entry1, const cpuData& entry2);
     float getProcessAvgCpuLoad(const cpuData& totalStart, const cpuData& totalEnd);
-    void printCpuStats(const std::vector<cpuData>& entries1, const std::vector<cpuData>& entries2);
     dai::MemoryInfo getMemoryInfo();
     int64_t getProcessMemoryInfo();
     dai::ChipTemperatureRVC4 getChipTemperature();
@@ -37,6 +36,6 @@ class Measurements {
    private:
     size_t getCpuIdleTime(const cpuData& e);
     size_t getCpuActiveTime(const cpuData& e);
-    size_t readProcessCpuTicks();
-    size_t prevProcessCpuTicks = 0;
+    static double readProcessCpuTicks();
+    double prevProcessCpuTicks = 0;
 };

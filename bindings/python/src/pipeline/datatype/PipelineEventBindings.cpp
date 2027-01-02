@@ -1,13 +1,5 @@
-#include <pybind11/cast.h>
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/PipelineEvent.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_pipelineevent(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -17,10 +9,7 @@ void bind_pipelineevent(pybind11::module& m, void* pCallstack) {
     py::enum_<PipelineEvent::Interval> pipelineEventInterval(pipelineEvent, "Interval", DOC(dai, PipelineEvent, Interval));
     py::enum_<PipelineEvent::Status> pipelineEventStatus(pipelineEvent, "Status", DOC(dai, PipelineEvent, Status));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     pipelineEventType.value("CUSTOM", PipelineEvent::Type::CUSTOM)
         .value("LOOP", PipelineEvent::Type::LOOP)

@@ -89,6 +89,15 @@ class PythonLogDispatcher {
         freeGarbage();
     }
 
+    void freeGarbage() {
+        std::vector<PythonLogCallback*> toFree;
+        {
+            std::unique_lock<std::mutex> l(mtx);
+            toFree.swap(garbage);
+        }
+        for(auto* callback : toFree) delete callback;
+    }
+
     void afterForkInChild() {
         auto* fresh = new PythonLogDispatcher();
         fresh->callbacks = std::move(callbacks);
@@ -116,10 +125,6 @@ class PythonLogDispatcher {
     std::thread thread;
 
     void dispose(PythonLogCallback* callback) {
-        if(!stopping && PyGILState_Check()) {
-            delete callback;
-            return;
-        }
         std::unique_lock<std::mutex> l(mtx);
         if(stopping) {
             callback->function.release();
@@ -128,15 +133,6 @@ class PythonLogDispatcher {
         }
         garbage.push_back(callback);
         wake.notify_one();
-    }
-
-    void freeGarbage() {
-        std::vector<PythonLogCallback*> toFree;
-        {
-            std::unique_lock<std::mutex> l(mtx);
-            toFree.swap(garbage);
-        }
-        for(auto* callback : toFree) delete callback;
     }
 
     void call(Item& item) {
@@ -194,10 +190,7 @@ void LogBindings::bind(pybind11::module& m, void* pCallstack) {
     py::enum_<LogLevel> logLevel(m, "LogLevel");
     py::class_<LogMessage> logMessage(m, "LogMessage", DOC(dai, LogMessage));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     logLevel.value("TRACE", LogLevel::TRACE)
         .value("DEBUG", LogLevel::DEBUG)
@@ -231,7 +224,11 @@ void LogBindings::bind(pybind11::module& m, void* pCallstack) {
             auto& dispatcher = PythonLogDispatcher::get();
             auto callback = dispatcher.markRemoved(callbackId);
             bool removed = removeLogCallback(callbackId);
-            if(callback) dispatcher.waitForCallEnd(callback.get());
+            if(callback) {
+                dispatcher.waitForCallEnd(callback.get());
+                callback.reset();
+                dispatcher.freeGarbage();
+            }
             return removed;
         },
         py::arg("callbackId"),

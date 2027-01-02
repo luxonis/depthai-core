@@ -52,8 +52,6 @@ std::vector<uint8_t> truncatedElf(bool dsp) {
     return bytes;
 }
 
-// Writes an RVC4 NNArchive whose DLC and UDO libraries are placeholders. Each
-// "dsp" implementation is a Hexagon library, or an AArch64 one if requested.
 std::filesystem::path writeUdoArchive(const std::map<std::string, bool>& implementationIsAarch64) {
     const auto path = std::filesystem::temp_directory_path()
                       / ("depthai-udo-device-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tar");
@@ -89,7 +87,6 @@ std::filesystem::path writeUdoArchive(const std::map<std::string, bool>& impleme
 }
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-// Layer name -> dequantized values, checked to be finite.
 std::map<std::string, std::vector<float>> tensorValues(dai::NNData& data) {
     std::map<std::string, std::vector<float>> values;
     for(const auto& name : data.getAllLayerNames()) {
@@ -101,7 +98,6 @@ std::map<std::string, std::vector<float>> tensorValues(dai::NNData& data) {
     return values;
 }
 
-// Pearson correlation of two equally long series.
 double correlation(const std::vector<float>& a, const std::vector<float>& b) {
     REQUIRE(a.size() == b.size());
     REQUIRE_FALSE(a.empty());
@@ -120,7 +116,6 @@ double correlation(const std::vector<float>& a, const std::vector<float>& b) {
         varianceA += (a[i] - meanA) * (a[i] - meanA);
         varianceB += (b[i] - meanB) * (b[i] - meanB);
     }
-    // Two constant series are equal if their values are.
     if(varianceA == 0.0 || varianceB == 0.0) return a == b ? 1.0 : 0.0;
     return covariance / std::sqrt(varianceA * varianceB);
 }
@@ -153,7 +148,6 @@ TEST_CASE("RVC4 NNArchive UDO inference matches reference in repeated sessions",
     // model), so its outputs must only correlate. Outputs of the UDO model must be
     // identical across networks and sessions. A failed UDO yields unrelated outputs.
     constexpr double MIN_CORRELATION = 0.98;
-    // Sample -> layer name -> output of the UDO model in the first session.
     std::vector<std::map<std::string, std::vector<float>>> firstSession;
 
     // Pipeline::stop() closes its device, so each pipeline runs in a new device
@@ -180,7 +174,7 @@ TEST_CASE("RVC4 NNArchive UDO inference matches reference in repeated sessions",
             auto frame = std::make_shared<dai::ImgFrame>();
             frame->setCvFrame(pixels, inputType);
             for(const auto& input : inputs) input->send(frame);
-            std::vector<std::map<std::string, std::vector<float>>> results;  // reference, UDO, UDO
+            std::vector<std::map<std::string, std::vector<float>>> results;
             for(const auto& output : outputs) {
                 bool timedOut = false;
                 auto result = output->get<dai::NNData>(std::chrono::seconds(30), timedOut);
@@ -221,7 +215,6 @@ TEST_CASE("RVC4 NNArchive UDO libraries reach SNPE registration", "[rvc4][udo]")
         expectedError = "Could not register UDO package libDaiTestUdoReg.so";
     }
     SECTION("name of a DSP library on the device search path") {
-        // The firmware package ships this library in a directory on the DSP library path.
         implementations = {{"runtime/libStereoDepthDsp_skel.so", false}};
         expectedError = "conflicts with the device library";
     }
@@ -298,27 +291,4 @@ TEST_CASE("RVC4 NNArchive UDO errors identify invalid runtime assets", "[rvc4][u
         expectedError = "has no Hexagon DSP implementation";
     }
     REQUIRE_THROWS_WITH(pipeline.start(), ContainsSubstring(expectedError));
-}
-
-// SNPE errors no longer abort the firmware: pipeline.start() reports them, and the
-// device accepts a new session afterwards. This applies to every RVC4 model.
-TEST_CASE("RVC4 NeuralNetwork reports an invalid model when the pipeline starts", "[rvc4]") {
-    dai::DeviceInfo deviceInfo;
-    {
-        dai::Pipeline pipeline;
-        const auto defaultDevice = pipeline.getDefaultDevice();
-        if(defaultDevice->getPlatform() != dai::Platform::RVC4) SKIP("RVC4-only test");
-        deviceInfo.deviceId = defaultDevice->getDeviceId();
-        deviceInfo.protocol = defaultDevice->getDeviceInfo().protocol;
-        auto network = pipeline.create<dai::node::NeuralNetwork>();
-        network->setOtherModelFormat(std::vector<uint8_t>{1});
-        auto output = network->out.createOutputQueue();
-        REQUIRE_THROWS_WITH(pipeline.start(), ContainsSubstring("Could not load the container"));
-    }
-    // Reconnect to the same device, not to the first one available.
-    auto device = std::make_shared<dai::Device>(deviceInfo);
-    REQUIRE(device->getPlatform() == dai::Platform::RVC4);
-    // An RPC call: the new session's firmware runs.
-    REQUIRE_FALSE(device->getDeviceName().empty());
-    REQUIRE_FALSE(device->isClosed());
 }

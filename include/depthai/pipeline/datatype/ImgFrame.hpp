@@ -31,39 +31,39 @@ class ImgFrame : public Buffer, public ProtoSerializable {
 
     enum class Fsync : int32_t { NONE = 0, INPUT, OUTPUT, PTP };
     enum class Type {
-        YUV422i,    // interleaved 8 bit
-        YUV444p,    // planar 4:4:4 format
-        YUV420p,    // planar 4:2:0 format
-        YUV422p,    // planar 8 bit
-        YUV400p,    // 8-bit greyscale
-        RGBA8888,   // RGBA interleaved stored in 32 bit word
-        RGB161616,  // Planar 16 bit RGB data
-        RGB888p,    // Planar 8 bit RGB data
-        BGR888p,    // Planar 8 bit BGR data
-        RGB888i,    // Interleaved 8 bit RGB data
-        BGR888i,    // Interleaved 8 bit BGR data
-        LUT2,       // 1 bit  per pixel, Lookup table (used for graphics layers)
-        LUT4,       // 2 bits per pixel, Lookup table (used for graphics layers)
-        LUT16,      // 4 bits per pixel, Lookup table (used for graphics layers)
-        RAW16,      // save any raw type (8, 10, 12bit) on 16 bits
-        RAW14,      // 14bit value in 16bit storage
-        RAW12,      // 12bit value in 16bit storage
-        RAW10,      // 10bit value in 16bit storage
+        YUV422i,
+        YUV444p,
+        YUV420p,
+        YUV422p,
+        YUV400p,
+        RGBA8888,
+        RGB161616,
+        RGB888p,
+        BGR888p,
+        RGB888i,
+        BGR888i,
+        LUT2,   // 1 bit  per pixel, Lookup table (used for graphics layers)
+        LUT4,   // 2 bits per pixel, Lookup table (used for graphics layers)
+        LUT16,  // 4 bits per pixel, Lookup table (used for graphics layers)
+        RAW16,  // save any raw type (8, 10, 12bit) on 16 bits
+        RAW14,  // 14bit value in 16bit storage
+        RAW12,  // 12bit value in 16bit storage
+        RAW10,  // 10bit value in 16bit storage
         RAW8,
         PACK10,  // SIPP 10bit packed format
         PACK12,  // SIPP 12bit packed format
         YUV444i,
         NV12,
         NV21,
-        BITSTREAM,  // used for video encoder bitstream
+        BITSTREAM,
         HDR,
-        RGBF16F16F16p,  // Planar FP16 RGB data
-        BGRF16F16F16p,  // Planar FP16 BGR data
-        RGBF16F16F16i,  // Interleaved FP16 RGB data
-        BGRF16F16F16i,  // Interleaved FP16 BGR data
-        GRAY8,          // 8 bit grayscale (1 plane)
-        GRAYF16,        // FP16 grayscale (normalized)
-        RAW32,          // 32 bits raw
+        RGBF16F16F16p,
+        BGRF16F16F16p,
+        RGBF16F16F16i,
+        BGRF16F16F16i,
+        GRAY8,
+        GRAYF16,
+        RAW32,
         NONE
     };
 
@@ -84,23 +84,8 @@ class ImgFrame : public Buffer, public ProtoSerializable {
     }
 
 #ifdef DEPTHAI_ENABLE_PROTOBUF
-    /**
-     * Serialize message to proto buffer
-     *
-     * @returns serialized message
-     */
     std::vector<std::uint8_t> serializeProto(bool metadataOnly = false) const override;
-
-    /**
-     * @brief Set from a deserialized protobuf message of this object
-     */
     void deserializeProto(const std::vector<std::uint8_t>& bytes) override;
-
-    /**
-     * Serialize schema to proto buffer
-     *
-     * @returns serialized schema
-     */
     ProtoSerializable::SchemaPair serializeSchema() const override;
 #endif
 
@@ -740,13 +725,13 @@ class ImgFrame : public Buffer, public ProtoSerializable {
 
     struct Specs {
         Type type = Type::NONE;
-        unsigned int width;     // width in pixels
-        unsigned int height;    // height in pixels
-        unsigned int stride;    // defined as distance in bytes from pix(y,x) to pix(y+1,x)
-        unsigned int bytesPP;   // bytes per pixel (for LUT types 1)
-        unsigned int p1Offset;  // Offset to first plane
-        unsigned int p2Offset;  // Offset to second plane
-        unsigned int p3Offset;  // Offset to third plane
+        unsigned int width;
+        unsigned int height;
+        unsigned int stride;   // defined as distance in bytes from pix(y,x) to pix(y+1,x)
+        unsigned int bytesPP;  // bytes per pixel (for LUT types 1)
+        unsigned int p1Offset;
+        unsigned int p2Offset;
+        unsigned int p3Offset;
 
         DEPTHAI_SERIALIZE_DECL(Specs, type, width, height, stride, bytesPP, p1Offset, p2Offset, p3Offset);
     };
@@ -768,8 +753,8 @@ class ImgFrame : public Buffer, public ProtoSerializable {
     Specs fb = {};
     Specs sourceFb = {};
     CameraSettings cam;
-    uint32_t category = 0;     //
-    uint32_t instanceNum = 0;  // Which source created this frame (color, mono, ...)
+    uint32_t category = 0;
+    uint32_t instanceNum = 0;
     dai::FrameEvent event = dai::FrameEvent::NONE;
     ImgTransformation transformation;
 

@@ -10,8 +10,8 @@
 
 #include "beta/utilities/Detection/DetectionUtils.hpp"
 #include "beta/utilities/Detection/MaskUtils.hpp"
-#include "beta/utilities/MLSD/MLSDUtils.hpp"
 #include "utility/ErrorMacros.hpp"
+#include "utility/NumpyArgsort.hpp"
 
 namespace dai {
 namespace beta {
@@ -94,7 +94,7 @@ RfDetrDetections computeRfDetrDetections(const ClassificationUtils::ShapedTensor
         labels[query] = maxIndex;
     }
 
-    auto sortedIdx = MLSDUtils::argsortAscending(scores);  // As np.argsort(scores)[::-1], numpy tie order included
+    auto sortedIdx = utility::argsortAscending(scores);  // As np.argsort(scores)[::-1], numpy tie order included
     std::reverse(sortedIdx.begin(), sortedIdx.end());
 
     const auto maxDet = static_cast<std::size_t>(maxDetections);
@@ -137,7 +137,7 @@ RfDetrDetections computeRfDetrDetections(const ClassificationUtils::ShapedTensor
         keptQueryIndices.push_back(query);
     }
 
-    if(masksTensor.has_value()) {  // Each detection claims only still-background pixels, in descending score order
+    if(masksTensor.has_value()) {
         DAI_CHECK(inputSize.has_value(), "RFDETRParser segmentation mode requires model input shape.");
         const auto outputWidth = static_cast<std::size_t>(inputSize->first);
         const auto outputHeight = static_cast<std::size_t>(inputSize->second);

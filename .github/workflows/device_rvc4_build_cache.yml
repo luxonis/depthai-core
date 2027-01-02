@@ -35,6 +35,11 @@ jobs:
         with:
           submodules: 'recursive'
 
+      - name: Cache pinned Rust toolchain
+        uses: ./.github/actions/rust-cache
+        with:
+          target: rvc4
+
       - name: Log in to the GitHub Container Registry
         uses: docker/login-action@v4
         with:

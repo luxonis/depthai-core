@@ -5,10 +5,7 @@
 #include <vector>
 
 #include "Common.hpp"
-#include "NodeBindings.hpp"
 #include "depthai/capabilities/ImgFrameCapability.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/NeuralNetwork.hpp"
 
 PYBIND11_MAKE_OPAQUE(std::vector<dai::NeuralNetworkProperties::UDOPackage>);
@@ -27,10 +24,7 @@ void bind_neuralnetwork(pybind11::module& m, void* pCallstack) {
         .def(py::init<const NNArchive&>(), py::arg("nnArchive"))
         .def(py::init<const std::string&>(), py::arg("model_id"));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     modelSource.value("BLOB", NeuralNetworkProperties::ModelSource::BLOB).value("CUSTOM_MODEL", NeuralNetworkProperties::ModelSource::CUSTOM_MODEL);
 
@@ -72,7 +66,7 @@ void bind_neuralnetwork(pybind11::module& m, void* pCallstack) {
         .def("setOtherModelFormat",
              py::overload_cast<const std::filesystem::path&>(&dai::node::NeuralNetwork::setOtherModelFormat),
              py::arg("path"),
-             DOC(dai, node, NeuralNetwork, setOtherModelFormat));
+             DOC(dai, node, NeuralNetwork, setOtherModelFormat, 2));
 
     neuralNetwork.def_readonly("input", &NeuralNetwork::input, DOC(dai, node, NeuralNetwork, input))
         .def_readonly("out", &NeuralNetwork::out, DOC(dai, node, NeuralNetwork, out))
@@ -203,23 +197,11 @@ void bind_neuralnetwork(pybind11::module& m, void* pCallstack) {
         .def("setBlob", py::overload_cast<const std::filesystem::path&>(&NeuralNetwork::setBlob), py::arg("path"), DOC(dai, node, NeuralNetwork, setBlob, 2))
         .def(
             "setOtherModelFormat",
-            [](NeuralNetwork& self, py::bytes model) {
-                const std::string_view data = model;
-                self.setOtherModelFormat(std::vector<uint8_t>(data.begin(), data.end()));
-            },
-            py::arg("model"),
-            DOC(dai, node, NeuralNetwork, setOtherModelFormat))
-        .def(
-            "setOtherModelFormat",
             [](NeuralNetwork& self, py::array_t<uint8_t, py::array::c_style | py::array::forcecast> model) {
                 self.setOtherModelFormat(std::vector<uint8_t>(model.data(), model.data() + model.size()));
             },
             py::arg("model"),
             DOC(dai, node, NeuralNetwork, setOtherModelFormat))
-        .def("setOtherModelFormat",
-             py::overload_cast<const std::filesystem::path&>(&NeuralNetwork::setOtherModelFormat),
-             py::arg("path"),
-             DOC(dai, node, NeuralNetwork, setOtherModelFormat, 2))
         .def("setModelPath", &NeuralNetwork::setModelPath, py::arg("modelPath"), DOC(dai, node, NeuralNetwork, setModelPath))
         .def("setNumShavesPerInferenceThread",
              &NeuralNetwork::setNumShavesPerInferenceThread,

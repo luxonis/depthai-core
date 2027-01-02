@@ -1,4 +1,5 @@
 #!/bin/bash
+set -euo pipefail
 
 python3 -m pip install -U pip
 python3 -m pip install -U setuptools

@@ -2,20 +2,15 @@
 
 #include <unistd.h>
 
-#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <fstream>
-#include <iostream>
+#include <memory>
 #include <optional>
-#include <sstream>
 #include <stdexcept>
-#include <unordered_map>
 #include <unordered_set>
 
-#include "Timesync.hpp"
 #include "depthai/common/Timestamp.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/IMUData.hpp"
@@ -24,6 +19,7 @@
 #include "pipeline/NodeTiming.hpp"
 #include "utilities/ClockOffset.hpp"
 #include "utilities/MatrixUtils.hpp"
+#include "utilities/WorkerScope.hpp"
 
 #include <hardware/sensors.h>
 
@@ -230,12 +226,6 @@ void IMU::readGenericDataProducer(char* shared_buff_ptr, size_t sharedBuffSize, 
             }
         }
     }
-
-    {
-        std::lock_guard<std::mutex> dataLock(imuMtx);
-        readerStopped = true;
-    }
-    cv.notify_all();
 }
 
 void IMU::readMuxedDataProducer(char* shared_buff_ptr, size_t sharedBuffSize, uint32_t sampleRateHz, bool shouldSignal) {
@@ -257,57 +247,6 @@ void IMU::readMuxedDataProducer(char* shared_buff_ptr, size_t sharedBuffSize, ui
         {
             std::lock_guard<std::mutex> dataLock(imuMtx);
             switch(data.type) {
-                case SENSOR_TYPE_ACCELEROMETER: {  // Not used: calibration is applied on the Luxonis side, not taken from Qualcomm
-                    float x = data.acceleration.x;
-                    float y = data.acceleration.y;
-                    float z = data.acceleration.z;
-                    applyImuRotation(x, y, z);
-                dai::apply3x4CalibrationMatrix(imuCalibrationParams.accelerometer, x, y, z);
-                    packet.acceleroMeter.x = x;
-                    packet.acceleroMeter.y = y;
-                    packet.acceleroMeter.z = z;
-                    packet.acceleroMeter.sequence = data.reserved0;
-
-                    packet.acceleroMeter.accuracy = dai::IMUReport::Accuracy::HIGH;
-                    packet.acceleroMeter.tsDevice = getTimestamp(data.timestamp);
-                    packet.acceleroMeter.timestamp = getHostTimestamp(packet.acceleroMeter.tsDevice);
-                    packet.acceleroMeter.tsSystem = getTimestampSystem(data.timestamp);
-                    packet.acceleroMeter.sequence = data.reserved0;
-
-                    break;
-                }
-                case SENSOR_TYPE_MAGNETIC_FIELD:  // Not used: calibration is applied on the Luxonis side, not taken from Qualcomm
-                    packet.magneticField.x = data.magnetic.x;
-                    packet.magneticField.y = data.magnetic.y;
-                    packet.magneticField.z = data.magnetic.z;
-                    applyImuRotation(packet.magneticField.x, packet.magneticField.y, packet.magneticField.z);
-
-                    packet.magneticField.accuracy = dai::IMUReport::Accuracy::HIGH;
-                    packet.magneticField.tsDevice = getTimestamp(data.timestamp);
-                    packet.magneticField.timestamp = getHostTimestamp(packet.magneticField.tsDevice);
-                    packet.magneticField.tsSystem = getTimestampSystem(data.timestamp);
-                    packet.magneticField.sequence = data.reserved0;
-
-                    break;
-                case SENSOR_TYPE_GYROSCOPE: {  // Not used: calibration is applied on the Luxonis side, not taken from Qualcomm
-                    float x = data.gyro.x;
-                    float y = data.gyro.y;
-                    float z = data.gyro.z;
-                    applyImuRotation(x, y, z);
-                dai::apply3x4CalibrationMatrix(imuCalibrationParams.gyroscope, x, y, z);
-                    packet.gyroscope.x = x;
-                    packet.gyroscope.y = y;
-                    packet.gyroscope.z = z;
-                    packet.gyroscope.sequence = data.reserved0;
-
-                    packet.gyroscope.accuracy = dai::IMUReport::Accuracy::HIGH;
-                    packet.gyroscope.tsDevice = getTimestamp(data.timestamp);
-                    packet.gyroscope.timestamp = getHostTimestamp(packet.gyroscope.tsDevice);
-                    packet.gyroscope.tsSystem = getTimestampSystem(data.timestamp);
-                    packet.gyroscope.sequence = data.reserved0;
-
-                    break;
-                }
                 case SENSOR_TYPE_ACCELEROMETER_UNCALIBRATED: {
                     packet.acceleroMeter.x = data.uncalibrated_accelerometer.uncalib[0];
                     packet.acceleroMeter.y = data.uncalibrated_accelerometer.uncalib[1];
@@ -381,12 +320,6 @@ void IMU::readMuxedDataProducer(char* shared_buff_ptr, size_t sharedBuffSize, ui
             temp = shared_buff_ptr;
         }
     }
-
-    {
-        std::lock_guard<std::mutex> dataLock(imuMtx);
-        readerStopped = true;
-    }
-    cv.notify_all();
 }
 
 std::string IMU::getIMUVersion() {
@@ -561,7 +494,19 @@ void IMU::run() {
 
     int batchReportThreshold = properties.batchReportThreshold;
     int maxBatchReports = std::max(properties.batchReportThreshold, properties.maxBatchReports);
-    std::vector<std::thread> activeProducerThreads;
+    WorkerScope producers(
+        [this]() {
+            this->stop();
+            {
+                std::lock_guard<std::mutex> dataLock(imuMtx);
+                readerStopped = true;
+            }
+            cv.notify_all();
+        },
+        [this](const std::exception& e) {
+            logger->error("IMU producer threw exception: {}", e.what());
+            this->stopPipeline();
+        });
     auto imuDataOut = std::make_shared<dai::IMUData>();
     bool accelerometerEnabled = false;
     bool gyroscopeEnabled = false;
@@ -612,15 +557,12 @@ void IMU::run() {
             initialReports.push_back(std::move(sensorConfig));
 
             switch(initialReports.back().sensorType) {
-                case SENSOR_TYPE_ACCELEROMETER:
                 case SENSOR_TYPE_ACCELEROMETER_UNCALIBRATED:
                     accelerometerEnabled = true;
                     break;
-                case SENSOR_TYPE_GYROSCOPE:
                 case SENSOR_TYPE_GYROSCOPE_UNCALIBRATED:
                     gyroscopeEnabled = true;
                     break;
-                case SENSOR_TYPE_MAGNETIC_FIELD:
                 case SENSOR_TYPE_MAGNETIC_FIELD_UNCALIBRATED:
                     magnetometerEnabled = true;
                     break;
@@ -672,14 +614,15 @@ void IMU::run() {
             const size_t sharedBufferSize = SensorDirectChannel::sharedBufferSize();
             memset(shared_buff_ptr, 0, sharedBufferSize);
 
-            std::thread producerThread =
-                (initialReports.at(i).streamConfig.channelType == SensorChannelType::GENERIC)
-                    ? std::thread(
-                          &IMU::readGenericDataProducer, this, shared_buff_ptr, sharedBufferSize, initialReports.at(i).streamConfig.sampleRateHz, shouldSignal)
-                    : std::thread(
-                          &IMU::readMuxedDataProducer, this, shared_buff_ptr, sharedBufferSize, initialReports.at(i).streamConfig.sampleRateHz, shouldSignal);
-
-            activeProducerThreads.push_back(std::move(producerThread));
+            const auto channelType = initialReports.at(i).streamConfig.channelType;
+            const auto sampleRateHz = initialReports.at(i).streamConfig.sampleRateHz;
+            producers.spawn([this, channelType, shared_buff_ptr, sharedBufferSize, sampleRateHz, shouldSignal]() {
+                if(channelType == SensorChannelType::GENERIC) {
+                    readGenericDataProducer(shared_buff_ptr, sharedBufferSize, sampleRateHz, shouldSignal);
+                } else {
+                    readMuxedDataProducer(shared_buff_ptr, sharedBufferSize, sampleRateHz, shouldSignal);
+                }
+            });
         }
     }
 
@@ -707,7 +650,7 @@ void IMU::run() {
             auto tAbsoluteEnd = steady_clock::now();
             dai::gate::logTiming(logger, this->getName(), tAbsoluteBeginning, tGotInput, tProcessed, tAbsoluteEnd);
         } else {
-            {  // Emits a packet for each new sample of the slowest sensor, with the latest samples of the faster ones
+            {
                 std::unique_lock<std::mutex> dataLock(imuMtx);
                 cv.wait(dataLock, []() { return readerStopped || consumedGeneration != producedGeneration; });
                 consumedGeneration = producedGeneration;
@@ -768,11 +711,12 @@ void IMU::run() {
         }
     }
 
+    producers.cancel();
+    producers.join();
     if(!mockInEnabled) {
-        for(auto i = 0; i < initialReports.size(); i++) {
-            activeProducerThreads.at(i).join();
-            initialReports.at(i).sensorDirectChannel.stopStreaming(initialReports.at(i).streamConfig.calibrated, initialReports.at(i).streamConfig.resampled);
-            initialReports.at(i).sensorDirectChannel.cleanup();
+        for(auto& report : initialReports) {
+            report.sensorDirectChannel.stopStreaming(report.streamConfig.calibrated, report.streamConfig.resampled);
+            report.sensorDirectChannel.cleanup();
         }
     }
 }

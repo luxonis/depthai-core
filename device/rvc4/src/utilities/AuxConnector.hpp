@@ -43,7 +43,7 @@ struct PinState {
 struct Pin {
     uint32_t index;
     std::string label;
-    std::vector<uint32_t> functions;  // AUX_FUNC_*, empty on a fixed pin
+    std::vector<uint32_t> functions;
     std::optional<GpioLineRef> gpio;
     PinState state;
 };

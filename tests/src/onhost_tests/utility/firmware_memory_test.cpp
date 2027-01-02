@@ -7,6 +7,9 @@
 #ifndef _WIN32
     #include <sys/stat.h>
 #endif
+#ifdef __GLIBC__
+    #include <malloc.h>
+#endif
 
 #include "../../helpers/rss.hpp"
 #include "depthai/depthai.hpp"
@@ -45,6 +48,14 @@ class FirmwareCacheDir {
     std::optional<std::string> previous;
 };
 
+#ifdef __linux__
+void trimHeap() {
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
+}
+#endif
+
 }  // namespace
 
 #ifdef __linux__
@@ -52,12 +63,15 @@ TEST_CASE("the embedded firmware is not kept in memory after use") {
     if(dai::test::sanitized) SKIP("The sanitizer allocator keeps freed buffers in RSS");
     const FirmwareCacheDir cache;
     dai::initialize();
+    trimHeap();
     const long before = rssAnonMiB();
     REQUIRE(!dai::Resources::getInstance().getDeviceFirmware(false).empty());
     REQUIRE(!dai::Resources::getInstance().getBootloaderFirmware(dai::DeviceBootloader::Type::USB).empty());
     REQUIRE(!dai::Resources::getInstance().getBootloaderFirmware(dai::DeviceBootloader::Type::NETWORK).empty());
-    INFO("RssAnon " << before << " MiB before, " << rssAnonMiB() << " MiB after");
-    REQUIRE(rssAnonMiB() - before < 20);  // the RVC2 firmware alone is 40 MiB
+    trimHeap();
+    const long after = rssAnonMiB();
+    INFO("RssAnon " << before << " MiB before, " << after << " MiB after");
+    REQUIRE(after - before < 20);  // the RVC2 firmware alone is 40 MiB
 }
 #endif
 

@@ -35,7 +35,7 @@ std::vector<std::vector<Point2f>> decodeUfld(const std::vector<float>& values,
     DAI_CHECK_V(rowAnchors.size() >= numRowAnchors, "Expected at least clsNumPerLane = {} row anchors, got {} row anchors.", numRowAnchors, rowAnchors.size());
 
     const std::size_t numLanes = dims[3];
-    const auto y = [&](std::size_t g, std::size_t c, std::size_t l) { return values[(g * numRowAnchors + c) * numLanes + l]; };  // Decodes only batch entry 0
+    const auto y = [&](std::size_t g, std::size_t c, std::size_t l) { return values[(g * numRowAnchors + c) * numLanes + l]; };
     const auto outJ = [&](std::size_t g, std::size_t c, std::size_t l) { return y(g, numRowAnchors - 1 - c, l); };
 
     std::vector<double> loc(numRowAnchors * numLanes, 0.0);

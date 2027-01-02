@@ -1,20 +1,12 @@
-#include <pybind11/chrono.h>
-
-#include <memory>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/SyncConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_syncconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
     py::class_<SyncConfig, Py<SyncConfig>, Buffer, py::smart_holder> syncConfig(m, "SyncConfig", DOC(dai, SyncConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     syncConfig.def(py::init<>())
         .def("__repr__", &SyncConfig::str)

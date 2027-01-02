@@ -1,15 +1,6 @@
-#include <pybind11/cast.h>
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-#include <pybind11/stl.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/common/TensorInfo.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 #define FORCE_IMPORT_ARRAY
 #include <xtensor-python/pyarray.hpp>
@@ -24,10 +15,7 @@ void bind_nndata(pybind11::module& m, void* pCallstack) {
     py::enum_<TensorInfo::StorageOrder> tensorInfoStorageOrder(tensorInfo, "StorageOrder");
     py::class_<NNData, Py<NNData>, Buffer, ProtoSerializable, py::smart_holder> nnData(m, "NNData", DOC(dai, NNData));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     tensorInfo.def(py::init<>())
         .def("validateStorageOrder", &dai::TensorInfo::validateStorageOrder, DOC(dai, TensorInfo, validateStorageOrder))

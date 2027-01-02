@@ -31,7 +31,7 @@ struct NeuralNetworkProperties : PropertiesSerializable<Properties, NeuralNetwor
         std::vector<std::string> dspImplementations;
     };
 
-    ModelSource modelSource = ModelSource::BLOB;  // Default to blob source
+    ModelSource modelSource = ModelSource::BLOB;
     /**
      * Blob binary size in bytes
      */

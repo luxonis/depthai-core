@@ -57,7 +57,7 @@ const std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<OpenVINO::Ve
 };
 
 static uint64_t bigEndianToHost(uint64_t value) {
-    const int num = 42;  // 0x0000002A when using big-endian byte order
+    const int num = 42;
     const bool hostIsBigEndian = *reinterpret_cast<const char*>(&num) == 0;
 
     if(hostIsBigEndian) {
@@ -293,7 +293,7 @@ static void blobInit(OpenVINO::Blob& blob, std::vector<uint8_t> data) {
     std::vector<uint8_t> vpuxBlobHeader{0X42, 0X4C, 0X4F, 0X42};
 
     if(std::equal(vpuxBlobHeader.begin(), vpuxBlobHeader.end(), blob.data.begin() + vpuxBlobSkip.size())) {
-        blob.device = OpenVINO::Device::VPUX;     // VPUX blobs are parsed on the device
+        blob.device = OpenVINO::Device::VPUX;
         blob.version = OpenVINO::VERSION_2022_1;  // TODO: parse blob to get the version
     } else {
         blob.device = OpenVINO::Device::VPU;

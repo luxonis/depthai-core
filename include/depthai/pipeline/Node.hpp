@@ -24,9 +24,6 @@ namespace dai {
 class Pipeline;
 class PipelineImpl;
 class Device;
-namespace utility {
-class PipelineImplHelper;
-}
 
 class InputQueue;
 
@@ -63,7 +60,6 @@ struct XLinkOutBridge {
 class Node : public std::enable_shared_from_this<Node> {
     friend class Pipeline;
     friend class PipelineImpl;
-    friend class utility::PipelineImplHelper;
     friend class Device;
 
    public:
@@ -343,11 +339,11 @@ class Node : public std::enable_shared_from_this<Node> {
     };
 
     struct InputDescription {
-        std::string name = DEFAULT_NAME;                     // Name of the input
-        std::string group = DEFAULT_GROUP;                   // Group of the input
-        bool blocking{DEFAULT_BLOCKING};                     // Whether to block when input queue is full
-        int queueSize{DEFAULT_QUEUE_SIZE};                   // Size of the queue
-        std::vector<DatatypeHierarchy> types DEFAULT_TYPES;  // Possible datatypes that can be received
+        std::string name = DEFAULT_NAME;
+        std::string group = DEFAULT_GROUP;
+        bool blocking{DEFAULT_BLOCKING};
+        int queueSize{DEFAULT_QUEUE_SIZE};
+        std::vector<DatatypeHierarchy> types DEFAULT_TYPES;
         bool waitForMessage{DEFAULT_WAIT_FOR_MESSAGE};
     };
 
@@ -604,7 +600,7 @@ class Node : public std::enable_shared_from_this<Node> {
     /// Stop node execution
     virtual void stop() {};
 
-    /// Request a stop of the parent pipeline. Returns at once; safe to call from node threads and pipeline tasks.
+    /// Request a stop of the parent pipeline. Returns at once; safe to call from node threads, their worker threads, and pipeline tasks.
     /// Pipeline::run() and Pipeline::wait() return only after the stop has completed.
     void stopPipeline();
 

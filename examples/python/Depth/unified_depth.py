@@ -215,7 +215,6 @@ def main() -> int:
                         cv2.imshow(name, frame.getCvFrame())
 
             if cv2.waitKey(1) == ord("q"):
-                pipeline.stop()
                 break
 
         cv2.destroyAllWindows()

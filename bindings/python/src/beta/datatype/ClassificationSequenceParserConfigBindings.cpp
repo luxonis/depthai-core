@@ -1,6 +1,5 @@
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/ClassificationSequenceParserConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_beta_classificationsequenceparserconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -8,10 +7,7 @@ void bind_beta_classificationsequenceparserconfig(pybind11::module& m, void* pCa
     py::class_<beta::ClassificationSequenceParserConfig, Py<beta::ClassificationSequenceParserConfig>, Buffer, py::smart_holder> config(
         betaModule, "ClassificationSequenceParserConfig", DOC(dai, beta, ClassificationSequenceParserConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     config.def(py::init<>())
         .def("__repr__", &beta::ClassificationSequenceParserConfig::str)

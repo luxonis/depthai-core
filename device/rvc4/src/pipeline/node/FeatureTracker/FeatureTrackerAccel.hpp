@@ -59,13 +59,13 @@ class CornerDetector {  // Call Open(), Init(), Config(), then Run() per frame; 
 
     int Open();
     int Init(std::shared_ptr<dai::ImgFrame> inFrame, bool runAsync);  // inFrame: GRAY8/RAW8, max 1920x1080, width % 128 == 0, height % 32 == 0; else throws
-    int Config();                                                     // Applies the frame configuration set with the setters below
+    int Config();
     void Run(std::shared_ptr<dai::ImgFrame> inImageData);
     int Close();
 
-    void setThreshold(uint32_t threshold);        ///< Harris score threshold (default 2000)
-    void setRobustness(uint8_t robustness);       ///< default 10
-    void setGradientFilterShift(uint32_t shift);  ///< default 1
+    void setThreshold(uint32_t threshold);
+    void setRobustness(uint8_t robustness);
+    void setGradientFilterShift(uint32_t shift);
 
     const FeaturePoint* points() const;  // numPoints() records of the last Run(), valid until the next Run() or Close()
     size_t numPoints() const;
@@ -82,7 +82,7 @@ class OpticalFlow {
     OpticalFlow& operator=(const OpticalFlow&) = delete;
 
     int Open();
-    int Init(std::shared_ptr<dai::ImgFrame> inFrame, bool runAsync);  // inFrame: GRAY8/RAW8, else throws
+    int Init(std::shared_ptr<dai::ImgFrame> inFrame, bool runAsync);
     int Config();
     void Run(std::shared_ptr<dai::ImgFrame> refImageData, std::shared_ptr<dai::ImgFrame> curImageData);
     int Close();
@@ -108,12 +108,12 @@ class DescriptorCalculator {
     DescriptorCalculator& operator=(const DescriptorCalculator&) = delete;
 
     int Open();
-    int Init(std::shared_ptr<dai::ImgFrame> inFrame, bool runAsync);  // inFrame: GRAY8/RAW8, else throws
+    int Init(std::shared_ptr<dai::ImgFrame> inFrame, bool runAsync);
     int Config();
     void Run(std::shared_ptr<dai::ImgFrame> inImageData, const std::vector<DescriptorSearchPosition>& positions);
     int Close();
 
-    void setNumPoints(uint32_t numPoints);  // Applied by the next Config(); default 1000, clamped to MAX_POINTS
+    void setNumPoints(uint32_t numPoints);
     bool descriptorLowPassFilter() const;
 
     const uint8_t* descriptors() const;  // Last Run(): DESCRIPTOR_SIZE bytes per search position, in the order of positions

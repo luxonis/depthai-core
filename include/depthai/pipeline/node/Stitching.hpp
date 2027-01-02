@@ -22,13 +22,13 @@ namespace node {
  * @brief Stitching node. Combines N time-synced image streams into a single stitched image.
  *
  * The node runs on the host by default and can run on an RVC4 device when selected with `setRunOnHost(false)`; RVC2
- * cannot run it on-device, so there it falls back to the host. Host execution requires depthai-core OpenCV support.
+ * cannot run it on-device, so there it falls back to the host. Host execution needs no OpenCV.
  * Inputs are fixed at build() time and synced by an internal Sync subnode that follows the node's execution side, so
  * host-mode sources may come from different devices. Two independent stitching modes are available:
  *
  *  - `Mode::PANORAMA` composes a panorama of the calibrated, undistorted inputs from their intrinsics and rotations
- *    by default. With `setUseInputCalibration(false)` it wraps OpenCV's cv::Stitcher instead and registers the images
- *    from their content, so no calibration is needed, but the cameras have to overlap.
+ *    by default. With `setUseInputCalibration(false)` it registers the images from their content instead, with the steps
+ *    and the results of OpenCV's cv::Stitcher, so no calibration is needed, but the cameras have to overlap.
  *  - `Mode::PLANAR_PROJECTION` projects the images onto a plane given in the common origin frame of the inputs
  *    (bird's-eye view), driven purely by the calibration carried in the messages, so it also works without overlap.
  *    All input transformations must have the same origin camera socket.
@@ -40,7 +40,7 @@ namespace node {
  * projection formulas), the focal length is the radius of the projection surface in pixels and the principal point is the
  * pixel the panorama Z axis projects to. A dai::CameraModel names a projection surface together with a distortion model;
  * the panorama is rendered straight onto its surface, so the output never carries distortion coefficients and
- * getDistortionModel() on it reports the surface, not a lens. See src/pipeline/utilities/Stitching/README.md for the details.
+ * getDistortionModel() on it reports the surface, not a lens.
  * A panorama composed from the input calibration is expressed in the destination
  * coordinate system of the inputs, centered at the mean of their camera centers. A visually registered panorama is only
  * known relative to its inputs, so it is expressed through the first contributing input: in the destination coordinate
@@ -220,8 +220,8 @@ class Stitching : public DeviceNodeCRTP<DeviceNode, Stitching, StitchingProperti
 
     /**
      * Use the intrinsics and rotations carried by the input ImgTransformations to compose a panorama. Enabled by
-     * default; `false` registers the images visually with OpenCV's cv::Stitcher instead, see `setContinuous()` and
-     * `setEstimationFrames()`.
+     * default; `false` registers the images visually instead (the steps and results of OpenCV's cv::Stitcher), see
+     * `setContinuous()` and `setEstimationFrames()`.
      *
      * All inputs must be expressed relative to exactly the same destination device ID and camera socket. Translation
      * is ignored, so all camera centers are treated as coincident. Cylindrical panoramas use the normalized mean input

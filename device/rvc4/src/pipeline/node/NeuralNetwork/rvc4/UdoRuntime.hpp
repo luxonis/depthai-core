@@ -113,19 +113,19 @@ class UdoRuntime {  // SNPE cannot unregister a package, so packages stay regist
 
     struct Package {
         std::string registration;
-        std::map<std::string, std::vector<uint8_t>> files;         // Registration and Hexagon DSP libraries by file name
-        std::map<std::string, std::vector<uint8_t>> prepareFiles;  // AArch64 _AltPrep libraries by file name
+        std::map<std::string, std::vector<uint8_t>> files;
+        std::map<std::string, std::vector<uint8_t>> prepareFiles;
     };
 
     std::filesystem::path directory;
     std::string directoryError;
-    std::vector<std::filesystem::path> searchPath;  // Directories that fastrpc searches for a CDSP library, except the staging directory
+    std::vector<std::filesystem::path> searchPath;
     std::filesystem::path prepareDirectory;
     std::string prepareError;
-    std::vector<std::filesystem::path> loaderPath;  // Directories that the dynamic loader searches, except the prepare directory
+    std::vector<std::filesystem::path> loaderPath;
     std::vector<std::filesystem::path> preparedFiles;
     std::mutex mutex;
-    std::map<std::string, std::vector<uint8_t>> registered;  // Registration library file name -> its bytes
+    std::map<std::string, std::vector<uint8_t>> registered;
 
     UdoRuntime() {
         static constexpr const char* FASTRPC_DEFAULT_PATH = ";/usr/lib/rfsa/adsp;/dsp;";  // Searched after the entries of the variable
@@ -151,7 +151,7 @@ class UdoRuntime {  // SNPE cannot unregister a package, so packages stay regist
         }
 
         std::error_code error;
-        const auto base = std::filesystem::read_symlink("/proc/self/exe", error).parent_path();  // The gate's on_destroy.sh cleans up here after a kill
+        const auto base = std::filesystem::read_symlink("/proc/self/exe", error).parent_path();
         if(error) {
             directoryError = "could not find the firmware directory: " + error.message();
             prepareError = directoryError;
@@ -164,7 +164,7 @@ class UdoRuntime {  // SNPE cannot unregister a package, so packages stay regist
             directoryError = std::strerror(errno);
             return;
         }
-        const auto libraryPath = previous ? pattern + ";" + previous : pattern;  // fastrpc appends its default entries itself
+        const auto libraryPath = previous ? pattern + ";" + previous : pattern;
         if(setenv(variable.c_str(), libraryPath.c_str(), 1) != 0) {
             directoryError = "could not add it to " + variable + ": " + std::strerror(errno);
             std::filesystem::remove(pattern, error);
@@ -175,7 +175,7 @@ class UdoRuntime {  // SNPE cannot unregister a package, so packages stay regist
 
     void findPrepareDirectory(const std::filesystem::path& candidate) {
         const auto value = std::getenv("LD_LIBRARY_PATH");
-        const std::string libraryPath = std::string(value ? value : "") + ":/lib:/usr/lib";  // glibc's default directories follow LD_LIBRARY_PATH
+        const std::string libraryPath = std::string(value ? value : "") + ":/lib:/usr/lib";
         bool listed = false;  // The loader reads LD_LIBRARY_PATH only at process start and caches directories it found missing
         for(std::size_t start = 0; start <= libraryPath.size();) {
             const auto end = std::min(libraryPath.find_first_of(":;", start), libraryPath.size());  // glibc separates entries with ':' or ';'
@@ -230,7 +230,7 @@ class UdoRuntime {  // SNPE cannot unregister a package, so packages stay regist
         return name;
     }
 
-    static Machine elfMachine(const std::vector<uint8_t>& bytes) {  // A little-endian ELF shared library
+    static Machine elfMachine(const std::vector<uint8_t>& bytes) {
         if(bytes.size() < ELF32_HEADER_SIZE || bytes[0] != 0x7f || bytes[1] != 'E' || bytes[2] != 'L' || bytes[3] != 'F' || bytes[5] != 1 || bytes[6] != 1
            || bytes[16] != 3 || bytes[17] != 0 || bytes[19] != 0) {
             return Machine::OTHER;
@@ -240,7 +240,7 @@ class UdoRuntime {  // SNPE cannot unregister a package, so packages stay regist
         return Machine::OTHER;
     }
 
-    static uint64_t readUnsigned(const std::vector<uint8_t>& bytes, std::size_t offset, std::size_t size) {  // Little-endian; the caller checks the bounds
+    static uint64_t readUnsigned(const std::vector<uint8_t>& bytes, std::size_t offset, std::size_t size) {
         uint64_t value = 0;
         for(std::size_t i = size; i > 0; --i) value = (value << 8U) | bytes[offset + i - 1];
         return value;

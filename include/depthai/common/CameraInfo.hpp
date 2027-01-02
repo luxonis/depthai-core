@@ -13,7 +13,7 @@ struct CameraInfo {
     std::vector<std::vector<float>> intrinsicMatrix;
     std::vector<float> distortionCoeff;
     Extrinsics extrinsics;
-    float specHfovDeg = 0.0f;  // fov in deg
+    float specHfovDeg = 0.0f;
     CameraModel cameraType = CameraModel::Perspective;
     DEPTHAI_SERIALIZE_DECL(CameraInfo, cameraType, width, height, specHfovDeg, lensPosition, intrinsicMatrix, distortionCoeff, extrinsics);
 };

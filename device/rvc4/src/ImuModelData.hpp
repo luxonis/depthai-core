@@ -6,7 +6,5 @@
 
 namespace dai {
 
-const ImuNoiseParameters& getImuNoiseParams(const std::string& imuName);
-
 const ImuNoiseParameters& getDefaultImuNoiseParams();
 }

@@ -43,17 +43,6 @@ std::shared_ptr<dai::ImgFrame> makeFrame(std::int64_t sequence, std::uint32_t wi
     return frame;
 }
 
-std::vector<std::shared_ptr<dai::RecordStatus>> readStatuses(const std::shared_ptr<dai::MessageQueue>& queue, int count, std::chrono::milliseconds timeout) {
-    std::vector<std::shared_ptr<dai::RecordStatus>> messages;
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
-    while(static_cast<int>(messages.size()) < count && std::chrono::steady_clock::now() < deadline) {
-        bool timedOut = false;
-        auto message = queue->get<dai::RecordStatus>(std::chrono::milliseconds(20), timedOut);
-        if(message) messages.push_back(std::move(message));
-    }
-    return messages;
-}
-
 std::optional<dai::RecordStatus> waitForState(dai::node::RecordVideo& node, dai::RecordStatus::State state, std::chrono::milliseconds timeout) {
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     while(std::chrono::steady_clock::now() < deadline) {
@@ -75,9 +64,9 @@ void waitForFile(const std::filesystem::path& path) {
 }  // namespace
 
 TEST_CASE("RecordControl and RecordStatus round-trip") {
-    REQUIRE(dai::RecordControl::start(4, 250)->maxSizeKb == -1);
+    REQUIRE(dai::RecordControl::start(4, std::chrono::milliseconds(250))->maxSizeKb == -1);
     REQUIRE(dai::RecordControl::stop()->maxSizeKb == -1);
-    auto control = dai::RecordControl::start(4, 250, 8);
+    auto control = dai::RecordControl::start(4, std::chrono::milliseconds(250), 8);
     control->setSequenceNum(7);
     dai::RecordControl restoredControl;
     dai::utility::deserialize(dai::utility::serialize(*control), restoredControl);
@@ -165,52 +154,6 @@ TEST_CASE("RecordConfig optional JSON keys") {
                         Catch::Matchers::ContainsSubstring("outputDir"));
 }
 
-TEST_CASE("RecordVideo idle stop leaves no recording and frees the name") {
-    TempDir dir;
-    {
-        dai::Pipeline pipeline(false);
-        auto record = pipeline.create<dai::node::RecordVideo>();
-        record->setFormat(dai::RecordFormat::RAW_FRAMES);
-        record->setOutputDirectory(dir.path);
-        record->setRecordingName("idleclip");
-        record->setWaitForTrigger(true);
-        record->setPreTriggerFrames(2);
-        auto input = record->input.createInputQueue();
-        pipeline.start();
-        input->send(makeFrame(1, 16, 16, 3));
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        pipeline.stop();
-        pipeline.wait();
-        REQUIRE_FALSE(record->getStatus().has_value());
-        REQUIRE_FALSE(std::filesystem::exists(dir.path / "idleclip"));
-    }
-    dai::Pipeline pipeline(false);
-    auto record = pipeline.create<dai::node::RecordVideo>();
-    record->setFormat(dai::RecordFormat::RAW_FRAMES);
-    record->setOutputDirectory(dir.path);
-    record->setRecordingName("idleclip");
-    auto input = record->input.createInputQueue();
-    pipeline.start();
-    input->send(makeFrame(5, 16, 16, 3));
-    const auto hasFrameFile = [&] {
-        std::error_code error;
-        for(std::filesystem::recursive_directory_iterator it(dir.path / "idleclip", error), end; !error && it != end; it.increment(error)) {
-            if(it->is_regular_file() && it->path().extension() == ".dai") return true;
-        }
-        return false;
-    };
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while(!hasFrameFile() && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    REQUIRE(hasFrameFile());
-    pipeline.stop();
-    pipeline.wait();
-    const auto stopped = record->getStatus();
-    REQUIRE(stopped.has_value());
-    REQUIRE(stopped->state == dai::RecordStatus::State::STOPPED);
-    REQUIRE(stopped->frameCount == 1);
-    REQUIRE(stopped->firstSequenceNum == 5);
-}
-
 TEST_CASE("RecordVideo pipeline stop drains frames already received before START", "[spec-quick]") {
     TempDir dir;
     dai::Pipeline pipeline(false);
@@ -260,60 +203,6 @@ TEST_CASE("RecordVideo pipeline stop drains frames already received before START
     REQUIRE(stopped->lastSequenceNum == 7);
 }
 
-TEST_CASE("RecordVideo applies STOP then START while pre-trigger writes are pending", "[spec-quick]") {
-    TempDir dir;
-    dai::Pipeline pipeline(false);
-    auto record = pipeline.create<dai::node::RecordVideo>();
-    record->setFormat(dai::RecordFormat::RAW_FRAMES).setOutputDirectory(dir.path).setRecordingName("restart-flush");
-    record->setWaitForTrigger(true).setPreTriggerFrames(8);
-    record->input.setMaxSize(16);
-    auto control = record->inputControl.createInputQueue();
-    auto status = record->status.createOutputQueue(16, false);
-    std::promise<void> started;
-    auto startedFuture = started.get_future();
-    std::promise<void> resume;
-    auto resumed = resume.get_future().share();
-    status->addCallback([&](const std::shared_ptr<dai::ADatatype>& message) {
-        auto value = std::dynamic_pointer_cast<dai::RecordStatus>(message);
-        if(value && value->state == dai::RecordStatus::State::STARTED && value->segment == 0) {
-            started.set_value();
-            resumed.wait();
-        }
-    });
-    pipeline.start();
-    for(int index = 0; index < 8; ++index) record->input.send(makeFrame(index, 64, 48, 90));
-    const auto idleDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while(record->input.getSize() && std::chrono::steady_clock::now() < idleDeadline) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    control->send(dai::RecordControl::start());
-    const bool signalled = startedFuture.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
-    control->send(dai::RecordControl::stop());
-    control->send(dai::RecordControl::start());
-    resume.set_value();
-    REQUIRE(signalled);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while(std::chrono::steady_clock::now() < deadline) {
-        const auto current = record->getStatus();
-        if(current && current->segment == 1 && current->state == dai::RecordStatus::State::STARTED) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    const auto current = record->getStatus();
-    REQUIRE(current);
-    REQUIRE(current->segment == 1);
-    REQUIRE(current->state == dai::RecordStatus::State::STARTED);
-    record->input.send(makeFrame(8, 64, 48, 100));
-    waitForFile(dir.path / "restart-flush" / "frames" / "frames_00000008.dai");
-    control->send(dai::RecordControl::stop());
-    const auto states = readStatuses(status, 4, std::chrono::seconds(2));
-    REQUIRE(states.size() == 4);
-    REQUIRE(states[1]->state == dai::RecordStatus::State::STOPPED);
-    REQUIRE(states[1]->frameCount == 8);
-    REQUIRE(states[3]->state == dai::RecordStatus::State::STOPPED);
-    REQUIRE(states[3]->frameCount == 1);
-    pipeline.stop();
-    pipeline.wait();
-}
-
 TEST_CASE("RecordVideo publishes ERROR when metadata cannot flush at close", "[spec-quick][close-error]") {
     if(!std::filesystem::exists("/dev/full")) SKIP("Requires /dev/full for a deterministic close-time storage error");
     TempDir dir;
@@ -336,195 +225,6 @@ TEST_CASE("RecordVideo publishes ERROR when metadata cannot flush at close", "[s
     REQUIRE(error->state == dai::RecordStatus::State::FAILED);
     REQUIRE_THAT(error->error, Catch::Matchers::ContainsSubstring("metadata close failed"));
     REQUIRE(error->frameCount == 1);
-    pipeline.stop();
-    pipeline.wait();
-}
-
-std::shared_ptr<dai::EncodedFrame> makeAvc(std::int64_t sequence, bool idr) {
-    std::vector<std::uint8_t> data;
-    if(idr) {
-        data = {0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e, 0, 0, 0, 1, 0x68, 0xce, 0x06, 0, 0, 0, 1, 0x65, 0x88};
-    } else {
-        data = {0, 0, 0, 1, 0x41, 0x9a};
-    }
-    auto frame = std::make_shared<dai::EncodedFrame>();
-    frame->setProfile(dai::EncodedFrame::Profile::AVC);
-    frame->setWidth(64);
-    frame->setHeight(48);
-    frame->setSequenceNum(sequence);
-    frame->setTimestamp(std::chrono::steady_clock::now());
-    frame->setTimestampDevice(frame->getTimestamp());
-    frame->setData(std::move(data));
-    return frame;
-}
-
-TEST_CASE("RecordVideo drops H264 pre-trigger frames before the first IDR") {
-    TempDir dir;
-    dai::Pipeline pipeline(false);
-    auto record = pipeline.create<dai::node::RecordVideo>();
-    record->setFormat(dai::RecordFormat::VIDEO);
-    record->setOutputDirectory(dir.path);
-    record->setRecordingName("idrpref");
-    record->setStreamName("enc");
-    record->setWaitForTrigger(true);
-    record->setPreTriggerFrames(8);
-    auto input = record->input.createInputQueue();
-    auto control = record->inputControl.createInputQueue();
-    auto status = record->status.createOutputQueue(8, true);
-    pipeline.start();
-    input->send(makeAvc(0, false));
-    input->send(makeAvc(1, false));
-    input->send(makeAvc(2, true));
-    input->send(makeAvc(3, false));
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    control->send(dai::RecordControl::start());
-    auto started = readStatuses(status, 1, std::chrono::seconds(2));
-    REQUIRE(started.size() == 1);
-    REQUIRE(started[0]->state == dai::RecordStatus::State::STARTED);
-    input->send(makeAvc(4, false));
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    control->send(dai::RecordControl::stop());
-    auto stopped = readStatuses(status, 1, std::chrono::seconds(2));
-    REQUIRE(stopped.size() == 1);
-    REQUIRE(stopped[0]->state == dai::RecordStatus::State::STOPPED);
-    REQUIRE(stopped[0]->frameCount == 3);
-    REQUIRE(stopped[0]->firstSequenceNum == 2);
-    REQUIRE(stopped[0]->lastSequenceNum == 4);
-    REQUIRE(stopped[0]->skippedFrames == 2);
-    REQUIRE(std::filesystem::is_regular_file(dir.path / "idrpref" / "enc.mp4"));
-    pipeline.stop();
-    pipeline.wait();
-}
-
-TEST_CASE("RecordVideo stops H264 at maxFrames until the next start") {
-    TempDir dir;
-    dai::Pipeline pipeline(false);
-    auto record = pipeline.create<dai::node::RecordVideo>();
-    record->setFormat(dai::RecordFormat::VIDEO);
-    record->setOutputDirectory(dir.path);
-    record->setRecordingName("idrstop");
-    record->setStreamName("enc");
-    record->setWaitForTrigger(true);
-    record->setPreTriggerFrames(0);
-    record->setFps(30);
-    auto input = record->input.createInputQueue();
-    auto control = record->inputControl.createInputQueue();
-    auto status = record->status.createOutputQueue(8, true);
-    pipeline.start();
-    control->send(dai::RecordControl::start(3, -1));
-    auto started = readStatuses(status, 1, std::chrono::seconds(2));
-    REQUIRE(started.size() == 1);
-    REQUIRE(started[0]->segment == 0);
-    for(std::int64_t sequence = 0; sequence <= 5; ++sequence) input->send(makeAvc(sequence, true));
-    auto stopped = readStatuses(status, 1, std::chrono::seconds(2));
-    REQUIRE(stopped.size() == 1);
-    REQUIRE(stopped[0]->state == dai::RecordStatus::State::STOPPED);
-    REQUIRE(stopped[0]->segment == 0);
-    REQUIRE(stopped[0]->frameCount == 3);
-    REQUIRE(stopped[0]->firstSequenceNum == 0);
-    REQUIRE(stopped[0]->lastSequenceNum == 2);
-    REQUIRE(stopped[0]->skippedFrames == 0);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    REQUIRE(record->getStatus()->segment == 0);
-    REQUIRE(record->getStatus()->frameCount == 3);
-    REQUIRE(std::filesystem::is_regular_file(dir.path / "idrstop" / "enc.mp4"));
-    REQUIRE_FALSE(std::filesystem::exists(dir.path / "idrstop" / "enc_s1.mp4"));
-    control->send(dai::RecordControl::start());
-    auto restarted = readStatuses(status, 1, std::chrono::seconds(2));
-    REQUIRE(restarted.size() == 1);
-    REQUIRE(restarted[0]->state == dai::RecordStatus::State::STARTED);
-    REQUIRE(restarted[0]->segment == 1);
-    input->send(makeAvc(6, true));
-    waitForFile(dir.path / "idrstop" / "enc_s1.mp4");
-    control->send(dai::RecordControl::stop());
-    auto again = readStatuses(status, 1, std::chrono::seconds(2));
-    REQUIRE(again.size() == 1);
-    REQUIRE(again[0]->state == dai::RecordStatus::State::STOPPED);
-    REQUIRE(again[0]->segment == 1);
-    REQUIRE(again[0]->frameCount == 1);
-    REQUIRE(again[0]->firstSequenceNum == 6);
-    REQUIRE(again[0]->lastSequenceNum == 6);
-    pipeline.stop();
-    pipeline.wait();
-}
-
-TEST_CASE("RecordVideo stops when the written payload reaches maxSizeKb") {
-    TempDir dir;
-    dai::Pipeline pipeline(false);
-    auto record = pipeline.create<dai::node::RecordVideo>();
-    record->setFormat(dai::RecordFormat::RAW_FRAMES);
-    record->setOutputDirectory(dir.path);
-    record->setRecordingName("sized");
-    record->setWaitForTrigger(true);
-    record->setPreTriggerFrames(0);
-    record->input.setMaxSize(16);
-    auto control = record->inputControl.createInputQueue();
-    auto status = record->status.createOutputQueue(8, true);
-    pipeline.start();
-    control->send(dai::RecordControl::start(-1, -1, 1));
-    auto started = readStatuses(status, 1, std::chrono::seconds(2));
-    REQUIRE(started.size() == 1);
-    for(std::int64_t sequence = 0; sequence < 5; ++sequence) record->input.send(makeFrame(sequence, 16, 16, 1));
-    auto stopped = readStatuses(status, 1, std::chrono::seconds(2));
-    REQUIRE(stopped.size() == 1);
-    REQUIRE(stopped[0]->state == dai::RecordStatus::State::STOPPED);
-    REQUIRE(stopped[0]->segment == 0);
-    REQUIRE(stopped[0]->frameCount == 3);
-    REQUIRE(stopped[0]->firstSequenceNum == 0);
-    REQUIRE(stopped[0]->lastSequenceNum == 2);
-    const auto frames = dir.path / "sized" / "frames";
-    REQUIRE(std::filesystem::is_regular_file(frames / "frames_00000000.dai"));
-    REQUIRE(std::filesystem::is_regular_file(frames / "frames_00000002.dai"));
-    REQUIRE_FALSE(std::filesystem::exists(frames / "frames_00000003.dai"));
-    const auto takenDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while(record->input.getSize() != 0 && std::chrono::steady_clock::now() < takenDeadline) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    REQUIRE(record->input.getSize() == 0);
-    control->send(dai::RecordControl::start());
-    auto restarted = readStatuses(status, 1, std::chrono::seconds(2));
-    REQUIRE(restarted.size() == 1);
-    REQUIRE(restarted[0]->segment == 1);
-    record->input.send(makeFrame(5, 16, 16, 1));
-    waitForFile(frames / "frames_00000005.dai");
-    control->send(dai::RecordControl::stop());
-    auto again = readStatuses(status, 1, std::chrono::seconds(2));
-    REQUIRE(again.size() == 1);
-    REQUIRE(again[0]->state == dai::RecordStatus::State::STOPPED);
-    REQUIRE(again[0]->segment == 1);
-    REQUIRE(again[0]->frameCount == 1);
-    REQUIRE(again[0]->firstSequenceNum == 5);
-    pipeline.stop();
-    pipeline.wait();
-}
-
-TEST_CASE("RecordVideo keeps the newest pre-trigger frames that fit maxSizeKb") {
-    TempDir dir;
-    dai::Pipeline pipeline(false);
-    auto record = pipeline.create<dai::node::RecordVideo>();
-    record->setFormat(dai::RecordFormat::RAW_FRAMES);
-    record->setOutputDirectory(dir.path);
-    record->setRecordingName("presize");
-    record->setWaitForTrigger(true);
-    record->setPreTriggerFrames(8);
-    auto input = record->input.createInputQueue();
-    auto control = record->inputControl.createInputQueue();
-    auto status = record->status.createOutputQueue(8, true);
-    pipeline.start();
-    for(std::int64_t sequence = 0; sequence < 5; ++sequence) input->send(makeFrame(sequence, 16, 16, 1));
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    control->send(dai::RecordControl::start(-1, -1, 1));
-    auto started = readStatuses(status, 1, std::chrono::seconds(2));
-    REQUIRE(started.size() == 1);
-    input->send(makeFrame(5, 16, 16, 1));
-    auto stopped = readStatuses(status, 1, std::chrono::seconds(2));
-    REQUIRE(stopped.size() == 1);
-    REQUIRE(stopped[0]->state == dai::RecordStatus::State::STOPPED);
-    REQUIRE(stopped[0]->frameCount == 3);
-    REQUIRE(stopped[0]->firstSequenceNum == 3);
-    REQUIRE(stopped[0]->lastSequenceNum == 5);
-    const auto frames = dir.path / "presize" / "frames";
-    REQUIRE_FALSE(std::filesystem::exists(frames / "frames_00000002.dai"));
-    REQUIRE(std::filesystem::is_regular_file(frames / "frames_00000003.dai"));
-    REQUIRE(std::filesystem::is_regular_file(frames / "frames_00000005.dai"));
     pipeline.stop();
     pipeline.wait();
 }

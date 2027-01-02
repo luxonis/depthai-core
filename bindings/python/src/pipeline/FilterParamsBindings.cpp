@@ -96,8 +96,5 @@ void FilterParamsBindings::bind(pybind11::module& m, void* pCallstack) {
     m.attr("NeuralDepthConfig").attr("PostProcessing").attr("TemporalFilter") = temporalFilter;
     m.attr("NeuralDepthConfig").attr("PostProcessing").attr("ThresholdFilter") = thresholdFilter;
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 }

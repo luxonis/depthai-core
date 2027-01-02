@@ -7,8 +7,6 @@
 #include <vector>
 
 TEST_CASE("Model zoo settings support concurrent readers and writers", "[modelzoo][concurrency]") {
-    // This native test exercises actual parallel access without Python's GIL
-    // and can also be run under ThreadSanitizer to detect unsynchronized copies.
     struct RestoreSettings {
         const std::string health = dai::modelzoo::getHealthEndpoint();
         const std::string download = dai::modelzoo::getDownloadEndpoint();

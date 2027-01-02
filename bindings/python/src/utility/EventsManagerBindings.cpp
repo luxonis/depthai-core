@@ -7,10 +7,7 @@
 void EventsManagerBindings::bind(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
 #ifdef DEPTHAI_ENABLE_EVENTS_MANAGER
     using namespace dai::utility;
@@ -75,7 +72,7 @@ void EventsManagerBindings::bind(pybind11::module& m, void* pCallstack) {
         .def_readonly("snapPayload", &SendSnapCallbackResult::snapPayload)
         .def_readonly("uploadStatus", &SendSnapCallbackResult::uploadStatus);
 
-    py::class_<EventsManager>(m, "EventsManager")
+    py::class_<EventsManager>(m, "EventsManager", py::release_gil_before_calling_cpp_dtor())
         .def(py::init([](bool uploadCachedOnStart) { return std::make_unique<EventsManager>("", uploadCachedOnStart); }),
              py::arg("uploadCachedOnStart") = false)
         .def(py::init<std::string, bool>(), py::arg("apiKey") = "", py::arg("uploadCachedOnStart") = false)
@@ -97,7 +94,8 @@ void EventsManagerBindings::bind(pybind11::module& m, void* pCallstack) {
              py::arg("tags") = std::vector<std::string>(),
              py::arg("extras") = std::unordered_map<std::string, std::string>(),
              py::arg("associateFiles") = std::vector<std::string>(),
-             DOC(dai, utility, EventsManager, sendEvent))
+             DOC(dai, utility, EventsManager, sendEvent),
+             py::call_guard<py::gil_scoped_release>())
         .def("sendSnap",
              static_cast<std::optional<std::string> (EventsManager::*)(const std::string&,
                                                                        const std::shared_ptr<FileGroup>,

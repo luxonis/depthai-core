@@ -1,7 +1,4 @@
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/SPIIn.hpp"
 
 void bind_spiin(pybind11::module& m, void* pCallstack) {
@@ -11,10 +8,7 @@ void bind_spiin(pybind11::module& m, void* pCallstack) {
     py::class_<SPIInProperties> spiInProperties(m, "SPIInProperties", DOC(dai, SPIInProperties));
     auto spiIn = ADD_NODE(SPIIn);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     spiInProperties.def_readwrite("streamName", &SPIInProperties::streamName)
         .def_readwrite("busId", &SPIInProperties::busId)

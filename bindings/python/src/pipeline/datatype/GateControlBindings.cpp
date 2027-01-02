@@ -1,10 +1,8 @@
 
-#include <unordered_map>
 #include <vector>
 
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/GateControl.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_gate_control(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -12,10 +10,7 @@ void bind_gate_control(pybind11::module& m, void* pCallstack) {
 
     py::class_<GateControl, Py<GateControl>, Buffer, py::smart_holder> gateControl(m, "GateControl", DOC(dai, GateControl));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     gateControl.def(py::init<>())
         .def(py::init<bool, int, int>(), "open"_a, "numMessages"_a, "fps"_a)

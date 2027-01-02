@@ -1,5 +1,3 @@
-#include <pybind11/stl.h>
-
 #include "depthai/beta/node/YuNetParser.hpp"
 #include "pipeline/node/Common.hpp"
 
@@ -11,10 +9,7 @@ void bind_beta_yunetparser(pybind11::module& m, void* pCallstack) {
     py::class_<beta::YuNetParserProperties> yunetParserProperties(betaModule, "YuNetParserProperties");
     auto yunetParser = ADD_BETA_NODE_DERIVED(YuNetParser, dai::DeviceNode);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     yunetParserProperties.def_readwrite("initialConfig", &beta::YuNetParserProperties::initialConfig)
         .def_readwrite("locOutputLayerName", &beta::YuNetParserProperties::locOutputLayerName)
@@ -56,8 +51,8 @@ void bind_beta_yunetparser(pybind11::module& m, void* pCallstack) {
         .def("getInputSize", &YuNetParser::getInputSize, DOC(dai, beta, node, YuNetParser, getInputSize))
         .def("setLabelNames", &YuNetParser::setLabelNames, py::arg("labelNames"), DOC(dai, beta, node, YuNetParser, setLabelNames))
         .def("getLabelNames", &YuNetParser::getLabelNames, DOC(dai, beta, node, YuNetParser, getLabelNames))
-        .def("setRunOnHost", &YuNetParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, YuNetParser, setRunOnHost))
-        .def("runOnHost", &YuNetParser::runOnHost, DOC(dai, beta, node, YuNetParser, runOnHost));
+        .def("setRunOnHost", &YuNetParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &YuNetParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     yunetParser.attr("Properties") = yunetParserProperties;
 }

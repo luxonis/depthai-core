@@ -10,11 +10,13 @@
 
 #include "depthai/utility/ImageManipImpl.hpp"
 #include "depthai/utility/Serialization.hpp"
+#include "pipeline/utilities/Alignment/AlignmentUtilities.hpp"
+#include "pipeline/utilities/Alignment/PointRemap.hpp"
 
 namespace dai {
 namespace impl {
 namespace {
-float intersectionArea(const RotatedRect& lhs, const RotatedRect& rhs) {  // Sutherland-Hodgman clipping of two convex rectangles
+float intersectionArea(const RotatedRect& lhs, const RotatedRect& rhs) {
     const auto corners = lhs.getPoints();
     std::vector<Point2f> polygon(corners.begin(), corners.end());
     const auto clip = rhs.getPoints();
@@ -75,7 +77,7 @@ struct Candidate {
     std::size_t key;
     std::vector<MaskMember> maskMembers;
     double visibility = 1.0;
-    std::vector<std::size_t> viewers;  // Camera keys of the duplicate group, including the ones that NMS suppressed
+    std::vector<std::size_t> viewers;
 };
 
 class DetectionRound {
@@ -118,7 +120,7 @@ class DetectionRound {
         const auto outer = box.getOuterRect();
         return outer[0] < left || outer[2] > right;
     }
-    std::vector<std::pair<float, RotatedRect>> pieces(const RotatedRect& box) const {  // Parts in the longitude range, left to right, each with its shift
+    std::vector<std::pair<float, RotatedRect>> pieces(const RotatedRect& box) const {
         if(!crossesJoin(box)) return {{0.0f, box}};
         const auto outer = box.getOuterRect();
         std::vector<std::pair<float, RotatedRect>> parts;
@@ -185,8 +187,10 @@ class DetectionRound {
             auto fragment = candidate;
             fragment.box = box;
             writeBox(fragment);
-            fragment.detection.boundingBox->center.hasNormalized = fragment.detection.boundingBox->size.hasNormalized = true;
-            fragment.detection.boundingBox->center.normalized = fragment.detection.boundingBox->size.normalized = true;
+            auto& fragmentBox = fragment.detection.boundingBox;
+            if(!fragmentBox) throw std::runtime_error("ImgDetectionsFilter fragment has no bounding box");
+            fragmentBox->center.hasNormalized = fragmentBox->size.hasNormalized = true;
+            fragmentBox->center.normalized = fragmentBox->size.normalized = true;
             fragment.maskMembers.clear();
             for(auto member : candidate.maskMembers) {
                 const float minX = std::max(left, member.extent[0] + shift), maxX = std::min(right, member.extent[1] + shift);
@@ -194,8 +198,8 @@ class DetectionRound {
                 member.xBounds = {minX / size.first, maxX / size.first};
                 fragment.maskMembers.push_back(member);
             }
-            if(fragment.detection.keypoints) {
-                for(auto& point : fragment.detection.keypoints->keypoints)
+            if(auto& keypoints = fragment.detection.keypoints) {
+                for(auto& point : keypoints->keypoints)
                     if(point.imageCoordinates.x < fragment.detection.xmin || point.imageCoordinates.x > fragment.detection.xmax) point.confidence = 0;
             }
             fragments.push_back(std::move(fragment));
@@ -216,7 +220,7 @@ class DetectionRound {
     }
     void findJoin(const ImgTransformation& target) {
         const auto model = target.getDistortionModel();
-        const auto intrinsics = target.getIntrinsicMatrix();
+        const auto intrinsics = pointCameraMatrix(target);
         upright = (model == CameraModel::Cylindrical || model == CameraModel::Equirectangular) && intrinsics[0][1] == 0 && intrinsics[1][0] == 0
                   && intrinsics[2][0] == 0 && intrinsics[2][1] == 0;
         const float wrap = 2 * std::acos(-1.0f) * std::abs(intrinsics[0][0] / intrinsics[2][2]);
@@ -230,20 +234,22 @@ class DetectionRound {
         if(messages.empty()) throw std::invalid_argument("ImgDetectionsFilter requires at least one linked input");
         if(reference || geometry || withinInputs)
             for(const auto& message : messages) checkTransformation(*message);
-        const auto newest =  // The first message wins timestamp ties
+        const auto newest =
             std::max_element(messages.begin(), messages.end(), [](const auto& a, const auto& b) { return a->getTimestamp() < b->getTimestamp(); });
         output->setBufferMetadataFrom(newest->get());
         output->transformation = reference ? reference : messages.front()->getTransformation();
-        if(output->transformation) size = output->transformation->getSize();
+        const auto& transformation = output->transformation;
+        if(transformation) size = transformation->getSize();
         if(reference) findJoin(*reference);
         checkSourceMasks();
     }
     void checkSourceMasks() const {
         if(!sourceMasks.empty() && sourceMasks.size() != messages.size()) throw std::invalid_argument("ImgDetectionsFilter source mask count mismatch");
+        const auto& transformation = output->transformation;
         for(const auto& mask : sourceMasks) {
             if(!mask) continue;
-            if(mask->getType() != ImgFrame::Type::GRAY8 || mask->getWidth() != size.first || mask->getHeight() != size.second || !output->transformation
-               || !mask->getTransformation().isEqualTransformation(*output->transformation))
+            if(mask->getType() != ImgFrame::Type::GRAY8 || mask->getWidth() != size.first || mask->getHeight() != size.second || !transformation
+               || !mask->getTransformation().isEqualTransformation(*transformation))
                 throw std::invalid_argument("ImgDetectionsFilter source masks must be GRAY8 frames matching the output transformation and dimensions");
             const auto dataSize = mask->getData().size();
             const std::size_t offset = mask->fb.p1Offset, stride = mask->getStride();
@@ -251,7 +257,7 @@ class DetectionRound {
                 throw std::invalid_argument("ImgDetectionsFilter source mask payload is too small");
         }
     }
-    static std::optional<std::vector<std::array<float, 2>>> sampleEdges(const RotatedRect& box,  // nullopt when a sample is not projectable
+    static std::optional<std::vector<std::array<float, 2>>> sampleEdges(const RotatedRect& box,
                                                                         const ImgTransformation& source,
                                                                         const ImgTransformation& target,
                                                                         std::size_t edgeSamples) {
@@ -283,7 +289,7 @@ class DetectionRound {
         return std::abs(winding) > period / 2 ? enclosePole(box, target) : box;
     }
     RotatedRect enclosePole(const RotatedRect& samples, const ImgTransformation& target) const {  // Rays span one hemisphere: sample middle is on the pole side
-        const auto intrinsics = target.getIntrinsicMatrix();
+        const auto intrinsics = pointCameraMatrix(target);
         const float equator = intrinsics[1][2] / intrinsics[2][2];
         const bool above = samples.center.y < equator;
         float pole = above ? 0.0f : static_cast<float>(size.second);  // Cylindrical poles lie at infinity: extend to the canvas edge
@@ -306,9 +312,8 @@ class DetectionRound {
             point.imageCoordinates.y = mapped.y;
         }
     }
-    void remap(Candidate candidate, const ImgTransformation& source, bool pixels) {
+    void remap(Candidate candidate, const ImgTransformation& source, const ImgTransformation& target, bool pixels) {
         auto& detection = candidate.detection;
-        const auto& target = *reference;
         const bool identity = source.isEqualTransformation(target);
         if(!identity) {
             if(upright && period <= 0) return;
@@ -326,9 +331,11 @@ class DetectionRound {
         remapKeypoints(detection, source, target);
         const auto parts = pieces(candidate.box);
         if(std::none_of(parts.begin(), parts.end(), [this](const auto& part) { return insideCanvas(part.second); })) return;
-        if(!identity || pixels || !detection.boundingBox || candidate.box.angle != detection.boundingBox->angle) writeBox(candidate);  // Else keeps exact input
-        detection.boundingBox->center.hasNormalized = detection.boundingBox->size.hasNormalized = true;
-        detection.boundingBox->center.normalized = detection.boundingBox->size.normalized = true;
+        auto& box = detection.boundingBox;
+        if(!identity || pixels || !box || candidate.box.angle != box->angle) writeBox(candidate);
+        if(!box) throw std::runtime_error("ImgDetectionsFilter remapped detection has no bounding box");
+        box->center.hasNormalized = box->size.hasNormalized = true;
+        box->center.normalized = box->size.normalized = true;
         const auto outer = candidate.box.getOuterRect();
         candidate.maskMembers.front().extent = {outer[0], outer[2]};
         candidates.push_back(std::move(candidate));
@@ -340,7 +347,7 @@ class DetectionRound {
         return (config.minConfidence != 0 && detection.confidence < config.minConfidence)
                || (config.maxConfidence != 1 && detection.confidence > config.maxConfidence);
     }
-    void measureVisibility() {  // Boxes with no visible pixel in their source mask are removed
+    void measureVisibility() {
         for(auto& candidate : candidates) {
             if(sourceMasks.empty() || !sourceMasks[candidate.key]) continue;
             const auto& box = candidate.box;
@@ -359,14 +366,16 @@ class DetectionRound {
                 const auto& detection = candidate.detection;
                 if(rejectedByLabelOrConfidence(detection)) continue;
                 if(reference || geometry || withinInputs) {
+                    const auto& transformation = message->transformation;
+                    if(!transformation) throw std::runtime_error("ImgDetectionsFilter requires a valid input ImgTransformation");
                     auto box = detection.getBoundingBox();
                     const bool pixels = detection.boundingBox && box.center.hasNormalized && !box.center.normalized;
                     box.center = {box.center.x, box.center.y, !pixels};  // Unmarked coordinates are normalized, also values outside [0,1]
                     box.size = {box.size.width, box.size.height, !pixels};
-                    const auto sourceSize = message->transformation->getSize();
+                    const auto sourceSize = transformation->getSize();
                     candidate.box = standardize(box.denormalize(sourceSize.first, sourceSize.second));
                     if(reference) {
-                        remap(std::move(candidate), *message->transformation, pixels);
+                        remap(std::move(candidate), *transformation, *reference, pixels);
                         continue;
                     }
                 }
@@ -417,7 +426,7 @@ class DetectionRound {
         leader.box = standardize(mean);
         writeBox(leader);
     }
-    std::vector<std::size_t> duplicates(const Candidate& leader, std::size_t key, const std::vector<bool>& grouped) const {  // Max IoU, then confidence
+    std::vector<std::size_t> duplicates(const Candidate& leader, std::size_t key, const std::vector<bool>& grouped) const {
         std::vector<std::pair<float, std::size_t>> found;
         for(const auto index : ranked) {
             const auto& candidate = candidates[index];
@@ -521,20 +530,28 @@ class DetectionRound {
         const auto& message = messages[key];
         const auto sourceWidth = message->getSegmentationMaskWidth();
         const auto sourceHeight = message->getSegmentationMaskHeight();
+        const auto& source = message->transformation;
+        if(!source) throw std::runtime_error("ImgDetectionsFilter requires a valid input ImgTransformation");
         auto& cache = maskRemaps[key];
-        std::array<std::vector<std::uint8_t>, 2> transformations{utility::serialize(target), utility::serialize(*message->transformation)};
+        std::array<std::vector<std::uint8_t>, 2> transformations{utility::serialize(target), utility::serialize(*source)};
         const std::array<std::size_t, 4> dimensions{width, height, sourceWidth, sourceHeight};
         if(cache.dimensions == dimensions && cache.transformations == transformations) return;  // Exact: approximate equality can miss a source-pixel change
         if(sourceHeight != 0 && sourceWidth > std::numeric_limits<std::size_t>::max() / sourceHeight)
             throw std::overflow_error("ImgDetectionsFilter source mask size overflow");
         std::vector<std::size_t> indices(width * height, std::numeric_limits<std::size_t>::max());
+        std::vector<float> grid(2 * width * height), mapped(grid.size());
         for(std::size_t y = 0; y < height; ++y) {
             for(std::size_t x = 0; x < width; ++x) {
-                const auto point = target.remapPointTo(*message->transformation, Point2f((x + 0.5f) / width, (y + 0.5f) / height, true));
-                if(!std::isfinite(point.x) || !std::isfinite(point.y) || point.x < 0 || point.y < 0 || point.x >= 1 || point.y >= 1) continue;
-                const auto sx = static_cast<std::size_t>(point.x * sourceWidth), sy = static_cast<std::size_t>(point.y * sourceHeight);
-                if(sx < sourceWidth && sy < sourceHeight) indices[y * width + x] = sy * sourceWidth + sx;
+                grid[2 * (y * width + x)] = (x + 0.5f) / width;
+                grid[2 * (y * width + x) + 1] = (y + 0.5f) / height;
             }
+        }
+        impl::PointRemap(target, *source).map(grid.data(), mapped.data(), width * height, true);
+        for(std::size_t i = 0; i < width * height; ++i) {
+            const Point2f point(mapped[2 * i], mapped[2 * i + 1]);
+            if(!std::isfinite(point.x) || !std::isfinite(point.y) || point.x < 0 || point.y < 0 || point.x >= 1 || point.y >= 1) continue;
+            const auto sx = static_cast<std::size_t>(point.x * sourceWidth), sy = static_cast<std::size_t>(point.y * sourceHeight);
+            if(sx < sourceWidth && sy < sourceHeight) indices[i] = sy * sourceWidth + sx;
         }
         cache = {std::move(transformations), dimensions, std::move(indices)};
     }

@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 #include <sstream>
 #include <string_view>
+#include <system_error>
 
 #include "depthai/utility/Compression.hpp"
 #include "utility/Platform.hpp"
@@ -22,6 +23,16 @@ static constexpr const char* RVC4_DATA_FILENAME = "crash_dump.tar.gz";
 static constexpr int JSON_INDENT = 2;
 
 namespace fs = std::filesystem;
+
+namespace {
+struct TempDirCleanup {
+    fs::path path;
+    ~TempDirCleanup() {
+        std::error_code error;
+        fs::remove_all(path, error);
+    }
+};
+}  // namespace
 
 static void writeToFile(const fs::path& path, const char* content, const size_t size) {
     std::ofstream out(path, std::ios::binary);
@@ -107,6 +118,7 @@ CrashDump::~CrashDump() = default;
 
 std::vector<uint8_t> CrashDump::toBytes() const {
     fs::path tempPath = platform::getTempPath();
+    TempDirCleanup cleanup{tempPath};
     fs::path tarPath = tempPath / "crashdump.tar";
     toTar(tarPath);
     auto bytes = platform::readBinaryFile(tarPath);
@@ -185,6 +197,7 @@ void CrashDumpRVC2::toTar(const fs::path& tarPath) const {
     writeMetadata(metadata);
 
     fs::path tempFolder = platform::getTempPath();
+    TempDirCleanup cleanup{tempFolder};
 
     fs::path metadataPath = tempFolder / METADATA_FILENAME;
     fs::path extraPath = tempFolder / EXTRA_FILENAME;
@@ -198,8 +211,6 @@ void CrashDumpRVC2::toTar(const fs::path& tarPath) const {
     std::vector<fs::path> filesOnDisk = {metadataPath, extraPath, rvc2dataPath};
     std::vector<std::string> filesInArchive = {METADATA_FILENAME, EXTRA_FILENAME, RVC2_DATA_FILENAME};
     utility::archiveFilesCompressed(tarPath, filesOnDisk, filesInArchive);
-
-    fs::remove_all(tempFolder);
 }
 
 void CrashDumpRVC2::fromTar(const fs::path& tarPath) {
@@ -225,7 +236,7 @@ void CrashDumpRVC2::fromTar(const fs::path& tarPath) {
         std::string extraContent;
         readFromFile(extraPath, extraContent);
         extra = nlohmann::json::parse(extraContent);
-        if(extra.is_null()) {  // json was null
+        if(extra.is_null()) {
             extra = nlohmann::json::object();
         }
     } else {
@@ -253,6 +264,7 @@ void CrashDumpRVC4::toTar(const fs::path& tarPath) const {
     metadata["originalFilename"] = filename;
 
     fs::path tempFolder = platform::getTempPath();
+    TempDirCleanup cleanup{tempFolder};
 
     fs::path metadataPath = tempFolder / METADATA_FILENAME;
     fs::path extraPath = tempFolder / EXTRA_FILENAME;
@@ -265,8 +277,6 @@ void CrashDumpRVC4::toTar(const fs::path& tarPath) const {
     std::vector<fs::path> filesOnDisk = {metadataPath, extraPath, rvc4dataPath};
     std::vector<std::string> filesInArchive = {METADATA_FILENAME, EXTRA_FILENAME, RVC4_DATA_FILENAME};
     utility::archiveFilesCompressed(tarPath, filesOnDisk, filesInArchive);
-
-    fs::remove_all(tempFolder);
 }
 
 void CrashDumpRVC4::fromTar(const fs::path& tarPath) {
@@ -293,7 +303,7 @@ void CrashDumpRVC4::fromTar(const fs::path& tarPath) {
         std::string extraContent;
         readFromFile(extraPath, extraContent);
         extra = nlohmann::json::parse(extraContent);
-        if(extra.is_null()) {  // json was null
+        if(extra.is_null()) {
             extra = nlohmann::json::object();
         }
     } else {

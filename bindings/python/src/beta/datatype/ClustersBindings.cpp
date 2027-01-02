@@ -1,9 +1,5 @@
-#include <pybind11/chrono.h>
-#include <pybind11/stl.h>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/Clusters.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_beta_clusters(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -12,10 +8,7 @@ void bind_beta_clusters(pybind11::module& m, void* pCallstack) {
     py::class_<beta::Cluster> cluster(betaModule, "Cluster", DOC(dai, beta, Cluster));
     py::class_<beta::Clusters, Py<beta::Clusters>, Buffer, Transformable, py::smart_holder> clusters(betaModule, "Clusters", DOC(dai, beta, Clusters));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     cluster.def(py::init<>())
         .def_readwrite("label", &beta::Cluster::label, DOC(dai, beta, Cluster, label))

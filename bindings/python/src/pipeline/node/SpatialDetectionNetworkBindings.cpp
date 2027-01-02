@@ -1,6 +1,5 @@
 #include "Common.hpp"
 #include "depthai/pipeline/DeviceNodeGroup.hpp"
-#include "depthai/pipeline/Node.hpp"
 #include "depthai/pipeline/node/SpatialDetectionNetwork.hpp"
 
 void bind_spatialdetectionnetwork(pybind11::module& m, void* pCallstack) {
@@ -12,10 +11,7 @@ void bind_spatialdetectionnetwork(pybind11::module& m, void* pCallstack) {
     auto spatialDetectionNetwork = ADD_NODE_DERIVED(SpatialDetectionNetwork, DeviceNode);
     spatialDetectionNetwork.attr("Model") = daiNodeModule.attr("NeuralNetwork").attr("Model");
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     spatialDetectionNetworkProperties.def_readwrite("detectedBBScaleFactor", &SpatialDetectionNetworkProperties::detectedBBScaleFactor)
         .def_readwrite("depthThresholds", &SpatialDetectionNetworkProperties::depthThresholds)
@@ -163,50 +159,31 @@ void bind_spatialdetectionnetwork(pybind11::module& m, void* pCallstack) {
         .def("getConfidenceThreshold", &SpatialDetectionNetwork::getConfidenceThreshold, DOC(dai, node, SpatialDetectionNetwork, getConfidenceThreshold))
         .def("getClasses", &SpatialDetectionNetwork::getClasses, DOC(dai, node, SpatialDetectionNetwork, getClasses))
         .def_property_readonly(
-            "input",
-            [](const SpatialDetectionNetwork& n) { return &n.neuralNetwork->input; },
-            py::return_value_policy::reference_internal,
-            DOC(dai, node, NeuralNetwork, input))
+            "input", [](const SpatialDetectionNetwork& n) { return &n.neuralNetwork->input; }, DOC(dai, node, NeuralNetwork, input))
         .def_property_readonly(
             "out",
             [](const SpatialDetectionNetwork& n) { return &n.spatialLocationCalculator->outputDetections; },
-            py::return_value_policy::reference_internal,
             DOC(dai, node, SpatialDetectionNetwork, out))
         .def_property_readonly(
-            "outNetwork",
-            [](const SpatialDetectionNetwork& n) { return &n.neuralNetwork->out; },
-            py::return_value_policy::reference_internal,
-            DOC(dai, node, SpatialDetectionNetwork, outNetwork))
+            "outNetwork", [](const SpatialDetectionNetwork& n) { return &n.neuralNetwork->out; }, DOC(dai, node, SpatialDetectionNetwork, outNetwork))
         .def_property_readonly(
-            "passthrough",
-            [](const SpatialDetectionNetwork& n) { return &n.neuralNetwork->passthrough; },
-            py::return_value_policy::reference_internal,
-            DOC(dai, node, NeuralNetwork, passthrough))
+            "passthrough", [](const SpatialDetectionNetwork& n) { return &n.neuralNetwork->passthrough; }, DOC(dai, node, NeuralNetwork, passthrough))
         .def_property_readonly(
-            "detectionParser",
-            [](SpatialDetectionNetwork& n) { return &(*n.detectionParser); },
-            py::return_value_policy::reference_internal,
-            DOC(dai, node, SpatialDetectionNetwork, detectionParser))
+            "detectionParser", [](SpatialDetectionNetwork& n) { return &(*n.detectionParser); }, DOC(dai, node, SpatialDetectionNetwork, detectionParser))
         .def_property_readonly(
             "spatialLocationCalculator",
             [](SpatialDetectionNetwork& n) { return &(*n.spatialLocationCalculator); },
-            py::return_value_policy::reference_internal,
             DOC(dai, node, SpatialDetectionNetwork, spatialLocationCalculator))
         .def_property_readonly(
-            "neuralNetwork",
-            [](SpatialDetectionNetwork& n) { return &(*n.neuralNetwork); },
-            py::return_value_policy::reference_internal,
-            DOC(dai, node, SpatialDetectionNetwork, neuralNetwork))
+            "neuralNetwork", [](SpatialDetectionNetwork& n) { return &(*n.neuralNetwork); }, DOC(dai, node, SpatialDetectionNetwork, neuralNetwork))
 
         .def_property_readonly(
             "inputDepth",
             [](SpatialDetectionNetwork& n) { return &n.spatialLocationCalculator->inputDepth; },
-            py::return_value_policy::reference_internal,
             DOC(dai, node, SpatialDetectionNetwork, inputDepth))
         .def_property_readonly(
             "passthroughDepth",
             [](SpatialDetectionNetwork& n) { return &n.spatialLocationCalculator->passthroughDepth; },
-            py::return_value_policy::reference_internal,
             DOC(dai, node, SpatialDetectionNetwork, passthroughDepth))
 
         .def("setDepthLowerThreshold",

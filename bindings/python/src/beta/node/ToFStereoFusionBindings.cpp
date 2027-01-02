@@ -15,10 +15,7 @@ void bind_beta_tofstereofusion(pybind11::module& m, void* pCallstack) {
     m.def_submodule("beta", "Experimental APIs").attr("ToFStereoFusionConfig") = m.attr("ToFStereoFusionConfig");
     auto node = addBetaNode<ToFStereoFusion>("ToFStereoFusion", DOC(dai, beta, node, ToFStereoFusion));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     node.def_property_readonly(
             "depth", [](ToFStereoFusion& n) -> Node::Output& { return n.depth; }, DOC(dai, beta, node, ToFStereoFusion, depth))

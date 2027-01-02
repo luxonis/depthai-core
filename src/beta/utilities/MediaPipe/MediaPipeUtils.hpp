@@ -35,17 +35,17 @@ struct SSDAnchorOptions {
     bool fixedAnchorSize = false;
 };
 
-std::vector<std::array<double, 4>> generateAnchors(const SSDAnchorOptions& options);  // Mirrors MediaPipe ssd_anchors_calculator
+std::vector<std::array<double, 4>> generateAnchors(const SSDAnchorOptions& options);
 
 std::vector<std::array<double, 4>> generateHandtrackerAnchors(int inputSizeWidth, int inputSizeHeight);
 
-struct PalmDetections {                        // Ordered by descending confidence score
-    std::vector<std::array<float, 4>> bboxes;  // [xCenter, yCenter, width, height], normalized to [0, 1]
+struct PalmDetections {
+    std::vector<std::array<float, 4>> bboxes;
     std::vector<float> scores;
-    std::vector<float> angles;  // Degrees, rounded half to even
+    std::vector<float> angles;
 };
 
-PalmDetections computeMediaPipePalmDetections(const std::vector<float>& bboxes,  // maxDet <= 0 means no limit; scale = model input size in pixels
+PalmDetections computeMediaPipePalmDetections(const std::vector<float>& bboxes,
                                               const std::vector<float>& scores,
                                               const std::vector<std::array<double, 4>>& anchors,
                                               float confThreshold,

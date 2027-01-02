@@ -20,6 +20,7 @@
 namespace dai {
 namespace proto {
 namespace event {
+class BatchFileUploadResult;
 class Event;
 class FileUploadGroupResult;
 enum PrepareFileUploadClass : int;
@@ -96,6 +97,12 @@ class EventsManager {
      */
     explicit EventsManager(std::string apiKey = "", bool uploadCachedOnStart = false);
     explicit EventsManager(bool uploadCachedOnStart) : EventsManager("", uploadCachedOnStart) {}
+    /**
+     * Same as the constructor with a std::string. Without it, EventsManager("key") would select the constructor with a bool.
+     * A null pointer is an empty key.
+     */
+    explicit EventsManager(const char* apiKey, bool uploadCachedOnStart = false)
+        : EventsManager(std::string(apiKey == nullptr ? "" : apiKey), uploadCachedOnStart) {}
     ~EventsManager();
 
     /**
@@ -198,20 +205,23 @@ class EventsManager {
         std::chrono::milliseconds baseDelay{100};
     };
 
-    bool fetchConfigurationLimits(const bool retryOnFail);  // retryOnFail: retry until success, unless the apiKey is empty
-    void uploadFileBatch(std::deque<std::shared_ptr<SnapData>> inputSnapBatch);
-    bool uploadGroup(std::shared_ptr<SnapData> snapData, dai::proto::event::FileUploadGroupResult prepareGroupResult);
+    bool fetchConfigurationLimits(const bool retryOnFail);
+    std::unique_ptr<proto::event::BatchFileUploadResult> prepareFileBatch(const std::deque<std::shared_ptr<SnapData>>& inputSnapBatch);
+    void uploadFileBatch(const std::deque<std::shared_ptr<SnapData>>& inputSnapBatch);
+    bool uploadGroup(const std::shared_ptr<SnapData>& snapData, const dai::proto::event::FileUploadGroupResult& prepareGroupResult);
     bool uploadFile(std::shared_ptr<FileData> fileData, std::string uploadUrl);
+    static void notifyFailure(const EventData& eventData, SendSnapCallbackStatus status);
     void uploadEventBatch();
     bool checkPendingUploadsFinished();
     bool validateEvent(const proto::event::Event& inputEvent);
     void cacheEvents();
-    void cacheSnapData(std::deque<std::shared_ptr<SnapData>>& inputSnapBatch);
+    void cacheSnapData(const std::deque<std::shared_ptr<SnapData>>& inputSnapBatch);
+    void cacheOrDropSnaps(const std::deque<std::shared_ptr<SnapData>>& snaps);
     void uploadCachedEvents();
     void uploadCachedSnaps();
     bool checkForCachedData(const std::filesystem::path& directory);
     void clearCachedData();
-    std::filesystem::path prepareCacheDir();  // runs a pending start-up clear, then returns the cache directory
+    std::filesystem::path prepareCacheDir();
 
     std::string token;
     std::string url;

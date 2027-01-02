@@ -1,4 +1,9 @@
 #include "depthai/pipeline/node/Warp.hpp"
+
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+
 namespace dai {
 namespace node {
 
@@ -22,7 +27,11 @@ void Warp::setMaxOutputFrameSize(int maxFrameSize) {
 }
 
 void Warp::setWarpMesh(const float* meshData, int numMeshPoints, int width, int height) {
-    if(numMeshPoints < width * height) {
+    if(width < 2 || height < 2) {
+        throw std::invalid_argument("A warp mesh needs at least 2 points in each row and in each column, got " + std::to_string(width) + "x"
+                                    + std::to_string(height));
+    }
+    if(numMeshPoints < static_cast<int64_t>(width) * height) {
         throw std::invalid_argument("Not enough points provided for specified width and height");
     }
 
@@ -38,7 +47,7 @@ void Warp::setWarpMesh(const float* meshData, int numMeshPoints, int width, int 
 
     for(int i = 0; i < height; i++) {
         for(int j = 0; j < width; j++) {
-            size_t inputMeshIndex = (i * width + j) * 2;  // 2 float values per point
+            size_t inputMeshIndex = (i * width + j) * 2;
 
             size_t outputMeshOffset = (meshStride * i) + (j * sizeof(float) * 2);
             auto& point = reinterpret_cast<std::pair<float, float>&>(asset.getData().data()[outputMeshOffset]);

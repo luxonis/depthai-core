@@ -47,6 +47,7 @@
 #include "depthai/properties/GlobalProperties.hpp"
 #include "depthai/utility/RecordReplay.hpp"
 #include "node/NodeBindings.hpp"
+#include "pipeline/PipelineImpl.hpp"
 #include "pipeline/node/host/ReplayPrepare.hpp"
 
 std::shared_ptr<dai::Node> createNode(dai::Pipeline& p, py::object class_, const std::shared_ptr<dai::Device>& device = nullptr) {
@@ -184,10 +185,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
     py::module_::import("atexit").attr("register")(py::cpp_function(&stopStartedPipelines));
     py::enum_<Pipeline::AutoCalibrationMode> pipelineAutoCalibrationMode(pipeline, "AutoCalibrationMode");
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     pipelineAutoCalibrationMode.value("OFF", Pipeline::AutoCalibrationMode::OFF)
         .value("ON_START", Pipeline::AutoCalibrationMode::ON_START)
@@ -196,7 +194,8 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
     globalProperties.def(py::init<>())
         .def_readwrite("pipelineName", &GlobalProperties::pipelineName)
         .def_readwrite("pipelineVersion", &GlobalProperties::pipelineVersion)
-        .def_readwrite("multiDeviceCalibration", &GlobalProperties::multiDeviceCalibration);
+        .def_readwrite("multiDeviceCalibration", &GlobalProperties::multiDeviceCalibration)
+        .def_readwrite("distortionRefinement", &GlobalProperties::distortionRefinement, DOC(dai, GlobalProperties, distortionRefinement));
 
     deviceProperties.def(py::init<>())
         .def_readwrite("calibData", &dai::DeviceProperties::calibData, DOC(dai, DeviceProperties, calibData))
@@ -320,7 +319,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
 
     pipeline
         .def(py::init([](bool createImplicitDevice) {
-                 if(createImplicitDevice) {  // deviceSearchHelper: it checks for Python interrupts while it searches
+                 if(createImplicitDevice) {
                      dai::DeviceInfo deviceInfo = deviceSearchHelper<dai::Device>();
                      auto device = std::make_shared<dai::Device>(deviceInfo);
                      return new Pipeline(device);
@@ -335,6 +334,8 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .def("getSourceNodes", &dai::Pipeline::getSourceNodes, DOC(dai, Pipeline, getSourceNodes))
         .def("getConnections", &dai::Pipeline::getConnections, DOC(dai, Pipeline, getConnections))
         .def("setGlobalProperties", &dai::Pipeline::setGlobalProperties, py::arg("globalProperties"), DOC(dai, Pipeline, setGlobalProperties))
+        .def("enableDistortionRefinement", &dai::Pipeline::enableDistortionRefinement, py::arg("enable") = true, DOC(dai, Pipeline, enableDistortionRefinement))
+        .def("isDistortionRefinementEnabled", &dai::Pipeline::isDistortionRefinementEnabled, DOC(dai, Pipeline, isDistortionRefinementEnabled))
         .def("setOpenVINOVersion", &dai::Pipeline::setOpenVINOVersion, py::arg("version"), DOC(dai, Pipeline, setOpenVINOVersion))
         .def("isHolisticRecordEnabled", &dai::Pipeline::isHolisticRecordEnabled, DOC(dai, Pipeline, isHolisticRecordEnabled))
         .def("isHolisticReplayEnabled", &dai::Pipeline::isHolisticReplayEnabled, DOC(dai, Pipeline, isHolisticReplayEnabled))
@@ -349,14 +350,11 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                  d.wait();
              })
         .def("getGlobalProperties", &Pipeline::getGlobalProperties, DOC(dai, Pipeline, getGlobalProperties))
-        .def(
-            "setMultiDeviceCalibration",
-            [](Pipeline& p, std::vector<MultiDeviceExtrinsics> graph) {
-                py::gil_scoped_release release;
-                p.setMultiDeviceCalibration(std::move(graph));
-            },
-            py::arg("graph"),
-            DOC(dai, Pipeline, setMultiDeviceCalibration))
+        .def("setMultiDeviceCalibration",
+             &Pipeline::setMultiDeviceCalibration,
+             py::call_guard<py::gil_scoped_release>(),
+             py::arg("graph"),
+             DOC(dai, Pipeline, setMultiDeviceCalibration))
         .def("getMultiDeviceCalibration", &Pipeline::getMultiDeviceCalibration, DOC(dai, Pipeline, getMultiDeviceCalibration))
         .def(
             "clearMultiDeviceCalibration",
@@ -379,10 +377,6 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
         .def("getNode", static_cast<std::shared_ptr<Node> (Pipeline::*)(Node::Id)>(&Pipeline::getNode), DOC(dai, Pipeline, getNode))
         .def("getAssetManager",
              static_cast<const AssetManager& (Pipeline::*)() const>(&Pipeline::getAssetManager),
-             py::return_value_policy::reference_internal,
-             DOC(dai, Pipeline, getAssetManager))
-        .def("getAssetManager",
-             static_cast<AssetManager& (Pipeline::*)()>(&Pipeline::getAssetManager),
              py::return_value_policy::reference_internal,
              DOC(dai, Pipeline, getAssetManager))
         .def("setCameraTuningBlobPath",
@@ -578,7 +572,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                     }
                     return hostNode;
                 }
-                const auto explicitDevice = parseBoundNodeCreateArgs(class_, args, kwargs);  // Strict: a wrong argument raises, never a silent default device
+                const auto explicitDevice = parseBoundNodeCreateArgs(class_, args, kwargs);
                 auto node = createNode(p, class_, explicitDevice);
                 if(node == nullptr) {
                     throw std::invalid_argument(std::string(py::str(class_)) + " is not a subclass of depthai.node");
@@ -593,7 +587,8 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                  callWithoutGil([&p] { p.start(); });
              })
         .def("wait", [](Pipeline& p) { callWithoutGil([&p] { p.wait(); }); })
-        .def("stop", &Pipeline::stop, py::call_guard<py::gil_scoped_release>(), DOC(dai, Pipeline, stop))
+        .def(
+            "stop", [](Pipeline& p) { callWithoutGil([&p] { p.stop(); }); }, DOC(dai, Pipeline, stop))
         .def("run",
              [](Pipeline& p) {
                  trackStartedPipeline(p);
@@ -607,7 +602,7 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                      callWithoutGil([&p] { p.processTasks(false, timeoutSeconds); });
                      if(PyErr_CheckSignals() != 0) throw py::error_already_set();
                  }
-                 callWithoutGil([&p] { p.stop(); });  // stop() joins RecordVideo threads, and a status callback can need the GIL
+                 callWithoutGil([&p] { p.stop(); });
              })
         .def("build",
              [](Pipeline& p) {

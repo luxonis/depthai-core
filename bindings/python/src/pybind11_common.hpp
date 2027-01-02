@@ -17,7 +17,6 @@
 #include <depthai/common/Point2f.hpp>
 #include <pybind11_json/pybind11_json.hpp>
 #include <stack>
-#include <utility/SpanBindings.hpp>
 
 #include "docstring.hpp"
 
@@ -28,3 +27,10 @@ namespace py = pybind11;
 
 using StackFunction = void (*)(pybind11::module& m, void* pCallstack);
 using Callstack = std::stack<StackFunction>;
+
+inline void bindNext(pybind11::module& m, void* pCallstack) {
+    auto* callstack = static_cast<Callstack*>(pCallstack);
+    auto cb = callstack->top();
+    callstack->pop();
+    cb(m, pCallstack);
+}

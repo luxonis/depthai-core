@@ -1,14 +1,26 @@
 #include "depthai/pipeline/node/VideoEncoder.hpp"
 
-#include <stdexcept>
-
-#include "spdlog/spdlog.h"
+#include "depthai/device/Device.hpp"
 #include "utility/Logging.hpp"
 
 namespace dai {
 namespace node {
 
 VideoEncoder::~VideoEncoder() = default;
+
+void VideoEncoder::buildStage1() {
+    DeviceNodeCRTP::buildStage1();
+    auto dev = getDevice();
+    if(dev != nullptr && dev->getPlatform() != Platform::RVC4 && properties.profile == VideoEncoderProperties::Profile::JPEG_TURBO) {
+        if(properties.lossless) {
+            logger::warn("VideoEncoder profile JPEG_TURBO is only supported on RVC4; falling back to lossy MJPEG (ignoring lossless).");
+            properties.lossless = false;
+        } else {
+            logger::warn("VideoEncoder profile JPEG_TURBO is only supported on RVC4; falling back to MJPEG.");
+        }
+        properties.profile = VideoEncoderProperties::Profile::MJPEG;
+    }
+}
 
 std::shared_ptr<VideoEncoder> VideoEncoder::build(Node::Output& input) {
     input.link(this->input);
@@ -100,6 +112,7 @@ void VideoEncoder::setDefaultProfilePreset(float fps, VideoEncoderProperties::Pr
 
     switch(profile) {
         case VideoEncoderProperties::Profile::MJPEG:
+        case VideoEncoderProperties::Profile::JPEG_TURBO:
             properties.quality = 95;
             break;
 

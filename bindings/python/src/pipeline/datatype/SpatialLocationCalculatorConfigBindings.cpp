@@ -1,12 +1,5 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/SpatialLocationCalculatorConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_spatiallocationcalculatorconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -20,10 +13,7 @@ void bind_spatiallocationcalculatorconfig(pybind11::module& m, void* pCallstack)
     py::class_<SpatialLocationCalculatorConfig, Py<SpatialLocationCalculatorConfig>, Buffer, py::smart_holder> spatialLocationCalculatorConfig(
         m, "SpatialLocationCalculatorConfig", DOC(dai, SpatialLocationCalculatorConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     spatialLocationCalculatorConfigThresholds.def(py::init<>())
         .def_readwrite("lowerThreshold", &SpatialLocationCalculatorConfigThresholds::lowerThreshold)

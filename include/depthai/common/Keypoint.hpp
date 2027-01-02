@@ -13,7 +13,7 @@ namespace dai {
 
 struct Keypoint {
     Point3f imageCoordinates;
-    float confidence = -1.f;  // -1.f indicates confidence is not set
+    float confidence = -1.f;
     uint32_t label = 0;
     std::string labelName;
 

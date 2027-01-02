@@ -100,7 +100,6 @@ with dai.Pipeline(device) as pipeline:
         cv2.imshow("AlignTo frame", alignedImg)
 
         if cv2.waitKey(1) == ord("q"):
-            pipeline.stop()
             break
 
 cv2.destroyAllWindows()

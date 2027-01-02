@@ -50,7 +50,7 @@ void logMessage(int32_t level, const char* format, ...) noexcept {
 }
 
 dai_status toStatus(int aeeStatus, const char* call) noexcept {
-    if(aeeStatus == 0) {  // AEE_SUCCESS
+    if(aeeStatus == 0) {
         return DAI_STATUS_OK;
     }
     if(aeeStatus > 0) {

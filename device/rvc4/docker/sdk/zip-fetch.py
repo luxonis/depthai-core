@@ -13,9 +13,9 @@ import urllib.error
 import urllib.request
 import zipfile
 
-TAIL = 2 << 20  # the end of a zip archive has its list of members: read it in one request
-JOIN = 256 << 10  # members with less than this distance between them come in one request
-BLOCK = 1 << 20  # read-ahead for a read outside the planned ranges
+TAIL = 2 << 20
+JOIN = 256 << 10
+BLOCK = 1 << 20
 
 
 class RangeNotSupported(Exception):
@@ -40,7 +40,7 @@ class HttpFile(io.RawIOBase):
             try:
                 with urllib.request.urlopen(request, timeout=120) as response:
                     data = response.read()
-                    self.url = response.geturl()  # the next request goes directly to the server after a redirect
+                    self.url = response.geturl()
                     self.requests += 1
                     self.fetched += len(data)
                     return response.status, response.headers, data
@@ -112,7 +112,7 @@ def main():
             for start, end in ranges:
                 remote.load(start, end)
             for member, _ in members:
-                archive.extract(member, destination)  # extract() checks the CRC-32 of each member
+                archive.extract(member, destination)
     except RangeNotSupported:
         print("zip-fetch: the server does not answer range requests", file=sys.stderr)
         sys.exit(4)

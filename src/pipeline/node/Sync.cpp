@@ -119,7 +119,7 @@ Buffer* getNewerBuffer(Sync::TimestampSource source, Buffer* a, Buffer* b) {
             auto tsAOpt = a->getTimestampSystem();
             auto tsBOpt = b->getTimestampSystem();
             if(!tsAOpt.has_value() && !tsBOpt.has_value()) {
-                return a;  // arbitrary
+                return a;
             }
             if(!tsAOpt.has_value()) return b;
             if(!tsBOpt.has_value()) return a;
@@ -250,7 +250,6 @@ void Sync::run() {
     using namespace std::chrono;
     auto& logger = pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
-    const auto inputsName = inputs.name;
 
     auto timestampSource = properties.timestampSource;
     if(timestampSource == TimestampSource::DEFAULT) {
@@ -291,7 +290,7 @@ void Sync::run() {
                     attempts.has_value() ? std::to_string(*attempts) : std::string("not set"));
                 continue;
             }
-            if(threshold.has_value()) syncThresholdNs = *threshold;  // A field that is not set keeps the value in use
+            if(threshold.has_value()) syncThresholdNs = *threshold;
             if(attempts.has_value()) syncAttempts = *attempts;
             logger->debug("Applied SyncConfig: sync threshold {} ns, sync attempts {}", syncThresholdNs, syncAttempts);
         }
@@ -312,7 +311,7 @@ void Sync::run() {
         }
         return false;
     };
-    auto receive = [this, &anySourceNotRunning](const std::string& name) -> std::shared_ptr<dai::Buffer> {  // nullptr: source device degraded or node stopping
+    auto receive = [this, &anySourceNotRunning](const std::string& name) -> std::shared_ptr<dai::Buffer> {
         auto& input = inputs[name];
         while(isRunning()) {
             auto msg = input.tryGet<dai::Buffer>();

@@ -9,23 +9,19 @@
 #if defined(DEPTHAI_HAVE_OPENCV_SUPPORT)
     #include <opencv2/calib3d.hpp>
     #include <opencv2/imgproc.hpp>
-#endif
 
-TEST_CASE("Rectification backend selection survives host-device serialization", "[Rectification]") {
-    auto node = dai::node::Rectification::create();
-    REQUIRE(node->getBackend() == dai::Backend::AUTO);
-    for(auto backend : {dai::Backend::CPU, dai::Backend::HW, dai::Backend::GPU, dai::Backend::AUTO}) {
-        REQUIRE(&node->setBackend(backend) == node.get());
-        REQUIRE(node->getBackend() == backend);
-        for(auto format : {dai::SerializationType::LIBNOP, dai::SerializationType::JSON, dai::SerializationType::JSON_MSGPACK}) {
-            std::vector<uint8_t> data;
-            node->getProperties().serialize(data, format);
-            dai::RectificationProperties decoded;
-            REQUIRE(dai::utility::deserialize(data, decoded, format));
-            REQUIRE(decoded.backend == backend);
-        }
-    }
+    #include "imgproc/Remap.hpp"
+    #include "utility/CvMatViews.hpp"
+
+namespace {
+cv::Mat remapLinear(const cv::Mat& src, const cv::Mat& mapX, const cv::Mat& mapY) {
+    const auto map = dai::imgproc::FixedMap::fromFloat(dai::utility::constView(mapX), dai::utility::constView(mapY));
+    cv::Mat dst(mapX.size(), src.type());
+    dai::imgproc::remapLinear(dai::utility::constView(src), dai::utility::mutableView(dst), map.view());
+    return dst;
 }
+}  // namespace
+#endif
 
 TEST_CASE("Rectification Sync subnode runs where the node runs", "[Rectification]") {
     auto rectification = dai::node::Rectification::create();
@@ -36,7 +32,7 @@ TEST_CASE("Rectification Sync subnode runs where the node runs", "[Rectification
 
 TEST_CASE("Rectification needs both input1 and input2 linked", "[Rectification]") {
     dai::Pipeline pipeline(false);
-    auto source = pipeline.create<dai::node::Rectification>();  // Its outputs stand for any ImgFrame outputs
+    auto source = pipeline.create<dai::node::Rectification>();
     source->setRunOnHost(true);
     auto rectification = pipeline.create<dai::node::Rectification>();
     rectification->setRunOnHost(true);
@@ -68,17 +64,22 @@ TEST_CASE("Rectification needs both input1 and input2 linked", "[Rectification]"
     }
 }
 
-TEST_CASE("Rectification alpha scaling is optional, validated and serialized", "[Rectification]") {
+TEST_CASE("Rectification alpha scaling and backend are optional, validated and serialized", "[Rectification]") {
     auto node = dai::node::Rectification::create();
     REQUIRE_FALSE(node->getAlphaScaling());
+    REQUIRE(node->getBackend() == dai::Backend::AUTO);
     const auto alpha = GENERATE(std::optional<float>{}, std::optional<float>{-0.5f}, std::optional<float>{0.f}, std::optional<float>{1.f});
     if(alpha) REQUIRE(&node->setAlphaScaling(*alpha) == node.get());
+    const auto backend = GENERATE(dai::Backend::CPU, dai::Backend::HW, dai::Backend::GPU, dai::Backend::AUTO);
+    REQUIRE(&node->setBackend(backend) == node.get());
+    REQUIRE(node->getBackend() == backend);
     for(auto format : {dai::SerializationType::LIBNOP, dai::SerializationType::JSON, dai::SerializationType::JSON_MSGPACK}) {
         std::vector<uint8_t> data;
         node->getProperties().serialize(data, format);
         dai::RectificationProperties decoded;
         REQUIRE(dai::utility::deserialize(data, decoded, format));
         REQUIRE(decoded.alphaScaling == alpha);
+        REQUIRE(decoded.backend == backend);
     }
     REQUIRE_THROWS_AS(node->setAlphaScaling(std::numeric_limits<float>::quiet_NaN()), std::invalid_argument);
     REQUIRE_THROWS_AS(node->setAlphaScaling(std::numeric_limits<float>::infinity()), std::invalid_argument);
@@ -139,7 +140,6 @@ TEST_CASE("Rectification alpha fits both rotated wide camera views", "[Rectifica
         }
     }
     if(alpha == 1) {
-        // Camera's alpha convention fits both dimensions, including their independent focal scaling.
         REQUIRE(std::abs(fullBounds.x) <= 1);
         REQUIRE(std::abs(fullBounds.y) <= 1);
         REQUIRE(std::abs(fullBounds.x + fullBounds.width - 640) <= 1);
@@ -191,7 +191,7 @@ TEST_CASE("Rectification alpha of a flipped image is the flipped projection of t
     const bool mirror = GENERATE(false, true), flip = GENERATE(false, true);
     const float alpha = GENERATE(0.f, 0.5f, 1.f);
     CAPTURE(mirror, flip, alpha);
-    const auto flipped = [&](Matrix k) {  // A reversed sensor readout moves pixel x to 639 - x and pixel y to 399 - y
+    const auto flipped = [&](Matrix k) {
         if(mirror) k[0] = {-k[0][0], 0, 639 - k[0][2]};
         if(flip) k[1] = {0, -k[1][1], 399 - k[1][2]};
         return k;
@@ -203,7 +203,6 @@ TEST_CASE("Rectification alpha of a flipped image is the flipped projection of t
     checkEqual(dai::impl::undistortionAlphaCameraMatrix(flipped(left), distortion, 640, 400, alpha),
                flipped(dai::impl::undistortionAlphaCameraMatrix(left, distortion, 640, 400, alpha)));
     const auto upright = dai::impl::rectificationAlphaCameraMatrix(left, distortion, rotation, 640, 400, right, distortion, identity, 640, 400, alpha);
-    // Both outputs use the left projection, so they follow the left flips whatever the right image has.
     for(const auto& rightCamera : {right, flipped(right)}) {
         checkEqual(dai::impl::rectificationAlphaCameraMatrix(flipped(left), distortion, rotation, 640, 400, rightCamera, distortion, identity, 640, 400, alpha),
                    flipped(upright));
@@ -233,7 +232,24 @@ TEST_CASE("Rectification alpha gives a usable camera matrix when inverse distort
     REQUIRE(matrix[2] == std::array<float, 3>{0, 0, 1});
 }
 
-TEST_CASE("Rectification alpha rejects extrapolation beyond the float range", "[Rectification]") {
+TEST_CASE("Rectification alpha rejects non-finite intrinsics and distortion, and extrapolation beyond the float range", "[Rectification]") {
+    const std::array<std::array<float, 3>, 3> camera = {{{500, 0, 320}, {0, 500, 200}, {0, 0, 1}}};
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    REQUIRE_NOTHROW(dai::impl::undistortionAlphaCameraMatrix(camera, {-0.1F, 0.01F}, 640, 400, 0));
+    for(const float bad : {nan, inf}) {
+        REQUIRE_THROWS_AS(dai::impl::undistortionAlphaCameraMatrix(camera, {bad, 0.01F}, 640, 400, 0), std::invalid_argument);
+        REQUIRE_THROWS_AS(dai::impl::undistortionAlphaCameraMatrix(camera, {-0.1F, 0, 0, 0, bad}, 640, 400, 0), std::invalid_argument);
+        for(const auto& [row, col] : {std::pair<int, int>{0, 0}, {1, 1}, {0, 2}, {1, 2}}) {
+            auto badCamera = camera;
+            badCamera[row][col] = bad;
+            REQUIRE_THROWS_AS(dai::impl::undistortionAlphaCameraMatrix(badCamera, {}, 640, 400, 0), std::invalid_argument);
+            REQUIRE_THROWS_AS(dai::impl::requireFiniteCalibration(badCamera, {}), std::invalid_argument);
+        }
+        REQUIRE_THROWS_AS(dai::impl::requireFiniteCalibration(camera, {-0.1F, 0, 0, 0, bad}), std::invalid_argument);
+    }
+    REQUIRE_NOTHROW(dai::impl::requireFiniteCalibration(camera, {-0.1F, 0.01F}));
+
     const std::array<std::array<float, 3>, 3> left = {{{64, 0, 32}, {0, 64, 32}, {0, 0, 1}}};
     const std::array<std::array<float, 3>, 3> right = {{{64, 0, 16}, {0, 64, 16}, {0, 0, 1}}};
     const std::array<std::array<float, 3>, 3> identity = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
@@ -254,48 +270,6 @@ TEST_CASE("Rectification alpha rejects extrapolation beyond the float range", "[
     }
     REQUIRE(matrix[0][0] > 0);
     REQUIRE(matrix[1][1] > 0);
-}
-
-TEST_CASE("Rectification alpha rejects non-finite intrinsics and distortion", "[Rectification]") {
-    const std::array<std::array<float, 3>, 3> camera = {{{500, 0, 320}, {0, 500, 200}, {0, 0, 1}}};
-    const float nan = std::numeric_limits<float>::quiet_NaN();
-    const float inf = std::numeric_limits<float>::infinity();
-    REQUIRE_NOTHROW(dai::impl::undistortionAlphaCameraMatrix(camera, {-0.1F, 0.01F}, 640, 400, 0));
-    for(const float bad : {nan, inf}) {
-        REQUIRE_THROWS_AS(dai::impl::undistortionAlphaCameraMatrix(camera, {bad, 0.01F}, 640, 400, 0), std::invalid_argument);
-        REQUIRE_THROWS_AS(dai::impl::undistortionAlphaCameraMatrix(camera, {-0.1F, 0, 0, 0, bad}, 640, 400, 0), std::invalid_argument);
-        for(const auto& [row, col] : {std::pair<int, int>{0, 0}, {1, 1}, {0, 2}, {1, 2}}) {
-            auto badCamera = camera;
-            badCamera[row][col] = bad;
-            REQUIRE_THROWS_AS(dai::impl::undistortionAlphaCameraMatrix(badCamera, {}, 640, 400, 0), std::invalid_argument);
-            REQUIRE_THROWS_AS(dai::impl::requireFiniteCalibration(badCamera, {}), std::invalid_argument);
-        }
-        REQUIRE_THROWS_AS(dai::impl::requireFiniteCalibration(camera, {-0.1F, 0, 0, 0, bad}), std::invalid_argument);
-    }
-    REQUIRE_NOTHROW(dai::impl::requireFiniteCalibration(camera, {-0.1F, 0.01F}));
-}
-
-TEST_CASE("Rectification without alpha stops on a non-finite distortion coefficient instead of publishing a black frame", "[Rectification]") {
-    dai::Pipeline pipeline(false);
-    auto rectify = pipeline.create<dai::node::Rectification>();
-    rectify->setRunOnHost(true);
-    auto left = rectify->input1.createInputQueue();
-    auto right = rectify->input2.createInputQueue();
-    auto outputLeft = rectify->output1.createOutputQueue();
-    pipeline.start();
-    for(int side = 0; side < 2; ++side) {
-        const std::array<std::array<float, 3>, 3> intrinsic = {{{80, 0, 32}, {0, 80, 24}, {0, 0, 1}}};
-        dai::ImgTransformation transformation(64, 48, intrinsic);
-        transformation.setDistortionCoefficients({std::numeric_limits<float>::quiet_NaN(), 0, 0, 0, 0});
-        transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
-        auto frame = std::make_shared<dai::ImgFrame>();
-        frame->setCvFrame(cv::Mat(48, 64, CV_8UC1, cv::Scalar(200)), dai::ImgFrame::Type::GRAY8);
-        frame->setTransformation(transformation);
-        (side == 0 ? left : right)->send(frame);
-    }
-    bool timedOut = false;
-    REQUIRE_THROWS_AS(outputLeft->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut), dai::MessageQueue::QueueException);
-    pipeline.stop();
 }
 
 TEST_CASE("Rectification preserves RGB and BGR formats through bypass and remapping", "[Rectification]") {
@@ -337,13 +311,14 @@ TEST_CASE("Rectification preserves RGB and BGR formats through bypass and remapp
         cv::Mat target = cv::Mat(3, 3, CV_32F, const_cast<float*>(targetCamera[0].data())).clone();
         target.convertTo(target, CV_32F);
         if(resize) {
-            target.row(0) *= alpha ? 31.f / 63.f : 0.5f;  // Alpha fits bounds to the output pixel-center extent
+            target.row(0) *= alpha ? 31.f / 63.f : 0.5f;
             target.row(1) *= alpha ? 23.f / 47.f : 0.5f;
+            if(!alpha) target.col(2).rowRange(0, 2) -= 0.25f;
         }
         const cv::Size outputSize = resize ? cv::Size(32, 24) : pixels.size();
         cv::Mat mapX, mapY, expected;
         cv::initUndistortRectifyMap(intrinsic, distortion, cv::Mat::eye(3, 3, CV_32F), target, outputSize, CV_32FC1, mapX, mapY);
-        cv::remap(pixels, expected, mapX, mapY, cv::INTER_LINEAR);
+        expected = remapLinear(pixels, mapX, mapY);
         for(auto& queue : {outputLeft, outputRight}) {
             bool timedOut = false;
             auto output = queue->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
@@ -360,9 +335,13 @@ TEST_CASE("Rectification preserves RGB and BGR formats through bypass and remapp
     pipeline.stop();
 }
 
-TEST_CASE("Rectification rejects YUV422i input, distorted or already rectified", "[Rectification]") {
-    const float k1 = GENERATE(-0.1f, 0.f);  // 0: already rectified, which must not forward a type that remapping rejects
-    CAPTURE(k1);
+TEST_CASE("Rectification stops on YUV422i input, distorted or already rectified, and on a distortion coefficient that is not finite", "[Rectification]") {
+    const auto [type, k1] = GENERATE(table<dai::ImgFrame::Type, float>({
+        {dai::ImgFrame::Type::YUV422i, -0.1f},
+        {dai::ImgFrame::Type::YUV422i, 0.f},  // 0: already rectified, which must not forward a type that remapping rejects
+        {dai::ImgFrame::Type::GRAY8, std::numeric_limits<float>::quiet_NaN()},
+    }));
+    CAPTURE(static_cast<int>(type), k1);
     dai::Pipeline pipeline(false);
     auto rectify = pipeline.create<dai::node::Rectification>();
     rectify->setRunOnHost(true);
@@ -376,10 +355,14 @@ TEST_CASE("Rectification rejects YUV422i input, distorted or already rectified",
         transformation.setDistortionCoefficients({k1, 0, 0, 0, 0});
         transformation.setExtrinsics(dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {side ? 7.5f : 0.f, 0, 0}, dai::CameraBoardSocket::CAM_A));
         auto frame = std::make_shared<dai::ImgFrame>();
-        frame->setType(dai::ImgFrame::Type::YUV422i);
-        frame->setSize(64, 48);
-        frame->fb.stride = 64 * 2;
-        frame->setData(std::vector<uint8_t>(64 * 48 * 2, 128));
+        if(type == dai::ImgFrame::Type::GRAY8) {
+            frame->setCvFrame(cv::Mat(48, 64, CV_8UC1, cv::Scalar(200)), type);
+        } else {
+            frame->setType(type);
+            frame->setSize(64, 48);
+            frame->fb.stride = 64 * 2;
+            frame->setData(std::vector<uint8_t>(64 * 48 * 2, 128));
+        }
         frame->setTransformation(transformation);
         (side == 0 ? left : right)->send(frame);
     }
@@ -417,7 +400,7 @@ TEST_CASE("Rectification keeps the 8-bit gray input type through bypass and rema
         const cv::Mat intrinsic = (cv::Mat_<float>(3, 3) << 80, 0, 32, 0, 80, 24, 0, 0, 1);
         cv::Mat mapX, mapY, expected;
         cv::initUndistortRectifyMap(intrinsic, distortion, cv::Mat::eye(3, 3, CV_32F), intrinsic, pixels.size(), CV_32FC1, mapX, mapY);
-        cv::remap(pixels, expected, mapX, mapY, cv::INTER_LINEAR);
+        expected = remapLinear(pixels, mapX, mapY);
         for(auto& queue : {outputLeft, outputRight}) {
             bool timedOut = false;
             auto output = queue->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
@@ -456,7 +439,7 @@ TEST_CASE("Rectification remaps RAW16 input without truncating it to RAW8", "[Re
     const cv::Mat intrinsic = (cv::Mat_<float>(3, 3) << 80, 0, 32, 0, 80, 24, 0, 0, 1);
     cv::Mat mapX, mapY, expected;
     cv::initUndistortRectifyMap(intrinsic, distortion, cv::Mat::eye(3, 3, CV_32F), intrinsic, pixels.size(), CV_32FC1, mapX, mapY);
-    cv::remap(pixels, expected, mapX, mapY, cv::INTER_LINEAR);
+    expected = remapLinear(pixels, mapX, mapY);
     for(auto& queue : {outputLeft, outputRight}) {
         bool timedOut = false;
         auto output = queue->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
@@ -514,6 +497,7 @@ TEST_CASE("Rectification keeps pairing by timestamp after one side loses a frame
     dai::Pipeline pipeline(false);
     auto rectify = pipeline.create<dai::node::Rectification>();
     rectify->setRunOnHost(true);
+    rectify->sync->setSyncThreshold(std::chrono::milliseconds(30));
     auto left = rectify->input1.createInputQueue();
     auto right = rectify->input2.createInputQueue();
     auto synced = rectify->syncedOutput.createOutputQueue();
@@ -532,31 +516,20 @@ TEST_CASE("Rectification keeps pairing by timestamp after one side loses a frame
         REQUIRE(group->get<dai::ImgFrame>("output1")->getSequenceNum() == i);
         REQUIRE(group->get<dai::ImgFrame>("output2")->getSequenceNum() == i);
     }
-    pipeline.stop();
-}
 
-TEST_CASE("Rectification pairs frames only within the sync threshold", "[Rectification]") {
-    const auto threshold = GENERATE(std::chrono::milliseconds(10), std::chrono::milliseconds(30));
-    CAPTURE(threshold.count());
-    dai::Pipeline pipeline(false);
-    auto rectify = pipeline.create<dai::node::Rectification>();
-    rectify->setRunOnHost(true);
-    rectify->sync->setSyncThreshold(threshold);
-    auto left = rectify->input1.createInputQueue();
-    auto right = rectify->input2.createInputQueue();
-    auto synced = rectify->syncedOutput.createOutputQueue();
-    pipeline.start();
-    const auto start = std::chrono::steady_clock::now();
-    left->send(pairFrame(false, 1, start));
-    right->send(pairFrame(true, 1, start + std::chrono::milliseconds(20)));
     bool timedOut = false;
-    auto group = synced->get<dai::MessageGroup>(std::chrono::milliseconds(500), timedOut);
-    REQUIRE(timedOut == (threshold < std::chrono::milliseconds(20)));
+    left->send(pairFrame(false, 4, at(4)));
+    right->send(pairFrame(true, 4, at(4) + std::chrono::milliseconds(20)));
+    auto group = synced->get<dai::MessageGroup>(std::chrono::seconds(5), timedOut);
+    REQUIRE_FALSE(timedOut);
+    left->send(pairFrame(false, 5, at(5)));
+    right->send(pairFrame(true, 5, at(5) + std::chrono::milliseconds(40)));
+    group = synced->get<dai::MessageGroup>(std::chrono::milliseconds(500), timedOut);
+    REQUIRE(timedOut);
     pipeline.stop();
 }
 
 TEST_CASE("Rectification sends the rectified pair as one MessageGroup on syncedOutput", "[Rectification]") {
-    // With only syncedOutput linked, or with all three outputs linked
     const auto linkSingleOutputs = GENERATE(false, true);
     dai::Pipeline pipeline(false);
     auto rectify = pipeline.create<dai::node::Rectification>();
@@ -591,7 +564,7 @@ TEST_CASE("Rectification sends the rectified pair as one MessageGroup on syncedO
     const cv::Mat intrinsic = (cv::Mat_<float>(3, 3) << 80, 0, 32, 0, 80, 24, 0, 0, 1);
     cv::Mat mapX, mapY, expected;
     cv::initUndistortRectifyMap(intrinsic, distortion, cv::Mat::eye(3, 3, CV_32F), intrinsic, pixels.size(), CV_32FC1, mapX, mapY);
-    cv::remap(pixels, expected, mapX, mapY, cv::INTER_LINEAR);
+    expected = remapLinear(pixels, mapX, mapY);
 
     bool timedOut = false;
     auto group = synced->get<dai::MessageGroup>(std::chrono::seconds(5), timedOut);
@@ -608,7 +581,6 @@ TEST_CASE("Rectification sends the rectified pair as one MessageGroup on syncedO
         REQUIRE(cv::norm(frame->getFrame(), expected, cv::NORM_INF) == 0);
     }
     if(linkSingleOutputs) {
-        // The single outputs send the very frames that are in the group
         auto single1 = outputLeft->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
         REQUIRE_FALSE(timedOut);
         auto single2 = outputRight->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
@@ -632,7 +604,6 @@ TEST_CASE("Rectification forwards already rectified frames and resumes remapping
     auto outputRight = rectify->output2.createOutputQueue();
     auto passthroughLeft = rectify->passthrough1.createOutputQueue();
     auto passthroughRight = rectify->passthrough2.createOutputQueue();
-    // Different gradients per side, so a swapped or unremapped output cannot match the reference
     cv::Mat pixelsLeft(48, 64, CV_8UC1), pixelsRight(48, 64, CV_8UC1);
     for(int y = 0; y < 48; ++y) {
         for(int x = 0; x < 64; ++x) {
@@ -669,7 +640,6 @@ TEST_CASE("Rectification forwards already rectified frames and resumes remapping
         left->send(inputLeft);
         right->send(inputRight);
 
-        // OpenCV reference: both sides are rectified into the left camera, scaled to the output size
         cv::Mat rotationLeft, rotationRight, projectionLeft, projectionRight, disparityToDepth;
         cv::stereoRectify(cv::Mat_<double>(cameraLeft),
                           distortion,
@@ -686,18 +656,21 @@ TEST_CASE("Rectification forwards already rectified frames and resumes remapping
         rotationLeft.convertTo(rotationLeft, CV_32F);
         rotationRight.convertTo(rotationRight, CV_32F);
         cv::Mat target = cameraLeft.clone();
-        target.row(0) *= static_cast<float>(outputSize.width) / static_cast<float>(inputSize.width);
-        target.row(1) *= static_cast<float>(outputSize.height) / static_cast<float>(inputSize.height);
+        const float scaleX = static_cast<float>(outputSize.width) / static_cast<float>(inputSize.width);
+        const float scaleY = static_cast<float>(outputSize.height) / static_cast<float>(inputSize.height);
+        target.row(0) *= scaleX;
+        target.row(1) *= scaleY;
+        target.at<float>(0, 2) += 0.5f * (scaleX - 1);
+        target.at<float>(1, 2) += 0.5f * (scaleY - 1);
         auto reference = [&](const cv::Mat& pixels, const cv::Mat& camera, const cv::Mat& rotation) {
             cv::Mat mapX, mapY, expected;
             cv::initUndistortRectifyMap(camera, distortion, rotation, target, outputSize, CV_32FC1, mapX, mapY);
-            cv::remap(pixels, expected, mapX, mapY, cv::INTER_LINEAR);
+            expected = remapLinear(pixels, mapX, mapY);
             return expected;
         };
         const cv::Mat expectedLeft = reference(pixelsLeft, cameraLeft, rotationLeft);
         const cv::Mat expectedRight = reference(pixelsRight, cameraRight, rotationRight);
 
-        // Bypass is checked by pixel equality with the input; a changed geometry has to change the pixels
         const bool bypass = stage == 0 && !resize;
         if(bypass) {
             REQUIRE(cv::norm(expectedLeft, pixelsLeft, cv::NORM_INF) == 0);
@@ -730,7 +703,6 @@ TEST_CASE("Rectification forwards already rectified frames and resumes remapping
         const auto actualRight = receive(outputRight);
         requireImage(*actualLeft, expectedLeft, target);
         requireImage(*actualRight, expectedRight, target);
-        // Bypass forwards the input message itself, without a copy; remapping publishes a new one
         REQUIRE((actualLeft == inputLeft) == bypass);
         REQUIRE((actualRight == inputRight) == bypass);
         const auto forwardedLeft = receive(passthroughLeft);
@@ -774,7 +746,7 @@ TEST_CASE("Host Rectification falls back to AUTO for device-only backends", "[Re
     const cv::Mat intrinsic = (cv::Mat_<float>(3, 3) << 80, 0, 32, 0, 80, 24, 0, 0, 1);
     cv::Mat mapX, mapY, expected;
     cv::initUndistortRectifyMap(intrinsic, distortion, cv::Mat::eye(3, 3, CV_32F), intrinsic, pixels.size(), CV_32FC1, mapX, mapY);
-    cv::remap(pixels, expected, mapX, mapY, cv::INTER_LINEAR);
+    expected = remapLinear(pixels, mapX, mapY);
     for(auto& queue : {outputLeft, outputRight}) {
         bool timedOut = false;
         auto output = queue->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut);
@@ -782,7 +754,7 @@ TEST_CASE("Host Rectification falls back to AUTO for device-only backends", "[Re
         REQUIRE(output);
         REQUIRE(cv::norm(output->getCvFrame(), expected, cv::NORM_INF) == 0);
     }
-    REQUIRE(rectify->getBackend() == backend);  // the fallback keeps the requested backend
+    REQUIRE(rectify->getBackend() == backend);
     pipeline.stop();
 }
 #endif

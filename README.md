@@ -114,6 +114,10 @@ leave them unset (`any`) when mixing local and remote devices.
 ## Dependencies
 - CMake >= 3.20
 - C/C++17 compiler
+- Rust, for the image kernels in `rust/imgproc`: the build downloads Rust 1.89.0 (about 110 MB, checked with SHA-256)
+  into `<build>/rust`, or into the folder of the environment variable `DEPTHAI_RUST_CACHE_DIR`. For a native build on
+  another system than Linux x86-64 and arm64 (glibc), macOS and Windows x64 (MSVC), or without a network, set
+  `-D DEPTHAI_RUSTC=<path>` to a `rustc` >= 1.89.
 - [Linux] libudev >= 1.0.0
 - [optional] OpenCV 4 (required if building examples and for record and replay)
 - [optional] PCL (required for point cloud example)
@@ -301,6 +305,11 @@ g++ -std=c++17 main.cpp -o main \
     -L[path/to/install/dir]/lib -Wl,-rpath,[path/to/install/dir]/lib \
     -ldepthai-core -lopencv_core
 ```
+
+A static library (`-D BUILD_SHARED_LIBS=OFF`) also needs the archive of the image kernels and the system libraries of
+the Rust standard library, after `-ldepthai-core`: `-ldai_imgproc -lgcc_s -lutil -lrt -lpthread -lm -ldl` (Linux),
+`-ldai_imgproc -lSystem` (macOS), `dai_imgproc.lib kernel32.lib ntdll.lib userenv.lib ws2_32.lib dbghelp.lib`
+(Windows). CMake users get them from the `depthai::core` target.
 
 `definitions.hpp` has only the definitions of the `depthai::core` target. A build with `-D'DEPTHAI_MERGED_TARGET=OFF'` puts the OpenCV and PCL definitions on the separate targets `depthai::opencv` and `depthai::pcl`, so they are not in the header. This section does not cover that build.
 

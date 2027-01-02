@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cstring>
-#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -13,6 +12,10 @@
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+    #include "imgproc/Arith.hpp"
+    #include "imgproc/Color.hpp"
+    #include "imgproc/Contour.hpp"
+    #include "utility/CvMatViews.hpp"
     #include "utility/ErrorMacros.hpp"
 #endif
 
@@ -22,6 +25,19 @@
 #endif
 
 namespace dai {
+
+#ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
+namespace {
+imgproc::ConstImageView maskView(const Memory& data, size_t width, size_t height) {
+    if(data.getData().data() == nullptr || data.getSize() == 0) return {};
+    const size_t requiredSize = width * height;
+    const size_t actualSize = data.getSize();
+    DAI_CHECK_V(actualSize == requiredSize, "Segmentation mask data size does not match the expected size, required {}, actual {}.", requiredSize, actualSize);
+    return imgproc::ConstImageView::wrap(
+        data.getData().data(), actualSize, static_cast<int>(width), static_cast<int>(height), static_cast<std::int64_t>(width), imgproc::Elem::U8, 1);
+}
+}  // namespace
+#endif
 
 SegmentationMask::~SegmentationMask() = default;
 SegmentationMask::SegmentationMask() = default;
@@ -53,8 +69,8 @@ void SegmentationMask::setMask(const std::vector<std::uint8_t>& mask, size_t wid
     if(mask.size() != width * height) {
         throw std::runtime_error("SegmentationMask: data size does not match width*height");
     }
-    auto vecMask = mask;          // Avoid mutating shared storage by moving a copy of the input into a new buffer
-    setData(std::move(vecMask));  // Call the rvalue overload to allocate a new memory holder
+    auto vecMask = mask;  // Avoid mutating shared storage by moving a copy of the input into a new buffer
+    setData(std::move(vecMask));
     this->width = width;
     this->height = height;
 }
@@ -85,7 +101,7 @@ void SegmentationMask::setMask(dai::ImgFrame& frame) {
     const size_t stride = frame.getStride();
     if(stride == width) {
         setMask(frame.getData(), width, height);
-    } else {  // Need to repack the data
+    } else {
         auto dataSpan = frame.getData();
         const size_t packedSize = static_cast<size_t>(width) * static_cast<size_t>(height);
         const size_t minSourceSize = (static_cast<size_t>(height - 1) * static_cast<size_t>(stride)) + static_cast<size_t>(width);
@@ -155,16 +171,16 @@ std::optional<dai::Point2f> SegmentationMask::getCentroid(uint8_t index) const {
         return std::nullopt;
     }
 
-    int32_t area = 0;
-    int32_t sumX = 0;
-    int32_t sumY = 0;
+    std::uint64_t area = 0;
+    std::uint64_t sumX = 0;
+    std::uint64_t sumY = 0;
     for(size_t y = 0; y < height; y++) {
         for(size_t x = 0; x < width; x++) {
             size_t idx = y * width + x;
             if(maskData[idx] == index) {
                 area++;
-                sumX += static_cast<int32_t>(x);
-                sumY += static_cast<int32_t>(y);
+                sumX += x;
+                sumY += y;
             }
         }
     }
@@ -247,59 +263,52 @@ void SegmentationMask::setCvMask(cv::Mat mask) {
     } else {
         dataVec.insert(dataVec.begin(), mask.datastart, mask.dataend);
     }
-    setData(std::move(dataVec));  // Call the rvalue overload to allocate a new memory holder
+    setData(std::move(dataVec));
     this->width = mask.cols;
     this->height = mask.rows;
 }
 
 cv::Mat SegmentationMask::getCvMask(cv::MatAllocator* allocator) {
-    cv::Mat mask;
-    if(data->getData().data() == nullptr || data->getSize() == 0) {
-        return mask;
-    }
-    cv::Size size(static_cast<int>(getWidth()), static_cast<int>(getHeight()));
-    int type = CV_8UC1;
-
-    const size_t requiredSize = CV_ELEM_SIZE(type) * static_cast<size_t>(size.area());
-    const size_t actualSize = data->getSize();
-
-    DAI_CHECK_V(actualSize == requiredSize, "Segmentation mask data size does not match the expected size, required {}, actual {}.", requiredSize, actualSize);
-
-    mask = cv::Mat(size, type, data->getData().data());
-
     cv::Mat output;
+    const imgproc::ConstImageView mask = maskView(*data, getWidth(), getHeight());
+    if(mask.empty()) {
+        return output;
+    }
     if(allocator != nullptr) {
         output.allocator = allocator;
     }
-    (mask).copyTo(output);
+    output.create(mask.height(), mask.width(), CV_8UC1);
+    imgproc::copy(mask, utility::mutableView(output));
     return output;
 }
 
 cv::Mat SegmentationMask::getCvMaskByIndex(uint8_t index, cv::MatAllocator* allocator) {
-    cv::Mat mask = getCvMask(allocator);
+    cv::Mat output;
+    const imgproc::ConstImageView mask = maskView(*data, getWidth(), getHeight());
     if(mask.empty()) {
-        return cv::Mat();
+        return output;
     }
-
-    cv::Mat indexedMask;
-    cv::compare(mask, index, indexedMask, cv::CmpTypes::CMP_EQ);
-    return indexedMask;
+    if(allocator != nullptr) {
+        output.allocator = allocator;
+    }
+    output.create(mask.height(), mask.width(), CV_8UC1);
+    imgproc::compare(mask, utility::mutableView(output), imgproc::CmpOp::Eq, index);
+    return output;
 }
 
 std::vector<std::vector<dai::Point2f>> SegmentationMask::getContour(uint8_t index) {
     std::vector<std::vector<dai::Point2f>> result;
-    cv::Mat mask = getCvMaskByIndex(index);
+    const imgproc::ConstImageView mask = maskView(*data, getWidth(), getHeight());
     if(mask.empty()) {
         return result;
     }
-    cv::Mat maskCopy = mask.clone();
-    std::vector<std::vector<cv::Point>> contours;
-
-    cv::findContours(maskCopy, contours, cv::RetrievalModes::RETR_EXTERNAL, cv::ContourApproximationModes::CHAIN_APPROX_SIMPLE);
-    for(const auto& contour : contours) {
+    imgproc::Contours contours;
+    imgproc::findContours(mask, imgproc::ContourMode::External, contours, index);
+    for(size_t i = 0; i < contours.size(); ++i) {
+        const imgproc::PointI* points = contours.points(i);
         std::vector<dai::Point2f> daiContour;
-        for(const auto& point : contour) {
-            daiContour.emplace_back(static_cast<float>(point.x), static_cast<float>(point.y), false);
+        for(size_t k = 0; k < contours.pointCount(i); ++k) {
+            daiContour.emplace_back(static_cast<float>(points[k].x), static_cast<float>(points[k].y), false);
         }
         result.emplace_back(std::move(daiContour));
     }
@@ -309,29 +318,27 @@ std::vector<std::vector<dai::Point2f>> SegmentationMask::getContour(uint8_t inde
 
 std::vector<dai::RotatedRect> SegmentationMask::getBoundingBoxes(uint8_t index, bool calculateRotation) {
     std::vector<dai::RotatedRect> boxes;
-    cv::Mat mask = getCvMaskByIndex(index);
+    const imgproc::ConstImageView mask = maskView(*data, getWidth(), getHeight());
     if(mask.empty()) {
         return {};
     }
 
-    cv::Mat maskCopy = mask.clone();
-    std::vector<std::vector<cv::Point>> contours;
-    cv::findContours(maskCopy, contours, cv::RetrievalModes::RETR_EXTERNAL, cv::ContourApproximationModes::CHAIN_APPROX_SIMPLE);
+    imgproc::Contours contours;
+    imgproc::findContours(mask, imgproc::ContourMode::External, contours, index);
     if(contours.empty()) {
         return {};
     }
     const float widthF = static_cast<float>(width);
     const float heightF = static_cast<float>(height);
 
-    for(const auto& contour : contours) {
+    for(size_t i = 0; i < contours.size(); ++i) {
         dai::RotatedRect box;
         if(calculateRotation) {
-            cv::RotatedRect cvBox = cv::minAreaRect(contour);
-            box = {dai::Point2f(cvBox.center.x / widthF, cvBox.center.y / heightF, true),
-                   dai::Size2f(cvBox.size.width / widthF, cvBox.size.height / heightF, true),
-                   cvBox.angle};
+            const imgproc::RotatedRectF rect = imgproc::minAreaRect(contours.points(i), contours.pointCount(i));
+            box = {
+                dai::Point2f(rect.center.x / widthF, rect.center.y / heightF, true), dai::Size2f(rect.width / widthF, rect.height / heightF, true), rect.angle};
         } else {
-            cv::Rect boundingRect = cv::boundingRect(contour);
+            const imgproc::RectI boundingRect = imgproc::boundingRect(contours.points(i), contours.pointCount(i));
             if(boundingRect.width == 0 || boundingRect.height == 0) {
                 continue;
             }

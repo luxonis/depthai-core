@@ -1,12 +1,5 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/SegmentationParserConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_segmentationparserconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -14,10 +7,7 @@ void bind_segmentationparserconfig(pybind11::module& m, void* pCallstack) {
     py::class_<SegmentationParserConfig, Py<SegmentationParserConfig>, Buffer, py::smart_holder> segmentationParserConfig(
         m, "SegmentationParserConfig", DOC(dai, SegmentationParserConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     segmentationParserConfig.def(py::init<>())
         .def("__repr__", &SegmentationParserConfig::str)

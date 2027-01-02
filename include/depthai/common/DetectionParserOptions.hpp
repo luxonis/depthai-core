@@ -22,7 +22,7 @@ struct DetectionParserOptions {
     float confidenceThreshold;
 
     /// YOLO specific network properties
-    YoloDecodingFamily decodingFamily = YoloDecodingFamily::TLBR;  // top left bottom right anchor free
+    YoloDecodingFamily decodingFamily = YoloDecodingFamily::TLBR;
     bool decodeKeypoints = false;
     bool decodeSegmentation = false;
 

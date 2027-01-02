@@ -1,5 +1,3 @@
-import time
-
 import depthai as dai
 import cv2
 
@@ -35,5 +33,4 @@ with dai.Pipeline() as pipeline:
         print(f"Latest event from MonoLeft camera node: {latestEvent if latestEvent is not None else 'No event'}")
         key = cv2.waitKey(1)
         if key == ord('q'):
-            pipeline.stop()
             break

@@ -12,15 +12,15 @@
 namespace dai {
 namespace gate {
 
-dai::Version getOSVersion();  // From /etc/os-release; throws std::runtime_error if missing or unparsable
+dai::Version getOSVersion();
 
-std::string getOSVersionString();  // VERSION of /etc/os-release, e.g. "1.32.0"; throws std::runtime_error if missing or unparsable
+std::string getOSVersionString();
 
 enum class DeviceState {
-    FACTORY,     // Factory mode, DepthAI can run in this mode
-    SETUP,       // Device is in setup mode, DepthAI can not run in this mode
-    CONFIGURED,  // Device is configured, DepthAI can run in this mode
-    ERROR,       // Device is in error state, DepthAI can not run in this mode
+    FACTORY,
+    SETUP,
+    CONFIGURED,
+    ERROR,
 };
 
 DeviceState getDeviceState();
@@ -28,16 +28,16 @@ DeviceState getDeviceState();
 std::optional<std::string> getPowerProfile();
 
 struct MemoryOnlineResult {
-    std::size_t totalBlocks = 0;       // Memory blocks found in /sys/devices/system/memory
-    std::size_t offlineBlocks = 0;     // Blocks that were offline before the call
-    std::size_t onlinedBlocks = 0;     // Offline blocks that the call set online
-    std::uint64_t blockSizeBytes = 0;  // Size of one block, 0 if unknown
-    std::vector<std::string> errors;   // One message for each failure, the call continues after a failure
+    std::size_t totalBlocks = 0;
+    std::size_t offlineBlocks = 0;
+    std::size_t onlinedBlocks = 0;
+    std::uint64_t blockSizeBytes = 0;
+    std::vector<std::string> errors;
 };
 
-MemoryOnlineResult downloadMoreRAMdotCom();  // Sets each offline block of /sys/devices/system/memory online, in ascending order; needs root, never throws
+MemoryOnlineResult downloadMoreRAMdotCom();
 
-std::optional<uint32_t> getLedBrightnessCeiling(const std::string& ledName);  // Ceiling in the range 0-255; std::nullopt if unavailable
+std::optional<uint32_t> getLedBrightnessCeiling(const std::string& ledName);
 
 enum M8ConnectorState {
     DISCONNECTED,
@@ -46,9 +46,9 @@ enum M8ConnectorState {
 
 std::optional<M8ConnectorState> getM8State();
 
-std::optional<std::string> readDeviceTreeString(const std::filesystem::path& property);  // Up to the first NUL; std::nullopt if unreadable
+std::optional<std::string> readDeviceTreeString(const std::filesystem::path& property);
 
-std::string getSerialNumber();  // "xlink-server" if unavailable
+std::string getSerialNumber();
 
 dai::UsbSpeed getUsbSpeed();
 

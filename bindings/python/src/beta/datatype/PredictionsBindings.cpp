@@ -1,9 +1,5 @@
-#include <pybind11/chrono.h>
-#include <pybind11/stl.h>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/Predictions.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_beta_predictions(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -13,10 +9,7 @@ void bind_beta_predictions(pybind11::module& m, void* pCallstack) {
     py::class_<beta::Predictions, Py<beta::Predictions>, Buffer, Transformable, py::smart_holder> predictions(
         betaModule, "Predictions", DOC(dai, beta, Predictions));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     prediction.def(py::init<>()).def_readwrite("prediction", &beta::Prediction::prediction, DOC(dai, beta, Prediction, prediction));
 

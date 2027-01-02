@@ -11,10 +11,7 @@ void ZooBindings::bind(pybind11::module& m, void* pCallstack) {
     py::class_<SlugComponents> slugComponents(m, "SlugComponents", DOC(dai, SlugComponents));
     py::implicitly_convertible<std::string, NNModelDescription>();
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     m.def("getModelFromZoo",
           getModelFromZoo,
@@ -50,7 +47,6 @@ void ZooBindings::bind(pybind11::module& m, void* pCallstack) {
              py::arg("compressionLevel") = "",
              py::arg("snpeVersion") = "",
              py::arg("modelPrecisionType") = "")
-        .def(py::init<>([](const std::string& model) { return NNModelDescription{model}; }), py::arg("model"))
         .def_readwrite("globalMetadataEntryName", &dai::NNModelDescription::globalMetadataEntryName, DOC(dai, NNModelDescription, globalMetadataEntryName))
         .def_static(
             "fromYamlFile", &NNModelDescription::fromYamlFile, py::arg("yamlPath"), py::arg("modelsPath") = "", DOC(dai, NNModelDescription, fromYamlFile))

@@ -1,26 +1,15 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/VppConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_vppconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
-    using namespace pybind11::literals;
 
     py::class_<VppConfig, Py<VppConfig>, Buffer, py::smart_holder> vppConfig(m, "VppConfig", DOC(dai, VppConfig));
 
     py::enum_<VppConfig::PatchColoringType> patchColoringType(vppConfig, "PatchColoringType", DOC(dai, VppConfig, PatchColoringType));
     py::class_<VppConfig::InjectionParameters> injectionParameters(vppConfig, "InjectionParameters", DOC(dai, VppConfig, InjectionParameters));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     patchColoringType.value("RANDOM", VppConfig::PatchColoringType::RANDOM, "Random patch coloring")
         .value("MAXDIST", VppConfig::PatchColoringType::MAXDIST, "Color with most distant color")
@@ -66,9 +55,8 @@ void bind_vppconfig(pybind11::module& m, void* pCallstack) {
         .def_readwrite(
             "morphologyIterations", &VppConfig::InjectionParameters::morphologyIterations, DOC(dai, VppConfig, InjectionParameters, morphologyIterations))
         .def_readwrite("useMorphology", &VppConfig::InjectionParameters::useMorphology, DOC(dai, VppConfig, InjectionParameters, useMorphology))
-        .def("__repr__", [](const VppConfig::InjectionParameters& p) {
-            return "<VppInjectionParameters useInjection=" + std::to_string(p.useInjection) + "...>";  // Simplified for brevity
-        });
+        .def("__repr__",
+             [](const VppConfig::InjectionParameters& p) { return "<VppInjectionParameters useInjection=" + std::to_string(p.useInjection) + "...>"; });
 
     vppConfig.def(py::init<>())
         .def("getBlending", &dai::VppConfig::getBlending, DOC(dai, VppConfig, getBlending))

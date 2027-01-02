@@ -7,11 +7,6 @@
 #include <chrono>
 #include <thread>
 
-constexpr int CACHE_LINE_SIZE = 64;
-constexpr long ALIGN_UP(long S, long a) {
-    return ((((S) + (a)-1)) & ~((a)-1));
-};
-
 XLinkRpc::XLinkRpc(std::string channelName, std::shared_ptr<spdlog::logger> logger) : channelName(channelName), pLogger(logger) {
     streamId = XLinkOpenStream(0, channelName.c_str(), dai::device::XLINK_USB_BUFFER_MAX_SIZE);
     if(streamId == INVALID_STREAM_ID) throw std::runtime_error("Couldn't open stream for rpc");
@@ -51,9 +46,4 @@ void XLinkRpc::start() {
             }
         }
     });
-    // TODO(themarpe) - uncomment and test these
-    // sched_param priority_param;
-    // priority_param.sched_priority = 254;
-    // pthread_setschedparam(executorThread.native_handle(), SCHED_RR,
-    // &priority_param);
 }

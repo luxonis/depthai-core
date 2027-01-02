@@ -1,7 +1,5 @@
 #include "depthai/pipeline/node/FeatureTracker.hpp"
 
-#include "spdlog/fmt/fmt.h"
-
 namespace dai {
 namespace node {
 

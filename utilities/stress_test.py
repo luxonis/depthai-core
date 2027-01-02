@@ -241,7 +241,7 @@ def build_pipeline(
         n_manips = 2
         n_networks = 3
         full_resolution_color = True
-        forced_video_size = None  # None: the encoder takes the largest configuration of the sensor
+        forced_video_size = None
     else:
         camera_fps = 20.0
         encoder_fps = 10.0

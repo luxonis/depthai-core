@@ -16,7 +16,7 @@ void HostNode::buildStage1() {
 }
 
 void HostNode::run() {
-    volatile uint32_t eventSequenceNum = 0;
+    uint32_t eventSequenceNum = 0;
     while(isRunning()) {
         uint32_t evSeqNum = eventSequenceNum++;
         this->pipelineEventDispatcher->startTrackedEvent(PipelineEvent::Type::LOOP, "_mainLoop", evSeqNum);

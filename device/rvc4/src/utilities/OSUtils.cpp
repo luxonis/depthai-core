@@ -33,7 +33,7 @@ namespace {
 
 constexpr const char* MEMORY_SYSFS_DIR = "/sys/devices/system/memory";
 
-std::optional<std::uint64_t> parseMemoryBlockIndex(const std::string& name) {  // "memory42" -> 42, any other name -> nullopt
+std::optional<std::uint64_t> parseMemoryBlockIndex(const std::string& name) {
     constexpr std::string_view prefix = "memory";
     if(name.size() <= prefix.size() || name.compare(0, prefix.size(), prefix) != 0) {
         return std::nullopt;
@@ -282,7 +282,7 @@ MemoryOnlineResult downloadMoreRAMdotCom() {
     if(ec) {
         result.errors.push_back(std::string("cannot list ") + MEMORY_SYSFS_DIR + ": " + ec.message());
     }
-    std::sort(blocks.begin(), blocks.end());  // Online in ascending order, the same as the reference script (ls | sort -n)
+    std::sort(blocks.begin(), blocks.end());
     result.totalBlocks = blocks.size();
 
     for(const auto index : blocks) {

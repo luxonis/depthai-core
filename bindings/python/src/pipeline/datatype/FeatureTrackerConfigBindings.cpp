@@ -1,12 +1,5 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/FeatureTrackerConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_featuretrackerconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -24,10 +17,7 @@ void bind_featuretrackerconfig(pybind11::module& m, void* pCallstack) {
     py::class_<FeatureTrackerConfig::FeatureMaintainer> featureMaintainer(
         featureTrackerConfig, "FeatureMaintainer", DOC(dai, FeatureTrackerConfig, FeatureMaintainer));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     cornerDetectorType.value("HARRIS", FeatureTrackerConfig::CornerDetector::Type::HARRIS)
         .value("SHI_THOMASI", FeatureTrackerConfig::CornerDetector::Type::SHI_THOMASI);

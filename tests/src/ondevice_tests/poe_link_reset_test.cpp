@@ -74,7 +74,6 @@ class ScopedEnvVar {
     std::optional<std::string> previous;
 };
 
-// Open fds of this process (the fd of the directory itself is not included)
 std::vector<int> openFds() {
     DIR* dir = opendir("/dev/fd");
     if(dir == nullptr) {
@@ -137,7 +136,6 @@ int waitForDeadTcpSocketsAtMost(int expected, std::chrono::milliseconds timeout)
     return count;
 }
 
-// Host sockets that are connected to the XLink port of the device
 std::vector<int> xlinkSockets(const std::string& deviceIp) {
     in_addr device{};
     if(inet_pton(AF_INET, deviceIp.c_str(), &device) != 1) {
@@ -174,7 +172,6 @@ std::optional<dai::DeviceInfo> findTcpDevice() {
     return std::nullopt;
 }
 
-// After the previous reset, the device can still reboot (RVC2) or end its session (RVC4)
 std::shared_ptr<dai::Device> openDevice(const dai::DeviceInfo& info) {
     std::string lastError;
     auto deadline = std::chrono::steady_clock::now() + DEVICE_READY_TIMEOUT;
@@ -198,7 +195,6 @@ bool waitUntilClosed(const dai::Device& device, std::chrono::milliseconds timeou
     return true;
 }
 
-// Crash dump collection is not part of this test; do not save or upload one
 class NoCrashdumpFixture {
     ScopedEnvVar noCrashdump{"DEPTHAI_CRASHDUMP", "0"};
     ScopedEnvVar noUpload{"DEPTHAI_DISABLE_CRASHDUMP_COLLECTION", "1"};
@@ -215,7 +211,6 @@ TEST_CASE_METHOD(NoCrashdumpFixture, "PoE: the host closes its XLink socket when
     for(int i = 1; i <= LINK_RESETS; ++i) {
         INFO("Link reset " << i << " of " << LINK_RESETS << ", device " << board->name);
         auto device = openDevice(*board);
-        // Without this, the device connects again after the reset
         device->setMaxReconnectionAttempts(0);
         REQUIRE_FALSE(device->isClosed());
 

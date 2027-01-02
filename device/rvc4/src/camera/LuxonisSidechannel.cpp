@@ -95,10 +95,6 @@ LuxonisSidechannel::~LuxonisSidechannel() {
     }
 }
 
-bool LuxonisSidechannel::isV1() {
-    return !protocolVersion.has_value() || protocolVersion->major < 2;
-}
-
 void LuxonisSidechannel::listenToLuxonisSidechannel() {
     while(true) {
         lux_sc_version_query_t versionQueryMsg;

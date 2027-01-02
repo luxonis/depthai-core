@@ -1,5 +1,3 @@
-#include <pybind11/stl.h>
-
 #include "depthai/beta/node/ClassificationSequenceParser.hpp"
 #include "pipeline/node/Common.hpp"
 
@@ -11,10 +9,7 @@ void bind_beta_classificationsequenceparser(pybind11::module& m, void* pCallstac
     py::class_<beta::ClassificationSequenceParserProperties> properties(betaModule, "ClassificationSequenceParserProperties");
     auto classificationSequenceParser = ADD_BETA_NODE_DERIVED(ClassificationSequenceParser, dai::DeviceNode);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     properties.def_readwrite("initialConfig", &beta::ClassificationSequenceParserProperties::initialConfig)
         .def_readwrite("outputLayerName", &beta::ClassificationSequenceParserProperties::outputLayerName)
@@ -72,9 +67,8 @@ void bind_beta_classificationsequenceparser(pybind11::module& m, void* pCallstac
         .def("getConcatenateClasses",
              &ClassificationSequenceParser::getConcatenateClasses,
              DOC(dai, beta, node, ClassificationSequenceParser, getConcatenateClasses))
-        .def(
-            "setRunOnHost", &ClassificationSequenceParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, ClassificationSequenceParser, setRunOnHost))
-        .def("runOnHost", &ClassificationSequenceParser::runOnHost, DOC(dai, beta, node, ClassificationSequenceParser, runOnHost));
+        .def("setRunOnHost", &ClassificationSequenceParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &ClassificationSequenceParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     classificationSequenceParser.attr("Properties") = properties;
 }

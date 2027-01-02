@@ -275,11 +275,9 @@ class Depth : public DeviceNodeGroup {
 
     static StereoPair selectStereoPair(const std::vector<StereoPair>& pairs, const std::optional<StereoPair>& requested);
 
-    static std::optional<float> profileFpsLimit(Algorithm algorithm, const Config& config, std::pair<uint32_t, uint32_t> resolution);
-
     static bool exceedsStereoDepthMaxResolution(uint32_t width, uint32_t height);
 
-    static Selection selectBackend(Platform platform,
+    static Selection selectBackend(const std::shared_ptr<Device>& device,
                                    std::optional<std::pair<uint32_t, uint32_t>> resolution,
                                    float targetFps,
                                    std::vector<Algorithm> supportedAlgorithms,
@@ -293,7 +291,8 @@ class Depth : public DeviceNodeGroup {
     StereoWiring ensureStereoOutputs(Pipeline& pipeline,
                                      const StereoPair& pair,
                                      std::optional<std::pair<uint32_t, uint32_t>> frameSize,
-                                     const std::optional<float>& fps);
+                                     const std::optional<float>& fps,
+                                     std::optional<ImgFrame::Type> type = std::nullopt);
 
     static std::pair<uint32_t, uint32_t> nasCameraSize(std::pair<uint32_t, uint32_t> requested,
                                                        DeviceModelZoo model);  // >= model input, width % 128 == 0, height % 4 == 0

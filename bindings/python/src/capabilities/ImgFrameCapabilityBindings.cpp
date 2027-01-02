@@ -9,10 +9,7 @@ void ImgFrameCapabilityBindings::bind(pybind11::module& m, void* pCallstack) {
     py::class_<ImgFrameCapability, Capability> imgFrameCapability(m, "ImgFrameCapability", DOC(dai, ImgFrameCapability));
     py::enum_<ImgResizeMode> imgResizeMode(m, "ImgResizeMode", DOC(dai, ImgResizeMode));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     imgResizeMode.value("CROP", ImgResizeMode::CROP).value("STRETCH", ImgResizeMode::STRETCH).value("LETTERBOX", ImgResizeMode::LETTERBOX);
 

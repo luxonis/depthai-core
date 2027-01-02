@@ -1,7 +1,6 @@
 #include "DatatypeBindings.hpp"
 
 #include "depthai/pipeline/datatype/DatatypeEnum.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_adatatype(pybind11::module& m, void* pCallstack);
 void bind_apriltagconfig(pybind11::module& m, void* pCallstack);
@@ -16,6 +15,7 @@ void bind_thermalconfig(pybind11::module& m, void* pCallstack);
 void bind_tofconfig(pybind11::module& m, void* pCallstack);
 void bind_imagemanipconfig(pybind11::module& m, void* pCallstack);
 void bind_imgdetectionsfilterconfig(pybind11::module& m, void* pCallstack);
+void bind_scrfdparserconfig(pybind11::module& m, void* pCallstack);
 void bind_imgdetections(pybind11::module& m, void* pCallstack);
 void bind_imgframe(pybind11::module& m, void* pCallstack);
 void bind_encodedframe(pybind11::module& m, void* pCallstack);
@@ -54,7 +54,7 @@ void bind_dynamic_calibration_results(pybind11::module& m, void* pCallstack);
 void bind_dynamic_calibration_control(pybind11::module& m, void* pCallstack);
 void bind_auto_calibration_config(pybind11::module& m, void* pCallstack);
 void bind_auto_calibration_result(pybind11::module& m, void* pCallstack);
-#endif  // DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
+#endif
 void bind_vppconfig(pybind11::module& m, void* pCallstack);
 void bind_gate_control(pybind11::module& m, void* pCallstack);
 void bind_record_control(pybind11::module& m, void* pCallstack);
@@ -69,7 +69,6 @@ void bind_beta_mppalmdetectionparserconfig(pybind11::module& m, void* pCallstack
 void bind_beta_mapoutputparserconfig(pybind11::module& m, void* pCallstack);
 void bind_beta_pptextdetectionparserconfig(pybind11::module& m, void* pCallstack);
 void bind_beta_rfdetrparserconfig(pybind11::module& m, void* pCallstack);
-void bind_beta_scrfdparserconfig(pybind11::module& m, void* pCallstack);
 void bind_beta_superanimalparserconfig(pybind11::module& m, void* pCallstack);
 void bind_beta_xfeatmonoparserconfig(pybind11::module& m, void* pCallstack);
 void bind_beta_xfeatstereoparserconfig(pybind11::module& m, void* pCallstack);
@@ -81,7 +80,7 @@ void bind_beta_map2d(pybind11::module& m, void* pCallstack);
 void bind_beta_predictions(pybind11::module& m, void* pCallstack);
 void bind_beta_multidevicecalibrationcontrol(pybind11::module& m, void* pCallstack);
 void bind_beta_multidevicecalibrationresult(pybind11::module& m, void* pCallstack);
-#endif  // DEPTHAI_HAVE_BETA
+#endif
 
 void DatatypeBindings::addToCallstack(std::deque<StackFunction>& callstack) {
     callstack.push_front(DatatypeBindings::bind);
@@ -99,6 +98,7 @@ void DatatypeBindings::addToCallstack(std::deque<StackFunction>& callstack) {
     callstack.push_front(bind_tofconfig);
     callstack.push_front(bind_imagemanipconfig);
     callstack.push_front(bind_imgdetectionsfilterconfig);
+    callstack.push_front(bind_scrfdparserconfig);
     callstack.push_front(bind_imgdetections);
     callstack.push_front(bind_imgframe);
     callstack.push_front(bind_encodedframe);
@@ -141,7 +141,7 @@ void DatatypeBindings::addToCallstack(std::deque<StackFunction>& callstack) {
     callstack.push_front(bind_dynamic_calibration_control);
     callstack.push_front(bind_auto_calibration_config);
     callstack.push_front(bind_auto_calibration_result);
-#endif  // DEPTHAI_HAVE_DYNAMIC_CALIBRATION_SUPPORT
+#endif
 #ifdef DEPTHAI_HAVE_BETA
     callstack.push_front(bind_beta_classifications);
     callstack.push_front(bind_beta_clusters);
@@ -159,12 +159,11 @@ void DatatypeBindings::addToCallstack(std::deque<StackFunction>& callstack) {
     callstack.push_front(bind_beta_mapoutputparserconfig);
     callstack.push_front(bind_beta_pptextdetectionparserconfig);
     callstack.push_front(bind_beta_rfdetrparserconfig);
-    callstack.push_front(bind_beta_scrfdparserconfig);
     callstack.push_front(bind_beta_superanimalparserconfig);
     callstack.push_front(bind_beta_xfeatmonoparserconfig);
     callstack.push_front(bind_beta_xfeatstereoparserconfig);
     callstack.push_front(bind_beta_yunetparserconfig);
-#endif  // DEPTHAI_HAVE_BETA
+#endif
 }
 
 void DatatypeBindings::bind(pybind11::module& m, void* pCallstack) {
@@ -172,10 +171,7 @@ void DatatypeBindings::bind(pybind11::module& m, void* pCallstack) {
 
     py::enum_<DatatypeEnum> datatypeEnum(m, "DatatypeEnum", DOC(dai, DatatypeEnum));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     m.def("isDatatypeSubclassOf", &isDatatypeSubclassOf);
 
@@ -261,6 +257,6 @@ void DatatypeBindings::bind(pybind11::module& m, void* pCallstack) {
     datatypeEnum.value("XFeatStereoParserConfig", DatatypeEnum::XFeatStereoParserConfig);
     datatypeEnum.value("MultiDeviceCalibrationControl", DatatypeEnum::MultiDeviceCalibrationControl);
     datatypeEnum.value("MultiDeviceCalibrationResult", DatatypeEnum::MultiDeviceCalibrationResult);
-#endif  // DEPTHAI_HAVE_BETA
+#endif
     datatypeEnum.value("CoverageData", DatatypeEnum::CoverageData);
 }

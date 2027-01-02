@@ -1,16 +1,8 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-#include <pybind11/pytypes.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
 #include "depthai/pipeline/datatype/ImgDetections.hpp"
 #include "depthai/pipeline/datatype/ImgDetectionsT.hpp"
 #include "ndarray_converter.h"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_imgdetections(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -19,10 +11,7 @@ void bind_imgdetections(pybind11::module& m, void* pCallstack) {
         m, "ImgDetections", DOC(dai, ImgDetections));
     py::class_<ImgDetection> imgDetection(m, "ImgDetection", DOC(dai, ImgDetection));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     imgDetection.def(py::init<>())
         .def(py::init<const RotatedRect&, float, std::uint32_t>(), py::arg("boundingBox"), py::arg("confidence"), py::arg("label"))
@@ -86,20 +75,17 @@ void bind_imgdetections(pybind11::module& m, void* pCallstack) {
             "detections",
             [](ImgDetections& det) -> std::vector<ImgDetection>& { return det.detections; },
             [](ImgDetections& det, std::vector<ImgDetection>& val) { det.detections = val; },
-            DOC(dai, ImgDetectionsT, detections),
-            py::return_value_policy::reference_internal)
+            DOC(dai, ImgDetectionsT, detections))
         .def_property(
             "segmentationMaskWidth",
             [](ImgDetections& det) -> size_t& { return det.segmentationMaskWidth; },
             [](ImgDetections& det, size_t val) { det.segmentationMaskWidth = val; },
-            DOC(dai, ImgDetectionsT, segmentationMaskWidth),
-            py::return_value_policy::reference_internal)
+            DOC(dai, ImgDetectionsT, segmentationMaskWidth))
         .def_property(
             "segmentationMaskHeight",
             [](ImgDetections& det) -> size_t& { return det.segmentationMaskHeight; },
             [](ImgDetections& det, size_t val) { det.segmentationMaskHeight = val; },
-            DOC(dai, ImgDetectionsT, segmentationMaskHeight),
-            py::return_value_policy::reference_internal)
+            DOC(dai, ImgDetectionsT, segmentationMaskHeight))
         .def(
             "getTransformation", [](ImgDetections& msg) { return msg.transformation; }, DOC(dai, ImgFrame, getTransformation))
         .def(

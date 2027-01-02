@@ -13,10 +13,7 @@ void OpenVINOBindings::bind(pybind11::module& m, void* pCallstack) {
     py::class_<OpenVINO::SuperBlob> openvinoSuperBlob(openvino, "SuperBlob", DOC(dai, OpenVINO, SuperBlob));
     py::enum_<OpenVINO::Device> openvinoDevice(openvino, "Device", DOC(dai, OpenVINO, Device));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     openvino.def_static("getVersions", &OpenVINO::getVersions, DOC(dai, OpenVINO, getVersions))
         .def_static("getVersionName", &OpenVINO::getVersionName, py::arg("version"), DOC(dai, OpenVINO, getVersionName))

@@ -1,12 +1,5 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/CameraControl.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_cameracontrol(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -26,10 +19,7 @@ void bind_cameracontrol(pybind11::module& m, void* pCallstack) {
     py::enum_<CameraControl::EffectMode> cameraControlEffectMode(cameraControl, "EffectMode", DOC(dai, CameraControl, EffectMode));
     py::enum_<CameraControl::FrameSyncMode> cameraControlFrameSyncMode(cameraControl, "FrameSyncMode", DOC(dai, CameraControl, FrameSyncMode));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     manualExposure.def(py::init<>())
         .def_readwrite("exposureTimeUs", &CameraControl::ManualExposureParams::exposureTimeUs, DOC(dai, CameraControl, ManualExposureParams, exposureTimeUs))
@@ -43,7 +33,6 @@ void bind_cameracontrol(pybind11::module& m, void* pCallstack) {
         .def_readwrite("height", &CameraControl::RegionParams::height, DOC(dai, CameraControl, RegionParams, height))
         .def_readwrite("priority", &CameraControl::RegionParams::priority, DOC(dai, CameraControl, RegionParams, priority));
     cameraControl.def(py::init<>())
-        .def(py::init<>(), DOC(dai, CameraControl, CameraControl))
         .def_readwrite("aeRegion", &CameraControl::aeRegion, DOC(dai, CameraControl, aeRegion))
         .def_readwrite("aeMaxISO", &CameraControl::aeMaxISO, DOC(dai, CameraControl, aeMaxISO))
         .def_readwrite("enableHdr", &CameraControl::enableHdr, DOC(dai, CameraControl, enableHdr))

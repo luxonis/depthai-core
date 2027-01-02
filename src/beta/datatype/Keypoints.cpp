@@ -11,7 +11,7 @@ namespace beta {
 
 namespace {
 
-const Color KEYPOINT_COLOR{0.0f, 1.0f, 1.0f, 1.0f};  // Match the depthai-nodes implementation
+const Color KEYPOINT_COLOR{0.0f, 1.0f, 1.0f, 1.0f};
 const Color PRIMARY_COLOR{21.0f / 255.0f, 127.0f / 255.0f, 88.0f / 255.0f, 1.0f};
 constexpr float KEYPOINT_THICKNESS = 1.0f;
 constexpr float EDGE_THICKNESS = 1.0f;
@@ -54,10 +54,11 @@ std::vector<Point3f> Keypoints::getPoints3f() const {
 }
 
 void Keypoints::transformToInternal(const ImgTransformation& target) {
-    if(!getTransformation().has_value()) {
+    const auto transformation = getTransformation();
+    if(!transformation.has_value()) {
         throw std::runtime_error("Source transformation is not set, cannot transform keypoints.");
     }
-    keypointsList = keypointsList.transformTo(*getTransformation(), target);
+    keypointsList = keypointsList.transformTo(*transformation, target);
     setTransformation(target);
 }
 

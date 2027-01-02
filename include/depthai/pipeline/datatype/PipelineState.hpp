@@ -45,11 +45,7 @@ class NodeState {
         DEPTHAI_SERIALIZE_DECL(QueueStats, maxQueued, minQueuedRecent, maxQueuedRecent, medianQueuedRecent);
     };
     struct InputQueueState {
-        enum class State : std::int32_t {
-            IDLE = 0,
-            WAITING = 1,  // Waiting to receive a message
-            BLOCKED = 2   // An output attempted to send to this input, but the input queue was full
-        } state = State::IDLE;
+        enum class State : std::int32_t { IDLE = 0, WAITING = 1, BLOCKED = 2 } state = State::IDLE;
         uint32_t numQueued = 0;
         Timing timing;
         QueueStats queueStats;
@@ -78,7 +74,7 @@ class NodeState {
     std::unordered_map<std::string, InputQueueState> inputStates;
     Timing inputsGetTiming;
     Timing outputsSendTiming;
-    Timing mainLoopTiming;  // Processing time + inputs get + outputs send
+    Timing mainLoopTiming;
     std::unordered_map<std::string, Timing> otherTimings;
 
     DEPTHAI_SERIALIZE_DECL(NodeState, state, events, outputStates, inputStates, inputsGetTiming, outputsSendTiming, mainLoopTiming, otherTimings);

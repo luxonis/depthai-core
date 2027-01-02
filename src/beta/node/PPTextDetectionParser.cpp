@@ -11,10 +11,9 @@
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "beta/utilities/Detection/DetectionUtils.hpp"
 #include "beta/utilities/PPText/PPTextUtils.hpp"
-#include "depthai/common/ModelType.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -31,39 +30,8 @@ PPTextDetectionParser::Properties& PPTextDetectionParser::getProperties() {
     return properties;
 }
 
-NNArchive PPTextDetectionParser::createNNArchive(NNModelDescription& modelDesc) {
-    if(modelDesc.platform.empty()) {
-        auto device = getParentPipeline().getDefaultDevice();
-        DAI_CHECK(device != nullptr, "Device is not set. Specify the platform in the NNModelDescription when building without a device.");
-        modelDesc.platform = device->getPlatformAsString();
-    }
-    auto path = getModelFromZoo(modelDesc);
-    auto modelType = model::readModelType(path);
-    DAI_CHECK(modelType == model::ModelType::NNARCHIVE, "Model from zoo must be an NNArchive to use the build function");
-    auto nnArchive = NNArchive(path);
-    return nnArchive;
-}
-
-NNArchive PPTextDetectionParser::decodeModel(const Model& model) {
-    std::optional<NNArchive> nnArchive;
-
-    if(const auto* s = std::get_if<std::string>(&model)) {
-        NNModelDescription description;
-        description.model = *s;
-        nnArchive = createNNArchive(description);
-    } else if(const auto* desc = std::get_if<NNModelDescription>(&model)) {
-        NNModelDescription tmpDesc = *desc;
-        nnArchive = createNNArchive(tmpDesc);
-    } else if(const auto* archive = std::get_if<NNArchive>(&model)) {
-        nnArchive = *archive;
-    }
-
-    DAI_CHECK_V(nnArchive.has_value(), "Unsupported model type passed to PPTextDetectionParser::build");
-    return *nnArchive;
-}
-
 std::shared_ptr<PPTextDetectionParser> PPTextDetectionParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = decodeModel(model);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<PPTextDetectionParser>(shared_from_this());
@@ -84,23 +52,7 @@ void PPTextDetectionParser::setNNArchiveHead(const dai::nn_archive::v1::Head& he
 }
 
 void PPTextDetectionParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int textDetectionHeads = 0;
-    auto textDetectionHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            textDetectionHeads++;
-            textDetectionHead = head;
-        }
-    }
-
-    DAI_CHECK_V(textDetectionHeads > 0, "NNArchive does not contain a PPTextDetectionParser head.");
-    DAI_CHECK_V(textDetectionHeads == 1, "NNArchive contains {} PPTextDetectionParser heads. Please build with a specific head.", textDetectionHeads);
-
-    setConfig(textDetectionHead);
+    setConfig(dai::utilities::findSingleHead(config, NAME, "a"));
 }
 
 void PPTextDetectionParser::setConfig(const dai::nn_archive::v1::Head& head) {
@@ -151,14 +103,6 @@ void PPTextDetectionParser::setMaxDetections(int maxDetections) {
 
 int PPTextDetectionParser::getMaxDetections() const {
     return initialConfig->getMaxDetections();
-}
-
-void PPTextDetectionParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool PPTextDetectionParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
 }
 
 void PPTextDetectionParser::run() {
@@ -213,8 +157,9 @@ void PPTextDetectionParser::run() {
             predictions.values, predictions.dims, config.maskThreshold, config.confidenceThreshold, config.maxDetections);
 
         auto message = utilities::DetectionUtils::createDetectionMessage(detections.bboxes, detections.scores, detections.angles);
-        if(nnData->transformation.has_value()) {
-            utilities::DetectionUtils::setTransformationAndBounds(*message, *nnData->transformation);
+        const auto& transformation = nnData->transformation;
+        if(transformation.has_value()) {
+            utilities::DetectionUtils::setTransformationAndBounds(*message, *transformation);
         }
         message->setBufferMetadataFrom(nnData);
 

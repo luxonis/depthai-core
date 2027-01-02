@@ -1,14 +1,8 @@
 
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
 #include <pybind11/stl_bind.h>
-
-#include <memory>
-#include <unordered_map>
 
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/ImgAnnotations.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 PYBIND11_MAKE_OPAQUE(std::vector<dai::Color>);
 PYBIND11_MAKE_OPAQUE(std::vector<dai::CircleAnnotation>);
@@ -39,10 +33,7 @@ void bind_imageannotations(pybind11::module& m, void* pCallstack) {
     py::bind_vector<std::vector<dai::ImgAnnotation>>(m, "VectorImgAnnotation");
     py::implicitly_convertible<py::list, std::vector<dai::ImgAnnotation>>();
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     circleAnnotation.def(py::init<>())
         .def_readwrite("position", &CircleAnnotation::position)

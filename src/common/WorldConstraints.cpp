@@ -7,7 +7,6 @@
 #include <limits>
 #include <optional>
 #include <set>
-#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -74,7 +73,7 @@ int32_t int32FromJson(const nlohmann::json& value, const std::string& what) {  /
     return static_cast<int32_t>(wide);
 }
 
-int32_t dictionaryMarkerCount(ArucoDictionary dictionary) {  // 0 for a value outside the enumeration
+int32_t dictionaryMarkerCount(ArucoDictionary dictionary) {
     switch(dictionary) {
         case ArucoDictionary::DICT_4X4_50:
         case ArucoDictionary::DICT_5X5_50:
@@ -166,7 +165,7 @@ int32_t markerIdFromJson(const nlohmann::json& value) {
     return int32FromJson(value, "marker id");
 }
 
-float lengthFromJson(const nlohmann::json& value, const std::string& what) {  // Meters; validate() checks the sign
+float lengthFromJson(const nlohmann::json& value, const std::string& what) {
     if(!value.is_number()) {
         throw std::invalid_argument("WorldConstraints: " + what + " must be a number of meters, got " + value.dump());
     }

@@ -6,6 +6,7 @@
 #include "depthai/common/Color.hpp"
 #include "depthai/common/CpuUsage.hpp"
 #include "depthai/common/DetectionParserOptions.hpp"
+#include "depthai/common/DistortionRefinement.hpp"
 #include "depthai/common/EepromData.hpp"
 #include "depthai/common/Extrinsics.hpp"
 #include "depthai/common/ImgTransformations.hpp"
@@ -34,6 +35,7 @@ namespace dai {
 DEPTHAI_SERIALIZE_DEFINE(ImgFrameCapability)
 DEPTHAI_SERIALIZE_EXT_DEFINE(CameraSensorConfig)
 DEPTHAI_SERIALIZE_DEFINE(CameraFeatures)
+DEPTHAI_SERIALIZE_DEFINE(DistortionRefinement)
 DEPTHAI_SERIALIZE_DEFINE(CameraInfo)
 DEPTHAI_SERIALIZE_EXT_DEFINE(ChipTemperature)
 DEPTHAI_SERIALIZE_EXT_DEFINE(ChipTemperatureRVC4)

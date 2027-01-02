@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -96,7 +97,6 @@ struct SyntheticRecording {
         }
         metadata.close();
         video.release();
-        // A lossy codec could invalidate the pixel oracle before replay starts.
         cv::VideoCapture reader((directory / "landmarks.avi").string());
         cv::Mat decoded;
         REQUIRE(reader.read(decoded));
@@ -122,7 +122,7 @@ std::vector<cv::Point2f> detectLandmarks(const cv::Mat& image) {
         gray = image;
     cv::Mat labels, stats, centers;
     const int count = cv::connectedComponentsWithStats(gray > 40, labels, stats, centers);
-    REQUIRE(count == 10);  // Nine independently detected markers plus background.
+    REQUIRE(count == 10);
     std::vector<cv::Point2f> points;
     for(int label = 1; label < count; ++label) {
         auto region = cv::Rect(stats.at<int>(label, cv::CC_STAT_LEFT) - 3,
@@ -134,8 +134,6 @@ std::vector<cv::Point2f> detectLandmarks(const cv::Mat& image) {
         REQUIRE(moments.m00 > 0);
         points.emplace_back(region.x + moments.m10 / moments.m00, region.y + moments.m01 / moments.m00);
     }
-    // The constellation has three separated rows and columns in every output.
-    // Detection does not search near the metadata-predicted coordinates.
     std::sort(points.begin(), points.end(), [](const auto& a, const auto& b) { return a.y < b.y; });
     for(size_t row = 0; row < 3; ++row)
         std::sort(points.begin() + row * 3, points.begin() + (row + 1) * 3, [](const auto& a, const auto& b) { return a.x < b.x; });
@@ -166,8 +164,8 @@ void checkPixels(dai::ImgFrame& frame, const OutputCase& output) {
         CHECK(d == INPUT_D);
         CHECK(k[0][0] == Catch::Approx(INPUT_K[0][0] * output.scaleX).margin(0.01));
         CHECK(k[1][1] == Catch::Approx(INPUT_K[1][1] * output.scaleY).margin(0.01));
-        CHECK(k[0][2] == Catch::Approx(INPUT_K[0][2] * output.scaleX + output.offsetX).margin(0.01));
-        CHECK(k[1][2] == Catch::Approx(INPUT_K[1][2] * output.scaleY + output.offsetY).margin(0.01));
+        CHECK(k[0][2] == Catch::Approx((INPUT_K[0][2] + 0.5f) * output.scaleX - 0.5f + output.offsetX).margin(0.01));
+        CHECK(k[1][2] == Catch::Approx((INPUT_K[1][2] + 0.5f) * output.scaleY - 0.5f + output.offsetY).margin(0.01));
     }
     const auto detected = detectLandmarks(frame.getCvFrame());
     const auto predicted = project(k, d);
@@ -191,7 +189,6 @@ void checkPixels(dai::ImgFrame& frame, const OutputCase& output) {
         }
         CHECK(cv::imwrite((std::filesystem::path(artifactDirectory) / (std::string(output.name) + ".png")).string(), annotated));
     }
-    // Prove this constellation rejects the original ~8.75% focal-length error.
     auto incorrectK = k;
     incorrectK[0][0] *= 3840.0f / 4208.0f;
     incorrectK[1][1] *= 3840.0f / 4208.0f;
@@ -267,7 +264,6 @@ TEST_CASE("Synthetic replay pixels agree with Camera output intrinsics", "[camer
         checkPixels(*frame, outputs[index]);
         returnedIntrinsics.push_back(frame->getTransformation().getIntrinsicMatrix());
     }
-    // Alpha 1 retains more FOV than alpha 0; both requests must be honoured.
     CHECK(returnedIntrinsics[4][0][0] > returnedIntrinsics[5][0][0]);
     CHECK(returnedIntrinsics[4][1][1] > returnedIntrinsics[5][1][1]);
     bool timedOut = false;
@@ -275,4 +271,27 @@ TEST_CASE("Synthetic replay pixels agree with Camera output intrinsics", "[camer
     REQUIRE_FALSE(timedOut);
     REQUIRE(frame != nullptr);
     checkPixels(*frame, {"ImageManip crop and stretch", {256, 192}, dai::ImgResizeMode::STRETCH, false, 0, .5f, .5f, -32, -24});
+}
+
+TEST_CASE("Camera outputs of a replay have the requested FPS when it plays faster than recorded", "[camera-replay-geometry]") {
+    SyntheticRecording recording;
+    recording.write();
+    dai::Pipeline pipeline;
+    if(pipeline.getDefaultDevice()->getPlatform() != dai::Platform::RVC4) SKIP("Checks the RVC4 camera.");
+    auto replay = pipeline.create<dai::node::ReplayVideo>();
+    replay->setReplayVideoFile(recording.directory / "landmarks.avi");
+    replay->setReplayMetadataFile(recording.directory / "landmarks.mcap");
+    replay->setFps(20);
+    replay->setLoop(true);
+    auto camera = pipeline.create<dai::node::Camera>()->build(pipeline.getDefaultDevice()->getConnectedCameraFeatures().front().socket, *replay);
+    const auto request = [&](float fps) {
+        return camera->requestOutput({640, 480}, dai::ImgFrame::Type::GRAY8, dai::ImgResizeMode::CROP, fps)->createOutputQueue(200, false);
+    };
+    const auto all = request(20), half = request(10);
+    pipeline.start();
+    for(int i = 0; i < 40; ++i) all->get<dai::ImgFrame>();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    const auto kept = half->tryGetAll<dai::ImgFrame>().size();
+    CHECK(kept >= 18);
+    CHECK(kept <= 28);
 }

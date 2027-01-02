@@ -10,13 +10,21 @@ from setuptools import setup, Extension
 from setuptools.command.build_ext import build_ext
 try:
     from setuptools.command.bdist_wheel import bdist_wheel
-except ImportError:  # setuptools < 70.1
+except ImportError:
     from wheel.bdist_wheel import bdist_wheel
 from packaging.version import Version
 from pathlib import Path
 
 MODULE_NAME = 'depthai'
 DEPTHAI_CLI_MODULE_NAME = 'depthai_cli'
+IS_FREE_THREADED = "free-threading build" in sys.version
+USE_STABLE_ABI = (
+    sys.implementation.name == "cpython"
+    and sys.version_info >= (3, 12)
+    and not IS_FREE_THREADED
+    and os.environ.get("DEPTHAI_PYTHON_STABLE_ABI", "ON").upper() not in ("0", "OFF", "FALSE", "NO")
+)
+STABLE_ABI_TAG = "cp315" if sys.version_info >= (3, 15) else "cp312"
 
 here = os.path.abspath(os.path.dirname(__file__))
 version_file = os.path.join(here, "generated", "version.py")
@@ -153,12 +161,14 @@ def _generate_wheel_license_notices(build_dir):
     ]
     subprocess.check_call(cmd)
     _stage_license_files()
+    os.makedirs(packaged_notices_dir, exist_ok=True)
+    shutil.copy2(os.path.join(wheel_license_output_dir, "THIRD_PARTY_NOTICES"), os.path.join(packaged_notices_dir, "THIRD_PARTY_NOTICES"))
 
 def _generate_wheel_sbom(build_dir):
     if os.path.isdir(wheel_sbom_output_dir):
         shutil.rmtree(wheel_sbom_output_dir)
     script_path = os.path.join(repo_root, "scripts", "generate_sbom.py")
-    try:  # Best effort: a wheel without an SBOM works; CI checks it (scripts/verify_license_artifact.py)
+    try:
         subprocess.check_call([
             sys.executable,
             script_path,
@@ -175,6 +185,11 @@ def _generate_wheel_sbom(build_dir):
             shutil.rmtree(wheel_sbom_output_dir)
 
 class BdistWheelWithSbom(bdist_wheel):
+    def finalize_options(self):
+        if USE_STABLE_ABI and not self.py_limited_api:
+            self.py_limited_api = STABLE_ABI_TAG
+        super().finalize_options()
+
     def write_wheelfile(self, wheelfile_base, *args, **kwargs):  # PEP 770; runs for both egg-info and pip dist-info
         super().write_wheelfile(wheelfile_base, *args, **kwargs)
         if not os.path.isdir(wheel_sbom_output_dir):
@@ -186,8 +201,8 @@ class BdistWheelWithSbom(bdist_wheel):
                 shutil.copy2(os.path.join(wheel_sbom_output_dir, name), sbom_dir)
 
 class CMakeExtension(Extension):
-    def __init__(self, name, sourcedir=''):
-        Extension.__init__(self, name, sources=[])
+    def __init__(self, name, sourcedir='', **kwargs):
+        Extension.__init__(self, name, sources=[], **kwargs)
         self.sourcedir = os.path.abspath(sourcedir)
 
 
@@ -243,7 +258,7 @@ class CMakeBuild(build_ext):
         if env.get('DEPTHAI_BUILD_BETA') == 'ON':
             cmake_args += ['-DDEPTHAI_BUILD_BETA=ON']
 
-        if env.get("CI") is not None:  # Shared libs only in CI, for downstream wheel bundling
+        if env.get("CI") is not None:
             cmake_args += ['-DBUILD_SHARED_LIBS=ON']
 
         cmake_args += ['-DDEPTHAI_MERGED_TARGET=ON']
@@ -258,7 +273,11 @@ class CMakeBuild(build_ext):
         build_args += ['--target=depthai']
 
 
-        cmake_args += ['-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=' + extdir, '-DPYTHON_EXECUTABLE=' + sys.executable]
+        cmake_args += [
+            '-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=' + extdir,
+            '-DPYTHON_EXECUTABLE=' + sys.executable,
+            '-DPython_EXECUTABLE=' + sys.executable,
+        ]
         if platform.system() == "Windows":
             env = {key:env[key] for key in env if key.upper() != 'pythonLocation'.upper()}
         env['pythonLocation'] = str(Path(sys.executable).parent.absolute())
@@ -279,7 +298,7 @@ class CMakeBuild(build_ext):
         cmake_args += ['-DCMAKE_BUILD_TYPE=' + cfg]
         cmake_args += ['-DDEPTHAI_VCPKG_INTERNAL_ONLY=OFF']
         cmake_args += ['-DDEPTHAI_EXCLUDE_ARCHIVE_LIBS_SYMBOLS=ON']
-        cmake_args += ['-DDEPTHAI_LINK_GC_SECTIONS=ON']  # Linux; removes much only with EXCLUDE_ARCHIVE_LIBS_SYMBOLS
+        cmake_args += ['-DDEPTHAI_LINK_GC_SECTIONS=ON']
         build_args += ['--config', cfg]
         if not self.debug:
             rootDirectory = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -338,8 +357,10 @@ class CMakeBuild(build_ext):
 
         if 'CMAKE_ARGS' in os.environ:
             cmake_args += [os.environ['CMAKE_ARGS']]
-        if ("free-threading build" in sys.version):
+        if IS_FREE_THREADED:
             cmake_args += ["-DDEPTHAI_PYTHON_GIL_FREE=ON"]
+        elif USE_STABLE_ABI:
+            cmake_args += ["-DDEPTHAI_PYTHON_STABLE_ABI=ON"]
         if os.environ.get('DEPTHAI_CONFIGURE_ONLY') == '1':
             cmake_args += ['-DDEPTHAI_ENABLE_DEVICE_RVC4_FW=OFF']  # Read after the vcpkg install: the package ABIs do not change
 
@@ -347,7 +368,7 @@ class CMakeBuild(build_ext):
             os.makedirs(self.build_temp)
 
         subprocess.check_call(['cmake', ext.sourcedir] + cmake_args, cwd=self.build_temp, env=env)
-        if os.environ.get('DEPTHAI_CONFIGURE_ONLY') == '1':  # Configure installs the deps; for vcpkg_cache_warm.yml
+        if os.environ.get('DEPTHAI_CONFIGURE_ONLY') == '1':
             print('DEPTHAI_CONFIGURE_ONLY=1: dependencies installed and project configured, not building')
             return
         subprocess.check_call(['cmake', '--build', '.'] + build_args, cwd=self.build_temp, env=env)
@@ -371,8 +392,8 @@ setup(
     long_description_content_type="text/markdown",
     url="https://github.com/luxonis/depthai-core/tree/main/bindings/python",
     ext_modules=[
-        CMakeExtension(MODULE_NAME, str(Path(__file__).absolute().parent.parent.parent.absolute())),
-        Extension(DEPTHAI_CLI_MODULE_NAME, sources=[])
+        CMakeExtension(MODULE_NAME, str(Path(__file__).absolute().parent.parent.parent.absolute()), py_limited_api=USE_STABLE_ABI),
+        Extension(DEPTHAI_CLI_MODULE_NAME, sources=[], py_limited_api=USE_STABLE_ABI)
     ],
     cmdclass=cmdclass,
     packages=[DEPTHAI_CLI_MODULE_NAME],

@@ -2,33 +2,44 @@
 
 #include <spdlog/async_logger.h>
 
-#include <thread>
+#include <functional>
+#include <memory>
 
 #include "depthai/pipeline/MessageQueue.hpp"
 #include "depthai/pipeline/Node.hpp"
+#include "depthai/pipeline/datatype/ImgFrame.hpp"
+#include "utilities/WorkerScope.hpp"
 
 namespace dai {
 namespace gate {
 
 class FpsRegulator {
    public:
+    using Convert = std::function<std::shared_ptr<ImgFrame>(std::shared_ptr<ImgFrame>)>;
+
     MessageQueue inQueue;
 
-    FpsRegulator(float inputFps, float outputFps, Node::Output* output, std::shared_ptr<spdlog::async_logger> logger);
-    FpsRegulator(float inputFps, float outputFps, MessageQueue* output, std::shared_ptr<spdlog::async_logger> logger);
+    FpsRegulator(float inputFps,
+                 float outputFps,
+                 Node::Output* output,
+                 Convert convert,
+                 std::shared_ptr<spdlog::async_logger> logger,
+                 std::function<void()> onFailure = {});
+    FpsRegulator(float inputFps, float outputFps, MessageQueue* output, std::shared_ptr<spdlog::async_logger> logger, std::function<void()> onFailure = {});
 
-    void run();
-    void mainLoop();
+    void run(bool replayed);
+    void mainLoop(bool replayed);
     void stop();
 
    private:
     float inputFps = 0;
     float outputFps = 0;
-    bool isAlive{true};
     Node::Output* output{nullptr};
     MessageQueue* outputQueue{nullptr};
+    Convert convert;
     std::shared_ptr<spdlog::async_logger> logger;
-    std::thread mainThread;
+    std::function<void()> onFailure;
+    WorkerScope worker;
 };
 
 }  // namespace gate

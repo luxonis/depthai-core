@@ -31,7 +31,7 @@ class ToFConfig : public Buffer {
 
     bool enableBurstMode = false;  // Decodes 4 frames at a time: output fps is 4 times lower, less motion blur
 
-    bool enableDistortionCorrection = true;  // Only when calibration is present
+    bool enableDistortionCorrection = true;
 
     std::optional<bool> enableFPPNCorrection;
     std::optional<bool> enableOpticalCorrection;

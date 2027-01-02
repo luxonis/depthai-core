@@ -1,22 +1,14 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
 #include <memory>
-#include <unordered_map>
 
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/Buffer.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_buffer(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
     py::class_<Buffer, Py<Buffer>, ADatatype, py::smart_holder> buffer(m, "Buffer", DOC(dai, Buffer));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     buffer.def(py::init<>(), DOC(dai, Buffer, Buffer))
         .def(py::init<size_t>(), DOC(dai, Buffer, Buffer, 2))

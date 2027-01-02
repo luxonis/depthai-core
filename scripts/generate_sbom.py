@@ -33,7 +33,7 @@ FIRMWARE_SBOM_PRODUCT = "depthai-device-rvc4-fwp"
 PLAN_RE = re.compile(r"^\s*(\*)?\s*([a-z0-9-]+)(?:\[([^\]]*)\])?:([\w-]+)@(\S+) -- (.+)$")
 GITHUB_RE = re.compile(r"^(?:git\+)?https://github\.com/([^/@]+/[^/@]+?)(?:\.git)?(?:@(.+))?$")
 
-Cache = dict  # CMake cache: name -> value
+Cache = dict
 
 
 def on(cache: Cache, name: str) -> bool:
@@ -76,6 +76,7 @@ LICENSE_FROM_COPYRIGHT = {
     "websocketpp": ("BSD-3-Clause", "Main library; bundled parts carry their own notices"),
     "liblzma": ("0BSD", "liblzma only; the xz command line tools and scripts have other terms"),
     "libarchive": ("BSD-2-Clause", "Main license; some files are BSD-3-Clause, public domain or CC0-1.0 OR OpenSSL OR Apache-2.0"),
+    "opencv4": ("Apache-2.0", "Built without the nonfree feature"),
 }
 
 FETCHCONTENT = {  # name -> (license, supplier, source-mode scope, enabled by, build-mode condition)
@@ -221,7 +222,7 @@ def git_download(url: str | None, ref: str | None) -> str | None:
     """SPDX download location for a public https git URL; None for a relative or unknown URL."""
     if not url or not url.startswith("https://"):
         return None
-    url = re.sub(r"^https://[^/@]+@", "https://", url)  # never write credentials
+    url = re.sub(r"^https://[^/@]+@", "https://", url)
     return f"git+{url}@{ref}" if ref else f"git+{url}"
 
 
@@ -286,7 +287,7 @@ def read_port_spdx(share_dir: Path) -> dict[str, Any]:
         for package in packages
         if package.get("SPDXID", "").startswith("SPDXRef-resource-")
         and package.get("downloadLocation") not in (None, "", NOASSERTION, "NONE")
-        and "${" not in package["downloadLocation"]  # Some ports write an unexpanded ${VERSION} here
+        and "${" not in package["downloadLocation"]
     ]
     return {
         "license": license_expression,
@@ -482,7 +483,7 @@ def port_location(repo: Path, source: str) -> str:
         return source
     try:
         return str(Path(source).resolve().relative_to(repo.resolve()).as_posix())
-    except ValueError:  # an overlay outside the repository
+    except ValueError:
         return source
 
 
@@ -1018,5 +1019,5 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except subprocess.CalledProcessError as error:
-        print(f"{error.stdout or ''}{error.stderr or ''}", file=sys.stderr)  # vcpkg writes its errors to stdout
+        print(f"{error.stdout or ''}{error.stderr or ''}", file=sys.stderr)
         raise
