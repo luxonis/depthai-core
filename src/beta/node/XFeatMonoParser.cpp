@@ -6,10 +6,10 @@
 #include <string>
 #include <utility>
 
-#include "beta/node/ResolveNNArchive.hpp"
 #include "beta/utilities/XFeat/XFeatUtils.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -33,7 +33,7 @@ void XFeatMonoParser::buildStage1() {
 }
 
 std::shared_ptr<XFeatMonoParser> XFeatMonoParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<XFeatMonoParser>(shared_from_this());
@@ -54,7 +54,7 @@ void XFeatMonoParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void XFeatMonoParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    const auto& xfeatHead = detail::findSingleHead(config, NAME, "an");
+    const auto& xfeatHead = dai::utilities::findSingleHead(config, NAME, "an");
 
     setConfig(xfeatHead);
 

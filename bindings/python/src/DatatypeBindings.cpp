@@ -15,6 +15,7 @@ void bind_thermalconfig(pybind11::module& m, void* pCallstack);
 void bind_tofconfig(pybind11::module& m, void* pCallstack);
 void bind_imagemanipconfig(pybind11::module& m, void* pCallstack);
 void bind_imgdetectionsfilterconfig(pybind11::module& m, void* pCallstack);
+void bind_scrfdparserconfig(pybind11::module& m, void* pCallstack);
 void bind_imgdetections(pybind11::module& m, void* pCallstack);
 void bind_imgframe(pybind11::module& m, void* pCallstack);
 void bind_encodedframe(pybind11::module& m, void* pCallstack);
@@ -68,7 +69,6 @@ void bind_beta_mppalmdetectionparserconfig(pybind11::module& m, void* pCallstack
 void bind_beta_mapoutputparserconfig(pybind11::module& m, void* pCallstack);
 void bind_beta_pptextdetectionparserconfig(pybind11::module& m, void* pCallstack);
 void bind_beta_rfdetrparserconfig(pybind11::module& m, void* pCallstack);
-void bind_beta_scrfdparserconfig(pybind11::module& m, void* pCallstack);
 void bind_beta_superanimalparserconfig(pybind11::module& m, void* pCallstack);
 void bind_beta_xfeatmonoparserconfig(pybind11::module& m, void* pCallstack);
 void bind_beta_xfeatstereoparserconfig(pybind11::module& m, void* pCallstack);
@@ -98,6 +98,7 @@ void DatatypeBindings::addToCallstack(std::deque<StackFunction>& callstack) {
     callstack.push_front(bind_tofconfig);
     callstack.push_front(bind_imagemanipconfig);
     callstack.push_front(bind_imgdetectionsfilterconfig);
+    callstack.push_front(bind_scrfdparserconfig);
     callstack.push_front(bind_imgdetections);
     callstack.push_front(bind_imgframe);
     callstack.push_front(bind_encodedframe);
@@ -158,7 +159,6 @@ void DatatypeBindings::addToCallstack(std::deque<StackFunction>& callstack) {
     callstack.push_front(bind_beta_mapoutputparserconfig);
     callstack.push_front(bind_beta_pptextdetectionparserconfig);
     callstack.push_front(bind_beta_rfdetrparserconfig);
-    callstack.push_front(bind_beta_scrfdparserconfig);
     callstack.push_front(bind_beta_superanimalparserconfig);
     callstack.push_front(bind_beta_xfeatmonoparserconfig);
     callstack.push_front(bind_beta_xfeatstereoparserconfig);

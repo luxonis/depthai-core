@@ -22,7 +22,6 @@
     #include "depthai/beta/datatype/PPTextDetectionParserConfig.hpp"
     #include "depthai/beta/datatype/Predictions.hpp"
     #include "depthai/beta/datatype/RFDETRParserConfig.hpp"
-    #include "depthai/beta/datatype/SCRFDParserConfig.hpp"
     #include "depthai/beta/datatype/SuperAnimalParserConfig.hpp"
     #include "depthai/beta/datatype/XFeatMonoParserConfig.hpp"
     #include "depthai/beta/datatype/XFeatStereoParserConfig.hpp"
@@ -72,6 +71,7 @@
 #include "depthai/pipeline/datatype/RGBDData.hpp"
 #include "depthai/pipeline/datatype/RecordControl.hpp"
 #include "depthai/pipeline/datatype/RecordStatus.hpp"
+#include "depthai/pipeline/datatype/SCRFDParserConfig.hpp"
 #include "depthai/pipeline/datatype/SegmentationMask.hpp"
 #include "depthai/pipeline/datatype/SegmentationParserConfig.hpp"
 #include "depthai/pipeline/datatype/SpatialImgDetections.hpp"
@@ -252,6 +252,8 @@ std::shared_ptr<ADatatype> StreamMessageParser::parseMessage(streamPacketDesc_t*
             return parseDatatype<SyncConfig>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::SegmentationParserConfig:
             return parseDatatype<SegmentationParserConfig>(metadataStart, serializedObjectSize, data);
+        case DatatypeEnum::SCRFDParserConfig:
+            return parseDatatype<SCRFDParserConfig>(metadataStart, serializedObjectSize, data);
             break;
 
         case DatatypeEnum::AprilTags:
@@ -377,8 +379,6 @@ std::shared_ptr<ADatatype> StreamMessageParser::parseMessage(streamPacketDesc_t*
             return parseDatatype<beta::PPTextDetectionParserConfig>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::RFDETRParserConfig:
             return parseDatatype<beta::RFDETRParserConfig>(metadataStart, serializedObjectSize, data);
-        case DatatypeEnum::SCRFDParserConfig:
-            return parseDatatype<beta::SCRFDParserConfig>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::SuperAnimalParserConfig:
             return parseDatatype<beta::SuperAnimalParserConfig>(metadataStart, serializedObjectSize, data);
         case DatatypeEnum::YuNetParserConfig:
@@ -408,7 +408,6 @@ std::shared_ptr<ADatatype> StreamMessageParser::parseMessage(streamPacketDesc_t*
         case DatatypeEnum::MPPalmDetectionParserConfig:
         case DatatypeEnum::PPTextDetectionParserConfig:
         case DatatypeEnum::RFDETRParserConfig:
-        case DatatypeEnum::SCRFDParserConfig:
         case DatatypeEnum::SuperAnimalParserConfig:
         case DatatypeEnum::YuNetParserConfig:
         case DatatypeEnum::ClassificationSequenceParserConfig:

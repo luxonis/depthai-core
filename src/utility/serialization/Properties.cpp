@@ -28,6 +28,7 @@
 #include "depthai/properties/RectificationProperties.hpp"
 #include "depthai/properties/ReplayMetadataOnlyProperties.hpp"
 #include "depthai/properties/ReplayVideoProperties.hpp"
+#include "depthai/properties/SCRFDParserProperties.hpp"
 #include "depthai/properties/SPIInProperties.hpp"
 #include "depthai/properties/SPIOutProperties.hpp"
 #include "depthai/properties/ScriptProperties.hpp"
@@ -73,7 +74,6 @@
     #include "depthai/beta/properties/PPTextDetectionParserProperties.hpp"
     #include "depthai/beta/properties/RFDETRParserProperties.hpp"
     #include "depthai/beta/properties/RegressionParserProperties.hpp"
-    #include "depthai/beta/properties/SCRFDParserProperties.hpp"
     #include "depthai/beta/properties/SuperAnimalParserProperties.hpp"
     #include "depthai/beta/properties/XFeatMonoParserProperties.hpp"
     #include "depthai/beta/properties/XFeatStereoParserProperties.hpp"
@@ -130,6 +130,7 @@ DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, RecordVideoProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, RectificationProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, ReplayMetadataOnlyProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, ReplayVideoProperties)
+DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, SCRFDParserProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, SPIInProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, SPIOutProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai, ScriptProperties)
@@ -175,7 +176,6 @@ DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai::beta, MapOutputParserProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai::beta, PPTextDetectionParserProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai::beta, RFDETRParserProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai::beta, RegressionParserProperties)
-DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai::beta, SCRFDParserProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai::beta, SuperAnimalParserProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai::beta, XFeatMonoParserProperties)
 DEPTHAI_SERIALIZE_PROPERTIES_DEFINE(dai::beta, XFeatStereoParserProperties)

@@ -515,9 +515,9 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
                                       std::function<std::shared_ptr<ImgFrame>(std::shared_ptr<ImgFrame>)> prepareSend,
                                       bool useCpu,
                                       std::shared_ptr<spdlog::async_logger> pLogger) {
-    isRunning = true;
     auto logger = std::make_shared<spdlog::async_logger>(*pLogger);
-    this->resizerThread = std::make_unique<std::thread>([this, numFramesPool, logger, prepareSend, useCpu]() {
+    workerLogger = logger;
+    worker.spawn([this, numFramesPool, logger = std::move(logger), prepareSend = std::move(prepareSend), useCpu]() {
         ImageManipProperties properties;
         properties.initialConfig = cfg;
         if(useCpu) {  // Undistort on the GPU: AUTO undistorts small frames on the CPU, about 3x slower than the GPU mesh
@@ -533,53 +533,48 @@ void ManipResizer::runThreadedResizer(int numFramesPool,
         std::optional<ImgTransformation> baseTransformation;
         std::array<std::array<float, 3>, 3> undistortBaseIntrinsics{};
 
-        try {
-            while(isRunning) {
-                auto msg = inQ.get<dai::ImgFrame>();
-                if(!msg) continue;
-                auto srcFrameSpecs = impl::getSrcFrameSpecs(msg->fb);
-                manip.build(cfg.base, cfg.outputFrameType, srcFrameSpecs, msg->getType());
-                if(!baseTransformation || !baseTransformation->isEqualTransformation(msg->transformation)) {
-                    undistortBaseIntrinsics = getUndistortBaseIntrinsics(msg->transformation, msg->getWidth(), msg->getHeight(), alphaScaling);
-                    baseTransformation = msg->transformation;
-                }
-                auto newCameraMatrix = impl::matmul(impl::atPixelCenters(manip.getMatrix()), undistortBaseIntrinsics);
-                if(refinements) {
-                    manip.setDistortionRefinement(
-                        refinements->find(static_cast<CameraBoardSocket>(msg->getInstanceNum()), msg->transformation.getDistortionCoefficients()));
-                }
-                manip.buildUndistort(cfg.base.undistort,
-                                     flatten(msg->transformation.getIntrinsicMatrix()),
-                                     flatten(newCameraMatrix),
-                                     msg->transformation.getDistortionCoefficients(),
-                                     alphaScaling,
-                                     msg->getType(),
-                                     msg->getWidth(),
-                                     msg->getHeight(),
-                                     manip.getOutputWidth(),
-                                     manip.getOutputHeight());
-                if(pool == nullptr || pool->getFrameDataSize() < manip.getOutputSize()) pool = DmaFramePool::create(numFramesPool, manip.getOutputSize());
-                auto dst = pool->get();
-                dst->data->setSize(dst->data->getMaxSize());
-
-                std::shared_ptr<OffsetMemory> srcMem = ConvertedOffsetMemory::convert(msg->data);
-                manip.apply(srcMem, ConvertedOffsetMemory::convert(dst->data));
-                setDstMetadata(manip, *msg, *dst);
-
-                outQ.send(prepareSend(dst));
+        while(!worker.isCancelled()) {
+            auto msg = inQ.get<dai::ImgFrame>();
+            if(!msg) continue;
+            auto srcFrameSpecs = impl::getSrcFrameSpecs(msg->fb);
+            manip.build(cfg.base, cfg.outputFrameType, srcFrameSpecs, msg->getType());
+            if(!baseTransformation || !baseTransformation->isEqualTransformation(msg->transformation)) {
+                undistortBaseIntrinsics = getUndistortBaseIntrinsics(msg->transformation, msg->getWidth(), msg->getHeight(), alphaScaling);
+                baseTransformation = msg->transformation;
             }
-        } catch(const std::exception& e) {
-            logger->error("Resizer encountered an error: {}", e.what());
+            auto newCameraMatrix = impl::matmul(impl::atPixelCenters(manip.getMatrix()), undistortBaseIntrinsics);
+            if(refinements) {
+                manip.setDistortionRefinement(
+                    refinements->find(static_cast<CameraBoardSocket>(msg->getInstanceNum()), msg->transformation.getDistortionCoefficients()));
+            }
+            manip.buildUndistort(cfg.base.undistort,
+                                 flatten(msg->transformation.getIntrinsicMatrix()),
+                                 flatten(newCameraMatrix),
+                                 msg->transformation.getDistortionCoefficients(),
+                                 alphaScaling,
+                                 msg->getType(),
+                                 msg->getWidth(),
+                                 msg->getHeight(),
+                                 manip.getOutputWidth(),
+                                 manip.getOutputHeight());
+            if(pool == nullptr || pool->getFrameDataSize() < manip.getOutputSize()) pool = DmaFramePool::create(numFramesPool, manip.getOutputSize());
+            auto dst = pool->get();
+            dst->data->setSize(dst->data->getMaxSize());
+
+            std::shared_ptr<OffsetMemory> srcMem = ConvertedOffsetMemory::convert(msg->data);
+            manip.apply(srcMem, ConvertedOffsetMemory::convert(dst->data));
+            setDstMetadata(manip, *msg, *dst);
+
+            outQ.send(prepareSend(dst));
         }
     });
 }
 
 void ManipResizer::stop() {
-    isRunning = false;
-    inQ.close();
+    worker.cancel();
 }
 void ManipResizer::join() {
-    if(resizerThread != nullptr && resizerThread->joinable()) resizerThread->join();
+    worker.join();
 }
 
 inline bool float_eq(float a, float b) {
@@ -937,69 +932,6 @@ bool WarpQ::hwDownscale(const std::shared_ptr<OffsetMemory>& src, std::shared_pt
             }
             dsImg.Run(inputFrame, outputFrame, true);
         } break;
-        case ImgFrame::Type::YUV420p: {
-            if(this->srcSpecs.p1Stride % 32 != 0 || this->srcSpecs.p2Stride % 16 != 0 || this->srcSpecs.p3Stride % 16 != 0) return false;
-            auto inputFrame = std::make_shared<ImgFrame>();
-            auto outputFrame = std::make_shared<ImgFrame>();
-            {
-                size_t srcOffsetP1 = this->sourceMinY * this->srcSpecs.p1Stride + this->sourceMinX;
-                size_t srcOffsetP2 = (this->sourceMinY / 2) * this->srcSpecs.p2Stride + this->sourceMinX / 2;
-                size_t srcOffsetP3 = (this->sourceMinY / 2) * this->srcSpecs.p3Stride + this->sourceMinX / 2;
-                inputFrame->data = src->offset(srcOffsetP1);
-                inputFrame->fb.p2Offset = this->srcSpecs.p2Offset - srcOffsetP1 + srcOffsetP2;
-                inputFrame->fb.p3Offset = this->srcSpecs.p3Offset - srcOffsetP1 + srcOffsetP3;
-                inputFrame->setSize(appliedSrcWidth, appliedSrcHeight);
-                inputFrame->setType(this->type);
-                inputFrame->setStride(this->srcSpecs.p1Stride);
-            }
-            {
-                size_t dstOffsetP1 = (size_t)offsetY * this->dstSpecs.p1Stride + (size_t)offsetX;
-                size_t dstOffsetP2 = (size_t)(offsetY / 2.f) * this->dstSpecs.p2Stride + (size_t)offsetX / 2;
-                size_t dstOffsetP3 = (size_t)(offsetY / 2.f) * this->dstSpecs.p3Stride + (size_t)offsetX / 2;
-                outputFrame->data = dst->offset(dstOffsetP1);
-                outputFrame->fb.p2Offset = this->dstSpecs.p2Offset - dstOffsetP1 + dstOffsetP2;
-                outputFrame->fb.p3Offset = this->dstSpecs.p3Offset - dstOffsetP1 + dstOffsetP3;
-                outputFrame->setSize(dstContentWidth, dstContentHeight);
-                outputFrame->setType(this->type);
-                outputFrame->setStride(this->dstSpecs.p1Stride);
-            }
-            if(this->sourceMinX > 0u || this->sourceMinY > 0u) {
-                inputFrame->data = dsImgAux;
-                inputFrame->fb.p2Offset = dsImgAuxSpecs.p2Offset;
-                inputFrame->setStride(dsImgAuxSpecs.p1Stride);
-                crop(src->offset(this->srcSpecs.p1Offset)->getOffsetData().data(),
-                     dsImgAux->offset(dsImgAuxSpecs.p1Offset)->getOffsetData().data(),
-                     this->srcSpecs.p1Stride,
-                     dsImgAuxSpecs.p1Stride,
-                     this->sourceMinX,
-                     this->sourceMinY,
-                     appliedSrcWidth,
-                     appliedSrcHeight,
-                     1,
-                     1);
-                crop(src->offset(this->srcSpecs.p2Offset)->getOffsetData().data(),
-                     dsImgAux->offset(dsImgAuxSpecs.p2Offset)->getOffsetData().data(),
-                     this->srcSpecs.p2Stride,
-                     dsImgAuxSpecs.p2Stride,
-                     this->sourceMinX / 2,
-                     this->sourceMinY / 2,
-                     appliedSrcWidth / 2,
-                     appliedSrcHeight / 2,
-                     1,
-                     1);
-                crop(src->offset(this->srcSpecs.p3Offset)->getOffsetData().data(),
-                     dsImgAux->offset(dsImgAuxSpecs.p3Offset)->getOffsetData().data(),
-                     this->srcSpecs.p3Stride,
-                     dsImgAuxSpecs.p3Stride,
-                     this->sourceMinX / 2,
-                     this->sourceMinY / 2,
-                     appliedSrcWidth / 2,
-                     appliedSrcHeight / 2,
-                     1,
-                     1);
-            }
-            dsImg.Run(inputFrame, outputFrame, true);
-        } break;
         case ImgFrame::Type::RAW8:
         case ImgFrame::Type::GRAY8: {
             if(this->srcSpecs.p1Stride % 32 != 0) return false;
@@ -1043,7 +975,7 @@ bool WarpQ::hwDownscale(const std::shared_ptr<OffsetMemory>& src, std::shared_pt
 }
 
 bool WarpQ::canUseAccelerator() {
-    bool supportedType = this->type == ImgFrame::Type::YUV420p || this->type == ImgFrame::Type::NV12 || this->type == ImgFrame::Type::RAW8
+    bool supportedType = this->type == ImgFrame::Type::NV12 || this->type == ImgFrame::Type::RAW8
                          || this->type == ImgFrame::Type::GRAY8;  // The accelerator type cannot change after initialization
     return hwScalerEnabled && supportedType && (!dsImgInitialized && !firstFrameOver || dsImgInitialized && dsImgType == this->type);
 }
@@ -1230,60 +1162,42 @@ void WarpQ::apply(const std::shared_ptr<OffsetMemory>& src, std::shared_ptr<Offs
                     this->undistortImpl->finish();
                 }
                 if(!this->undistortOneShot && !this->isIdentityWarp()) {
-                    bool doPlanewise = true;
-                    if(optOp == OptOp::SCALE_DOWN && canUseAccelerator() && !this->enableUndistort) {
-                        if(!dsImgInitialized) {
-                            dsImgInitialized = true;
-                            dsImgType = this->type;
-                            DsImgInit dsInit = {.colorFormat = this->type};
-                            int DsImgErr = dsImg.Init(dsInit);
-                            if(DsImgErr) {
-                                throw std::runtime_error("Failed initializing downscaler image node: " + std::to_string((int)DsImgErr));
-                            }
-
-                            DsImgConfig DsImgCfg = {.eDsInterpolation = ScaledownInterpolation::BILINEAR};
-                            dsImg.Config(DsImgCfg);
-                        }
-                        doPlanewise = !hwDownscale(src, dst, this->type);
-                    }
-                    if(doPlanewise) {
-                        transformPlane(warpSrc->offset(warpSrcSpecs.p1Offset),
-                                       dst->offset(this->dstSpecs.p1Offset),
-                                       warpSrcSpecs.width,
-                                       warpSrcSpecs.height,
-                                       warpSrcSpecs.p1Stride,
-                                       this->dstSpecs.width,
-                                       this->dstSpecs.height,
-                                       this->dstSpecs.p1Stride,
-                                       1,
-                                       1,
-                                       this->matrix,
-                                       {this->backgroundColor[0]});
-                        transformPlane(warpSrc->offset(warpSrcSpecs.p2Offset),
-                                       dst->offset(this->dstSpecs.p2Offset),
-                                       warpSrcSpecs.width / 2,
-                                       warpSrcSpecs.height / 2,
-                                       warpSrcSpecs.p2Stride,
-                                       this->dstSpecs.width / 2,
-                                       this->dstSpecs.height / 2,
-                                       this->dstSpecs.p2Stride,
-                                       1,
-                                       1,
-                                       this->matrix,
-                                       {this->backgroundColor[1]});
-                        transformPlane(warpSrc->offset(warpSrcSpecs.p3Offset),
-                                       dst->offset(this->dstSpecs.p3Offset),
-                                       warpSrcSpecs.width / 2,
-                                       warpSrcSpecs.height / 2,
-                                       warpSrcSpecs.p3Stride,
-                                       this->dstSpecs.width / 2,
-                                       this->dstSpecs.height / 2,
-                                       this->dstSpecs.p3Stride,
-                                       1,
-                                       1,
-                                       this->matrix,
-                                       {this->backgroundColor[2]});
-                    }
+                    transformPlane(warpSrc->offset(warpSrcSpecs.p1Offset),
+                                   dst->offset(this->dstSpecs.p1Offset),
+                                   warpSrcSpecs.width,
+                                   warpSrcSpecs.height,
+                                   warpSrcSpecs.p1Stride,
+                                   this->dstSpecs.width,
+                                   this->dstSpecs.height,
+                                   this->dstSpecs.p1Stride,
+                                   1,
+                                   1,
+                                   this->matrix,
+                                   {this->backgroundColor[0]});
+                    transformPlane(warpSrc->offset(warpSrcSpecs.p2Offset),
+                                   dst->offset(this->dstSpecs.p2Offset),
+                                   warpSrcSpecs.width / 2,
+                                   warpSrcSpecs.height / 2,
+                                   warpSrcSpecs.p2Stride,
+                                   this->dstSpecs.width / 2,
+                                   this->dstSpecs.height / 2,
+                                   this->dstSpecs.p2Stride,
+                                   1,
+                                   1,
+                                   this->matrix,
+                                   {this->backgroundColor[1]});
+                    transformPlane(warpSrc->offset(warpSrcSpecs.p3Offset),
+                                   dst->offset(this->dstSpecs.p3Offset),
+                                   warpSrcSpecs.width / 2,
+                                   warpSrcSpecs.height / 2,
+                                   warpSrcSpecs.p3Stride,
+                                   this->dstSpecs.width / 2,
+                                   this->dstSpecs.height / 2,
+                                   this->dstSpecs.p3Stride,
+                                   1,
+                                   1,
+                                   this->matrix,
+                                   {this->backgroundColor[2]});
                 }
                 break;
             }

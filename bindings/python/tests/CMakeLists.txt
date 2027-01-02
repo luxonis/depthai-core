@@ -37,6 +37,7 @@ set(PYBIND11_TEST_FILES
     "compiler_warning_bindings_roundtrip_test.py"
     "stitching_test.py"
     "img_detections_filter_test.py"
+    "scrfd_parser_test.py"
     "sync_config_test.py"
     "filter_params_test.py"
     "neural_network_model_test.cpp"

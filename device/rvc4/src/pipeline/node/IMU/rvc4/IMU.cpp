@@ -15,11 +15,11 @@
 #include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/datatype/IMUData.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
-#include "depthai/utility/JoiningThread.hpp"
 #include "depthai/utility/LockingQueue.hpp"
 #include "pipeline/NodeTiming.hpp"
 #include "utilities/ClockOffset.hpp"
 #include "utilities/MatrixUtils.hpp"
+#include "utilities/WorkerScope.hpp"
 
 #include <hardware/sensors.h>
 
@@ -226,12 +226,6 @@ void IMU::readGenericDataProducer(char* shared_buff_ptr, size_t sharedBuffSize, 
             }
         }
     }
-
-    {
-        std::lock_guard<std::mutex> dataLock(imuMtx);
-        readerStopped = true;
-    }
-    cv.notify_all();
 }
 
 void IMU::readMuxedDataProducer(char* shared_buff_ptr, size_t sharedBuffSize, uint32_t sampleRateHz, bool shouldSignal) {
@@ -326,12 +320,6 @@ void IMU::readMuxedDataProducer(char* shared_buff_ptr, size_t sharedBuffSize, ui
             temp = shared_buff_ptr;
         }
     }
-
-    {
-        std::lock_guard<std::mutex> dataLock(imuMtx);
-        readerStopped = true;
-    }
-    cv.notify_all();
 }
 
 std::string IMU::getIMUVersion() {
@@ -506,8 +494,19 @@ void IMU::run() {
 
     int batchReportThreshold = properties.batchReportThreshold;
     int maxBatchReports = std::max(properties.batchReportThreshold, properties.maxBatchReports);
-    std::vector<JoiningThread> activeProducerThreads;
-    const std::unique_ptr<IMU, void (*)(IMU*)> stopProducersOnExit(this, [](IMU* imu) { imu->stop(); });
+    WorkerScope producers(
+        [this]() {
+            this->stop();
+            {
+                std::lock_guard<std::mutex> dataLock(imuMtx);
+                readerStopped = true;
+            }
+            cv.notify_all();
+        },
+        [this](const std::exception& e) {
+            logger->error("IMU producer threw exception: {}", e.what());
+            this->stopPipeline();
+        });
     auto imuDataOut = std::make_shared<dai::IMUData>();
     bool accelerometerEnabled = false;
     bool gyroscopeEnabled = false;
@@ -615,14 +614,15 @@ void IMU::run() {
             const size_t sharedBufferSize = SensorDirectChannel::sharedBufferSize();
             memset(shared_buff_ptr, 0, sharedBufferSize);
 
-            std::thread producerThread =
-                (initialReports.at(i).streamConfig.channelType == SensorChannelType::GENERIC)
-                    ? std::thread(
-                          &IMU::readGenericDataProducer, this, shared_buff_ptr, sharedBufferSize, initialReports.at(i).streamConfig.sampleRateHz, shouldSignal)
-                    : std::thread(
-                          &IMU::readMuxedDataProducer, this, shared_buff_ptr, sharedBufferSize, initialReports.at(i).streamConfig.sampleRateHz, shouldSignal);
-
-            activeProducerThreads.push_back(std::move(producerThread));
+            const auto channelType = initialReports.at(i).streamConfig.channelType;
+            const auto sampleRateHz = initialReports.at(i).streamConfig.sampleRateHz;
+            producers.spawn([this, channelType, shared_buff_ptr, sharedBufferSize, sampleRateHz, shouldSignal]() {
+                if(channelType == SensorChannelType::GENERIC) {
+                    readGenericDataProducer(shared_buff_ptr, sharedBufferSize, sampleRateHz, shouldSignal);
+                } else {
+                    readMuxedDataProducer(shared_buff_ptr, sharedBufferSize, sampleRateHz, shouldSignal);
+                }
+            });
         }
     }
 
@@ -711,11 +711,12 @@ void IMU::run() {
         }
     }
 
+    producers.cancel();
+    producers.join();
     if(!mockInEnabled) {
-        for(auto i = 0; i < initialReports.size(); i++) {
-            activeProducerThreads.at(i).join();
-            initialReports.at(i).sensorDirectChannel.stopStreaming(initialReports.at(i).streamConfig.calibrated, initialReports.at(i).streamConfig.resampled);
-            initialReports.at(i).sensorDirectChannel.cleanup();
+        for(auto& report : initialReports) {
+            report.sensorDirectChannel.stopStreaming(report.streamConfig.calibrated, report.streamConfig.resampled);
+            report.sensorDirectChannel.cleanup();
         }
     }
 }

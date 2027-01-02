@@ -23,13 +23,13 @@ using CoreProperties = Types<
     dai::SegmentationParserProperties, dai::SpatialDetectionNetworkProperties, dai::SpatialLocationCalculatorProperties, dai::StereoDepthProperties,
     dai::StitchingProperties, dai::SyncProperties, dai::SystemLoggerProperties, dai::ThermalProperties, dai::ToFProperties, dai::UVCProperties,
     dai::VideoEncoderProperties, dai::VppProperties, dai::WarpProperties, dai::internal::XLinkInProperties, dai::internal::XLinkOutProperties,
-    dai::ImageFiltersProperties, dai::ToFDepthConfidenceFilterProperties, dai::AutoCalibrationProperties, dai::DynamicCalibrationProperties>;
+    dai::ImageFiltersProperties, dai::ToFDepthConfidenceFilterProperties, dai::AutoCalibrationProperties, dai::DynamicCalibrationProperties, dai::SCRFDParserProperties>;
 using BetaProperties = Types<
     beta::ToFStereoFusionProperties, beta::ClassificationParserProperties, beta::ClassificationSequenceParserProperties,
     beta::EmbeddingsParserProperties, beta::FastSAMParserProperties, beta::HRNetParserProperties, beta::ImageOutputParserProperties,
     beta::KeypointParserProperties, beta::LaneDetectionParserProperties, beta::MLSDParserProperties, beta::MPPalmDetectionParserProperties,
     beta::MapOutputParserProperties, beta::PPTextDetectionParserProperties, beta::RFDETRParserProperties, beta::RegressionParserProperties,
-    beta::SCRFDParserProperties, beta::SuperAnimalParserProperties, beta::XFeatMonoParserProperties, beta::XFeatStereoParserProperties,
+    beta::SuperAnimalParserProperties, beta::XFeatMonoParserProperties, beta::XFeatStereoParserProperties,
     beta::YuNetParserProperties>;
 using OtherTypes = Types<
     dai::BoardConfig, dai::EepromData, dai::CalibrationHandler, dai::CameraFeatures, dai::LogMessage, dai::PipelineSchema, dai::Assets,

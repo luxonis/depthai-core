@@ -24,9 +24,6 @@ namespace dai {
 class Pipeline;
 class PipelineImpl;
 class Device;
-namespace utility {
-class PipelineImplHelper;
-}
 
 class InputQueue;
 
@@ -63,7 +60,6 @@ struct XLinkOutBridge {
 class Node : public std::enable_shared_from_this<Node> {
     friend class Pipeline;
     friend class PipelineImpl;
-    friend class utility::PipelineImplHelper;
     friend class Device;
 
    public:
@@ -604,7 +600,7 @@ class Node : public std::enable_shared_from_this<Node> {
     /// Stop node execution
     virtual void stop() {};
 
-    /// Request a stop of the parent pipeline. Returns at once; safe to call from node threads and pipeline tasks.
+    /// Request a stop of the parent pipeline. Returns at once; safe to call from node threads, their worker threads, and pipeline tasks.
     /// Pipeline::run() and Pipeline::wait() return only after the stop has completed.
     void stopPipeline();
 

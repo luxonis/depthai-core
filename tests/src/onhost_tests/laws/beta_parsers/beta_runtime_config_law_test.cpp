@@ -156,11 +156,12 @@ static Config with(const std::function<void(Config&)>& change) {
     change(c);
     return c;
 }
-#define CONFIG(type, ...)                                                      \
-    with<dai::beta::type##ParserConfig>([](dai::beta::type##ParserConfig& c) { \
-        (void)c;                                                               \
-        __VA_ARGS__;                                                           \
+#define CONFIG_OF(Config, ...)   \
+    with<Config>([](Config& c) { \
+        (void)c;                 \
+        __VA_ARGS__;             \
     })
+#define CONFIG(type, ...) CONFIG_OF(dai::beta::type##ParserConfig, __VA_ARGS__)
 
 static void checkAll(Mode mode) {
     using namespace dai::beta;
@@ -238,12 +239,15 @@ static void checkAll(Mode mode) {
         {CONFIG(RFDETR, ), CONFIG(RFDETR, c.confidenceThreshold = .1f), CONFIG(RFDETR, c.maskConfidence = .7f), CONFIG(RFDETR, c.maxDetections = 1)},
         CONFIG(RFDETR, c.confidenceThreshold = .1f; c.maxDetections = 0));
 
-    check<dai::ImgDetections, node::SCRFDParser, SCRFDParserConfig>(
+    check<dai::ImgDetections, dai::node::SCRFDParser, dai::SCRFDParserConfig>(
         mode,
         [](auto& p) { p.setInputSize(64, 64), p.setFeatStrideFPN({8}), p.setNumAnchors(1); },
         {noise("score_8", {1, 64, 1}, 0, 1), noise("bbox_8", {1, 64, 4}, .5, 2), noise("kps_8", {1, 64, 10}, 0, 1)},
-        {CONFIG(SCRFD, ), CONFIG(SCRFD, c.confidenceThreshold = .8f), CONFIG(SCRFD, c.iouThreshold = .1f), CONFIG(SCRFD, c.maxDetections = 3)},
-        CONFIG(SCRFD, c.confidenceThreshold = .8f; c.maxDetections = 0));
+        {CONFIG_OF(dai::SCRFDParserConfig, ),
+         CONFIG_OF(dai::SCRFDParserConfig, c.confidenceThreshold = .8f),
+         CONFIG_OF(dai::SCRFDParserConfig, c.iouThreshold = .1f),
+         CONFIG_OF(dai::SCRFDParserConfig, c.maxDetections = 3)},
+        CONFIG_OF(dai::SCRFDParserConfig, c.confidenceThreshold = .8f; c.maxDetections = 0));
 
     check<dai::ImgDetections, node::YuNetParser, YuNetParserConfig>(
         mode,
@@ -394,8 +398,9 @@ TEST_CASE("a parser stops the pipeline when the tensors of a frame do not fit to
         [](auto&) {}, {{zeros("b", {1, 9, 4})}, {zeros("b", {1, 9, 4}), zeros("l", {1, 9, 1}), zeros("m", {1, 9, 8, 8}), zeros("x", {1})}});
     const auto scores = zeros("score_8", {64}), boxes = zeros("bbox_8", {64, 4}), points = zeros("kps_8", {64, 10});
     const auto scrfd = [](auto& p) { p.setInputSize(64, 64), p.setFeatStrideFPN({8}), p.setNumAnchors(1); };
-    checkRefused<Detections, node::SCRFDParser>(scrfd, {{scores, boxes}, {scores, zeros("bbox_8", {64, 5}), points}, {scores, boxes, zeros("kps_8", {64, 9})}});
-    checkRefused<Detections, node::SCRFDParser>([&](auto& p) { scrfd(p), p.setOutputLayerNames({"score_8", "bbox_8"}); }, {{scores, boxes, points}});
+    checkRefused<Detections, dai::node::SCRFDParser>(scrfd,
+                                                     {{scores, boxes}, {scores, zeros("bbox_8", {64, 5}), points}, {scores, boxes, zeros("kps_8", {64, 9})}});
+    checkRefused<Detections, dai::node::SCRFDParser>([&](auto& p) { scrfd(p), p.setOutputLayerNames({"score_8", "bbox_8"}); }, {{scores, boxes, points}});
     const auto loc = zeros("loc", {235, 14}), conf = zeros("conf", {235, 2}), iou = zeros("iou", {235, 1});
     checkRefused<Detections, node::YuNetParser>([](auto& p) { p.setInputSize(64, 64), p.properties.inputSize.reset(); }, {{loc, conf, iou}});
     checkRefused<Detections, node::YuNetParser>([](auto& p) { p.properties.inputSize = {0, 0}; },
@@ -431,11 +436,11 @@ TEST_CASE("a detector uses a new input size, scale or anchor setting for the nex
     const auto faces = [&](const std::string& stride, unsigned n) {
         return std::vector<Tensor>{noise("score_" + stride, {n}, 0, 1), noise("bbox_" + stride, {n, 4}, .5, 2), noise("kps_" + stride, {n, 10}, 0, 1)};
     };
-    checkNewSettings<node::SCRFDParser>([](auto& p) { p.setOutputLayerNames({"score_8", "bbox_8", "kps_8", "score_16", "bbox_16", "kps_16"}); },
-                                        {{[](auto& p) { p.setInputSize(64, 64), p.setFeatStrideFPN({8}), p.setNumAnchors(1); }, faces("8", 64)},
-                                         {[](auto& p) { p.setNumAnchors(2); }, faces("8", 128)},
-                                         {[](auto& p) { p.setInputSize(64, 32); }, faces("8", 64)},
-                                         {[](auto& p) { p.setFeatStrideFPN({16}); }, faces("16", 16)}});
+    checkNewSettings<dai::node::SCRFDParser>([](auto& p) { p.setOutputLayerNames({"score_8", "bbox_8", "kps_8", "score_16", "bbox_16", "kps_16"}); },
+                                             {{[](auto& p) { p.setInputSize(64, 64), p.setFeatStrideFPN({8}), p.setNumAnchors(1); }, faces("8", 64)},
+                                              {[](auto& p) { p.setNumAnchors(2); }, faces("8", 128)},
+                                              {[](auto& p) { p.setInputSize(64, 32); }, faces("8", 64)},
+                                              {[](auto& p) { p.setFeatStrideFPN({16}); }, faces("16", 16)}});
     const auto yunet = [&](unsigned n) { return std::vector<Tensor>{noise("loc", {n, 14}, -1, 1), noise("conf", {n, 2}, 0, 1), noise("iou", {n, 1}, .8, 1)}; };
     checkNewSettings<node::YuNetParser>([](auto& p) { p.setConfidenceThreshold(.5f); },
                                         {{[](auto& p) { p.setInputSize(64, 64); }, yunet(235)}, {[](auto& p) { p.setInputSize(64, 32); }, yunet(116)}});

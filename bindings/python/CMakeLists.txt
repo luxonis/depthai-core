@@ -120,6 +120,8 @@ set(SOURCE_LIST
     src/pipeline/node/StitchingBindings.cpp
     src/pipeline/datatype/ImgDetectionsFilterConfigBindings.cpp
     src/pipeline/node/ImgDetectionsFilterBindings.cpp
+    src/pipeline/datatype/SCRFDParserConfigBindings.cpp
+    src/pipeline/node/SCRFDParserBindings.cpp
     src/pipeline/node/AlignBindings.cpp
     src/pipeline/node/RGBDBindings.cpp
     src/pipeline/node/ImageFiltersBindings.cpp
@@ -209,7 +211,6 @@ if(DEPTHAI_BUILD_BETA)
         src/beta/datatype/MapOutputParserConfigBindings.cpp
         src/beta/datatype/PPTextDetectionParserConfigBindings.cpp
         src/beta/datatype/RFDETRParserConfigBindings.cpp
-        src/beta/datatype/SCRFDParserConfigBindings.cpp
         src/beta/datatype/SuperAnimalParserConfigBindings.cpp
         src/beta/datatype/XFeatMonoParserConfigBindings.cpp
         src/beta/datatype/XFeatStereoParserConfigBindings.cpp
@@ -228,7 +229,6 @@ if(DEPTHAI_BUILD_BETA)
         src/beta/node/PPTextDetectionParserBindings.cpp
         src/beta/node/RegressionParserBindings.cpp
         src/beta/node/RFDETRParserBindings.cpp
-        src/beta/node/SCRFDParserBindings.cpp
         src/beta/node/SuperAnimalParserBindings.cpp
         src/beta/node/ToFStereoFusionBindings.cpp
         src/beta/node/XFeatMonoParserBindings.cpp

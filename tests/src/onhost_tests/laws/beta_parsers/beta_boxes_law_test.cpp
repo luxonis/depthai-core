@@ -83,13 +83,13 @@ TEST_CASE("SCRFDParser gives back each face once, the best score first, at most 
         tensors.insert(tensors.end(), {{"kps" + id, {1, n, 10}, kps[s]}, {"score" + id, {1, n, 1}, score[s]}, {"bbox" + id, {1, n, 4}, bbox[s]}});
         for(const auto& name : {"score", "bbox", "kps"}) layers.push_back(name + id);
     }
-    Host<dai::ImgDetections, node::SCRFDParser> host({{"conf_threshold", threshold},
-                                                      {"iou_threshold", .45},
-                                                      {"max_det", limit},
-                                                      {"classes", {"face"}},
-                                                      {"feat_stride_fpn", strides},
-                                                      {"num_anchors", copies > 1 ? copies : r.integer(-1, 1)}},
-                                                     layers);
+    Host<dai::ImgDetections, dai::node::SCRFDParser> host({{"conf_threshold", threshold},
+                                                           {"iou_threshold", .45},
+                                                           {"max_det", limit},
+                                                           {"classes", {"face"}},
+                                                           {"feat_stride_fpn", strides},
+                                                           {"num_anchors", copies > 1 ? copies : r.integer(-1, 1)}},
+                                                          layers);
     host.parser->setInputSize(W, H);
     const bool named = r.integer(0, 1);
     if(!named) host.parser->setLabelNames({});
@@ -120,7 +120,7 @@ TEST_CASE("SCRFDParser keeps a face when its IoU with each better face that stay
         const double x = 8. * column, y = 8. * row, d[] = {x - b[0], y - b[1], b[0] + b[2] - x, b[1] + b[3] - y};
         for(int k = 0; k < 4; ++k) sides[4 * i + k] = static_cast<float>(d[k] / 8);
     }
-    Host<dai::ImgDetections, node::SCRFDParser> host(
+    Host<dai::ImgDetections, dai::node::SCRFDParser> host(
         {{"conf_threshold", .5}, {"iou_threshold", limit}, {"max_det", 100}, {"feat_stride_fpn", {8}}, {"num_anchors", 1}}, {"score_8", "bbox_8", "kps_8"});
     host.parser->setInputSize(64, 64);
     const auto out = host(nnData({{"score_8", {1, 64, 1}, score}, {"bbox_8", {1, 64, 4}, sides}, {"kps_8", {1, 64, 10}, Floats(640)}}));
