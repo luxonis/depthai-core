@@ -145,22 +145,7 @@ void SuperAnimalParser::run() {
         std::shared_ptr<dai::NNData> nnData;
         {
             auto blockEvent = this->inputBlockEvent();
-            std::shared_ptr<SuperAnimalParserConfig> candidate;
-            if(inputConfigSync) {
-                candidate = inputConfig.get<SuperAnimalParserConfig>();
-            } else {
-                auto candidates = inputConfig.tryGetAll<SuperAnimalParserConfig>();
-                if(!candidates.empty()) {
-                    candidate = candidates.back();
-                }
-            }
-            if(candidate) {
-                if(candidate->validate()) {
-                    config = *candidate;
-                } else {
-                    logger->warn("SuperAnimalParser received an invalid configuration; retaining the previous configuration.");
-                }
-            }
+            dai::utilities::updateRuntimeConfig(inputConfig, inputConfigSync, config, *logger, NAME);
 
             nnData = input.get<dai::NNData>();
             if(!nnData) {

@@ -1,6 +1,9 @@
 #pragma once
 
+#include <spdlog/logger.h>
+
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -68,6 +71,26 @@ inline const nn_archive::v1::Head& findSingleHead(const NNArchiveVersionedConfig
     DAI_CHECK_V(matchedHead != nullptr, "NNArchive does not contain {} {} head.", article, label);
     DAI_CHECK_V(matchingHeads == 1, "NNArchive contains {} {} heads. Please build with a specific head.", matchingHeads, label);
     return *matchedHead;
+}
+
+template <typename ConfigT>
+inline void updateRuntimeConfig(Node::Input& inputConfig, bool inputConfigSync, ConfigT& config, spdlog::logger& logger, std::string_view parserName) {
+    std::shared_ptr<ConfigT> candidate;
+    if(inputConfigSync) {
+        candidate = inputConfig.get<ConfigT>();
+    } else {
+        auto candidates = inputConfig.tryGetAll<ConfigT>();
+        if(!candidates.empty()) {
+            candidate = candidates.back();
+        }
+    }
+    if(candidate) {
+        if(candidate->validate()) {
+            config = *candidate;
+        } else {
+            logger.warn("{} received an invalid configuration; retaining the previous configuration.", parserName);
+        }
+    }
 }
 
 }  // namespace utilities

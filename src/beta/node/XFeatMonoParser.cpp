@@ -171,22 +171,7 @@ void XFeatMonoParser::run() {
         std::shared_ptr<dai::NNData> nnData;
         {
             auto blockEvent = this->inputBlockEvent();
-            std::shared_ptr<XFeatMonoParserConfig> candidate;
-            if(inputConfigSync) {
-                candidate = inputConfig.get<XFeatMonoParserConfig>();
-            } else {
-                auto candidates = inputConfig.tryGetAll<XFeatMonoParserConfig>();
-                if(!candidates.empty()) {
-                    candidate = candidates.back();
-                }
-            }
-            if(candidate) {
-                if(candidate->validate()) {
-                    config = *candidate;
-                } else {
-                    logger->warn("XFeatMonoParser received an invalid configuration; retaining the previous configuration.");
-                }
-            }
+            dai::utilities::updateRuntimeConfig(inputConfig, inputConfigSync, config, *logger, NAME);
 
             nnData = input.get<dai::NNData>();
             if(!nnData) {
