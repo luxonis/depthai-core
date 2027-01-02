@@ -581,22 +581,6 @@ void ManipResizer::join() {
     if(resizerThread != nullptr && resizerThread->joinable()) resizerThread->join();
 }
 
-static void printImgFrame(const ImgFrame& img) {
-    printf(
-        "fb: p1: %p, size: %ld, w: %d, h: %d, stride: %d, "
-        "planeStride: %d, Bpp: %lf, type: %d, p1_ofs: %d, p2_ofs: %d\n",
-        img.getData().data(),
-        img.getData().size(),
-        img.getWidth(),
-        img.getHeight(),
-        img.getStride(),
-        img.getPlaneStride(),
-        img.getBytesPerPixel(),
-        (int)img.getType(),
-        img.fb.p1Offset,
-        img.fb.p2Offset);
-}
-
 inline bool float_eq(float a, float b) {
     return fabs(a - b) <= 1e-6f;
 }
@@ -613,9 +597,6 @@ bool matrixIsAfine(const std::array<std::array<float, 3>, 3>& matrix) {
 }
 bool matrixIsCroppedScale(const std::array<std::array<float, 3>, 3>& matrix) {
     return float_eq(matrix[0][1], 0.f) && float_eq(matrix[1][0], 0.f) && matrixIsAfine(matrix) && matrix[0][0] > 0.f && matrix[1][1] > 0.f;
-}
-bool matrixIsScale(const std::array<std::array<float, 3>, 3>& matrix) {
-    return float_eq(matrix[0][2], 0.f) && float_eq(matrix[1][2], 0.f) && matrixIsCroppedScale(matrix);
 }
 bool matrixIsCrop(const std::array<std::array<float, 3>, 3>& matrix) {
     return float_eq(matrix[0][0], 1.f) && float_eq(matrix[1][1], 1.f) && matrixIsCroppedScale(matrix);
