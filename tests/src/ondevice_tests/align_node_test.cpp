@@ -762,6 +762,7 @@ TEST_CASE("Test Align generic path refreshes rectification metadata when ImgTran
 TEST_CASE("Test Align follows a new inputAlignTo message sent at runtime") {
     dai::Pipeline pipeline;
     auto align = pipeline.create<dai::node::Align>();
+    align->inputAlignTo.setWaitForMessage(true);
 
     auto inputQueue = align->input.createInputQueue();
     auto alignToQueue = align->inputAlignTo.createInputQueue();
