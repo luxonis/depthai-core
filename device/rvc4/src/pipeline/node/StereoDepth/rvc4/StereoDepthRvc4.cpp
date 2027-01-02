@@ -1048,6 +1048,10 @@ void StereoDepth::_ThreadPostProcessing(const WorkerScope& workers) {
             }
         }
 
+        if(std::find(filtersToExecute.begin(), filtersToExecute.end(), StereoDepthConfig::PostProcessing::Filter::TEMPORAL) == filtersToExecute.end()) {
+            temporalFilter = TemporalFilter<uint16_t>();
+        }
+
         bool postProcessingEnabled = filtersToExecute.size() > 0;
 
         if(postProcessingEnabled) {

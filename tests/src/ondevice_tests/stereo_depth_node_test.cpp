@@ -9,6 +9,7 @@
 
 #include "depthai/depthai.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
+#include "stereo_depth_host_frames.hpp"
 
 namespace {
 std::vector<std::uint8_t> identityMesh(int width, int height, int step) {
@@ -322,6 +323,24 @@ TEST_CASE("StereoDepth mesh that matches the input size and step runs") {
     for(int i = 0; i < 10; ++i) {
         REQUIRE(depthQueue->get<dai::ImgFrame>() != nullptr);
     }
+}
+
+TEST_CASE("StereoDepth starts the temporal filter from empty history when a runtime config turns it on again") {
+    stereo_host_frames::HostStereo host;
+    auto& temporal = host.stereo->initialConfig->postProcessing.temporalFilter;
+    temporal.enable = true;
+    temporal.delta = 31;
+    host.start();
+    const auto near = stereo_host_frames::shiftedPair(13, 33, 0x2468ACE1u), far = stereo_host_frames::shiftedPair(12, 32, 0x13579BDFu);
+    const auto fresh = stereo_host_frames::values(*host.send(near).disparity);
+    for(int i = 0; i < 4; ++i) host.send(far);
+    auto config = *host.stereo->initialConfig;
+    config.postProcessing.temporalFilter.enable = false;
+    host.apply(config, far, [](const dai::StereoDepthConfig& c) { return !c.postProcessing.temporalFilter.enable; });
+    config.postProcessing.temporalFilter.enable = true;
+    const auto again = host.apply(config, near, [](const dai::StereoDepthConfig& c) { return c.postProcessing.temporalFilter.enable; });
+    host.stop();
+    CHECK(stereo_host_frames::values(*again.disparity) == fresh);
 }
 
 TEST_CASE("StereoDepth closes its threads when the pipeline stops on the device") {
