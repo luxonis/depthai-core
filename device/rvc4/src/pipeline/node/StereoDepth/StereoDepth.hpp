@@ -1,6 +1,8 @@
 #pragma once
 #include <stdint.h>
 
+#include <atomic>
+
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/common/Timestamp.hpp"
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
@@ -58,7 +60,8 @@ class StereoDepth : public dai::node::StereoDepth {
     bool confidenceMapConnected;
 
     bool enableRectification = false;
-    dai::CameraBoardSocket leftSocket, rightSocket, alignedSocket;
+    dai::CameraBoardSocket leftSocket, rightSocket;
+    std::atomic<dai::CameraBoardSocket> alignedSocket;
 
     uint32_t outDisparityFrameSize;
     uint32_t outConfidenceFrameSize;
@@ -71,6 +74,7 @@ class StereoDepth : public dai::node::StereoDepth {
     uint32_t inWarpHeight;
     uint32_t outFrameWidth;
     uint32_t outFrameHeight;
+    bool outFrameTransposed = false;
 
     void _ThreadWarp(const WorkerScope& workers);
     void _ThreadStereo(const WorkerScope& workers);
@@ -137,9 +141,9 @@ class StereoDepth : public dai::node::StereoDepth {
         float baseline = 0;
         float focal = 0;
     };
-    DepthScale depthScale;
+    std::atomic<DepthScale> depthScale{DepthScale{}};
     bool extendedMode = false;
-    dai::StereoDepthConfig::AlgorithmControl::DepthAlign autoAlignment = dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_LEFT;
+    std::atomic<dai::StereoDepthConfig::AlgorithmControl::DepthAlign> autoAlignment{dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_LEFT};
 };
 
 }  // namespace gate

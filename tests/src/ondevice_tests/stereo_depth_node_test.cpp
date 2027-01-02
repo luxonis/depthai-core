@@ -306,6 +306,25 @@ TEST_CASE("StereoDepth running while repeatedly setting calibration does not cra
 
     REQUIRE(receivedFrames == kNumFrames);
 }
+TEST_CASE("StereoDepth of a vertical pair keeps its output size after a calibration update") {
+    const auto cal = stereo_host_frames::calibration({0.0f, -7.5f, 0.0f});
+    stereo_host_frames::HostStereo host(cal);
+    host.start();
+    const auto pair = stereo_host_frames::shiftedPair(0, 0, 0x2468ACE1u);
+    const auto first = host.send(pair);
+    REQUIRE(first.rectifiedLeft->getWidth() == static_cast<unsigned>(stereo_host_frames::height));
+    REQUIRE(first.rectifiedLeft->getHeight() == static_cast<unsigned>(stereo_host_frames::width));
+    host.pipeline.getDefaultDevice()->setCalibration(cal);
+    for(int i = 0; i < 5; ++i) {
+        const auto out = host.send(pair);
+        CHECK(out.rectifiedLeft->getWidth() == first.rectifiedLeft->getWidth());
+        CHECK(out.rectifiedLeft->getHeight() == first.rectifiedLeft->getHeight());
+        CHECK(out.disparity->getWidth() == first.disparity->getWidth());
+        CHECK(out.disparity->getHeight() == first.disparity->getHeight());
+    }
+    host.stop();
+}
+
 TEST_CASE("StereoDepth mesh that does not match the input size and step fails the pipeline build") {
     dai::Pipeline p;
     auto stereo = stereoWithMesh(p, 16, 32);

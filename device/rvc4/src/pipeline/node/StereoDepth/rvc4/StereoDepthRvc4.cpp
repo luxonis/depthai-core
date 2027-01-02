@@ -1230,7 +1230,8 @@ void StereoDepth::_ThreadPostProcessing(const WorkerScope& workers) {
                 const auto& control = stereoConfig->algorithmControl;
                 const float unitMultiplier =
                     control.depthUnit == dai::DepthUnit::CUSTOM ? control.customDepthUnitMultiplier : dai::getLengthUnitMultiplier(control.depthUnit);
-                const float fixedNumerator = depthScale.baseline * unitMultiplier * depthScale.focal;
+                const auto scale = depthScale.load();
+                const float fixedNumerator = scale.baseline * unitMultiplier * scale.focal;
 
                 auto startTimer = high_resolution_clock::now();
                 if(runPostProcessingOnCPU) {
@@ -1315,10 +1316,9 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
 
     if(!enableRectification) isVertical = false;
 
-    if(isVertical) {
-        auto tmp = outFrameWidth;
-        outFrameWidth = outFrameHeight;
-        outFrameHeight = tmp;
+    if(isVertical != outFrameTransposed) {
+        std::swap(outFrameWidth, outFrameHeight);
+        outFrameTransposed = isVertical;
     }
 
     std::optional<DistortionRefinement> leftRefinement, rightRefinement;
@@ -1337,22 +1337,20 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
 
     bool userMeshRectification = !!properties.mesh.meshSize;
 
-    autoAlignment = dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_LEFT;
+    auto newAutoAlignment = dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RECTIFIED_LEFT;
     if(isCalib) {
         try {
             const auto camATranslationToLeft = calib.getCameraTranslationVector(leftSocket, dai::CameraBoardSocket::CAM_A, false);
             const auto camATranslationToRight = calib.getCameraTranslationVector(rightSocket, dai::CameraBoardSocket::CAM_A, false);
-            autoAlignment = decideAutoAlignmentFromCamAProximity(camATranslationToLeft, camATranslationToRight);
+            newAutoAlignment = decideAutoAlignmentFromCamAProximity(camATranslationToLeft, camATranslationToRight);
         } catch(const std::exception&) {
         }
     }
+    autoAlignment = newAutoAlignment;
 
-    const auto requestedAlignment = resolveEffectiveAlignment(properties.initialConfig.algorithmControl.depthAlign, autoAlignment);
+    const auto requestedAlignment = resolveEffectiveAlignment(properties.initialConfig.algorithmControl.depthAlign, newAutoAlignment);
 
-    alignedSocket = leftSocket;
-    if(usesRightPrimaryAlignment(requestedAlignment)) {
-        alignedSocket = rightSocket;
-    }
+    alignedSocket = usesRightPrimaryAlignment(requestedAlignment) ? rightSocket : leftSocket;
 
     float baseline = 0.075;
     float fov = 71.86;
