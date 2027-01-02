@@ -752,6 +752,12 @@ endif()
 
 dai_add_test(imgframe_test src/onhost_tests/pipeline/datatype/imgframe_test.cpp)
 dai_set_test_labels(imgframe_test onhost ci)
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    foreach(name colorize_depth_law_test imgframe_metadata_law_test imgframe_storage_law_test)
+        dai_add_test(${name} src/onhost_tests/laws/imgframe/${name}.cpp)
+        dai_set_test_labels(${name} onhost ci)
+    endforeach()
+endif()
 
 dai_add_test(encoded_frame_type_test src/onhost_tests/pipeline/datatype/encoded_frame_type_test.cpp)
 dai_set_test_labels(encoded_frame_type_test onhost ci)
