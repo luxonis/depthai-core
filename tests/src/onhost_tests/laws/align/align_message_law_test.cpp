@@ -228,3 +228,24 @@ TEMPLATE_TEST_CASE("the first frame waits for a target, then the last target and
     waiting.sendConfig(500);
     CHECK(bytesOf(waiting.out->template get<dai::ImgFrame>()) == at500);
 }
+
+TEMPLATE_TEST_CASE("with a waiting inputAlignTo, each frame waits for a new target and is aligned to it", "", Align, ImageAlign) {
+    Rand r(8);
+    const Cam from = randomCam(r, false), to = randomCam(r, false), other = randomCam(r, false);
+    const auto in = frameOf(noise(from, 2, CV_16UC1), Type::RAW16, transformationOf(from, {cv::Matx33d::eye(), {60, 0, 0}}));
+    const auto first = transformationOf(to), second = transformationOf(other);
+    HostNode<TestType> freshFirst, freshSecond;
+    const auto atFirst = bytesOf(freshFirst(in, first)), atSecond = bytesOf(freshSecond(in, second));
+    REQUIRE(atFirst != atSecond);
+
+    HostNode<TestType> node(dai::Interpolation::NEAREST_NEIGHBOR, [](TestType& n) { n.inputAlignTo.setWaitForMessage(true); });
+    CHECK(bytesOf(node(in, first)) == atFirst);
+    for(const bool toSecond : {true, false, true}) {
+        node.sendConfig(0);
+        node.node->input.send(in);
+        REQUIRE(soon([&] { return node.node->input.getSize() == 0; }));
+        node.node->inputAlignTo.send(targetOf(toSecond ? second : first));
+        CHECK(bytesOf(node.out->template get<dai::ImgFrame>()) == (toSecond ? atSecond : atFirst));
+        REQUIRE(node.passthrough->template get<dai::Buffer>() == in);
+    }
+}

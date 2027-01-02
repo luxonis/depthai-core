@@ -387,6 +387,52 @@ TEST_CASE("ImageAlign and Align keep independent depth caches on device") {
     pipeline.stop();
 }
 
+TEST_CASE("ImageAlign on device with a waiting inputAlignTo aligns each frame to the target sent after it") {
+    const std::array<std::array<float, 3>, 3> k = {{{250, 0, 159.5f}, {0, 250, 119.5f}, {0, 0, 1}}};
+    const float angle = 10.0f * 3.14159265358979323846f / 180.0f;
+    const dai::ImgTransformation sourceTransform(320,
+                                                 240,
+                                                 k,
+                                                 dai::CameraModel::Perspective,
+                                                 {},
+                                                 dai::Extrinsics({{std::cos(angle), 0, std::sin(angle)}, {0, 1, 0}, {-std::sin(angle), 0, std::cos(angle)}},
+                                                                 {75, 0, 50},
+                                                                 dai::CameraBoardSocket::CAM_A,
+                                                                 dai::LengthUnit::MILLIMETER));
+    const dai::ImgTransformation fullTarget(
+        320,
+        240,
+        k,
+        dai::CameraModel::Perspective,
+        {},
+        dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER));
+    auto halfTarget = fullTarget;
+    halfTarget.addScale(0.5f, 0.5f);
+
+    dai::Pipeline pipeline;
+    auto align = pipeline.create<dai::node::ImageAlign>();
+    align->inputAlignTo.setWaitForMessage(true);
+    auto sources = align->input.createInputQueue();
+    auto targets = align->inputAlignTo.createInputQueue();
+    auto outputs = align->outputAligned.createOutputQueue();
+    pipeline.start();
+    for(int64_t frame = 0; frame < 8; ++frame) {
+        const auto& target = frame % 2 ? halfTarget : fullTarget;
+        sources->send(makeRuntimeTransformationFrame(sourceTransform, dai::CameraBoardSocket::CAM_B, dai::ImgFrame::Type::RAW16, frame));
+        targets->send(makeRuntimeTransformationFrame(target, dai::CameraBoardSocket::CAM_A, dai::ImgFrame::Type::GRAY8, frame));
+        bool timedOut = false;
+        const auto output = outputs->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(output != nullptr);
+        CAPTURE(frame);
+        REQUIRE(output->getSequenceNum() == frame);
+        CHECK(output->getWidth() == target.getSize().first);
+        CHECK(output->getHeight() == target.getSize().second);
+        CHECK(output->transformation.isAlignedTo(target));
+    }
+    pipeline.stop();
+}
+
 TEST_CASE("Test ImageAlign keeps NV12 chroma on device") {
     runImageAlignNv12ChromaTest(false);
 }
