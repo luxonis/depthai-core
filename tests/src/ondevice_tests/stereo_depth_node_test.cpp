@@ -1,6 +1,7 @@
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <future>
@@ -9,6 +10,7 @@
 
 #include "depthai/depthai.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
+#include "stereo_depth_host_frames.hpp"
 
 namespace {
 std::vector<std::uint8_t> identityMesh(int width, int height, int step) {
@@ -76,6 +78,34 @@ TEST_CASE("Test StereoDepth node FACE preset") {
 
 TEST_CASE("Test StereoDepth node HIGH_DETAIL preset") {
     testStereoDepthPreset(dai::node::StereoDepth::PresetMode::HIGH_DETAIL);
+}
+
+TEST_CASE("StereoDepth applies a LEFT or RIGHT depth alignment of a runtime config") {
+    using Align = dai::StereoDepthConfig::AlgorithmControl::DepthAlign;
+    const auto target = GENERATE(Align::LEFT, Align::RIGHT);
+    auto cal = stereo_host_frames::calibration();
+    const float angle = 0.03f;
+    const std::vector<std::vector<float>> rotation = {{std::cos(angle), 0, std::sin(angle)}, {0, 1, 0}, {-std::sin(angle), 0, std::cos(angle)}};
+    cal.setCameraExtrinsics(dai::CameraBoardSocket::CAM_B, dai::CameraBoardSocket::CAM_C, rotation, {-7.5f, 0, 0}, {-7.5f, 0, 0});
+    const auto pair = stereo_host_frames::shiftedPair(12, 32, 0x2468ACE1u);
+    const auto run = [&](bool atRuntime) {
+        stereo_host_frames::HostStereo host(cal);
+        host.stereo->setDepthAlign(atRuntime ? Align::RECTIFIED_LEFT : target);
+        host.start();
+        auto out = host.send(pair);
+        if(atRuntime) {
+            auto config = *host.stereo->initialConfig;
+            config.setDepthAlign(target);
+            out = host.apply(config, pair, [&](const dai::StereoDepthConfig& c) { return c.algorithmControl.depthAlign == target; });
+        }
+        host.stop();
+        return out;
+    };
+    const auto started = run(false);
+    const auto switched = run(true);
+    CHECK(switched.disparity->getInstanceNum() == started.disparity->getInstanceNum());
+    CHECK(stereo_host_frames::values(*switched.disparity) == stereo_host_frames::values(*started.disparity));
+    CHECK(stereo_host_frames::values(*switched.depth) == stereo_host_frames::values(*started.depth));
 }
 
 TEST_CASE("Test StereoDepth node ROBOTICS preset") {
