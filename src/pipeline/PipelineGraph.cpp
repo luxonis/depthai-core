@@ -842,6 +842,7 @@ PipelineSchema PipelineImpl::getPipelineSchema(SerializationType type, bool incl
 }
 
 PipelineSchema PipelineImpl::buildPipelineSchema(SerializationType type, bool includePipelineDebugging) const {
+    std::lock_guard<std::mutex> lock(serializeMtx);
     PipelineSchema schema;
     schema.globalProperties = globalProperties;
     schema.bridges = xlinkBridges;
@@ -1030,8 +1031,6 @@ PipelineSchema PipelineImpl::getDevicePipelineSchema(SerializationType type, boo
 
 void PipelineImpl::serialize(
     PipelineSchema& schema, Assets& assets, std::vector<std::uint8_t>& assetStorage, SerializationType type, std::optional<std::string> deviceId) const {
-    std::lock_guard<std::mutex> lock(serializeMtx);
-
     schema = getDevicePipelineSchema(type, true, deviceId);
 
     auto includeNodeAssets = [&deviceId](const std::shared_ptr<Node>& node) {
