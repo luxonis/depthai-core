@@ -484,6 +484,9 @@ dai_set_test_labels(nn_archive_runtime_dependencies_test onhost ci)
 dai_add_test(naming_test src/onhost_tests/naming_test.cpp)
 dai_set_test_labels(naming_test onhost ci)
 
+dai_add_test(warp_mesh_validation_test src/onhost_tests/warp_mesh_validation_test.cpp)
+dai_set_test_labels(warp_mesh_validation_test onhost ci)
+
 dai_add_test(image_transformations_test src/onhost_tests/image_transformations_test.cpp)
 if(DEPTHAI_ENABLE_PROTOBUF)
     # The protobuf round trip uses generated message types directly and includes
