@@ -11,8 +11,8 @@
 #include <numeric>
 #include <utility>
 
-#include "fp16/fp16.h"
 #include "imgproc/Tensor.hpp"
+#include "pipeline/utilities/TensorReader.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -297,19 +297,7 @@ std::vector<float> getFlattenedTensorData(const dai::NNData& nnData, const std::
 ShapedTensorData getShapedTensorData(const dai::NNData& nnData, const std::string& tensorName, std::optional<TensorInfo::StorageOrder> order) {
     const auto it = std::find_if(nnData.tensors.begin(), nnData.tensors.end(), [&tensorName](const TensorInfo& info) { return info.name == tensorName; });
     DAI_CHECK_V(it != nnData.tensors.end(), "Tensor '{}' does not exist in NNData.", tensorName);
-
-    std::size_t elementCount = it->dims.empty() ? 0 : 1;
-    for(const auto dim : it->dims) {
-        elementCount *= dim;
-    }
-
-    const auto data = nnData.getData();
-    const std::size_t requiredBytes = static_cast<std::size_t>(it->offset) + elementCount * static_cast<std::size_t>(it->getDataTypeSize());
-    DAI_CHECK_V(requiredBytes <= data.size(),
-                "Tensor '{}' data is out of bounds: requires {} bytes, NNData payload holds {} bytes.",
-                tensorName,
-                requiredBytes,
-                data.size());
+    const dai::utilities::TensorReader reader(nnData, *it);
 
     std::vector<std::size_t> dims(it->dims.begin(), it->dims.end());
     std::vector<std::size_t> sourceStrides;
@@ -352,58 +340,20 @@ ShapedTensorData getShapedTensorData(const dai::NNData& nnData, const std::strin
         }
         return index;
     };
-    std::vector<float> values(elementCount);
-    const std::uint8_t* base = data.data();
-    switch(it->dataType) {
-        case TensorInfo::DataType::U8F:
-            for(std::size_t i = 0; i < elementCount; ++i) {
-                values[i] = static_cast<float>(base[it->offset + sourceIndex(i)]);
+    std::vector<float> values(reader.size());
+    if(it->dataType == TensorInfo::DataType::FP16 && sourceStrides.empty()) {
+        imgproc::halfToFloat(reinterpret_cast<const std::uint16_t*>(reader.elements().data), values.data(), values.size());
+        if(it->quantization) {
+            for(auto& value : values) {
+                value = (value - it->qpZp) * it->qpScale;
             }
-            break;
-        case TensorInfo::DataType::I8:
-            for(std::size_t i = 0; i < elementCount; ++i) {
-                values[i] = static_cast<float>(reinterpret_cast<const std::int8_t*>(base)[it->offset + sourceIndex(i)]);
-            }
-            break;
-        case TensorInfo::DataType::U16F: {
-            const std::size_t firstIndex = it->offset / sizeof(std::uint16_t);
-            for(std::size_t i = 0; i < elementCount; ++i) {
-                values[i] = static_cast<float>(reinterpret_cast<const std::uint16_t*>(base)[firstIndex + sourceIndex(i)]);
-            }
-            break;
         }
-        case TensorInfo::DataType::INT: {
-            const std::size_t firstIndex = it->offset / sizeof(std::int32_t);
-            for(std::size_t i = 0; i < elementCount; ++i) {
-                values[i] = static_cast<float>(reinterpret_cast<const std::int32_t*>(base)[firstIndex + sourceIndex(i)]);
+    } else {
+        reader.elements().visit([&](const auto& elements) {
+            for(std::size_t i = 0; i < values.size(); ++i) {
+                values[i] = elements[sourceIndex(i)];
             }
-            break;
-        }
-        case TensorInfo::DataType::FP16:
-            if(sourceStrides.empty()) {
-                imgproc::halfToFloat(reinterpret_cast<const std::uint16_t*>(base) + it->offset / sizeof(std::uint16_t), values.data(), elementCount);
-                break;
-            }
-            for(std::size_t i = 0; i < elementCount; ++i) {
-                values[i] = fp16_ieee_to_fp32_value(reinterpret_cast<const std::uint16_t*>(base)[it->offset / sizeof(std::uint16_t) + sourceIndex(i)]);
-            }
-            break;
-        case TensorInfo::DataType::FP32:
-            for(std::size_t i = 0; i < elementCount; ++i) {
-                values[i] = reinterpret_cast<const float*>(base)[it->offset / sizeof(float) + sourceIndex(i)];
-            }
-            break;
-        case TensorInfo::DataType::FP64:
-            for(std::size_t i = 0; i < elementCount; ++i) {
-                values[i] = static_cast<float>(reinterpret_cast<const double*>(base)[it->offset / sizeof(double) + sourceIndex(i)]);
-            }
-            break;
-    }
-
-    if(it->quantization) {
-        for(auto& value : values) {
-            value = (value - it->qpZp) * it->qpScale;
-        }
+        });
     }
 
     ShapedTensorData result;

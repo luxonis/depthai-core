@@ -33,8 +33,6 @@ std::vector<std::int64_t> topKIndicesByScore(const std::vector<float>& heatValue
 
 std::vector<std::int64_t> argsortDescending(const std::vector<float>& values);
 
-std::vector<std::int64_t> argsortAscending(const std::vector<float>& values);  // Reversed = values.argsort()[::-1], with other ties than np.argsort(-values)
-
 }  // namespace MLSDUtils
 }  // namespace utilities
 }  // namespace beta

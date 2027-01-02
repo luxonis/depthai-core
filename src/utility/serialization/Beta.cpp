@@ -14,7 +14,6 @@
 #include "depthai/beta/datatype/PPTextDetectionParserConfig.hpp"
 #include "depthai/beta/datatype/Predictions.hpp"
 #include "depthai/beta/datatype/RFDETRParserConfig.hpp"
-#include "depthai/beta/datatype/SCRFDParserConfig.hpp"
 #include "depthai/beta/datatype/SuperAnimalParserConfig.hpp"
 #include "depthai/beta/datatype/XFeatMonoParserConfig.hpp"
 #include "depthai/beta/datatype/XFeatStereoParserConfig.hpp"
@@ -43,7 +42,6 @@ DEPTHAI_SERIALIZE_DEFINE(PPTextDetectionParserConfig)
 DEPTHAI_SERIALIZE_DEFINE(Prediction)
 DEPTHAI_SERIALIZE_DEFINE(Predictions)
 DEPTHAI_SERIALIZE_DEFINE(RFDETRParserConfig)
-DEPTHAI_SERIALIZE_DEFINE(SCRFDParserConfig)
 DEPTHAI_SERIALIZE_DEFINE(SuperAnimalParserConfig)
 DEPTHAI_SERIALIZE_DEFINE(XFeatMonoParserConfig)
 DEPTHAI_SERIALIZE_DEFINE(XFeatStereoParserConfig)

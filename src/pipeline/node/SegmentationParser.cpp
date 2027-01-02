@@ -9,7 +9,6 @@
 #include <string>
 #include <vector>
 
-#include "beta/node/ResolveNNArchive.hpp"
 #include "common/TensorInfo.hpp"
 #include "depthai/nn_archive/v1/Head.hpp"
 #include "nn_archive/NNArchive.hpp"
@@ -17,6 +16,7 @@
 #include "pipeline/datatype/NNData.hpp"
 #include "pipeline/datatype/SegmentationMask.hpp"
 #include "pipeline/datatype/SegmentationParserConfig.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "pipeline/utilities/SegmentationParser/SegmentationParserUtils.hpp"
 #include "properties/Properties.hpp"
 #include "utility/ErrorMacros.hpp"
@@ -98,7 +98,7 @@ std::shared_ptr<SegmentationParser> SegmentationParser::build(Node::Output& nnIn
 
 void SegmentationParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
     archiveConfig = config;
-    setConfig(beta::node::detail::findSingleHead(config, "SegmentationParser", "a", "segmentation"));
+    setConfig(utilities::findSingleHead(config, "SegmentationParser", "a", "segmentation"));
 }
 
 void SegmentationParser::setConfig(const dai::nn_archive::v1::Head& head) {

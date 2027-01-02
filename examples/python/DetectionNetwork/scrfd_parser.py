@@ -16,7 +16,7 @@ def main() -> None:
 
         cameraNode = pipeline.create(dai.node.Camera).build()
         neuralNetwork = pipeline.create(dai.node.NeuralNetwork).build(cameraNode, modelArchive)
-        parserNode = pipeline.create(dai.beta.node.SCRFDParser).build(
+        parserNode = pipeline.create(dai.node.SCRFDParser).build(
             neuralNetwork.out,
             modelArchive,
         )

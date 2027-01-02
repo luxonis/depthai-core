@@ -11,13 +11,13 @@
 #include <utility>
 #include <vector>
 
-#include "beta/node/ResolveNNArchive.hpp"
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "beta/utilities/Detection/DetectionUtils.hpp"
 #include "beta/utilities/YuNet/YuNetUtils.hpp"
 #include "depthai/common/Point3f.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -56,7 +56,7 @@ std::string resolveOutputLayer(const std::vector<std::string>& layerNames, const
 }  // namespace
 
 std::shared_ptr<YuNetParser> YuNetParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<YuNetParser>(shared_from_this());
@@ -77,7 +77,7 @@ void YuNetParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void YuNetParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    setConfig(detail::findSingleHead(config, NAME, "a"));
+    setConfig(dai::utilities::findSingleHead(config, NAME, "a"));
 
     const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
     DAI_CHECK_V(configV1.model.inputs.size() == 1, "Only one input supported for YuNetParser, got {} inputs.", configV1.model.inputs.size());

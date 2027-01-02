@@ -9,11 +9,11 @@
 #include <utility>
 #include <vector>
 
-#include "beta/node/ResolveNNArchive.hpp"
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "beta/utilities/FastSAM/FastSAMUtils.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -31,7 +31,7 @@ FastSAMParser::Properties& FastSAMParser::getProperties() {
 }
 
 std::shared_ptr<FastSAMParser> FastSAMParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<FastSAMParser>(shared_from_this());
@@ -52,7 +52,7 @@ void FastSAMParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void FastSAMParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    setConfig(detail::findSingleHead(config, NAME, "a"));
+    setConfig(dai::utilities::findSingleHead(config, NAME, "a"));
 }
 
 void FastSAMParser::setConfig(const dai::nn_archive::v1::Head& head) {

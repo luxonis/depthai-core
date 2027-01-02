@@ -26,6 +26,7 @@
 #include "datatype/PointCloudConfig.hpp"
 #include "datatype/PointCloudData.hpp"
 #include "datatype/RGBDData.hpp"
+#include "datatype/SCRFDParserConfig.hpp"
 #include "datatype/SegmentationMask.hpp"
 #include "datatype/SegmentationParserConfig.hpp"
 #include "datatype/SpatialImgDetections.hpp"
