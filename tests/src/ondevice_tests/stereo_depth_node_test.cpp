@@ -1,6 +1,7 @@
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <future>
@@ -9,6 +10,7 @@
 
 #include "depthai/depthai.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
+#include "stereo_depth_host_frames.hpp"
 
 namespace {
 std::vector<std::uint8_t> identityMesh(int width, int height, int step) {
@@ -84,6 +86,30 @@ TEST_CASE("Test StereoDepth node ROBOTICS preset") {
 
 TEST_CASE("Test StereoDepth node DSP backend") {
     testStereoDepthPreset(dai::node::StereoDepth::PresetMode::DEFAULT, dai::ProcessorType::DSP);
+}
+
+TEST_CASE("StereoDepth applies a depth unit of a runtime config") {
+    const auto backend = GENERATE(dai::ProcessorType::CPU, dai::ProcessorType::DSP);
+    stereo_host_frames::HostStereo host;
+    host.stereo->initialConfig->setFiltersComputeBackend(backend);
+    host.start();
+    const auto pair = stereo_host_frames::shiftedPair(12, 32, 0x2468ACE1u);
+    const auto millimeters = stereo_host_frames::values(*host.send(pair).depth);
+    auto config = *host.stereo->initialConfig;
+    config.setDepthUnit(dai::DepthUnit::CENTIMETER);
+    const auto centimeters = stereo_host_frames::values(
+        *host.apply(config, pair, [](const dai::StereoDepthConfig& c) { return c.algorithmControl.depthUnit == dai::DepthUnit::CENTIMETER; }).depth);
+    host.stop();
+
+    REQUIRE(millimeters.size() == centimeters.size());
+    std::size_t valid = 0;
+    for(std::size_t i = 0; i < millimeters.size(); ++i) {
+        if(millimeters[i] == 0) continue;
+        ++valid;
+        INFO("pixel " << i << ": " << millimeters[i] << " mm, " << centimeters[i] << " cm");
+        REQUIRE(std::abs(millimeters[i] / 10.0 - centimeters[i]) <= 1.0);
+    }
+    CHECK(valid > millimeters.size() / 4);
 }
 
 TEST_CASE("Test StereoDepth node DSP backend matches CPU with extended disparity, LRC, and SW confidence thresholding") {
