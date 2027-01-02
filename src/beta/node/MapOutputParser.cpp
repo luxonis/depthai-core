@@ -112,23 +112,7 @@ void MapOutputParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void MapOutputParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int mapOutputHeads = 0;
-    auto mapOutputHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            mapOutputHeads++;
-            mapOutputHead = head;
-        }
-    }
-
-    DAI_CHECK_V(mapOutputHeads > 0, "NNArchive does not contain a MapOutputParser head.");
-    DAI_CHECK_V(mapOutputHeads == 1, "NNArchive contains {} MapOutputParser heads. Please build with a specific head.", mapOutputHeads);
-
-    setConfig(mapOutputHead);
+    setConfig(detail::findSingleHead(config, NAME, "a"));
 }
 
 void MapOutputParser::setConfig(const dai::nn_archive::v1::Head& head) {

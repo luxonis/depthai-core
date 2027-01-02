@@ -37,23 +37,7 @@ void EmbeddingsParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void EmbeddingsParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int embeddingsHeads = 0;
-    auto embeddingsHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            embeddingsHeads++;
-            embeddingsHead = head;
-        }
-    }
-
-    DAI_CHECK_V(embeddingsHeads > 0, "NNArchive does not contain an EmbeddingsParser head.");
-    DAI_CHECK_V(embeddingsHeads == 1, "NNArchive contains {} EmbeddingsParser heads. Please build with a specific head.", embeddingsHeads);
-
-    setConfig(embeddingsHead);
+    setConfig(detail::findSingleHead(config, NAME, "an"));
 }
 
 void EmbeddingsParser::setConfig(const dai::nn_archive::v1::Head& head) {

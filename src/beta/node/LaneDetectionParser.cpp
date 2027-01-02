@@ -43,24 +43,9 @@ void LaneDetectionParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head
 }
 
 void LaneDetectionParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
+    setConfig(detail::findSingleHead(config, NAME, "a"));
+
     const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int laneDetectionHeads = 0;
-    auto laneDetectionHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            laneDetectionHeads++;
-            laneDetectionHead = head;
-        }
-    }
-
-    DAI_CHECK_V(laneDetectionHeads > 0, "NNArchive does not contain a LaneDetectionParser head.");
-    DAI_CHECK_V(laneDetectionHeads == 1, "NNArchive contains {} LaneDetectionParser heads. Please build with a specific head.", laneDetectionHeads);
-
-    setConfig(laneDetectionHead);
-
     DAI_CHECK_V(configV1.model.inputs.size() == 1, "Only one input supported for LaneDetectionParser, got {} inputs.", configV1.model.inputs.size());
     const auto& modelInput = configV1.model.inputs.front();
     const std::string layout = modelInput.layout.value_or("");

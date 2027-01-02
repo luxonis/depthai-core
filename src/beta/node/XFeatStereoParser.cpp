@@ -50,25 +50,12 @@ void XFeatStereoParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) 
 }
 
 void XFeatStereoParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int xfeatHeads = 0;
-    auto xfeatHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            xfeatHeads++;
-            xfeatHead = head;
-        }
-    }
-
-    DAI_CHECK_V(xfeatHeads > 0, "NNArchive does not contain an XFeatStereoParser head.");
-    DAI_CHECK_V(xfeatHeads == 1, "NNArchive contains {} XFeatStereoParser heads. Please build with a specific head.", xfeatHeads);
+    const auto& xfeatHead = detail::findSingleHead(config, NAME, "an");
 
     setConfig(xfeatHead);
 
     if(!utilities::XFeatUtils::readSizeParam(xfeatHead.metadata.extraParams, "input_size").has_value()) {
+        const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
         const auto modelInputSize = utilities::XFeatUtils::getModelInputSize(configV1.model.inputs, NAME);
         setInputSize(modelInputSize.first, modelInputSize.second);
     }

@@ -72,23 +72,7 @@ void RegressionParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void RegressionParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int regressionHeads = 0;
-    auto regressionHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            regressionHeads++;
-            regressionHead = head;
-        }
-    }
-
-    DAI_CHECK_V(regressionHeads > 0, "NNArchive does not contain a RegressionParser head.");
-    DAI_CHECK_V(regressionHeads == 1, "NNArchive contains {} RegressionParser heads. Please build with a specific head.", regressionHeads);
-
-    setConfig(regressionHead);
+    setConfig(detail::findSingleHead(config, NAME, "a"));
 }
 
 void RegressionParser::setConfig(const dai::nn_archive::v1::Head& head) {

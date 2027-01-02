@@ -56,24 +56,9 @@ void SCRFDParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void SCRFDParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
+    setConfig(detail::findSingleHead(config, NAME, "an"));
+
     const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int scrfdHeads = 0;
-    auto scrfdHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            scrfdHeads++;
-            scrfdHead = head;
-        }
-    }
-
-    DAI_CHECK_V(scrfdHeads > 0, "NNArchive does not contain an SCRFDParser head.");
-    DAI_CHECK_V(scrfdHeads == 1, "NNArchive contains {} SCRFDParser heads. Please build with a specific head.", scrfdHeads);
-
-    setConfig(scrfdHead);
-
     DAI_CHECK_V(configV1.model.inputs.size() == 1, "Only one input supported for SCRFDParser, got {} inputs.", configV1.model.inputs.size());
     const auto& modelInput = configV1.model.inputs.front();
     const std::string layout = modelInput.layout.value_or("");
