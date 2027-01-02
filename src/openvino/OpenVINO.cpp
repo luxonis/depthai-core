@@ -292,7 +292,8 @@ static void blobInit(OpenVINO::Blob& blob, std::vector<uint8_t> data) {
     std::vector<uint8_t> vpuxBlobSkip{0X18, 0X0, 0X0, 0X0};
     std::vector<uint8_t> vpuxBlobHeader{0X42, 0X4C, 0X4F, 0X42};
 
-    if(std::equal(vpuxBlobHeader.begin(), vpuxBlobHeader.end(), blob.data.begin() + vpuxBlobSkip.size())) {
+    if(blob.data.size() >= vpuxBlobSkip.size() + vpuxBlobHeader.size()
+       && std::equal(vpuxBlobHeader.begin(), vpuxBlobHeader.end(), blob.data.begin() + vpuxBlobSkip.size())) {
         blob.device = OpenVINO::Device::VPUX;
         blob.version = OpenVINO::VERSION_2022_1;  // TODO: parse blob to get the version
     } else {
