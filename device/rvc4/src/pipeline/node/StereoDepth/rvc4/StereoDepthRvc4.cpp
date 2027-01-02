@@ -178,6 +178,30 @@ namespace gate {
 
 using namespace std::chrono;
 
+std::shared_ptr<detail::FrameMap> StereoDepth::ReverseMaps::get(bool right) {
+    auto& map = maps[right ? 1 : 0];
+    if(map) return map;
+    detail::Matrix3x3f inverseRotation{};
+    imgproc::invert(rotations[right ? 1 : 0], inverseRotation);
+    imgproc::UndistortParams reverse;
+    reverse.camera = detail::toMat3(target);
+    reverse.rotation = detail::toMat3(inverseRotation);
+    reverse.newCamera = detail::cameraValues(cameras[right ? 1 : 0]);
+    const auto owned = std::make_shared<std::tuple<imgproc::Image, imgproc::Image, detail::FrameMap>>();
+    auto& [mapX, mapY, frameMap] = *owned;
+    mapX = imgproc::Image(size.width, size.height, imgproc::Elem::F32, 1);
+    mapY = imgproc::Image(size.width, size.height, imgproc::Elem::F32, 1);
+    imgproc::UndistortMaps undistortMaps;
+    undistortMaps.x = mapX.view();
+    undistortMaps.y = mapY.view();
+    imgproc::initUndistortRectifyMap(reverse, undistortMaps);
+    detail::FrameMapOptions options;
+    options.interp = imgproc::Interp::Nearest;
+    frameMap = detail::FrameMap(mapX.view(), mapY.view(), options);
+    map = std::shared_ptr<detail::FrameMap>(owned, &frameMap);
+    return map;
+}
+
 void StereoDepth::_ThreadWarp(const WorkerScope& workers) {
     int fps = 30;  // todo
     float syncThresholdMs = 1000.f / fps / 2;
@@ -416,24 +440,6 @@ void StereoDepth::_ThreadStereo(const WorkerScope& workers) {
         auto& rectifiedLeftFrame = warpIn.rectifiedLeftFrame;
         auto& rectifiedRightFrame = warpIn.rectifiedRightFrame;
 
-        auto& referenceFrame = alignedSocket == rightSocket ? rightIn : leftIn;
-
-        auto tStereoAllocationStart = steady_clock::now();
-
-        std::shared_ptr<dai::ImgFrame> disparityFrame = disparityFramePool->get();
-        disparityFrame->setMetadata(*referenceFrame);
-        disparityFrame->setWidth(outFrameWidth);
-        disparityFrame->setHeight(outFrameHeight);
-        disparityFrame->setType(dai::ImgFrame::Type::RAW16);
-        disparityFrame->fb.stride = disparityFrame->fb.width * disparityFrame->fb.bytesPP;
-
-        std::shared_ptr<dai::ImgFrame> confidenceFrame = confidenceFramePool->get();
-        confidenceFrame->setMetadata(*referenceFrame);
-        confidenceFrame->setWidth(outFrameWidth);
-        confidenceFrame->setHeight(outFrameHeight);
-        confidenceFrame->setType(dai::ImgFrame::Type::RAW8);
-        confidenceFrame->fb.stride = confidenceFrame->fb.width * confidenceFrame->fb.bytesPP;
-
         bool newConfig = false;
         std::shared_ptr<StereoDepthConfig> pConfig;
         if(inputConfig.getWaitForMessage()) {
@@ -444,6 +450,13 @@ void StereoDepth::_ThreadStereo(const WorkerScope& workers) {
 
         if(pConfig && !extendedMode && pConfig->algorithmControl.enableExtended) {
             logger->error("Extended mode runtime config is not yet supported! The whole StereoDepthConfig message is ignored.");
+            pConfig = nullptr;
+        }
+
+        if(pConfig && enableRectification && properties.mesh.meshSize
+           && !usesRectifiedOutputAlignment(resolveEffectiveAlignment(pConfig->algorithmControl.depthAlign, autoAlignment))) {
+            logger->error(
+                "LEFT/RIGHT alignment is not supported together with custom rectification mesh on RVC4! The whole StereoDepthConfig message is ignored.");
             pConfig = nullptr;
         }
 
@@ -471,6 +484,24 @@ void StereoDepth::_ThreadStereo(const WorkerScope& workers) {
         bool runPostProcessingOnCPU = latestConfig->filtersBackend == dai::ProcessorType::CPU;
         const auto effectiveAlignment = resolveEffectiveAlignment(latestConfig->algorithmControl.depthAlign, autoAlignment);
         const bool primarySearchR2L = usesRightPrimaryAlignment(effectiveAlignment);
+
+        auto& referenceFrame = primarySearchR2L ? rightIn : leftIn;
+
+        auto tStereoAllocationStart = steady_clock::now();
+
+        std::shared_ptr<dai::ImgFrame> disparityFrame = disparityFramePool->get();
+        disparityFrame->setMetadata(*referenceFrame);
+        disparityFrame->setWidth(outFrameWidth);
+        disparityFrame->setHeight(outFrameHeight);
+        disparityFrame->setType(dai::ImgFrame::Type::RAW16);
+        disparityFrame->fb.stride = disparityFrame->fb.width * disparityFrame->fb.bytesPP;
+
+        std::shared_ptr<dai::ImgFrame> confidenceFrame = confidenceFramePool->get();
+        confidenceFrame->setMetadata(*referenceFrame);
+        confidenceFrame->setWidth(outFrameWidth);
+        confidenceFrame->setHeight(outFrameHeight);
+        confidenceFrame->setType(dai::ImgFrame::Type::RAW8);
+        confidenceFrame->fb.stride = confidenceFrame->fb.width * confidenceFrame->fb.bytesPP;
 
         logger->debug("Extended mode is  - {}", extendedMode ? "on" : "off");
 
@@ -834,7 +865,8 @@ void StereoDepth::_ThreadStereo(const WorkerScope& workers) {
         }
 
         if((disparityConnected || depthConnected) && !usesRectifiedOutputAlignment(effectiveAlignment)) {
-            if(auto map = std::atomic_load(&reverseMap)) {
+            const auto maps = std::atomic_load(&reverseMaps);
+            if(auto map = maps ? maps->get(primarySearchR2L) : nullptr) {
                 if(!alignedDisparityFramePool) {
                     alignedDisparityFramePool = std::make_shared<Pool<ImgFrame>>(std::max(4, properties.numFramesPool), outDisparityFrameSize);
                 }
@@ -980,12 +1012,12 @@ void StereoDepth::_ThreadPostProcessing(const WorkerScope& workers) {
         auto& rectifiedLeftFrame = warpIn.rectifiedLeftFrame;
         auto& rectifiedRightFrame = warpIn.rectifiedRightFrame;
 
-        auto& referenceFrame = alignedSocket == rightSocket ? rightIn : leftIn;
-
         auto& disparityFrame = stereoIn.disparityFrame;
         auto& confidenceFrame = stereoIn.confidenceFrame;
         auto stereoConfig = stereoIn.stereoConfig;
         const auto effectiveAlignment = resolveEffectiveAlignment(stereoConfig->algorithmControl.depthAlign, autoAlignment);
+
+        auto& referenceFrame = usesRightPrimaryAlignment(effectiveAlignment) ? rightIn : leftIn;
 
         if(stereoIn.newConfig) {
             decimationFilterInit = false;
@@ -1405,7 +1437,7 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
     leftRawGridY.clear();
     rightRawGridX.clear();
     rightRawGridY.clear();
-    std::shared_ptr<detail::FrameMap> newReverseMap;
+    std::shared_ptr<ReverseMaps> newReverseMaps;
     rectifiedLeftModel.reset();
     rectifiedRightModel.reset();
 
@@ -1484,28 +1516,13 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
             rectifiedLeftModel = RectifiedModel{R1, targetCamMatrix};
             rectifiedRightModel = RectifiedModel{R2, targetCamMatrix};
 
+            newReverseMaps = std::make_shared<ReverseMaps>();
+            newReverseMaps->rotations = {R1, R2};
+            newReverseMaps->cameras = {M1, M2};
+            newReverseMaps->target = targetCamMatrix;
+            newReverseMaps->size = meshSize;
             if(!usesRectifiedOutputAlignment(requestedAlignment)) {
-                const bool left = requestedAlignment == dai::StereoDepthConfig::AlgorithmControl::DepthAlign::LEFT;
-                if(left || requestedAlignment == dai::StereoDepthConfig::AlgorithmControl::DepthAlign::RIGHT) {
-                    detail::Matrix3x3f inverseRotation{};
-                    imgproc::invert(left ? R1 : R2, inverseRotation);
-                    imgproc::UndistortParams reverse;
-                    reverse.camera = detail::toMat3(targetCamMatrix);
-                    reverse.rotation = detail::toMat3(inverseRotation);
-                    reverse.newCamera = detail::cameraValues(left ? M1 : M2);
-                    const auto owned = std::make_shared<std::tuple<imgproc::Image, imgproc::Image, detail::FrameMap>>();
-                    auto& [mapX, mapY, frameMap] = *owned;
-                    mapX = imgproc::Image(meshSize.width, meshSize.height, imgproc::Elem::F32, 1);
-                    mapY = imgproc::Image(meshSize.width, meshSize.height, imgproc::Elem::F32, 1);
-                    imgproc::UndistortMaps maps;
-                    maps.x = mapX.view();
-                    maps.y = mapY.view();
-                    imgproc::initUndistortRectifyMap(reverse, maps);
-                    detail::FrameMapOptions options;
-                    options.interp = imgproc::Interp::Nearest;
-                    frameMap = detail::FrameMap(mapX.view(), mapY.view(), options);
-                    newReverseMap = std::shared_ptr<detail::FrameMap>(owned, &frameMap);
-                }
+                newReverseMaps->get(usesRightPrimaryAlignment(requestedAlignment));
             }
 
             imgproc::UndistortParams leftParams;
@@ -1569,7 +1586,7 @@ void StereoDepth::initCalib(const std::shared_ptr<const dai::ImgFrame>& leftIn, 
             rectifiedRightModel = RectifiedModel{identityR, targetCamMatrix};
         }
     }
-    std::atomic_store(&reverseMap, newReverseMap);
+    std::atomic_store(&reverseMaps, newReverseMaps);
 
     dai::WarpProperties warpConfig;
     warpConfig.outputWidth = outFrameWidth;

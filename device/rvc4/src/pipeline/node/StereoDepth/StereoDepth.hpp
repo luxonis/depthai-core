@@ -131,7 +131,14 @@ class StereoDepth : public dai::node::StereoDepth {
     std::vector<uint16_t> depthTable;
     std::pair<float, int> depthTableKey{0.f, 0};
 
-    std::shared_ptr<detail::FrameMap> reverseMap;
+    struct ReverseMaps {
+        std::array<detail::Matrix3x3f, 2> rotations{}, cameras{};
+        detail::Matrix3x3f target{};
+        imgproc::Size size;
+        std::array<std::shared_ptr<detail::FrameMap>, 2> maps;
+        std::shared_ptr<detail::FrameMap> get(bool right);
+    };
+    std::shared_ptr<ReverseMaps> reverseMaps;
     std::optional<RectifiedModel> rectifiedLeftModel, rectifiedRightModel;
     float fixedNumerator = 0;
     bool extendedMode = false;
