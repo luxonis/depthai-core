@@ -169,22 +169,7 @@ void MLSDParser::run() {
         std::shared_ptr<dai::NNData> nnData;
         {
             auto blockEvent = this->inputBlockEvent();
-            std::shared_ptr<MLSDParserConfig> candidate;
-            if(inputConfigSync) {
-                candidate = inputConfig.get<MLSDParserConfig>();
-            } else {
-                auto candidates = inputConfig.tryGetAll<MLSDParserConfig>();
-                if(!candidates.empty()) {
-                    candidate = candidates.back();
-                }
-            }
-            if(candidate) {
-                if(candidate->validate()) {
-                    config = *candidate;
-                } else {
-                    logger->warn("MLSDParser received an invalid configuration; retaining the previous configuration.");
-                }
-            }
+            detail::updateRuntimeConfig(inputConfig, inputConfigSync, config, *logger, NAME);
 
             nnData = input.get<dai::NNData>();
             if(!nnData) {
