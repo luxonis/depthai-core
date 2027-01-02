@@ -10,7 +10,6 @@
 #include <chrono>
 #include <cstdio>
 #include <exception>
-#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <unordered_set>
@@ -162,7 +161,7 @@ static std::vector<std::vector<std::uint8_t>> readEmbeddedTarXz(const char* cmrc
 }
 
     #ifdef DEPTHAI_RVC2_FIRMWARE_SHA256
-static void pruneFirmwareCache(const fs::path& directory) {
+static void pruneStaleTempFiles(const fs::path& directory) {
     std::error_code ec;
     if(!fs::is_directory(fs::symlink_status(directory, ec))) return;
     const auto staleBefore = fs::file_time_type::clock::now() - std::chrono::hours(24);
@@ -170,11 +169,10 @@ static void pruneFirmwareCache(const fs::path& directory) {
         std::error_code entryError;
         if(!fs::is_regular_file(entry->symlink_status(entryError))) continue;
         const auto name = platform::pathToUtf8String(entry->path().filename());
-        const bool oldFirmware = name.size() == 68 && name.compare(64, 4, ".cmd") == 0 && name.find_first_not_of("0123456789abcdef") == 64;
         const bool staleTemporary = name.compare(0, 5, ".tmp-") == 0 && entry->last_write_time(entryError) < staleBefore && !entryError;
-        if(oldFirmware || staleTemporary) {
+        if(staleTemporary) {
             fs::remove(entry->path(), entryError);
-            if(entryError) logger::debug("Resources - could not remove old firmware cache entry {}: {}", entry->path(), entryError.message());
+            if(entryError) logger::debug("Resources - could not remove stale firmware cache entry {}: {}", entry->path(), entryError.message());
         }
     }
 }
@@ -206,7 +204,7 @@ static void storeCachedFirmware(const fs::path& path, const std::vector<std::uin
     if(written && closed) {
         fs::rename(temporary, path, ec);
         if(!ec) {
-            pruneFirmwareCache(parent);
+            pruneStaleTempFiles(parent);
             return;
         }
         logger::debug("Resources - could not publish firmware cache file {}: {}", path, ec.message());
@@ -227,10 +225,9 @@ static std::vector<std::uint8_t> readUniversalFirmware() {
     }
     if(!cachePath.empty()) {
         try {
-            auto bytes = platform::readBinaryFile(cachePath, DEPTHAI_RVC2_FIRMWARE_SIZE);
+            auto bytes = platform::readRegularFileExact(cachePath, DEPTHAI_RVC2_FIRMWARE_SIZE);
             unsigned char hash[SHA256_DIGEST_LENGTH];
             if(SHA256(bytes.data(), bytes.size(), hash) && fmt::format("{:02x}", fmt::join(hash, "")) == DEPTHAI_RVC2_FIRMWARE_SHA256) {
-                pruneFirmwareCache(cachePath.parent_path());
                 logger::debug("Resources - loaded {} from disk cache", MAIN_FW_PATH);
                 return bytes;
             }
@@ -248,6 +245,15 @@ static std::vector<std::uint8_t> readUniversalFirmware() {
 }
 #endif
 
+static std::vector<std::uint8_t> readOverrideBinary(const fs::path& path, const std::string& envVar = {}) {
+    try {
+        return platform::readBinaryFile(path);
+    } catch(const std::ios_base::failure& e) {
+        throw std::runtime_error(
+            fmt::format("Could not read file at path {}{}: {}", path, envVar.empty() ? "" : fmt::format(" pointed to by {}", envVar), e.what()));
+    }
+}
+
 std::vector<std::uint8_t> Resources::getDeviceFirmware(Device::Config config, fs::path pathToMvcmd) const {
 #ifndef DEPTHAI_ENABLE_DEVICE_FW
     throw std::invalid_argument("DepthAI compiled without support for MyriadX Device FW");
@@ -264,15 +270,8 @@ std::vector<std::uint8_t> Resources::getDeviceFirmware(Device::Config config, fs
         finalFwBinaryPath = fwBinaryPath;
     }
     if(!finalFwBinaryPath.empty()) {
-        std::ifstream stream(finalFwBinaryPath, std::ios::binary);
-        if(!stream.is_open()) {
-            // Throw an error
-            // TODO(themarpe) - Unify exceptions into meaningful groups
-            throw std::runtime_error(
-                fmt::format("File at path {}{} doesn't exist.", finalFwBinaryPath, !fwBinaryPath.empty() ? " pointed to by DEPTHAI_DEVICE_BINARY" : ""));
-        }
+        finalFwBinary = readOverrideBinary(finalFwBinaryPath, !fwBinaryPath.empty() ? "DEPTHAI_DEVICE_BINARY" : "");
         logger::warn("Overriding firmware: {}", finalFwBinaryPath);
-        finalFwBinary = std::vector<std::uint8_t>(std::istreambuf_iterator<char>(stream), {});
     } else {
 #ifdef DEPTHAI_RESOURCE_COMPILED_BINARIES
 
@@ -365,14 +364,9 @@ std::vector<std::uint8_t> Resources::getBootloaderFirmware(dai::bootloader::Type
     }
     fs::path blBinaryPath = utility::getEnvAs<fs::path>(blEnvVar, "");
     if(!blBinaryPath.empty()) {
-        std::ifstream stream(blBinaryPath, std::ios::binary);
-        if(!stream.is_open()) {
-            // Throw an error
-            // TODO(themarpe) - Unify exceptions into meaningful groups
-            throw std::runtime_error(fmt::format("File at path {} pointed to by {} doesn't exist.", blBinaryPath, blEnvVar));
-        }
+        auto binary = readOverrideBinary(blBinaryPath, blEnvVar);
         logger::warn("Overriding bootloader {}: {}", blEnvVar, blBinaryPath);
-        return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(stream), {});
+        return binary;
     }
 
     switch(type) {
@@ -443,13 +437,7 @@ std::vector<std::uint8_t> Resources::getDeviceFwp(const std::string& fwPath, con
     }
 
     if(!finalFwpPath.empty()) {
-        std::ifstream stream(finalFwpPath, std::ios::binary);
-        if(!stream.is_open()) {
-            // Throw an error
-            // TODO(themarpe) - Unify exceptions into meaningful groups
-            throw std::runtime_error(fmt::format("File at path {} doesn't exist.", finalFwpPath));
-        }
-        return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(stream), {});
+        return readOverrideBinary(finalFwpPath);
     } else {
 #ifdef DEPTHAI_RESOURCE_COMPILED_BINARIES
         auto fs = cmrc::depthai::get_filesystem();

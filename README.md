@@ -426,7 +426,7 @@ The following environment variables can be set to alter default behavior of the 
 
 DepthAI stores one extracted universal RVC2 firmware binary at `<DepthAI cache root>/firmware/universal.cmd`.
 It verifies the file against the embedded firmware on each use and replaces it when a different SDK firmware version is needed.
-Successful cache access removes older versioned files and temporary writes older than 24 hours. If the cache is unavailable,
+Cache updates remove temporary writes older than 24 hours. If the cache is unavailable,
 DepthAI unpacks the embedded firmware directly. Set `DEPTHAI_LEVEL=debug` to see why a cache read or write was skipped.
 
 ## Running tests

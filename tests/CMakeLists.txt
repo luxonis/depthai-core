@@ -677,7 +677,7 @@ endif()
 if(DEPTHAI_ENABLE_DEVICE_FW AND DEPTHAI_ENABLE_DEVICE_BOOTLOADER_FW AND DEPTHAI_BINARIES_RESOURCE_COMPILE)
     dai_add_test(firmware_memory_test src/onhost_tests/utility/firmware_memory_test.cpp)
     dai_set_test_labels(firmware_memory_test onhost ci)
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")  # The device test reads RssAnon from /proc/self/status
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         dai_add_test(firmware_memory_device_test src/ondevice_tests/firmware_memory_test.cpp)
         dai_set_test_labels(firmware_memory_device_test ondevice rvc2_all ci)
     endif()
