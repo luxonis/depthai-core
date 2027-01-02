@@ -1,8 +1,7 @@
 
 {
   "name": "pybind11",
-  "version-string": "3.2.0-dev-218a429500",
-  "port-version": 1,
+  "version-string": "3.2.0-dev-84867069ea",
   "description": "Seamless operability between C++11 and Python",
   "dependencies": [
 	    {

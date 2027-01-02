@@ -16,8 +16,8 @@ namespace dai::test {
 inline bool inForkedChild = false;
 
 enum class ChildExit {
-    Normal,     // std::exit(): static destructors run, like sys.exit() after os.fork() in Python
-    Immediate,  // _exit(): like a Python multiprocessing worker
+    Normal,  // std::exit(): static destructors run, like sys.exit() after os.fork() in Python
+    Immediate,
 };
 
 // Forks a child that runs body and leaves as `how` says. Returns its wait status, or -1 if it had to be killed after

@@ -7,8 +7,6 @@ found, deviceInfo = dai.DeviceBootloader.getFirstAvailableDevice()
 if not found:
     raise RuntimeError("No available device found")
 
-deviceState = str(deviceInfo.state).replace("XLinkDeviceState.", "")
-
 with dai.DeviceBootloader(deviceInfo) as bootloader:
     version = bootloader.getVersion()
     userBootloader = bootloader.isUserBootloader()

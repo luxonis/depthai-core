@@ -1,7 +1,4 @@
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/Camera.hpp"
 #include "depthai/pipeline/node/host/Replay.hpp"
 
@@ -12,10 +9,7 @@ void bind_camera(pybind11::module& m, void* pCallstack) {
 
     auto camera = ADD_NODE(Camera);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     camera.def("getMaxWidth", &dai::node::Camera::getMaxWidth, DOC(dai, node, Camera, getMaxWidth))
         .def("getMaxHeight", &dai::node::Camera::getMaxHeight, DOC(dai, node, Camera, getMaxHeight))

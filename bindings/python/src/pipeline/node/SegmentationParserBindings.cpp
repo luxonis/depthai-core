@@ -1,7 +1,4 @@
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/SegmentationParser.hpp"
 
 void bind_segmentationparser(pybind11::module& m, void* pCallstack) {
@@ -11,10 +8,7 @@ void bind_segmentationparser(pybind11::module& m, void* pCallstack) {
     py::class_<SegmentationParserProperties> segmentationParserProperties(m, "SegmentationParserProperties", DOC(dai, SegmentationParserProperties));
     auto segmentationParser = ADD_NODE(SegmentationParser);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     segmentationParserProperties.def_readwrite("labels", &SegmentationParserProperties::labels, DOC(dai, SegmentationParserProperties, labels))
         .def_readwrite("networkOutputName", &SegmentationParserProperties::networkOutputName, DOC(dai, SegmentationParserProperties, networkOutputName))

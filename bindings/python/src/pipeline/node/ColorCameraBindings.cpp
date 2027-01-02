@@ -1,7 +1,4 @@
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/ColorCamera.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
 
@@ -19,10 +16,7 @@ void bind_colorcamera(pybind11::module& m, void* pCallstack) {
         colorCameraProperties, "WarpMeshSource", DOC(dai, ColorCameraProperties, WarpMeshSource));
     auto colorCamera = ADD_NODE(ColorCamera);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     colorCameraPropertiesSensorResolution.value("THE_1080_P", ColorCameraProperties::SensorResolution::THE_1080_P)
         .value("THE_1200_P", ColorCameraProperties::SensorResolution::THE_1200_P)

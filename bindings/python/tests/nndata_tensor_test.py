@@ -16,7 +16,6 @@ def test_nndata_tensor():
   nndata.addTensor("c", tensorC)
   nndata.addTensor("d", np.array(tensorD).astype(np.float32))
   nndata.addTensor("dd", tensorD)
-  #nndata.addTensor("e", tensorE) # This should fail
   nndata.addTensor("f", tensorB.astype(np.float16)) 
   nndata.addTensor("g", tensorA)
 

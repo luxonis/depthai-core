@@ -25,14 +25,16 @@ std::string getIPv4AddressAsString(std::uint32_t binary);
 
 bool isIPv4Address(const std::string& address);
 
-std::string selectLocalIpAddress(const std::vector<std::string>& candidates);  // First address outside 169.254.0.0/16, else the first one, else 127.0.0.1
-std::string getLocalIpAddress();                                               // IPv4 of an interface that is up, not loopback; link-local only as fallback
+std::string selectLocalIpAddress(const std::vector<std::string>& candidates);
+std::string getLocalIpAddress();
 
 std::string getOSPlatform();
 std::string getOSVersion();
 std::filesystem::path getDaiCacheDir();
 
 std::filesystem::path getTempPath();
+std::vector<std::uint8_t> readBinaryFile(const std::filesystem::path& path);
+std::vector<std::uint8_t> readRegularFileExact(const std::filesystem::path& path, std::size_t expectedSize);
 
 bool checkPathExists(const std::filesystem::path& path, bool directory = false);
 
@@ -41,10 +43,6 @@ bool checkWritePermissions(const std::filesystem::path& path);
 bool checkReadPermissions(const std::filesystem::path& path);
 
 std::filesystem::path joinPaths(const std::filesystem::path& path1, const std::filesystem::path& path2);
-
-std::filesystem::path getDirFromPath(const std::filesystem::path& path);
-
-std::vector<std::string> getFilenamesInDirectory(const std::filesystem::path& path);
 
 std::string pathToUtf8String(const std::filesystem::path& path);  // path::string() is not UTF-8 on Windows (active code page)
 
@@ -82,7 +80,7 @@ class FSLock {
 
     static std::mutex& getThreadLock(const std::filesystem::path& key) {
         static std::mutex map_mutex;
-        std::lock_guard<std::mutex> map_lock(map_mutex);  // prevents race condition when accessing thread_locks
+        std::lock_guard<std::mutex> map_lock(map_mutex);
 
         static std::unordered_map<std::string, std::mutex> thread_locks;
         return thread_locks[key.string()];
@@ -96,7 +94,7 @@ class FileLock : public FSLock {
     std::filesystem::path getLockPath(const std::filesystem::path& path) override;
     using FSLock::lock;
 
-    static std::unique_ptr<FileLock> lock(const std::filesystem::path& path, bool createIfNotExists = false);  // Throws if missing, unless createIfNotExists
+    static std::unique_ptr<FileLock> lock(const std::filesystem::path& path, bool createIfNotExists = false);
 };
 
 class FolderLock : public FSLock {

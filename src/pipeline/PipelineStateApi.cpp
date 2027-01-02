@@ -4,6 +4,19 @@
 
 namespace dai {
 
+namespace {
+
+std::shared_ptr<PipelineState> requestPipelineState(const std::shared_ptr<InputQueue>& requestQueue,
+                                                    const std::shared_ptr<MessageQueue>& stateQueue,
+                                                    const PipelineEventAggregationConfig& cfg) {
+    requestQueue->send(std::make_shared<PipelineEventAggregationConfig>(cfg));
+    auto state = stateQueue->get<PipelineState>();
+    if(!state) throw std::runtime_error("Failed to get PipelineState");
+    return state;
+}
+
+}  // namespace
+
 PipelineState NodesStateApi::summary() {
     PipelineEventAggregationConfig cfg;
     cfg.setTimestamp(std::chrono::steady_clock::now());
@@ -11,16 +24,13 @@ PipelineState NodesStateApi::summary() {
         NodeEventAggregationConfig nodeCfg;
         nodeCfg.nodeId = id;
         nodeCfg.events = false;
-        nodeCfg.inputs.emplace();   // Do not send any
-        nodeCfg.outputs.emplace();  // Do not send any
-        nodeCfg.others.emplace();   // Do not send any
+        nodeCfg.inputs.emplace();
+        nodeCfg.outputs.emplace();
+        nodeCfg.others.emplace();
         cfg.nodes.push_back(nodeCfg);
     }
 
-    pipelineStateRequest->send(std::make_shared<PipelineEventAggregationConfig>(cfg));
-    auto state = pipelineStateOut->get<PipelineState>();
-    if(!state) throw std::runtime_error("Failed to get PipelineState");
-    return *state;
+    return *requestPipelineState(pipelineStateRequest, pipelineStateOut, cfg);
 }
 PipelineState NodesStateApi::detailed() {
     PipelineEventAggregationConfig cfg;
@@ -32,10 +42,7 @@ PipelineState NodesStateApi::detailed() {
         cfg.nodes.push_back(nodeCfg);
     }
 
-    pipelineStateRequest->send(std::make_shared<PipelineEventAggregationConfig>(cfg));
-    auto state = pipelineStateOut->get<PipelineState>();
-    if(!state) throw std::runtime_error("Failed to get PipelineState");
-    return *state;
+    return *requestPipelineState(pipelineStateRequest, pipelineStateOut, cfg);
 }
 std::unordered_map<Node::Id, std::unordered_map<std::string, NodeState::OutputQueueState>> NodesStateApi::outputs() {
     PipelineEventAggregationConfig cfg;
@@ -43,15 +50,13 @@ std::unordered_map<Node::Id, std::unordered_map<std::string, NodeState::OutputQu
     for(auto id : nodeIds) {
         NodeEventAggregationConfig nodeCfg;
         nodeCfg.nodeId = id;
-        nodeCfg.inputs.emplace();  // Do not send any
-        nodeCfg.others.emplace();  // Do not send any
+        nodeCfg.inputs.emplace();
+        nodeCfg.others.emplace();
         nodeCfg.events = false;
         cfg.nodes.push_back(nodeCfg);
     }
 
-    pipelineStateRequest->send(std::make_shared<PipelineEventAggregationConfig>(cfg));
-    auto state = pipelineStateOut->get<PipelineState>();
-    if(!state) throw std::runtime_error("Failed to get PipelineState");
+    auto state = requestPipelineState(pipelineStateRequest, pipelineStateOut, cfg);
     std::unordered_map<Node::Id, std::unordered_map<std::string, NodeState::OutputQueueState>> result;
     for(auto& [nodeId, nodeState] : state->nodeStates) {
         result[nodeId] = nodeState.outputStates;
@@ -64,15 +69,13 @@ std::unordered_map<Node::Id, std::unordered_map<std::string, NodeState::InputQue
     for(auto id : nodeIds) {
         NodeEventAggregationConfig nodeCfg;
         nodeCfg.nodeId = id;
-        nodeCfg.outputs.emplace();  // Do not send any
-        nodeCfg.others.emplace();   // Do not send any
+        nodeCfg.outputs.emplace();
+        nodeCfg.others.emplace();
         nodeCfg.events = false;
         cfg.nodes.push_back(nodeCfg);
     }
 
-    pipelineStateRequest->send(std::make_shared<PipelineEventAggregationConfig>(cfg));
-    auto state = pipelineStateOut->get<PipelineState>();
-    if(!state) throw std::runtime_error("Failed to get PipelineState");
+    auto state = requestPipelineState(pipelineStateRequest, pipelineStateOut, cfg);
     std::unordered_map<Node::Id, std::unordered_map<std::string, NodeState::InputQueueState>> result;
     for(auto& [nodeId, nodeState] : state->nodeStates) {
         result[nodeId] = nodeState.inputStates;
@@ -85,15 +88,13 @@ std::unordered_map<Node::Id, std::unordered_map<std::string, NodeState::Timing>>
     for(auto id : nodeIds) {
         NodeEventAggregationConfig nodeCfg;
         nodeCfg.nodeId = id;
-        nodeCfg.inputs.emplace();   // Do not send any
-        nodeCfg.outputs.emplace();  // Do not send any
+        nodeCfg.inputs.emplace();
+        nodeCfg.outputs.emplace();
         nodeCfg.events = false;
         cfg.nodes.push_back(nodeCfg);
     }
 
-    pipelineStateRequest->send(std::make_shared<PipelineEventAggregationConfig>(cfg));
-    auto state = pipelineStateOut->get<PipelineState>();
-    if(!state) throw std::runtime_error("Failed to get PipelineState");
+    auto state = requestPipelineState(pipelineStateRequest, pipelineStateOut, cfg);
     std::unordered_map<Node::Id, std::unordered_map<std::string, NodeState::Timing>> result;
     for(auto& [nodeId, nodeState] : state->nodeStates) {
         result[nodeId] = nodeState.otherTimings;
@@ -107,14 +108,12 @@ std::unordered_map<std::string, NodeState::OutputQueueState> NodeStateApi::outpu
     NodeEventAggregationConfig nodeCfg;
     nodeCfg.nodeId = nodeId;
     nodeCfg.outputs = outputNames;
-    nodeCfg.inputs.emplace();  // Do not send any
-    nodeCfg.others.emplace();  // Do not send any
+    nodeCfg.inputs.emplace();
+    nodeCfg.others.emplace();
     nodeCfg.events = false;
     cfg.nodes.push_back(nodeCfg);
 
-    pipelineStateRequest->send(std::make_shared<PipelineEventAggregationConfig>(cfg));
-    auto state = pipelineStateOut->get<PipelineState>();
-    if(!state) throw std::runtime_error("Failed to get PipelineState");
+    auto state = requestPipelineState(pipelineStateRequest, pipelineStateOut, cfg);
     if(state->nodeStates.find(nodeId) == state->nodeStates.end()) {
         throw std::runtime_error("Node ID " + std::to_string(nodeId) + " not found in PipelineState");
     }
@@ -130,14 +129,12 @@ NodeState::OutputQueueState NodeStateApi::outputs(const std::string& outputName)
     NodeEventAggregationConfig nodeCfg;
     nodeCfg.nodeId = nodeId;
     nodeCfg.outputs = {outputName};
-    nodeCfg.inputs.emplace();  // Do not send any
-    nodeCfg.others.emplace();  // Do not send any
+    nodeCfg.inputs.emplace();
+    nodeCfg.others.emplace();
     nodeCfg.events = false;
     cfg.nodes.push_back(nodeCfg);
 
-    pipelineStateRequest->send(std::make_shared<PipelineEventAggregationConfig>(cfg));
-    auto state = pipelineStateOut->get<PipelineState>();
-    if(!state) throw std::runtime_error("Failed to get PipelineState");
+    auto state = requestPipelineState(pipelineStateRequest, pipelineStateOut, cfg);
     if(state->nodeStates.find(nodeId) == state->nodeStates.end()) {
         throw std::runtime_error("Node ID " + std::to_string(nodeId) + " not found in PipelineState");
     }
@@ -151,15 +148,13 @@ std::vector<NodeState::DurationEvent> NodeStateApi::events() {
     cfg.setTimestamp(std::chrono::steady_clock::now());
     NodeEventAggregationConfig nodeCfg;
     nodeCfg.nodeId = nodeId;
-    nodeCfg.outputs.emplace();  // Do not send any
-    nodeCfg.inputs.emplace();   // Do not send any
-    nodeCfg.others.emplace();   // Do not send any
+    nodeCfg.outputs.emplace();
+    nodeCfg.inputs.emplace();
+    nodeCfg.others.emplace();
     nodeCfg.events = true;
     cfg.nodes.push_back(nodeCfg);
 
-    pipelineStateRequest->send(std::make_shared<PipelineEventAggregationConfig>(cfg));
-    auto state = pipelineStateOut->get<PipelineState>();
-    if(!state) throw std::runtime_error("Failed to get PipelineState");
+    auto state = requestPipelineState(pipelineStateRequest, pipelineStateOut, cfg);
     if(state->nodeStates.find(nodeId) == state->nodeStates.end()) {
         throw std::runtime_error("Node ID " + std::to_string(nodeId) + " not found in PipelineState");
     }
@@ -171,14 +166,12 @@ std::unordered_map<std::string, NodeState::InputQueueState> NodeStateApi::inputs
     NodeEventAggregationConfig nodeCfg;
     nodeCfg.nodeId = nodeId;
     nodeCfg.inputs = inputNames;
-    nodeCfg.outputs.emplace();  // Do not send any
-    nodeCfg.others.emplace();   // Do not send any
+    nodeCfg.outputs.emplace();
+    nodeCfg.others.emplace();
     nodeCfg.events = false;
     cfg.nodes.push_back(nodeCfg);
 
-    pipelineStateRequest->send(std::make_shared<PipelineEventAggregationConfig>(cfg));
-    auto state = pipelineStateOut->get<PipelineState>();
-    if(!state) throw std::runtime_error("Failed to get PipelineState");
+    auto state = requestPipelineState(pipelineStateRequest, pipelineStateOut, cfg);
     if(state->nodeStates.find(nodeId) == state->nodeStates.end()) {
         throw std::runtime_error("Node ID " + std::to_string(nodeId) + " not found in PipelineState");
     }
@@ -194,14 +187,12 @@ NodeState::InputQueueState NodeStateApi::inputs(const std::string& inputName) {
     NodeEventAggregationConfig nodeCfg;
     nodeCfg.nodeId = nodeId;
     nodeCfg.inputs = {inputName};
-    nodeCfg.outputs.emplace();  // Do not send any
-    nodeCfg.others.emplace();   // Do not send any
+    nodeCfg.outputs.emplace();
+    nodeCfg.others.emplace();
     nodeCfg.events = false;
     cfg.nodes.push_back(nodeCfg);
 
-    pipelineStateRequest->send(std::make_shared<PipelineEventAggregationConfig>(cfg));
-    auto state = pipelineStateOut->get<PipelineState>();
-    if(!state) throw std::runtime_error("Failed to get PipelineState");
+    auto state = requestPipelineState(pipelineStateRequest, pipelineStateOut, cfg);
     if(state->nodeStates.find(nodeId) == state->nodeStates.end()) {
         throw std::runtime_error("Node ID " + std::to_string(nodeId) + " not found in PipelineState");
     }
@@ -216,14 +207,12 @@ std::unordered_map<std::string, NodeState::Timing> NodeStateApi::otherTimings(co
     NodeEventAggregationConfig nodeCfg;
     nodeCfg.nodeId = nodeId;
     nodeCfg.others = statNames;
-    nodeCfg.outputs.emplace();  // Do not send any
-    nodeCfg.inputs.emplace();   // Do not send any
+    nodeCfg.outputs.emplace();
+    nodeCfg.inputs.emplace();
     nodeCfg.events = false;
     cfg.nodes.push_back(nodeCfg);
 
-    pipelineStateRequest->send(std::make_shared<PipelineEventAggregationConfig>(cfg));
-    auto state = pipelineStateOut->get<PipelineState>();
-    if(!state) throw std::runtime_error("Failed to get PipelineState");
+    auto state = requestPipelineState(pipelineStateRequest, pipelineStateOut, cfg);
     if(state->nodeStates.find(nodeId) == state->nodeStates.end()) {
         throw std::runtime_error("Node ID " + std::to_string(nodeId) + " not found in PipelineState");
     }
@@ -239,14 +228,12 @@ NodeState::Timing NodeStateApi::otherTimings(const std::string& statName) {
     NodeEventAggregationConfig nodeCfg;
     nodeCfg.nodeId = nodeId;
     nodeCfg.others = {statName};
-    nodeCfg.outputs.emplace();  // Do not send any
-    nodeCfg.inputs.emplace();   // Do not send any
+    nodeCfg.outputs.emplace();
+    nodeCfg.inputs.emplace();
     nodeCfg.events = false;
     cfg.nodes.push_back(nodeCfg);
 
-    pipelineStateRequest->send(std::make_shared<PipelineEventAggregationConfig>(cfg));
-    auto state = pipelineStateOut->get<PipelineState>();
-    if(!state) throw std::runtime_error("Failed to get PipelineState");
+    auto state = requestPipelineState(pipelineStateRequest, pipelineStateOut, cfg);
     if(state->nodeStates.find(nodeId) == state->nodeStates.end()) {
         throw std::runtime_error("Node ID " + std::to_string(nodeId) + " not found in PipelineState");
     }

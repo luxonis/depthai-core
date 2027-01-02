@@ -25,4 +25,3 @@ with dai.Pipeline() as pipeline:
         print(f"{frame.getWidth()}x{frame.getHeight()} sequence {frame.getSequenceNum()}")
         if frame.getSequenceNum() >= 30:
             break
-    pipeline.stop()

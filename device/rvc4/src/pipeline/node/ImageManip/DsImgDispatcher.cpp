@@ -19,7 +19,7 @@ uint32_t toDeviceScaledownInterpolation(dai::gate::ScaledownInterpolation interp
         case dai::gate::ScaledownInterpolation::BICUBIC:
             return DAI_INTERPOLATION_BICUBIC;
     }
-    return static_cast<uint32_t>(interpolation);  // Unknown value: the vendor module rejects it
+    return static_cast<uint32_t>(interpolation);
 }
 
 uint32_t checkBytes(uint32_t bytes, const char* call) {
@@ -39,10 +39,6 @@ DsImgDispatcher::DsImgDispatcher() : handle(nullptr, &dai_device_dsimg_destroy) 
 }
 
 DsImgDispatcher::~DsImgDispatcher() = default;
-
-void DsImgDispatcher::startSession() {
-    DAI_CHECK_DEVICE(UNIT, dai_device_dsimg_start_session(handle.get()));
-}
 
 void DsImgDispatcher::RunAsync(std::shared_ptr<dai::ImgFrame> inFrame, std::shared_ptr<dai::ImgFrame> outFrame, bool useMetadata) {
     const uint32_t inMinBytes = GetInMinDsImgBytes(inFrame->getWidth(), inFrame->getHeight());
@@ -95,12 +91,7 @@ void DsImgDispatcher::firstFrameOver() {
     DAI_CHECK_DEVICE(UNIT, dai_device_dsimg_first_frame_over(handle.get()));
 }
 
-uint32_t DsImgDispatcher::Open() {  // Open, Init, Config and Close return 0 or throw: the nodes ignore the return value of Config
-    DAI_CHECK_DEVICE(UNIT, dai_device_dsimg_open(handle.get()));
-    return 0;
-}
-
-uint32_t DsImgDispatcher::Init(DsImgInit& init) {
+uint32_t DsImgDispatcher::Init(DsImgInit& init) {  // Init and Config return 0 or throw: the nodes ignore the return value of Config
     dai_device_dsimg_init_params params{};
     params.actual_fps = init.nActualFps;
     params.operational_fps = init.nOperationalFps;
@@ -110,7 +101,6 @@ uint32_t DsImgDispatcher::Init(DsImgInit& init) {
     params.min_dst_height = init.nMinDstHeight;
     params.format = dai::device::toDeviceFormat(init.colorFormat);
     DAI_CHECK_DEVICE(UNIT, dai_device_dsimg_init(handle.get(), &params));
-    initColorFormat = init.colorFormat;
     return 0;
 }
 
@@ -121,29 +111,10 @@ uint32_t DsImgDispatcher::Config(DsImgConfig& c) {
     return 0;
 }
 
-uint32_t DsImgDispatcher::Close() {
-    DAI_CHECK_DEVICE(UNIT, dai_device_dsimg_close(handle.get()));
-    return 0;
-}
-
 uint32_t DsImgDispatcher::GetInMinDsImgBytes(int width, int height) {
     return checkBytes(dai_device_dsimg_in_min_bytes(handle.get(), width, height), "dai_device_dsimg_in_min_bytes");
 }
 
 uint32_t DsImgDispatcher::GetOutMinDsImgBytes(int width, int height) {
     return checkBytes(dai_device_dsimg_out_min_bytes(handle.get(), width, height), "dai_device_dsimg_out_min_bytes");
-}
-
-void DsImgDispatcher::PrintFrameInfo(int width, int height, spdlog::logger& logger) {
-    dai_device_image_info info{};
-    DAI_CHECK_DEVICE(UNIT, dai_device_dsimg_image_info(handle.get(), width, height, &info));
-    logger.debug("DS_IMG: Input image expected propr: format={} width={} height={} size={} plane={} stride={} aligned size={} colorFormat={}",
-                 info.driver_format,
-                 info.width,
-                 info.height,
-                 info.total_size,
-                 info.planes,
-                 info.stride,
-                 info.aligned_size,
-                 (int)initColorFormat);
 }

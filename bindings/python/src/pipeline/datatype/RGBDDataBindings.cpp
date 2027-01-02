@@ -1,22 +1,13 @@
 
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/RGBDData.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_rgbddata(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
     py::class_<RGBDData, Py<RGBDData>, Buffer, ProtoSerializable, py::smart_holder> rgbdData(m, "RGBDData", DOC(dai, RGBDData));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     rgbdData.def(py::init<>())
         .def("__repr__", &RGBDData::str)

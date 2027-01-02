@@ -27,10 +27,10 @@ std::map<std::string, std::vector<uint8_t>> readRuntimeLibraries(const std::file
     std::unordered_set<std::string> found;
     struct archive_entry* entry = nullptr;
     int status = ARCHIVE_OK;
-    while((status = archive_read_next_header(archive.getA(), &entry)) == ARCHIVE_OK || status == ARCHIVE_WARN) {  // ARCHIVE_WARN: a usable header
-        const char* entryPath = archive_entry_pathname_utf8(entry);                                               // config.json declares UTF-8 paths
-        if(entryPath == nullptr) entryPath = archive_entry_pathname(entry);                                       // A name that does not convert to UTF-8
-        if(entryPath == nullptr) continue;                                                                        // A missing library is reported below
+    while((status = archive_read_next_header(archive.getA(), &entry)) == ARCHIVE_OK || status == ARCHIVE_WARN) {
+        const char* entryPath = archive_entry_pathname_utf8(entry);
+        if(entryPath == nullptr) entryPath = archive_entry_pathname(entry);  // A name that does not convert to UTF-8
+        if(entryPath == nullptr) continue;
         const std::string path = entryPath;
         const auto library = libraries.find(path);
         if(library == libraries.end()) continue;
@@ -79,7 +79,7 @@ NNArchive::NNArchive(const std::filesystem::path& archivePath, NNArchiveOptions 
             break;
     }
 
-    const auto& dependencies = getConfig<nn_archive::v1::Config>().model.runtimeDependencies;  // Any model type; NeuralNetwork requires a DLC
+    const auto& dependencies = getConfig<nn_archive::v1::Config>().model.runtimeDependencies;
     if(dependencies) *runtimeLibraries = readRuntimeLibraries(archivePath, archiveOptions.compression(), *dependencies);
 }
 

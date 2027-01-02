@@ -1,18 +1,12 @@
-#include <memory>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/GPUStereoConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_gpustereoconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
     py::class_<GPUStereoConfig, Py<GPUStereoConfig>, Buffer, py::smart_holder> gpuStereoConfig(m, "GPUStereoConfig", DOC(dai, GPUStereoConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     gpuStereoConfig.def(py::init<>())
         .def("__repr__", &GPUStereoConfig::str)

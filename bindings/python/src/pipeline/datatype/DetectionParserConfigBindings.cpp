@@ -1,8 +1,5 @@
-#include <memory>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/DetectionParserConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_detectionparserconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -10,10 +7,7 @@ void bind_detectionparserconfig(pybind11::module& m, void* pCallstack) {
     py::class_<DetectionParserConfig, Py<DetectionParserConfig>, Buffer, py::smart_holder> detectionParserConfig(
         m, "DetectionParserConfig", DOC(dai, DetectionParserConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     detectionParserConfig.def(py::init<>())
         .def("__repr__", &DetectionParserConfig::str)

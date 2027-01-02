@@ -1,12 +1,5 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/TrackedFeatures.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_trackedfeatures(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -14,10 +7,7 @@ void bind_trackedfeatures(pybind11::module& m, void* pCallstack) {
     py::class_<TrackedFeature> trackedFeature(m, "TrackedFeature", DOC(dai, TrackedFeature));
     py::class_<TrackedFeatures, Py<TrackedFeatures>, Buffer, py::smart_holder> trackedFeatures(m, "TrackedFeatures", DOC(dai, TrackedFeatures));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     trackedFeature.def(py::init<>())
         .def_readwrite("position", &TrackedFeature::position, DOC(dai, TrackedFeature, position))

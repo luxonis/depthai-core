@@ -45,11 +45,7 @@ using VendorTagDescriptor = android::hardware::camera::common::V1_0::helper::Ven
 
 extern dai::EepromData getCalibration();
 
-#ifdef ENALBE_DEBUG
-    #define DEBUG(...) fprintf(stderr, ##__VA_ARGS__)
-#else
-    #define DEBUG(...)
-#endif
+#define DEBUG(...)
 
 namespace {
 
@@ -102,7 +98,7 @@ void deleteAt24Device(int bus, uint16_t address) {  // A bound at24 driver block
 
 struct SocketEepromsFromCamx {  // What CamX passed to lux_sc_client_eeprom_sensor_select; it runs while CameraSingleton initializes
     std::mutex mtx;
-    bool called = false;  // Only a CamX that reads the socket EEPROMs of the device tree calls it
+    bool called = false;
     std::set<uint32_t> csisWithEeprom;
 };
 
@@ -130,7 +126,7 @@ I2cEepromProbe probeI2cEeprom(int bus, uint16_t address) {
     return readErrno == ETIMEDOUT ? I2cEepromProbe::TimedOut : I2cEepromProbe::NoAnswer;  // A bus without a pull-up stalls ~3 s per address
 }
 
-std::optional<uint16_t> findCbaEepromAddress(int bus, bool& timedOut) {  // Sets timedOut, and gives up, if the bus stalls instead of answering
+std::optional<uint16_t> findCbaEepromAddress(int bus, bool& timedOut) {
     for(const auto address : CameraSingleton::CBA_EEPROM_ADDRESSES) {
         deleteAt24Device(bus, address);
         switch(probeI2cEeprom(bus, address)) {
@@ -471,7 +467,7 @@ void CameraSingleton::checkCcmEepromBuses() {
             }
         }
     } catch(const std::exception& ex) {
-        DAI_ERROR("CCM EEPROM bus check failed: {}", ex.what());  // Optional EEPROM access must not prevent camera use
+        DAI_ERROR("CCM EEPROM bus check failed: {}", ex.what());
     }
 }
 

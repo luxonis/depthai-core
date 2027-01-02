@@ -1,13 +1,6 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/common/Point2f.hpp"
 #include "depthai/pipeline/datatype/ImageManipConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_imagemanipconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -15,10 +8,7 @@ void bind_imagemanipconfig(pybind11::module& m, void* pCallstack) {
     py::class_<ImageManipConfig, Py<ImageManipConfig>, Buffer, py::smart_holder> imageManipConfig(m, "ImageManipConfig", DOC(dai, ImageManipConfig));
     py::enum_<ImageManipConfig::ResizeMode> resizeMode(imageManipConfig, "ResizeMode");
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     resizeMode.value("NONE", ImageManipConfig::ResizeMode::NONE)
         .value("LETTERBOX", ImageManipConfig::ResizeMode::LETTERBOX)
@@ -48,10 +38,13 @@ void bind_imagemanipconfig(pybind11::module& m, void* pCallstack) {
              py::arg("normalizedCoords") = false,
              DOC(dai, ImageManipConfig, addCropRotatedRect))
         .def(
-            "addScale", [](ImageManipConfig& self, float scale) { return self.addScale(scale); }, py::arg("scale"), DOC(dai, ImageManipConfig, addScale))
+            "addScale",
+            [](ImageManipConfig& self, float scale) -> ImageManipConfig& { return self.addScale(scale); },
+            py::arg("scale"),
+            DOC(dai, ImageManipConfig, addScale))
         .def(
             "addScale",
-            [](ImageManipConfig& self, float scaleX, float scaleY) { return self.addScale(scaleX, scaleY); },
+            [](ImageManipConfig& self, float scaleX, float scaleY) -> ImageManipConfig& { return self.addScale(scaleX, scaleY); },
             py::arg("scaleX"),
             py::arg("scaleY"),
             DOC(dai, ImageManipConfig, addScale))
@@ -102,9 +95,5 @@ void bind_imagemanipconfig(pybind11::module& m, void* pCallstack) {
         .def("getBackgroundColor", &ImageManipConfig::getBackgroundColor, DOC(dai, ImageManipConfig, getBackgroundColor))
         .def("getFrameType", &ImageManipConfig::getFrameType, DOC(dai, ImageManipConfig, getFrameType))
         .def("setUndistort", &ImageManipConfig::setUndistort, py::arg("undistort"), DOC(dai, ImageManipConfig, setUndistort))
-        .def("getUndistort", &ImageManipConfig::getUndistort, DOC(dai, ImageManipConfig, getUndistort))
-        .def("setColormap",
-             static_cast<ImageManipConfig& (ImageManipConfig::*)(Colormap)>(&ImageManipConfig::setColormap),
-             py::arg("colormap"),
-             DOC(dai, ImageManipConfig, setColormap));
+        .def("getUndistort", &ImageManipConfig::getUndistort, DOC(dai, ImageManipConfig, getUndistort));
 }

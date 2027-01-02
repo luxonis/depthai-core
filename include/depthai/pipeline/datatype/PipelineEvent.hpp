@@ -31,11 +31,11 @@ class PipelineEvent : public Buffer {
     virtual ~PipelineEvent();
 
     int64_t nodeId = -1;
-    Status status = Status::SUCCESS;  // Used for input status reporting (if it is blocked)
+    Status status = Status::SUCCESS;
     std::optional<uint32_t> queueSize;
     Interval interval = Interval::NONE;
     Type type = Type::CUSTOM;
-    std::string source;  // e.g., input/output/custom event name - used in conjunction with type to identify the event
+    std::string source;
 
     void serialize(std::vector<std::uint8_t>& metadata, DatatypeEnum& datatype) const override;
 

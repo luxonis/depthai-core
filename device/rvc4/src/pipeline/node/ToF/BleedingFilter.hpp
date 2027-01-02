@@ -3,7 +3,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <opencv2/core/mat.hpp>
+
+#include "imgproc/Image.hpp"
 
 namespace dai {
 namespace gate {
@@ -39,8 +40,7 @@ class BleedingFilter {  // One instance per ToF node; use it only on the thread 
     std::array<double, 256> weight{};
     std::array<double, 2 * depthBins - 1> affinity{};
     double meanWeight = 0;
-    cv::Mat exterior;
-    cv::Mat smoothed;
+    imgproc::Image exterior;
 };
 
 }  // namespace gate

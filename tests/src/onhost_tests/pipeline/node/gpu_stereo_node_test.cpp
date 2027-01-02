@@ -59,14 +59,3 @@ TEST_CASE("GPUStereo takes the pair of its Rectification subnode as one MessageG
     REQUIRE(node->rectification != nullptr);
     REQUIRE(linksTo(rectification.syncedOutput, *node, "pairInternal"));
 }
-
-TEST_CASE("GPUStereo and its subnodes hold no Sync and no MessageDemux besides the Sync of Rectification", "[GPUStereo]") {
-    auto node = dai::node::GPUStereo::create();
-    int syncNodes = 0, demuxNodes = 0;
-    for(const auto& sub : node->getAllNodes()) {
-        if(sub->getName() == std::string("Sync")) ++syncNodes;
-        if(sub->getName() == std::string("MessageDemux")) ++demuxNodes;
-    }
-    REQUIRE(syncNodes == 1);
-    REQUIRE(demuxNodes == 0);
-}

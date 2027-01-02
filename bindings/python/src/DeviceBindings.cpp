@@ -1,10 +1,6 @@
 #include "DeviceBindings.hpp"
 
 #include <hedley/hedley.h>
-#include <pybind11/chrono.h>
-#include <pybind11/detail/common.h>
-#include <pybind11/numpy.h>
-#include <pybind11/pytypes.h>
 #include <pybind11/stl_bind.h>
 
 #include <filesystem>
@@ -17,7 +13,6 @@
 #include "depthai/utility/CompilerWarnings.hpp"
 #include "depthai/utility/ReplayCache.hpp"
 #include "depthai/xlink/XLinkConnection.hpp"
-#include "pybind11_json/pybind11_json.hpp"
 
 PYBIND11_MAKE_OPAQUE(std::unordered_map<std::int8_t, dai::BoardConfig::GPIO>);
 PYBIND11_MAKE_OPAQUE(std::unordered_map<std::int8_t, dai::BoardConfig::UART>);
@@ -75,27 +70,20 @@ static void bindConstructors(ARG& arg) {
              }),
              py::arg("deviceInfo"),
              DOC(dai, DeviceBase, DeviceBase, 7))
-        .def(py::init([](const DeviceInfo& deviceInfo, UsbSpeed maxUsbSpeed) {
-                 py::gil_scoped_release release;
-                 return std::make_unique<D>(deviceInfo, maxUsbSpeed);
-             }),
-             py::arg("deviceInfo"),
-             py::arg("maxUsbSpeed"),
-             DOC(dai, DeviceBase, DeviceBase, 8))
 
         .def(py::init([](std::string nameOrDeviceId) {
                  py::gil_scoped_release release;
                  return std::make_unique<D>(std::move(nameOrDeviceId));
              }),
              py::arg("nameOrDeviceId"),
-             DOC(dai, DeviceBase, DeviceBase, 9))
+             DOC(dai, DeviceBase, DeviceBase, 8))
         .def(py::init([](std::string nameOrDeviceId, UsbSpeed maxUsbSpeed) {
                  py::gil_scoped_release release;
                  return std::make_unique<D>(std::move(nameOrDeviceId), maxUsbSpeed);
              }),
              py::arg("nameOrDeviceId"),
              py::arg("maxUsbSpeed"),
-             DOC(dai, DeviceBase, DeviceBase, 10));
+             DOC(dai, DeviceBase, DeviceBase, 9));
 }
 
 void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
@@ -141,10 +129,7 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
 
     auto eepromError = py::register_exception<EepromError>(m, "EepromError", PyExc_RuntimeError);  // pybind11 cannot bind exception classes with fields
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
     replaySourceLocation.value("HOST", ReplaySourceLocation::HOST, DOC(dai, ReplaySourceLocation, HOST))
         .value("DEVICE", ReplaySourceLocation::DEVICE, DOC(dai, ReplaySourceLocation, DEVICE));
     replayDecodeMode.value("STREAM", ReplayDecodeMode::STREAM, DOC(dai, ReplayDecodeMode, STREAM))
@@ -538,7 +523,7 @@ void DeviceBindings::bind(pybind11::module& m, void* pCallstack) {
             },
             DOC(dai, DeviceBase, isPipelineRunning))
 
-        .def("setLogOutputLevel", &DeviceBase::setLogOutputLevel, py::arg("level"), DOC(dai, DeviceBase, setLogOutputLevel))  // No RPC, so no GIL release
+        .def("setLogOutputLevel", &DeviceBase::setLogOutputLevel, py::arg("level"), DOC(dai, DeviceBase, setLogOutputLevel))
         .def("getLogOutputLevel", &DeviceBase::getLogOutputLevel, DOC(dai, DeviceBase, getLogOutputLevel))
 
         .def(

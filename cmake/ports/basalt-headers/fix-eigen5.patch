@@ -1,0 +1,13 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index ca36449..0ab16d3 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -78,7 +78,7 @@ function(report_dependency_location DEP_NAME DEP_TARGET)
+ endfunction()
+ 
+ 
+-find_package(Eigen3 3.4 REQUIRED)
++find_package(Eigen3 REQUIRED)
+ 
+ report_dependency_location(Eigen3 Eigen3::Eigen)
+ 

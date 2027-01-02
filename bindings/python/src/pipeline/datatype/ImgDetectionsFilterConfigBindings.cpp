@@ -6,10 +6,7 @@ void bind_imgdetectionsfilterconfig(pybind11::module& m, void* pCallstack) {
     py::class_<ImgDetectionsFilterConfig, Py<ImgDetectionsFilterConfig>, Buffer, py::smart_holder> config(
         m, "ImgDetectionsFilterConfig", DOC(dai, ImgDetectionsFilterConfig));
     py::enum_<ImgDetectionsFilterConfig::OverlapMode> overlap(config, "OverlapMode", DOC(dai, ImgDetectionsFilterConfig, OverlapMode));
-    Callstack* callstack = static_cast<Callstack*>(pCallstack);
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
     overlap.value("OFF", ImgDetectionsFilterConfig::OverlapMode::OFF)
         .value("NMS", ImgDetectionsFilterConfig::OverlapMode::NMS)
         .value("AVERAGE", ImgDetectionsFilterConfig::OverlapMode::AVERAGE);

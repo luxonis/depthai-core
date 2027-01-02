@@ -2,11 +2,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <limits>
 #include <memory>
-#include <sstream>
+#include <random>
 #include <stdexcept>
 
 #if defined(_WIN32) || defined(__USE_W32_SOCKETS)
@@ -36,6 +39,7 @@
 #endif
 
 #ifndef _WIN32
+    #include <fcntl.h>
     #include <sys/stat.h>
     #include <unistd.h>
 #endif
@@ -83,9 +87,9 @@ uint32_t getIPv4AddressAsBinary(const std::string& address) {
 
 #if defined(_WIN32) || defined(__USE_W32_SOCKETS)
     #if(_WIN32_WINNT <= 0x0501)
-    binary = inet_addr(address.c_str());  // for XP
+    binary = inet_addr(address.c_str());
     #else
-    inet_pton(AF_INET, address.c_str(), &binary);  // for Vista or higher
+    inet_pton(AF_INET, address.c_str(), &binary);
     #endif
 #else
     inet_pton(AF_INET, address.c_str(), &binary);
@@ -305,27 +309,115 @@ void setThreadName(JoiningThread& thread, const std::string& name) {
     auto handle = thread.native_handle();
     pthread_setname_np(handle, name.c_str());
 #else
-    (void)thread;  // unused
-    (void)name;    // unused
+    (void)thread;
+    (void)name;
 #endif
     return;
 }
 
 std::filesystem::path getTempPath() {
 #if defined(_WIN32) || defined(__USE_W32_SOCKETS)
-    auto basePath = std::filesystem::temp_directory_path() / L"depthai_XXXXXX";
-    auto baseStr = basePath.wstring();
-    if(_wmktemp_s(baseStr.data(), baseStr.size() + 1) != 0 || !std::filesystem::create_directories(baseStr)) {
-        throw std::runtime_error("Failed to create a unique temporary directory");
-    }
-    return std::filesystem::path(baseStr);
+    std::random_device random;  // Not _wmktemp_s: it has only 26 names for each thread
+    std::filesystem::path path;
+    do {
+        path = std::filesystem::temp_directory_path() / ("depthai_" + std::to_string(random()));
+    } while(!std::filesystem::create_directory(path));
+    return path;
 #else
     char tmpTemplate[] = "/tmp/depthai_XXXXXX";
-    char* tmpName = mkdtemp(tmpTemplate);  // mkdtemp creates the directory automatically
+    char* tmpName = mkdtemp(tmpTemplate);
     if(tmpName == nullptr) {
         throw std::runtime_error("Failed to create a unique temporary directory");
     }
     return std::filesystem::path(std::string(tmpName) + '/');
+#endif
+}
+
+std::vector<std::uint8_t> readBinaryFile(const std::filesystem::path& path) {
+    const auto fail = [&path](const std::string& reason) { return std::ios_base::failure(pathToUtf8String(path) + ": " + reason); };
+    std::error_code ec;
+    if(std::filesystem::is_directory(path, ec)) throw fail("is a directory");
+    std::ifstream input(path, std::ios::binary);
+    if(!input) throw fail("could not open binary file");
+    const auto size = std::filesystem::file_size(path, ec);
+    if(!ec && size > 0) {
+        std::vector<std::uint8_t> bytes;
+        if(size > bytes.max_size() || size > static_cast<std::uintmax_t>(std::numeric_limits<std::streamsize>::max())) {
+            throw fail("file too large");
+        }
+        bytes.resize(static_cast<std::size_t>(size));
+        if(!input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) {
+            throw fail("could not read binary file");
+        }
+        return bytes;
+    }
+    std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    if(input.bad()) throw fail("could not read binary file");
+    return bytes;
+}
+
+std::vector<std::uint8_t> readRegularFileExact(const std::filesystem::path& path, std::size_t expectedSize) {
+    const auto fail = [&path](const std::string& reason) { return std::ios_base::failure(pathToUtf8String(path) + ": " + reason); };
+    const auto readExact = [&](auto readChunk) {
+        std::vector<std::uint8_t> bytes;
+        if(expectedSize > bytes.max_size()) throw fail("unexpected file size");
+        bytes.resize(expectedSize);
+        std::size_t totalRead = 0;
+        while(totalRead < expectedSize) {
+            const std::size_t n = readChunk(bytes.data() + totalRead, expectedSize - totalRead);
+            if(n == 0) throw fail("could not read the expected bytes");
+            totalRead += n;
+        }
+        std::uint8_t extra = 0;
+        if(readChunk(&extra, 1) != 0) throw fail("could not read the expected bytes");
+        return bytes;
+    };
+#if defined(_WIN32) || defined(__USE_W32_SOCKETS)
+    const HANDLE handle = CreateFileW(
+        path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if(handle == INVALID_HANDLE_VALUE) {
+        throw fail(std::error_code(static_cast<int>(GetLastError()), std::system_category()).message());
+    }
+    const auto closeHandle = [](HANDLE h) { CloseHandle(h); };
+    std::unique_ptr<void, decltype(closeHandle)> guard(handle, closeHandle);
+    BY_HANDLE_FILE_INFORMATION attributes{};
+    LARGE_INTEGER fileSize{};
+    if(GetFileType(handle) != FILE_TYPE_DISK || !GetFileInformationByHandle(handle, &attributes)
+       || (attributes.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) {
+        throw fail("could not verify a regular file");
+    }
+    if(!GetFileSizeEx(handle, &fileSize) || fileSize.QuadPart < 0 || static_cast<std::uintmax_t>(fileSize.QuadPart) != expectedSize) {
+        throw fail("unexpected file size");
+    }
+    return readExact([&](std::uint8_t* dst, std::size_t count) -> std::size_t {
+        const DWORD chunk = count > std::numeric_limits<DWORD>::max() ? std::numeric_limits<DWORD>::max() : static_cast<DWORD>(count);
+        DWORD n = 0;
+        if(!ReadFile(handle, dst, chunk, &n, nullptr)) throw fail("could not read the expected bytes");
+        return n;
+    });
+#else
+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+    if(fd == -1) throw fail(std::error_code(errno, std::generic_category()).message());
+    struct FdGuard {
+        int fd;
+        explicit FdGuard(int value) : fd(value) {}
+        FdGuard(const FdGuard&) = delete;
+        FdGuard& operator=(const FdGuard&) = delete;
+        ~FdGuard() {
+            close(fd);
+        }
+    } guard(fd);
+    struct stat info {};
+    if(fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) throw fail("could not verify a regular file");
+    if(info.st_size < 0 || static_cast<std::uintmax_t>(info.st_size) != expectedSize) throw fail("unexpected file size");
+    return readExact([&](std::uint8_t* dst, std::size_t count) -> std::size_t {
+        ssize_t n = 0;
+        do {
+            n = read(fd, dst, count);
+        } while(n < 0 && errno == EINTR);
+        if(n < 0) throw fail("could not read the expected bytes");
+        return static_cast<std::size_t>(n);
+    });
 #endif
 }
 
@@ -343,13 +435,7 @@ bool checkWritePermissions(const std::filesystem::path& path) {
         std::string uniqueName = std::to_string(std::time(nullptr)) + "_random_name";
         std::filesystem::path probe = path / uniqueName;
 
-        HANDLE h = CreateFileW(probe.c_str(),
-                               GENERIC_WRITE,
-                               0,
-                               nullptr,
-                               CREATE_NEW,  // will fail if it already exists
-                               FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE,
-                               nullptr);
+        HANDLE h = CreateFileW(probe.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
 
         if(h == INVALID_HANDLE_VALUE) {
             return false;
@@ -407,7 +493,7 @@ void FSLock::lock() {
 #ifdef _WIN32
     handle = CreateFileW(lockPath.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if(handle == INVALID_HANDLE_VALUE) {
-        threadLock.unlock();  // Release thread lock if file lock fails
+        threadLock.unlock();
         throw std::runtime_error("Failed to open file: " + lockPath.string());
     }
 
@@ -415,14 +501,14 @@ void FSLock::lock() {
     if(!LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &overlapped)) {
         CloseHandle(handle);
         handle = INVALID_HANDLE_VALUE;
-        threadLock.unlock();  // Release thread lock if file lock fails
+        threadLock.unlock();
         throw std::runtime_error("Failed to acquire lock on file: " + lockPath.string());
     }
 
 #else
     fd = open(lockPath.c_str(), O_RDWR | O_CREAT, 0666);
     if(fd == -1) {
-        threadLock.unlock();  // Release thread lock if file lock fails
+        threadLock.unlock();
         throw std::runtime_error("Failed to open file: " + lockPath.string());
     }
 
@@ -434,7 +520,7 @@ void FSLock::lock() {
     if(fcntl(fd, F_SETLKW, &fl) == -1) {
         close(fd);
         fd = -1;
-        threadLock.unlock();  // Release thread lock if file lock fails
+        threadLock.unlock();
         throw std::runtime_error("Failed to acquire lock on file: " + lockPath.string());
     }
 #endif
@@ -464,7 +550,7 @@ void FSLock::unlock() {
 #endif
 
     isLocked = false;
-    threadLock.unlock();  // Release the thread lock after file lock is released
+    threadLock.unlock();
 }
 
 bool FSLock::holding() const {
@@ -508,23 +594,6 @@ std::unique_ptr<FolderLock> FolderLock::lock(const std::filesystem::path& path) 
 
 std::filesystem::path joinPaths(const std::filesystem::path& p1, const std::filesystem::path& p2) {
     return p1 / p2;
-}
-
-std::filesystem::path getDirFromPath(const std::filesystem::path& path) {
-    return std::filesystem::path(std::filesystem::absolute(path).parent_path());
-}
-
-std::vector<std::string> getFilenamesInDirectory(const std::filesystem::path& path) {
-    std::vector<std::string> filenames;
-    if(!std::filesystem::exists(path) || !std::filesystem::is_directory(path)) {
-        throw std::runtime_error("Path does not exist or is not a directory: " + path.string());
-    }
-    for(const auto& entry : std::filesystem::directory_iterator(path)) {
-        if(entry.is_regular_file()) {
-            filenames.push_back(entry.path().filename().string());
-        }
-    }
-    return filenames;
 }
 
 std::string pathToUtf8String(const std::filesystem::path& path) {

@@ -9,6 +9,7 @@
 #include <hardware/camera.h>
 #include <hardware/camera3.h>
 #include <hardware/camera_common.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 
@@ -24,11 +25,7 @@ using namespace android;
 using CameraMetadata = android::hardware::camera::common::V1_0::helper::CameraMetadata;
 using VendorTagDescriptor = android::hardware::camera::common::V1_0::helper::VendorTagDescriptor;
 
-#ifdef ENALBE_DEBUG
-    #define DEBUG(...) fprintf(stderr, ##__VA_ARGS__)
-#else
-    #define DEBUG(...)
-#endif
+#define DEBUG(...)
 
 #define MEMORY_PATH "/dev/dma_heap/qcom,system"
 int gbm_fd_ = -1;
@@ -200,6 +197,17 @@ CameraPool::CameraPool(std::optional<int> numFramesPoolOutputs, std::optional<in
     }
 }
 
+CameraPool::~CameraPool() {
+    std::lock_guard lock(bufferPoolLock);
+    for(auto& buf : bufferPool) {
+        if(buf.cachedMapping != nullptr) {
+            munmap(buf.cachedMapping, buf.cachedMappingSize);
+            buf.cachedMapping = nullptr;
+            buf.cachedMappingSize = 0;
+        }
+    }
+}
+
 void CameraPool::getUsedResources(camera3_stream_t* stream, int& curFrames, size_t& curSize, size_t& oneSize) {
     curFrames = 0;
     curSize = 0;
@@ -291,6 +299,32 @@ struct gbm_bo* CameraPool::getBo(const camera3_stream_buffer_t* buffer) {
         }
     }
     DAI_CHECK_IN(false);
+}
+
+void* CameraPool::getMappedAddress(const camera3_stream_buffer_t* buffer, std::size_t size) {
+    if(buffer == nullptr || size == 0U) {
+        return nullptr;
+    }
+    std::lock_guard lock(bufferPoolLock);
+    for(auto& buf : bufferPool) {
+        if(buffer->stream == buf.buffer.stream && buf.buffer.buffer == buffer->buffer) {
+            if(buf.cachedMapping != nullptr) {
+                return size <= buf.cachedMappingSize ? buf.cachedMapping : nullptr;
+            }
+            const auto* privHnd = (buf.buffer.buffer != nullptr) ? static_cast<const private_handle_t*>(*buf.buffer.buffer) : nullptr;
+            if(privHnd == nullptr || privHnd->fd < 0 || privHnd->size <= 0 || size > static_cast<std::size_t>(privHnd->size)) {
+                return nullptr;
+            }
+            void* mapped = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, privHnd->fd, 0);
+            if(mapped == MAP_FAILED) {
+                return nullptr;
+            }
+            buf.cachedMapping = mapped;
+            buf.cachedMappingSize = size;
+            return buf.cachedMapping;
+        }
+    }
+    return nullptr;
 }
 
 size_t CameraPool::getCurrentReservedBuffers() {

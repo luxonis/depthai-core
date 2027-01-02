@@ -34,10 +34,7 @@ void bind_imagefilters(py::module& m, void* pCallstack) {
     auto imageFilters = ADD_NODE(ImageFilters);
     auto depthConfidenceFilter = ADD_NODE(ToFDepthConfidenceFilter);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
     depthConfidenceFilterProperties.def(py::init<>());
 
     depthConfidenceFilterProperties.def_readwrite(

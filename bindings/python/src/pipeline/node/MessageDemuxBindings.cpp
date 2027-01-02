@@ -1,7 +1,4 @@
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/MessageDemux.hpp"
 #include "depthai/properties/MessageDemuxProperties.hpp"
 
@@ -12,10 +9,7 @@ void bind_messagedemux(pybind11::module& m, void* pCallstack) {
     py::class_<MessageDemuxProperties> messageDemuxProperties(m, "MessageDemuxProperties", DOC(dai, MessageDemuxProperties));
     auto messageDemux = ADD_NODE(MessageDemux);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     messageDemuxProperties.def_readwrite("processor", &MessageDemuxProperties::processor, DOC(dai, MessageDemuxProperties, processor));
 

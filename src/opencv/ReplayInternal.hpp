@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
@@ -46,6 +47,7 @@ void checkPlaneLayout(const ImgFrame& frame, const std::string& name = {});
 std::filesystem::path resolveArchiveEntry(const std::filesystem::path& root, const std::string& entry, bool metadataOnly);
 
 std::shared_ptr<ImgFrame> probeDaiHeader(const std::filesystem::path& path);
+std::pair<int, int> imageFileSize(const std::filesystem::path& path);
 
 class FrameReader {
    public:

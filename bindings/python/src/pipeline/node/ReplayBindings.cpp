@@ -1,6 +1,3 @@
-#include <pybind11/stl.h>
-#include <pybind11/stl/filesystem.h>
-
 #include "Common.hpp"
 #include "depthai/pipeline/node/host/Replay.hpp"
 
@@ -11,10 +8,7 @@ void bind_replay(pybind11::module& m, void* pCallstack) {
     auto replayVideo = ADD_NODE(ReplayVideo);
     auto replayMessage = ADD_NODE(ReplayMetadataOnly);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
     replayVideo.def_readonly("out", &ReplayVideo::out, DOC(dai, node, ReplayVideo, out))
         .def("setReplayMetadataFile", &ReplayVideo::setReplayMetadataFile, py::arg("replayFile"), DOC(dai, node, ReplayVideo, setReplayMetadataFile))
         .def("setReplayVideoFile", &ReplayVideo::setReplayVideoFile, py::arg("replayVideoFile"), DOC(dai, node, ReplayVideo, setReplayVideoFile))

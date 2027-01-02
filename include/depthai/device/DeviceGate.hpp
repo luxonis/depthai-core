@@ -39,7 +39,7 @@ class DeviceGate {
 
     std::string getLastError() const;
 
-    void waitForSessionEnd();  // At most 30 s
+    void waitForSessionEnd();
 
     std::optional<CrashDump> getCrashDump();
 

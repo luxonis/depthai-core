@@ -1,5 +1,3 @@
-#include <pybind11/stl.h>
-
 #include "depthai/beta/node/EmbeddingsParser.hpp"
 #include "pipeline/node/Common.hpp"
 
@@ -9,10 +7,7 @@ void bind_beta_embeddingsparser(pybind11::module& m, void* pCallstack) {
 
     auto embeddingsParser = ADD_BETA_NODE_DERIVED(EmbeddingsParser, dai::DeviceNode);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     embeddingsParser.def_readonly("input", &EmbeddingsParser::input, DOC(dai, beta, node, EmbeddingsParser, input))
         .def_readonly("out", &EmbeddingsParser::out, DOC(dai, beta, node, EmbeddingsParser, out))
@@ -32,6 +27,6 @@ void bind_beta_embeddingsparser(pybind11::module& m, void* pCallstack) {
         .def(
             "setOutputLayerName", &EmbeddingsParser::setOutputLayerName, py::arg("outputLayerName"), DOC(dai, beta, node, EmbeddingsParser, setOutputLayerName))
         .def("getOutputLayerName", &EmbeddingsParser::getOutputLayerName, DOC(dai, beta, node, EmbeddingsParser, getOutputLayerName))
-        .def("setRunOnHost", &EmbeddingsParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, EmbeddingsParser, setRunOnHost))
-        .def("runOnHost", &EmbeddingsParser::runOnHost, DOC(dai, beta, node, EmbeddingsParser, runOnHost));
+        .def("setRunOnHost", &EmbeddingsParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &EmbeddingsParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 }

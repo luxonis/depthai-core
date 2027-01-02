@@ -95,5 +95,4 @@ with dai.Pipeline() as pipeline:
             configQueue.send(config)
             print(f"Confidence: {config.confidenceThreshold:.2f}, IoU: {config.iouThreshold:.2f}")
         if key == ord("q"):
-            pipeline.stop()
             break

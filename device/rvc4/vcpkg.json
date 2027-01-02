@@ -4,6 +4,7 @@
         "cpp-httplib",
         "eigen3",
         "libpng",
+        "libjpeg-turbo",
         "tiff",
         "yaml-cpp",
         "nlohmann-json",
@@ -15,7 +16,6 @@
         "fp16",
         "mp4v2",
         "libnop",
-        "neargye-semver",
         "pybind11",
         "backward-cpp",
         "apriltag",
@@ -25,18 +25,11 @@
         "xlink",
         {
             "name": "libarchive",
-            "default-features": false
+            "default-features": false,
+            "features": [
+                "lzma"
+            ]
         }
     ],
-    "builtin-baseline": "a9eee3b18df395dbb8be71a31bd78ea441056e42",
-    "overrides":[
-        {
-            "name": "nlohmann-json",
-            "version": "3.9.1"
-        },
-        {
-            "name": "spdlog",
-            "version": "1.12.0"
-        }
-    ]
+    "builtin-baseline": "358e9ec4dd92fbb59d939b0c5020e325eebfe56b"
 }

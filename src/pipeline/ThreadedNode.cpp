@@ -61,7 +61,14 @@ void ThreadedNode::start() {
     onStart();
     running = true;
     thread = std::thread([this]() {
-        Impl::current() = this;
+        struct CurrentNodeGuard {
+            explicit CurrentNodeGuard(const ThreadedNode* node) {
+                Impl::current() = node;
+            }
+            ~CurrentNodeGuard() {
+                Impl::current() = nullptr;
+            }
+        } currentNodeGuard(this);
         try {
             run();
         } catch(const MessageQueue::QueueException& ex) {

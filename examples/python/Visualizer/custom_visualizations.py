@@ -80,6 +80,5 @@ with dai.Pipeline() as pipeline:
 
     while pipeline.isRunning():
         if remoteConnector.waitKey(1) == ord("q"):
-            pipeline.stop()
             break
 

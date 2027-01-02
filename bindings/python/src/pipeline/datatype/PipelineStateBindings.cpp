@@ -1,9 +1,3 @@
-#include <pybind11/cast.h>
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/PipelineState.hpp"
 
@@ -32,10 +26,7 @@ void bind_pipelinestate(pybind11::module& m, void* pCallstack) {
         .value("PROCESSING", NodeState::State::PROCESSING)
         .value("SENDING_OUTPUTS", NodeState::State::SENDING_OUTPUTS);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     durationEvent.def(py::init<>())
         .def("__repr__", &NodeState::DurationEvent::str)

@@ -1,7 +1,4 @@
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/DetectionParser.hpp"
 
 void bind_detectionparser(pybind11::module& m, void* pCallstack) {
@@ -11,10 +8,7 @@ void bind_detectionparser(pybind11::module& m, void* pCallstack) {
     py::class_<DetectionParserProperties> detectionParserProperties(m, "DetectionParserProperties", DOC(dai, DetectionParserProperties));
     auto detectionParser = ADD_NODE(DetectionParser);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     detectionParserProperties.def(py::init<>());
 

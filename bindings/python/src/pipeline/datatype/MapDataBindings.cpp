@@ -1,22 +1,12 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/MapData.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_mapdata(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
     py::class_<MapData, Py<MapData>, Buffer, py::smart_holder> mapData(m, "MapData", DOC(dai, MapData));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     mapData.def(py::init<>())
         .def("__repr__", &MapData::str)

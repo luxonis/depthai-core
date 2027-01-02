@@ -1,24 +1,15 @@
-#include <pybind11/stl/filesystem.h>
-
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/AutoCalibration.hpp"
 
 void bind_auto_calibration(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     using namespace dai::node;
-    namespace py = pybind11;
 
     py::class_<AutoCalibrationProperties> AutoCalibrationProperties(m, "AutoCalibrationProperties", DOC(dai, AutoCalibrationProperties));
 
     auto dynamicCalibrationWorker = ADD_NODE(AutoCalibration);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
     AutoCalibrationProperties.def(py::init<>());
 
     AutoCalibrationProperties.def_readwrite(

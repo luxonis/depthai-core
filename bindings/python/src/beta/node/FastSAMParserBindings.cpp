@@ -1,5 +1,3 @@
-#include <pybind11/stl.h>
-
 #include "depthai/beta/node/FastSAMParser.hpp"
 #include "pipeline/node/Common.hpp"
 
@@ -11,10 +9,7 @@ void bind_beta_fastsamparser(pybind11::module& m, void* pCallstack) {
     py::class_<beta::FastSAMParserProperties> properties(betaModule, "FastSAMParserProperties");
     auto fastsamParser = ADD_BETA_NODE_DERIVED(FastSAMParser, dai::DeviceNode);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     properties.def_readwrite("initialConfig", &beta::FastSAMParserProperties::initialConfig)
         .def_readwrite("numClasses", &beta::FastSAMParserProperties::numClasses)
@@ -62,8 +57,8 @@ void bind_beta_fastsamparser(pybind11::module& m, void* pCallstack) {
         .def("getMaskOutputs", &FastSAMParser::getMaskOutputs, DOC(dai, beta, node, FastSAMParser, getMaskOutputs))
         .def("setProtosOutput", &FastSAMParser::setProtosOutput, py::arg("protosOutput"), DOC(dai, beta, node, FastSAMParser, setProtosOutput))
         .def("getProtosOutput", &FastSAMParser::getProtosOutput, DOC(dai, beta, node, FastSAMParser, getProtosOutput))
-        .def("setRunOnHost", &FastSAMParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, FastSAMParser, setRunOnHost))
-        .def("runOnHost", &FastSAMParser::runOnHost, DOC(dai, beta, node, FastSAMParser, runOnHost));
+        .def("setRunOnHost", &FastSAMParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &FastSAMParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     fastsamParser.attr("Properties") = properties;
 }

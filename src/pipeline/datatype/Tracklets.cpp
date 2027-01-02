@@ -60,11 +60,12 @@ void Tracklet::transform(const ImgTransformation& source, const ImgTransformatio
 }
 
 void Tracklets::transformToInternal(const ImgTransformation& target) {
-    if(!this->getTransformation().has_value()) {
+    const auto sourceTransformation = this->getTransformation();
+    if(!sourceTransformation.has_value()) {
         throw std::runtime_error("Source transformation is not set, cannot transform tracklets.");
     }
     for(auto& tracklet : tracklets) {
-        tracklet.transform(getTransformation().value(), target, unit);
+        tracklet.transform(*sourceTransformation, target, unit);
     }
     setTransformation(target);
 }

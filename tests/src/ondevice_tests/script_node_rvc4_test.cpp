@@ -122,3 +122,24 @@ TEST_CASE("NNData roundtrip in Script node") {
         requireTensorInfoEqual(*expectedInfo, *actualInfo);
     }
 }
+
+TEST_CASE("Script that replaces the data of camera frames keeps the camera output running") {
+    dai::Pipeline pipeline;
+    auto camera = pipeline.create<dai::node::Camera>()->build();
+    auto script = pipeline.create<dai::node::Script>();
+    script->setScript(R"(
+while True:
+    frame = node.inputs["in"].get()
+    frame.setData(bytes(16))
+    node.outputs["out"].send(frame)
+)");
+    camera->requestOutput({640, 480})->link(script->inputs["in"]);
+    auto out = script->outputs["out"].createOutputQueue();
+    pipeline.start();
+    constexpr int moreFramesThanTheCameraPool = 30;
+    for(int i = 0; i < moreFramesThanTheCameraPool; ++i) {
+        bool timedOut = false;
+        REQUIRE(out->get<dai::ImgFrame>(std::chrono::seconds(5), timedOut) != nullptr);
+        REQUIRE_FALSE(timedOut);
+    }
+}

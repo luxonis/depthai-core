@@ -2,26 +2,22 @@
 
 #include <XLink/XLink.h>
 
-#include <array>
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <cstring>
 #include <fstream>
-#include <iostream>
 #include <thread>
 #include <vector>
 
 #include "depthai/utility/Initialization.hpp"
 #include "utility/Environment.hpp"
 #include "utility/Platform.hpp"
-#include "utility/spdlog-fmt.hpp"
 #include "xlink/XLinkTimeouts.hpp"
 extern "C" {
 #include <XLink/XLinkLog.h>
 }
 
-#include "spdlog/details/os.h"
-#include "spdlog/fmt/chrono.h"
 #include "spdlog/spdlog.h"
 #include "utility/Logging.hpp"
 
@@ -201,24 +197,39 @@ std::vector<DeviceInfo> filterDevices(const std::vector<DeviceInfo>& deviceInfos
 }
 
 std::vector<DeviceInfo> XLinkConnection::getAllConnectedDevices(XLinkDeviceState_t state, bool skipInvalidDevices, int timeoutMs) {
+    return getAllConnectedDevicesUntil(state, skipInvalidDevices, timeoutMs, std::nullopt);
+}
+
+std::vector<DeviceInfo> XLinkConnection::getAllConnectedDevicesUntil(XLinkDeviceState_t state,
+                                                                     bool skipInvalidDevices,
+                                                                     int timeoutMs,
+                                                                     std::optional<std::chrono::steady_clock::time_point> deadline) {
     initialize();
+    const auto searchTime = [timeoutMs, deadline] {
+        if(!deadline) return timeoutMs;
+        using namespace std::chrono;
+        return static_cast<int>(
+            std::clamp(duration_cast<milliseconds>(*deadline - steady_clock::now()), milliseconds::zero(), milliseconds(timeoutMs)).count());
+    };
 
     std::vector<DeviceInfo> devices;
     std::vector<DeviceInfo> devicesFiltered;
-    unsigned int numdev = 0;
-    std::array<deviceDesc_t, 64> deviceDescAll = {};
+    constexpr std::size_t MAX_ANSWERS = 1024;
+    std::vector<deviceDesc_t> deviceDescAll(MAX_ANSWERS);
     deviceDesc_t suitableDevice = {};
     suitableDevice.protocol = getDefaultProtocol();
     suitableDevice.platform = getDefaultPlatform();
     suitableDevice.state = state;
 
-    auto status = XLinkFindAllSuitableDevices(suitableDevice, deviceDescAll.data(), static_cast<unsigned int>(deviceDescAll.size()), &numdev, timeoutMs);
-    if(status == X_LINK_DEVICE_NOT_FOUND) {
-        return devices;
-    }
-    if(status != X_LINK_SUCCESS) {
-        throw std::runtime_error(fmt::format("Couldn't retrieve all connected devices - status {}", static_cast<int>(status)));
-    }
+    const auto findDevices = [&](const deviceDesc_t& desc, int callTimeoutMs, const char* context) -> unsigned int {
+        unsigned int count = 0;
+        const auto status = XLinkFindAllSuitableDevices(desc, deviceDescAll.data(), static_cast<unsigned int>(deviceDescAll.size()), &count, callTimeoutMs);
+        if(status == X_LINK_SUCCESS) return count;
+        if(status == X_LINK_DEVICE_NOT_FOUND || (deadline && status == X_LINK_TIMEOUT)) return 0;
+        throw std::runtime_error(fmt::format("Couldn't retrieve all connected devices{} - status {}", context, static_cast<int>(status)));
+    };
+
+    const unsigned int numdev = findDevices(suitableDevice, searchTime(), "");
 
     for(unsigned i = 0; i < numdev; i++) {
         DeviceInfo info(deviceDescAll.at(i));
@@ -243,17 +254,18 @@ std::vector<DeviceInfo> XLinkConnection::getAllConnectedDevices(XLinkDeviceState
         }
     }
 
-    if(!devicesFiltered.empty() && allDevicesInEnvVarsFound) {  // If a device from the list is found, return it without further searching
+    if(!devicesFiltered.empty() && allDevicesInEnvVarsFound) {
         return devicesFiltered;
     }
 
     for(auto& name : splitList) {  // The search above does not find devices in other subnets
+        const auto nameSearchTime = searchTime();
+        if(deadline && nameSearchTime == 0) break;
         deviceDesc_t desc = suitableDevice;
         desc.name[sizeof(desc.name) - 1] = 0;
         strncpy(desc.name, name.c_str(), sizeof(desc.name) - 1);
-        auto status = XLinkFindAllSuitableDevices(desc, deviceDescAll.data(), static_cast<unsigned int>(deviceDescAll.size()), &numdev, timeoutMs);
-        if(status != X_LINK_SUCCESS) throw std::runtime_error("Couldn't retrieve all connected devices while searching by name");
-        for(unsigned i = 0; i < numdev; i++) {
+        const unsigned int foundByName = findDevices(desc, nameSearchTime, " while searching by name");
+        for(unsigned i = 0; i < foundByName; i++) {
             DeviceInfo info(deviceDescAll.at(i));
             Logging::getInstance().logger.debug("Found device by name: {}", info.toString());
             bool alreadyExists = false;
@@ -408,7 +420,7 @@ XLinkConnection::XLinkConnection(const DeviceInfo& deviceDesc, XLinkDeviceState_
     initDevice(deviceDesc, expectedState);
 }
 
-bool XLinkConnection::isClosed() const {  // The result can be outdated at once: closed can change after the lock is released
+bool XLinkConnection::isClosed() const {
     std::lock_guard<std::mutex> lock(closedMtx);
     return closed;
 }
@@ -466,10 +478,8 @@ bool XLinkConnection::getRebootOnDestruction() const {
 }
 
 bool XLinkConnection::bootAvailableDevice(const deviceDesc_t& deviceToBoot, const std::filesystem::path& pathToMvcmd) {
-    std::ifstream fwStream(pathToMvcmd, std::ios::binary);
-    if(!fwStream.is_open()) throw std::runtime_error(fmt::format("Cannot boot firmware, binary at path: {} doesn't exist", pathToMvcmd));
-    std::vector<uint8_t> package = std::vector<std::uint8_t>(std::istreambuf_iterator<char>(fwStream), {});
-    return bootAvailableDevice(deviceToBoot, package);
+    auto firmware = platform::readBinaryFile(pathToMvcmd);
+    return bootAvailableDevice(deviceToBoot, firmware);
 }
 
 bool XLinkConnection::bootAvailableDevice(const deviceDesc_t& deviceToBoot, std::vector<std::uint8_t>& mvcmd) {

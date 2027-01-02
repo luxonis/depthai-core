@@ -22,11 +22,10 @@ constexpr float kPairBaselineCm = 7.5f;
 constexpr float kBridgeTranslationM = 1.0f;
 
 struct Layout {
-    dai::CameraBoardSocket lowest;  // RVC2 local origin
-    dai::CameraBoardSocket root;    // RVC4 / host chain root
+    dai::CameraBoardSocket lowest;
+    dai::CameraBoardSocket root;
 };
 
-// Two connected sockets, calibrated as the chain lowest -> root -> AUTO.
 Layout pickLayout(const std::shared_ptr<dai::Device>& device) {
     auto sockets = device->getConnectedCameras();
     if(sockets.size() < 2) {
@@ -149,7 +148,6 @@ struct Rig {
         }
         layout = pickLayout(device);
         deviceId = device->getDeviceId();
-        // RAM only: the EEPROM is never written.
         device->setCalibration(synthesizeCalibration(layout));
 
         lowestQueue = pipeline.create<dai::node::Camera>()
@@ -169,10 +167,8 @@ struct Rig {
     void expectRebasedToVirtualOrigin() {
         auto lowest = waitForFrame(lowestQueue, kVirtualDeviceId, dai::CameraBoardSocket::CAM_A);
         auto root = waitForFrame(rootQueue, kVirtualDeviceId, dai::CameraBoardSocket::CAM_A);
-        // The lowest socket is the device's local origin, so its pose is the bridge itself.
         const dai::Point3f bridge{kBridgeTranslationM * 100.0f, 0.0f, 0.0f};
         REQUIRE(distance(translationCm(lowest), bridge) < 0.1f);
-        // The root socket sits one baseline away from the lowest socket, on either side.
         REQUIRE(std::abs(distance(translationCm(root), bridge) - kPairBaselineCm) < 0.1f);
     }
 
@@ -183,14 +179,13 @@ struct Rig {
     }
 };
 
-// StereoDepth on the device's own calibration, depth aligned through a linked inputAlignTo camera.
 struct StereoRig {
     dai::Pipeline pipeline = openPipeline();
     std::shared_ptr<dai::Device> device;
     std::string deviceId;
-    dai::CameraBoardSocket localOrigin = dai::CameraBoardSocket::AUTO;  // lowest-id calibrated socket, the RVC2 rule
+    dai::CameraBoardSocket localOrigin = dai::CameraBoardSocket::AUTO;
     dai::CameraBoardSocket alignSocket = dai::CameraBoardSocket::AUTO;
-    dai::Point3f localTranslationCm;  // alignSocket -> localOrigin, what the depth frames carry without a graph
+    dai::Point3f localTranslationCm;
     std::shared_ptr<dai::MessageQueue> depthQueue;
 
     StereoRig() {
@@ -240,7 +235,6 @@ struct StereoRig {
         return graphWithLocalOrigin(deviceId, localOrigin, bridgeTranslationM);
     }
 
-    // The bridge has identity rotation, so the rebased pose is the local pose shifted by the bridge.
     void expectDepthRebased(float bridgeTranslationM) {
         const dai::Point3f expected{localTranslationCm.x + bridgeTranslationM * 100.0f, localTranslationCm.y, localTranslationCm.z};
         expectPose(depthQueue, kVirtualDeviceId, dai::CameraBoardSocket::CAM_A, expected);
@@ -257,16 +251,13 @@ TEST_CASE("Multi-device calibration graph naming the RVC2 local origin is accept
     Rig rig;
     const auto graph = rig.graphFor(rig.layout.lowest);
 
-    // Startup: only the device validates, with its own rule.
     rig.pipeline.setMultiDeviceCalibration(graph);
     REQUIRE_NOTHROW(rig.pipeline.start());
     rig.expectRebasedToVirtualOrigin();
 
-    // Runtime: the host validates first and must agree with the device.
     REQUIRE_NOTHROW(rig.pipeline.setMultiDeviceCalibration(graph));
     rig.expectRebasedToVirtualOrigin();
 
-    // The chain root is not what RVC2 frames publish, so that graph is rejected with the rule named.
     REQUIRE_THROWS_WITH(rig.pipeline.setMultiDeviceCalibration(rig.graphFor(rig.layout.root)), Catch::Matchers::ContainsSubstring("lowest-id socket"));
     REQUIRE(rig.pipeline.getMultiDeviceCalibration().has_value());
     rig.expectRebasedToVirtualOrigin();

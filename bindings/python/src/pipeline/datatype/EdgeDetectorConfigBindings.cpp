@@ -1,12 +1,5 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/EdgeDetectorConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_edgedetectorconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -15,10 +8,7 @@ void bind_edgedetectorconfig(pybind11::module& m, void* pCallstack) {
         m, "EdgeDetectorConfigData", DOC(dai, EdgeDetectorConfig, EdgeDetectorConfigData));
     py::class_<EdgeDetectorConfig, Py<EdgeDetectorConfig>, Buffer, py::smart_holder> edgeDetectorConfig(m, "EdgeDetectorConfig", DOC(dai, EdgeDetectorConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     edgeDetectorConfigData.def(py::init<>())
         .def_readwrite("sobelFilterHorizontalKernel",

@@ -2,7 +2,6 @@
 
 #include <depthai/pipeline/DeviceNode.hpp>
 #include <depthai/properties/EdgeDetectorProperties.hpp>
-#include <fstream>
 
 #include "depthai/pipeline/datatype/EdgeDetectorConfig.hpp"
 

@@ -1,11 +1,5 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/PointCloudConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_pointcloudconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -17,23 +11,26 @@ void bind_pointcloudconfig(pybind11::module& m, void* pCallstack) {
         .value("CAMERA_SOCKET", PointCloudConfig::CoordinateSystemType::CAMERA_SOCKET)
         .value("HOUSING", PointCloudConfig::CoordinateSystemType::HOUSING);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     config.def(py::init<>())
         .def("__repr__", &PointCloudConfig::str)
+        .def("getMinDistance", &PointCloudConfig::getMinDistance, DOC(dai, PointCloudConfig, getMinDistance))
+        .def("setMinDistance", &PointCloudConfig::setMinDistance, DOC(dai, PointCloudConfig, setMinDistance))
+        .def("getMaxDistance", &PointCloudConfig::getMaxDistance, DOC(dai, PointCloudConfig, getMaxDistance))
+        .def("setMaxDistance", &PointCloudConfig::setMaxDistance, DOC(dai, PointCloudConfig, setMaxDistance))
+        .def("getVoxelSize", &PointCloudConfig::getVoxelSize, DOC(dai, PointCloudConfig, getVoxelSize))
+        .def("setVoxelSize", &PointCloudConfig::setVoxelSize, DOC(dai, PointCloudConfig, setVoxelSize))
         .def("getOrganized", &PointCloudConfig::getOrganized, DOC(dai, PointCloudConfig, getOrganized))
         .def("setOrganized", &PointCloudConfig::setOrganized, DOC(dai, PointCloudConfig, setOrganized))
         .def("getTransformationMatrix", &PointCloudConfig::getTransformationMatrix, DOC(dai, PointCloudConfig, getTransformationMatrix))
         .def(
             "setTransformationMatrix",
-            [](PointCloudConfig& cfg, std::array<std::array<float, 3>, 3> mat) { return cfg.setTransformationMatrix(mat); },
+            [](PointCloudConfig& cfg, std::array<std::array<float, 3>, 3> mat) -> PointCloudConfig& { return cfg.setTransformationMatrix(mat); },
             DOC(dai, PointCloudConfig, setTransformationMatrix))
         .def(
             "setTransformationMatrix",
-            [](PointCloudConfig& cfg, std::array<std::array<float, 4>, 4> mat) { return cfg.setTransformationMatrix(mat); },
+            [](PointCloudConfig& cfg, std::array<std::array<float, 4>, 4> mat) -> PointCloudConfig& { return cfg.setTransformationMatrix(mat); },
             DOC(dai, PointCloudConfig, setTransformationMatrix))
         .def("getLengthUnit", &PointCloudConfig::getLengthUnit, DOC(dai, PointCloudConfig, getLengthUnit))
         .def("setLengthUnit", &PointCloudConfig::setLengthUnit, DOC(dai, PointCloudConfig, setLengthUnit))

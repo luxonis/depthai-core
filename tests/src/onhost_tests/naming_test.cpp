@@ -99,13 +99,11 @@ TEST_CASE("parsing") {
         dai::EepromData data;
         data.productName = pd.productName;
 
-        // Test parsing of device name
         REQUIRE(pd.deviceName == dai::utility::parseDeviceName(data));
         data.productName = pd.oldProductName;
         REQUIRE(pd.productName == dai::utility::parseProductName(data));
         REQUIRE(pd.deviceName == dai::utility::parseDeviceName(data));
 
-        // Test parsing directly to device name
         data.deviceName = pd.deviceName;
         REQUIRE(pd.deviceName == dai::utility::parseDeviceName(data));
     }

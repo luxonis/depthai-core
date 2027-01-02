@@ -1,31 +1,10 @@
 #include <chrono>
 #include <opencv2/opencv.hpp>
-#include <queue>
 
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/depthai.hpp"
 
 constexpr auto FPS = 30.0;
-
-class FPSCounter {
-   public:
-    void tick() {
-        auto now = std::chrono::steady_clock::now();
-        frameTimes.push(now);
-        if(frameTimes.size() > 100) {
-            frameTimes.pop();
-        }
-    }
-
-    double getFps() {
-        if(frameTimes.size() <= 1) return 0;
-        auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(frameTimes.back() - frameTimes.front()).count();
-        return (frameTimes.size() - 1) * 1000.0 / duration;
-    }
-
-   private:
-    std::queue<std::chrono::steady_clock::time_point> frameTimes;
-};
 
 double rgbWeight = 0.4;
 double leftWeight = 0.6;
@@ -58,8 +37,6 @@ int main() {
 
     auto alignQ = align->inputConfig.createInputQueue();
 
-    FPSCounter fpsCounter;
-
     std::string windowName = "rgb-left";
     cv::namedWindow(windowName, cv::WINDOW_NORMAL);
     cv::resizeWindow(windowName, 1280, 720);
@@ -68,7 +45,6 @@ int main() {
     pipeline.start();
     while(true) {
         auto messageGroup = queue->get<dai::MessageGroup>();
-        fpsCounter.tick();
 
         auto frameRgb = messageGroup->get<dai::ImgFrame>("rgb");
         auto leftAligned = messageGroup->get<dai::ImgFrame>("aligned");

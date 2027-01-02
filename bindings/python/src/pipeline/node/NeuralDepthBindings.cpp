@@ -1,7 +1,4 @@
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/NeuralDepth.hpp"
 
 void bind_neuraldepth(pybind11::module& m, void* pCallstack) {
@@ -12,28 +9,19 @@ void bind_neuraldepth(pybind11::module& m, void* pCallstack) {
 
     auto node = ADD_NODE(NeuralDepth);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
     properties.def(py::init<>());
 
     properties.def_readwrite("initialConfig", &dai::NeuralDepthProperties::initialConfig, DOC(dai, NeuralDepthProperties, initialConfig));
 
     node.def_property_readonly(
-            "left", [](const NeuralDepth& n) { return &n.left; }, py::return_value_policy::reference_internal, DOC(dai, node, NeuralDepth, left))
+            "left", [](const NeuralDepth& n) { return &n.left; }, DOC(dai, node, NeuralDepth, left))
         .def_property_readonly(
-            "right", [](const NeuralDepth& n) { return &n.right; }, py::return_value_policy::reference_internal, DOC(dai, node, NeuralDepth, right))
+            "right", [](const NeuralDepth& n) { return &n.right; }, DOC(dai, node, NeuralDepth, right))
         .def_property_readonly(
-            "rectifiedLeft",
-            [](const NeuralDepth& n) { return &n.rectification->output1; },
-            py::return_value_policy::reference_internal,
-            DOC(dai, node, NeuralDepth, rectifiedLeft))
+            "rectifiedLeft", [](const NeuralDepth& n) { return &n.rectification->output1; }, DOC(dai, node, NeuralDepth, rectifiedLeft))
         .def_property_readonly(
-            "rectifiedRight",
-            [](const NeuralDepth& n) { return &n.rectification->output2; },
-            py::return_value_policy::reference_internal,
-            DOC(dai, node, NeuralDepth, rectifiedRight))
+            "rectifiedRight", [](const NeuralDepth& n) { return &n.rectification->output2; }, DOC(dai, node, NeuralDepth, rectifiedRight))
         .def_static("getInputSize", &NeuralDepth::getInputSize, py::arg("model"), DOC(dai, node, NeuralDepth, getInputSize))
         .def("setRectification", &NeuralDepth::setRectification, py::arg("enable"), DOC(dai, node, NeuralDepth, setRectification))
         .def_readonly("inputConfig", &NeuralDepth::inputConfig, DOC(dai, node, NeuralDepth, inputConfig))
@@ -49,14 +37,7 @@ void bind_neuraldepth(pybind11::module& m, void* pCallstack) {
              py::arg("model") = DeviceModelZoo::NEURAL_DEPTH_480X300,
              DOC(dai, node, NeuralDepth, build))
         .def_property_readonly(
-            "neuralNetwork",
-            [](NeuralDepth& n) { return &(*n.neuralNetwork); },
-            py::return_value_policy::reference_internal,
-            DOC(dai, node, NeuralDepth, neuralNetwork))
-        .def_property_readonly(
-            "rectification",
-            [](NeuralDepth& n) { return &(*n.rectification); },
-            py::return_value_policy::reference_internal,
-            DOC(dai, node, NeuralDepth, rectification));
+            "neuralNetwork", [](NeuralDepth& n) { return &(*n.neuralNetwork); }, DOC(dai, node, NeuralDepth, neuralNetwork))
+        .def_property_readonly("rectification", [](NeuralDepth& n) { return &(*n.rectification); }, DOC(dai, node, NeuralDepth, rectification));
     daiNodeModule.attr("NeuralDepth").attr("Properties") = properties;
 }

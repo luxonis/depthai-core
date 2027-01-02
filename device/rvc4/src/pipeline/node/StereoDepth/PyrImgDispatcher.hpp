@@ -36,10 +36,8 @@ class PyrImgDispatcher {
     PyrImgDispatcher& operator=(const PyrImgDispatcher&) = delete;
 
     void RunAsync(const std::shared_ptr<const dai::ImgFrame>& inFrame, std::vector<std::shared_ptr<dai::ImgFrame>> outFrames);
-    void Run(const std::shared_ptr<const dai::ImgFrame>& inFrame, std::vector<std::shared_ptr<dai::ImgFrame>> outFrames);
     int Wait();
 
-    uint32_t Open();
     uint32_t Init(PyrImgInit& init);
     uint32_t Config(PyrImgConfig& c);
     uint32_t Close();

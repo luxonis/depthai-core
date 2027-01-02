@@ -1,23 +1,13 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/SystemInformation.hpp"
 #include "depthai/pipeline/datatype/SystemInformationRVC4.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_systeminformation(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
     py::class_<SystemInformation, Py<SystemInformation>, Buffer, py::smart_holder> systemInformation(m, "SystemInformation", DOC(dai, SystemInformation));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     systemInformation.def(py::init<>())
         .def("__repr__", &SystemInformation::str)
@@ -49,10 +39,7 @@ void bind_systeminformationRVC4(pybind11::module& m, void* pCallstack) {
     py::class_<SystemInformationRVC4, Py<SystemInformationRVC4>, Buffer, py::smart_holder> systemInformationRVC4(
         m, "SystemInformationRVC4", DOC(dai, SystemInformationRVC4));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     systemInformationRVC4.def(py::init<>())
         .def_property(

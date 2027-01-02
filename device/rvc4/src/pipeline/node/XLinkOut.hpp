@@ -43,8 +43,6 @@ class XLinkOut : public dai::node::internal::XLinkOut {
 
     void ensureStreamSize(streamId_t& streamId, size_t& currentSize, size_t requiredSize, const std::string& name) const;
 
-    bool fpsLimitEnabled = false;
-
     friend XLinkOutTestable;
 };
 

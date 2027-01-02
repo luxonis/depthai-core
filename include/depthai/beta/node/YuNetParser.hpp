@@ -207,25 +207,11 @@ class YuNetParser : public DeviceNodeCRTP<BetaNode, YuNetParser, YuNetParserProp
      */
     std::vector<std::string> getLabelNames() const;
 
-    /**
-     * Specify whether to run on host or device.
-     * By default, the node runs on the device.
-     */
-    void setRunOnHost(bool runOnHost) override;
-
-    /**
-     * Check if the node is set to run on host.
-     */
-    bool runOnHost() const override;
-
     void run() override;
 
    private:
-    bool runOnHostVar = false;
     void setConfig(const dai::NNArchiveVersionedConfig& config);
     void setConfig(const dai::nn_archive::v1::Head& head);
-    NNArchive decodeModel(const Model& model);
-    NNArchive createNNArchive(NNModelDescription& modelDesc);
 };
 
 }  // namespace node

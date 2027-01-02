@@ -7,10 +7,7 @@ void bind_imgdetectionsfilter(pybind11::module& m, void* pCallstack) {
     using namespace dai::node;
     py::class_<ImgDetectionsFilterProperties> properties(m, "ImgDetectionsFilterProperties", DOC(dai, ImgDetectionsFilterProperties));
     auto node = ADD_NODE(ImgDetectionsFilter);
-    Callstack* callstack = static_cast<Callstack*>(pCallstack);
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
     properties.def_readwrite("initialConfig", &ImgDetectionsFilterProperties::initialConfig, DOC(dai, ImgDetectionsFilterProperties, initialConfig));
     node.def_readonly("inputs", &ImgDetectionsFilter::inputs, DOC(dai, node, ImgDetectionsFilter, inputs))
         .def_readonly("inputSourceMasks", &ImgDetectionsFilter::inputSourceMasks, DOC(dai, node, ImgDetectionsFilter, inputSourceMasks))

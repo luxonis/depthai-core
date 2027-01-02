@@ -1,7 +1,5 @@
 #include "NNArchiveBindings.hpp"
 
-#include <pybind11/functional.h>
-#include <pybind11/stl.h>
 #include <pybind11/stl_bind.h>
 
 #include <filesystem>
@@ -52,10 +50,7 @@ void NNArchiveBindings::bind(pybind11::module& m, void* pCallstack) {
     py::class_<v1::SNPEUDOPackage> v1udoPackage(v1m, "SNPEUDOPackage", DOC(dai, nn_archive, v1, SNPEUDOPackage));
     py::class_<v1::RuntimeDependencies> v1runtimeDependencies(v1m, "RuntimeDependencies", DOC(dai, nn_archive, v1, RuntimeDependencies));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     py::bind_vector<std::vector<v1::RuntimeImplementation>>(v1m, "RuntimeImplementationVector");
     py::bind_vector<std::vector<v1::SNPEUDOPackage>>(v1m, "SNPEUDOPackageVector");

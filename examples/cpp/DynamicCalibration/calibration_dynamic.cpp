@@ -71,15 +71,15 @@ int main() {
         if(auto dynCalibrationResult = dynCalibOutQ->tryGet<dai::DynamicCalibrationResult>()) {
             std::cout << "Dynamic calibration status: " << dynCalibrationResult->info << std::endl;
 
-            if(dynCalibrationResult->calibrationData) {
+            if(const auto& calibrationData = dynCalibrationResult->calibrationData) {
                 std::cout << "Successfully calibrated." << std::endl;
 
                 // Apply the produced calibration
-                const auto& newCalib = dynCalibrationResult->calibrationData->newCalibration;
+                const auto& newCalib = calibrationData->newCalibration;
                 dynCalibInputControl->send(DCC::applyCalibration(newCalib));
 
                 // Print quality deltas
-                const auto& q = dynCalibrationResult->calibrationData->calibrationDifference;
+                const auto& q = calibrationData->calibrationDifference;
 
                 if(!q.pairwiseRotationDifference.empty()) {
                     const auto& pairwiseRotation = q.pairwiseRotationDifference.begin()->second;

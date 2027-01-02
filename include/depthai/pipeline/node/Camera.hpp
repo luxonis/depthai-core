@@ -39,6 +39,8 @@ class Camera : public DeviceNodeCRTP<DeviceNode, Camera, CameraProperties>, publ
      * The frames are large, so only a few of them per second can be sent to the host.
      *
      * By default, resolutions above 5000x4000 are not used, because they need many resources.
+     * For example, on a 48 MP IMX586 sensor (8000x6000), the default is the largest full-FOV mode up to 5000x4000 (typically 4000x3000)
+     * unless useHighestResolution is true.
      *
      * @param type Frame type (NV12, BGR, ...). Default: the type with the best performance.
      * @param fps Frame rate. Default: the highest that the sensor supports, but not more than 30.

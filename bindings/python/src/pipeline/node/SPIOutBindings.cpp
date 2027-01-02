@@ -1,7 +1,4 @@
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/SPIOut.hpp"
 
 void bind_spiout(pybind11::module& m, void* pCallstack) {
@@ -11,10 +8,7 @@ void bind_spiout(pybind11::module& m, void* pCallstack) {
     py::class_<SPIOutProperties> spiOutProperties(m, "SPIOutProperties", DOC(dai, SPIOutProperties));
     auto spiOut = ADD_NODE(SPIOut);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     spiOutProperties.def_readwrite("streamName", &SPIOutProperties::streamName).def_readwrite("busId", &SPIOutProperties::busId);
 

@@ -1,37 +1,26 @@
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/Vpp.hpp"
 
 void bind_vpp(pybind11::module& m, void* pCallstack) {
     using namespace dai;
     using namespace dai::node;
-    using namespace pybind11::literals;
 
     py::class_<VppProperties> vppProperties(m, "VppProperties", DOC(dai, VppProperties));
     auto vpp = ADD_NODE(Vpp);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     vppProperties.def_readwrite("initialConfig", &VppProperties::initialConfig, DOC(dai, VppProperties, initialConfig))
         .def_readwrite("numFramesPool", &VppProperties::numFramesPool, DOC(dai, VppProperties, numFramesPool));
 
     vpp.def_readonly("inputConfig", &Vpp::inputConfig, DOC(dai, node, Vpp, inputConfig))
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
+        .def_property_readonly("left", [](Vpp& node) -> Node::Input& { return node.left; })
+        .def_property_readonly("right", [](Vpp& node) -> Node::Input& { return node.right; })
+        .def_property_readonly("disparity", [](Vpp& node) -> Node::Input& { return node.disparity; })
         .def_property_readonly(
-            "left", [](Vpp& node) -> Node::Input& { return node.left; }, py::return_value_policy::reference_internal)
-        .def_property_readonly(
-            "right", [](Vpp& node) -> Node::Input& { return node.right; }, py::return_value_policy::reference_internal)
-        .def_property_readonly(
-            "disparity", [](Vpp& node) -> Node::Input& { return node.disparity; }, py::return_value_policy::reference_internal)
-        .def_property_readonly(
-            "depth", [](Vpp& node) -> Node::Input& { return node.depth; }, py::return_value_policy::reference_internal, DOC(dai, node, Vpp, depth))
-        .def_property_readonly(
-            "confidence", [](Vpp& node) -> Node::Input& { return node.confidence; }, py::return_value_policy::reference_internal)
+            "depth", [](Vpp& node) -> Node::Input& { return node.depth; }, DOC(dai, node, Vpp, depth))
+        .def_property_readonly("confidence", [](Vpp& node) -> Node::Input& { return node.confidence; })
         .def("build", &Vpp::build, py::arg("leftInput"), py::arg("rightInput"), py::arg("disparity"), py::arg("confidence"), DOC(dai, node, Vpp, build))
 #endif
         .def_readonly("syncedInputs", &Vpp::syncedInputs, DOC(dai, node, Vpp, syncedInputs))

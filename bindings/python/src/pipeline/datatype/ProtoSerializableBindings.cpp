@@ -1,16 +1,12 @@
 #include "DatatypeBindings.hpp"
 #include "depthai/utility/ProtoSerializable.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_protoserializable(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
     py::class_<ProtoSerializable, py::smart_holder> protoSerializable(m, "ProtoSerializable", DOC(dai, ProtoSerializable));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
 #ifdef DEPTHAI_ENABLE_PROTOBUF
     protoSerializable.def("save", &ProtoSerializable::save, py::arg("path"), py::arg("metadataOnly") = false)

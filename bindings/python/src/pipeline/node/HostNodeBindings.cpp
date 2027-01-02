@@ -1,5 +1,4 @@
 #include <pybind11/eval.h>
-#include <pyerrors.h>
 
 #include <cstdio>
 #include <string>
@@ -11,7 +10,6 @@
 #include "depthai/pipeline/node/host/HostNode.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 
-extern py::handle daiNodeModule;
 extern py::object messageQueueException;  // Needed to be able to catch in C++ after it's raised on the Python side
 
 using namespace dai;
@@ -132,10 +130,7 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
         py::class_<ThreadedHostNode, PyThreadedHostNode, ThreadedNode, py::smart_holder>(daiNodeModule, "ThreadedHostNode", DOC(dai, node, ThreadedHostNode));
     auto hostNode = py::class_<HostNode, PyHostNode, ThreadedHostNode, py::smart_holder>(daiNodeModule, "HostNode", DOC(dai, node, HostNode));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     threadedHostNode.def(py::init<>([]() { return std::make_unique<PyThreadedHostNode>(); }), AddHostNodeToPipeline{})
         .def("run", &ThreadedHostNode::run)
@@ -172,8 +167,7 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
 
     hostNode.def(py::init([]() { return std::make_unique<PyHostNode>(); }), AddHostNodeToPipeline{})
         .def("processGroup", &HostNode::processGroup)
-        .def_property_readonly(
-            "inputs", [](HostNode& node) { return &node.inputs; }, py::return_value_policy::reference_internal)
+        .def_property_readonly("inputs", [](HostNode& node) { return &node.inputs; })
         .def_readonly("out", &HostNode::out, DOC(dai, node, HostNode, out))
         .def("runSyncingOnHost", &HostNode::runSyncingOnHost, DOC(dai, node, HostNode, runSyncingOnHost))
         .def("runSyncingOnDevice", &HostNode::runSyncingOnDevice, DOC(dai, node, HostNode, runSyncingOnDevice))
@@ -209,11 +203,14 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
 
             def link_args(self, *args):
                 assert len(args) == len(cls.input_desc), "Number of arguments doesn't match the `process` method" 
-                for (name, type), arg in zip(cls.input_desc.items(), args):
-                    if type is not None:
-                        assert type.__name__.isalpha(), "Security check failed"
-                        type_enum = eval(f"DatatypeEnum.{type.__name__}")
-                        for hierarchy in arg.getPossibleDatatypes():
+                for (name, param_type), arg in zip(cls.input_desc.items(), args):
+                    if param_type is not None:
+                        type_name = param_type.__name__ if isinstance(param_type, type) else None
+                        type_enum = getattr(DatatypeEnum, type_name, None) if isinstance(type_name, str) else None
+                        if not isinstance(type_enum, DatatypeEnum) or type_enum == DatatypeEnum.COUNT:
+                            raise TypeError(f"Input '{name}' has unsupported message type annotation: {param_type!r}")
+                        possible_datatypes = arg.getPossibleDatatypes()
+                        for hierarchy in possible_datatypes:
                             # I believe this check isn't sound nor complete
                             # However, nether does the original in canConnect
                             # I belive it would be more confusing to have two
@@ -221,7 +218,8 @@ void bind_hostnode(pybind11::module& m, void* pCallstack) {
                             if type_enum == hierarchy.datatype: break
                             if isDatatypeSubclassOf(type_enum, hierarchy.datatype): break
                         else:
-                            raise TypeError(f"Input '{name}' cannot be linked due to incompatible message types. Input type: {type_enum} Output type: {hierarchy.datatype}")
+                            output_types = [h.datatype for h in possible_datatypes]
+                            raise TypeError(f"Input '{name}' cannot be linked due to incompatible message types. Input type: {type_enum} Output types: {output_types}")
                     arg.link(self.inputs[name])
                 return self
             link_args.__doc__ = node.HostNode.link_args.__doc__

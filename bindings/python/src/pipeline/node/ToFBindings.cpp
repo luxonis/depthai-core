@@ -1,5 +1,4 @@
 #include "Common.hpp"
-#include "depthai/pipeline/Node.hpp"
 #include "depthai/pipeline/node/ToF.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
 
@@ -12,10 +11,7 @@ void bind_tof(pybind11::module& m, void* pCallstack) {
     auto tofBase = ADD_NODE(ToFBase);
     auto tof = ADD_NODE_DERIVED(ToF, DeviceNodeGroup);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     tofProperties.def(py::init<>());
 
@@ -81,10 +77,7 @@ void bind_tof(pybind11::module& m, void* pCallstack) {
 
 #ifndef DEPTHAI_INTERNAL_DEVICE_BUILD_RVC4
     tof.def_property_readonly(
-           "inputConfig",
-           [](ToF& self) -> Node::Input& { return self.inputConfig; },
-           py::return_value_policy::reference_internal,
-           DOC(dai, node, ToF, inputConfig))
+           "inputConfig", [](ToF& self) -> Node::Input& { return self.inputConfig; }, DOC(dai, node, ToF, inputConfig))
         .def_property_readonly(
             "rawDepth", [](const ToF& self) -> const dai::DeviceNode::Output& { return self.rawDepth; }, DOC(dai, node, ToF, rawDepth))
         .def_property_readonly(

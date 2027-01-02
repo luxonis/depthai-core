@@ -28,6 +28,7 @@
 #include "build/version.hpp"
 #include "depthai/device/DeviceBase.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
+#include "pipeline/PipelineImpl.hpp"
 #include "utility/Logging.hpp"
 #include "utility/Platform.hpp"
 #include "utility/ProcessLocal.hpp"
@@ -881,6 +882,14 @@ void TelemetrySharedState::flushOneBatch() {
 
 #ifdef DEPTHAI_ENABLE_CURL
     try {
+        cpr::Session session;
+        session.SetUrl(cpr::Url{captureUrl});
+        session.SetHeader(cpr::Header{{"Content-Type", "application/json"}, {"User-Agent", std::string("depthai-core/") + build::VERSION}});
+        session.SetProgressCallback(cpr::ProgressCallback{[this](cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, std::intptr_t) {
+            return uploadTimeLeft() > std::chrono::milliseconds::zero();
+        }});
+        session.SetVerifySsl(cpr::VerifySsl(true));
+
         for(std::size_t index = 0; index < events.size(); ++index) {
             const auto timeLeft = uploadTimeLeft();
             if(timeLeft <= std::chrono::milliseconds::zero()) {
@@ -912,14 +921,9 @@ void TelemetrySharedState::flushOneBatch() {
                 requestBody["timestamp"] = queuedEvent["timestamp"];
             }
 
-            auto response = cpr::Post(cpr::Url{captureUrl},
-                                      cpr::Body{requestBody.dump()},
-                                      cpr::Header{{"Content-Type", "application/json"}, {"User-Agent", std::string("depthai-core/") + build::VERSION}},
-                                      cpr::Timeout{timeLeft},
-                                      cpr::ProgressCallback{[this](cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, std::intptr_t) {
-                                          return uploadTimeLeft() > std::chrono::milliseconds::zero();
-                                      }},
-                                      cpr::VerifySsl(true));
+            session.SetTimeout(cpr::Timeout{timeLeft});
+            session.SetBody(cpr::Body{requestBody.dump()});
+            const auto response = session.Post();
 
             const auto statusCode = response.status_code;
             const bool retryable = static_cast<bool>(response.error) || statusCode <= 0 || (statusCode >= 300 && statusCode <= 399) || statusCode == 429

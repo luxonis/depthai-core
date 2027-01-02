@@ -180,10 +180,10 @@ def parseTestSummary():
             failure = testcase.find("failure")
             if failure is not None:
                 broken = False
-                if (prevFailureList.count(testname) == 0): #not present means it just broke
+                if (prevFailureList.count(testname) == 0):
                     broken = True
                     brokenCt += 1
-                else: prevFailureList.remove(testname) #means it's been broken
+                else: prevFailureList.remove(testname)
                 logs = ''
                 for t in failure.itertext():
                     s = t.strip()
@@ -201,7 +201,7 @@ def parseTestSummary():
                     testname=testname, status="passed", logs=None
                 )
                 continue
-            if testcase.find("skip") is not None:
+            if testcase.find("skipped") is not None or testcase.find("skip") is not None:
                 writeSingleTest(
                     labels=labels, platform=platform, protocol=protocol, context=context, config=config, testbed=testbedId,
                     testname=testname, status="skipped", logs=None

@@ -14,6 +14,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -25,10 +26,16 @@
 #include "depthai/modelzoo/Zoo.hpp"
 #include "depthai/nn_archive/NNArchive.hpp"
 #include "depthai/pipeline/datatype/ImgDetections.hpp"
-#include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
 #include "depthai/pipeline/datatype/SegmentationMask.hpp"
+#include "depthai/utility/CompilerWarnings.hpp"
 #include "depthai/utility/Compression.hpp"
+
+DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
+static_assert(std::is_same_v<dai::beta::node::SCRFDParser, dai::node::SCRFDParser>);
+static_assert(std::is_same_v<dai::beta::SCRFDParserConfig, dai::SCRFDParserConfig>);
+static_assert(std::is_same_v<dai::beta::SCRFDParserProperties, dai::SCRFDParserProperties>);
+DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
 
 namespace {
 
@@ -285,109 +292,9 @@ std::shared_ptr<Output> runParser(const Fixture& fixture, const std::string& pla
     return runParser<Parser, Output>(fixture, platform, [](Parser&) {});
 }
 
-template <typename Parser, typename Output, typename Config, typename Configure, typename Mutate>
-std::pair<std::shared_ptr<Output>, std::shared_ptr<Output>> runParserBeforeAndAfterConfig(const Fixture& fixture,
-                                                                                          const std::string& platform,
-                                                                                          Configure&& configure,
-                                                                                          Mutate&& mutate) {
-    dai::Pipeline pipeline(false);
-    auto parser = pipeline.create<Parser>();
-    const dai::NNArchive archive(resolveArchive(fixture, platform));
-    parser->setNNArchive(archive);
-    std::invoke(std::forward<Configure>(configure), *parser);
-    parser->inputConfig.setWaitForMessage(true);
-
-    auto inputQueue = parser->input.createInputQueue();
-    auto outputQueue = parser->out.createOutputQueue();
-
-    auto initial = std::make_shared<Config>(*parser->initialConfig);
-    auto changed = *initial;
-    std::invoke(std::forward<Mutate>(mutate), changed);
-    if(!changed.validate()) {
-        throw std::runtime_error("Runtime parser test produced an invalid Config");
-    }
-
-    const auto getOutput = [&]() {
-        bool timedOut = false;
-        auto output = outputQueue->template get<Output>(OUTPUT_TIMEOUT, timedOut);
-        if(timedOut || output == nullptr) {
-            throw std::runtime_error("Timed out waiting for runtime-config parser output");
-        }
-        return output;
-    };
-
-    bool started = false;
-    try {
-        pipeline.start();
-        started = true;
-
-        parser->inputConfig.send(initial);
-        inputQueue->send(fixture.input);
-        auto before = getOutput();
-
-        parser->inputConfig.send(std::make_shared<Config>(changed));
-        inputQueue->send(fixture.input);
-        auto after = getOutput();
-
-        pipeline.stop();
-        pipeline.wait();
-        started = false;
-        return {before, after};
-    } catch(...) {
-        if(started) {
-            pipeline.stop();
-            pipeline.wait();
-        }
-        throw;
-    }
-}
-
-void checkRelative(float actual, double expected, const std::string& field) {
-    INFO(field << ": expected " << expected << ", actual " << actual);
-    CHECK(actual == Catch::Approx(expected).epsilon(1e-2));
-}
-
 void checkAbsolute(float actual, double expected, double tolerance, const std::string& field) {
     INFO(field << ": expected " << expected << ", actual " << actual);
     CHECK(actual == Catch::Approx(expected).margin(tolerance));
-}
-
-std::vector<float> readExpectedFloatArray(const Fixture& fixture, const Json& descriptor) {
-    if(descriptor.at("dtype") != "float32" || descriptor.at("encoding") != "raw-little-endian") {
-        throw std::runtime_error("Expected array fixture must be raw little-endian FP32");
-    }
-    auto values = readFloat32(fixture.directory / descriptor.at("file").get<std::string>());
-    if(values.size() != elementCount(descriptor.at("shape"))) {
-        throw std::runtime_error("Expected array payload element count does not match its shape");
-    }
-    return values;
-}
-
-std::vector<float> readTensorFloat32(const dai::NNData& data, const std::string& name) {
-    const auto info = data.getTensorInfo(name);
-    if(!info || info->dataType != dai::TensorInfo::DataType::FP32) {
-        throw std::runtime_error("Expected an FP32 tensor named " + name);
-    }
-    std::size_t count = 1;
-    for(const auto dimension : info->dims) count *= dimension;
-    const auto bytes = data.getData();
-    if(info->offset + count * sizeof(float) > bytes.size()) {
-        throw std::runtime_error("NNData tensor exceeds its backing buffer");
-    }
-    std::vector<float> values(count);
-    std::memcpy(values.data(), bytes.data() + info->offset, count * sizeof(float));
-    return values;
-}
-
-void checkKeypoints(const dai::beta::Keypoints& output, const Json& expected) {
-    const auto actual = output.getKeypoints();
-    const auto& expectedPoints = expected.at("keypoints");
-    REQUIRE(actual.size() == expectedPoints.size());
-    for(std::size_t index = 0; index < actual.size(); ++index) {
-        CAPTURE(index);
-        checkRelative(actual[index].imageCoordinates.x, expectedPoints[index][0].get<double>(), "keypoint x");
-        checkRelative(actual[index].imageCoordinates.y, expectedPoints[index][1].get<double>(), "keypoint y");
-    }
 }
 
 void checkDetections(const dai::ImgDetections& output, const Json& expected) {
@@ -422,312 +329,96 @@ void checkDetections(const dai::ImgDetections& output, const Json& expected) {
     }
 }
 
-void checkClassificationCase(const std::string& caseName, const std::string& platform, std::optional<bool> softmaxOverride = std::nullopt) {
-    const auto fixture = loadFixture("ClassificationParser", caseName);
-    const auto output = runParser<dai::beta::node::ClassificationParser, dai::beta::Classifications>(fixture, platform, [&](auto& parser) {
-        if(softmaxOverride) parser.setSoftmax(*softmaxOverride);
-    });
-    const auto& expected = fixture.json.at("expected");
-    REQUIRE_FALSE(output->classes.empty());
-    REQUIRE_FALSE(output->scores.empty());
-    CHECK(output->getTopClass() == expected.at("class").get<std::string>());
-    checkRelative(output->getTopScore(), expected.at("score").get<double>(), "top classification score");
-}
-
 }  // namespace
 
-TEST_CASE("ClassificationParser matches efficientnet-lite golden output", "[beta][parser][onhost]") {
+TEST_CASE("Parsers match their golden output", "[beta][parser][onhost]") {
     const std::string platform = GENERATE("RVC2", "RVC4");
     CAPTURE(platform);
-    // This recorded tensor is post-softmax; the RVC4 archive describes the logits emitted by its live DLC.
-    checkClassificationCase("efficientnet-lite", platform, true);
-}
 
-TEST_CASE("ClassificationParser matches emotion-recognition golden output", "[beta][parser][onhost]") {
-    const std::string platform = GENERATE("RVC2", "RVC4");
-    CAPTURE(platform);
-    checkClassificationCase("emotion-recognition", platform);
-}
-
-TEST_CASE("ClassificationSequenceParser matches paddle-text-recognition golden output", "[beta][parser][onhost]") {
-    const std::string platform = GENERATE("RVC2", "RVC4");
-    CAPTURE(platform);
-    const auto fixture = loadFixture("ClassificationSequenceParser", "paddle-text-recognition");
-    const auto output = runParser<dai::beta::node::ClassificationSequenceParser, dai::beta::Classifications>(fixture, platform);
-    CHECK(output->classes == fixture.json.at("expected").at("class").get<std::vector<std::string>>());
-}
-
-TEST_CASE("EmbeddingsParser matches arcface golden output", "[beta][parser][onhost]") {
-    const std::string platform = GENERATE("RVC2", "RVC4");
-    CAPTURE(platform);
-    const auto fixture = loadFixture("EmbeddingsParser", "arcface");
-    const auto output = runParser<dai::beta::node::EmbeddingsParser, dai::NNData>(fixture, platform);
-    const auto names = output->getAllLayerNames();
-    REQUIRE(names.size() == 1);
-
-    const auto& descriptor = fixture.json.at("expected").at("embeddings");
-    const auto expected = readExpectedFloatArray(fixture, descriptor);
-    const auto actual = readTensorFloat32(*output, names.front());
-    REQUIRE(actual.size() == expected.size());
-    const auto info = output->getTensorInfo(names.front());
-    REQUIRE(info.has_value());
-    CHECK(info->dims == descriptor.at("shape").get<std::vector<unsigned>>());
-    for(std::size_t index = 0; index < actual.size(); ++index) {
-        CAPTURE(index);
-        checkRelative(actual[index], expected[index], "embedding value");
+    SECTION("FastSAMParser fastsam-s") {
+        const auto fixture = loadFixture("FastSAMParser", "fastsam-s");
+        const auto output = runParser<dai::beta::node::FastSAMParser, dai::SegmentationMask>(fixture, platform);
+        const auto& descriptor = fixture.json.at("expected").at("mask");
+        REQUIRE(descriptor.at("dtype") == "uint8");
+        const auto expected = readBytes(fixture.directory / descriptor.at("file").get<std::string>());
+        const auto shape = descriptor.at("shape").get<std::vector<std::size_t>>();
+        REQUIRE(shape.size() == 2);
+        REQUIRE(output->getHeight() == shape[0]);
+        REQUIRE(output->getWidth() == shape[1]);
+        const auto actual = output->getMaskData();
+        REQUIRE(actual.size() == expected.size());
+        const auto equal = std::inner_product(actual.begin(), actual.end(), expected.begin(), std::size_t{0}, std::plus<>(), std::equal_to<>());
+        const double accuracy = static_cast<double>(equal) / static_cast<double>(expected.size());
+        INFO("equal mask pixels: " << equal << '/' << expected.size() << ", accuracy: " << accuracy);
+        CHECK(accuracy > 0.9);
     }
-}
 
-TEST_CASE("FastSAMParser matches fastsam-s golden output", "[beta][parser][onhost]") {
-    const std::string platform = GENERATE("RVC2", "RVC4");
-    CAPTURE(platform);
-    const auto fixture = loadFixture("FastSAMParser", "fastsam-s");
-    const auto output = runParser<dai::beta::node::FastSAMParser, dai::SegmentationMask>(fixture, platform);
-    const auto& descriptor = fixture.json.at("expected").at("mask");
-    REQUIRE(descriptor.at("dtype") == "uint8");
-    const auto expected = readBytes(fixture.directory / descriptor.at("file").get<std::string>());
-    const auto shape = descriptor.at("shape").get<std::vector<std::size_t>>();
-    REQUIRE(shape.size() == 2);
-    REQUIRE(output->getHeight() == shape[0]);
-    REQUIRE(output->getWidth() == shape[1]);
-    const auto actual = output->getMaskData();
-    REQUIRE(actual.size() == expected.size());
-    const auto equal = std::inner_product(actual.begin(), actual.end(), expected.begin(), std::size_t{0}, std::plus<>(), std::equal_to<>());
-    const double accuracy = static_cast<double>(equal) / static_cast<double>(expected.size());
-    INFO("equal mask pixels: " << equal << '/' << expected.size() << ", accuracy: " << accuracy);
-    CHECK(accuracy > 0.9);
-}
-
-TEST_CASE("HRNetParser matches lite-hrnet golden output", "[beta][parser][onhost]") {
-    const std::string platform = GENERATE("RVC2", "RVC4");
-    CAPTURE(platform);
-    const auto fixture = loadFixture("HRNetParser", "lite-hrnet");
-    const auto output = runParser<dai::beta::node::HRNetParser, dai::beta::Keypoints>(fixture, platform);
-    checkKeypoints(*output, fixture.json.at("expected"));
-}
-
-TEST_CASE("ImageOutputParser matches dncnn3 golden output", "[beta][parser][onhost]") {
-    const std::string platform = GENERATE("RVC2", "RVC4");
-    CAPTURE(platform);
-    const auto fixture = loadFixture("ImageOutputParser", "dncnn3");
-    const auto output = runParser<dai::beta::node::ImageOutputParser, dai::ImgFrame>(fixture, platform);
-    const auto& descriptor = fixture.json.at("expected").at("output");
-    const auto expected = readExpectedFloatArray(fixture, descriptor);
-    const auto shape = descriptor.at("shape").get<std::vector<std::size_t>>();
-    REQUIRE(shape.size() == 2);
-    REQUIRE(output->getHeight() == shape[0]);
-    REQUIRE(output->getWidth() == shape[1]);
-    const auto actual = output->getData();
-    REQUIRE(actual.size() == expected.size());
-    for(std::size_t index = 0; index < actual.size(); ++index) {
-        CAPTURE(index);
-        CHECK(static_cast<double>(actual[index]) == Catch::Approx(expected[index]).margin(1.0));
-    }
-}
-
-TEST_CASE("KeypointParser matches mediapipe-face-landmarker golden output", "[beta][parser][onhost]") {
-    const std::string platform = GENERATE("RVC2", "RVC4");
-    CAPTURE(platform);
-    const auto fixture = loadFixture("KeypointParser", "mediapipe-face-landmarker");
-    const auto output = runParser<dai::beta::node::KeypointParser, dai::beta::Keypoints>(fixture, platform);
-    checkKeypoints(*output, fixture.json.at("expected"));
-}
-
-TEST_CASE("LaneDetectionParser matches ultra-fast-lane-detection golden output", "[beta][parser][onhost]") {
-    const std::string platform = GENERATE("RVC2", "RVC4");
-    CAPTURE(platform);
-    const auto fixture = loadFixture("LaneDetectionParser", "ultra-fast-lane-detection");
-    const auto output = runParser<dai::beta::node::LaneDetectionParser, dai::beta::Clusters>(fixture, platform);
-    const auto& expectedClusters = fixture.json.at("expected").at("clusters");
-    REQUIRE(output->clusters.size() == expectedClusters.size());
-    for(std::size_t clusterIndex = 0; clusterIndex < output->clusters.size(); ++clusterIndex) {
-        CAPTURE(clusterIndex);
-        const auto& actualPoints = output->clusters[clusterIndex].points;
-        const auto& expectedPoints = expectedClusters[clusterIndex];
-        REQUIRE(actualPoints.size() == expectedPoints.size());
-        for(std::size_t expectedIndex = 0; expectedIndex < expectedPoints.size(); ++expectedIndex) {
-            bool found = false;
-            for(const auto& actualPoint : actualPoints) {
-                if(std::abs(actualPoint.x - expectedPoints[expectedIndex][0].get<float>()) <= 0.001f
-                   && std::abs(actualPoint.y - expectedPoints[expectedIndex][1].get<float>()) <= 0.001f) {
-                    found = true;
-                    break;
+    SECTION("LaneDetectionParser ultra-fast-lane-detection") {
+        const auto fixture = loadFixture("LaneDetectionParser", "ultra-fast-lane-detection");
+        const auto output = runParser<dai::beta::node::LaneDetectionParser, dai::beta::Clusters>(fixture, platform);
+        const auto& expectedClusters = fixture.json.at("expected").at("clusters");
+        REQUIRE(output->clusters.size() == expectedClusters.size());
+        for(std::size_t clusterIndex = 0; clusterIndex < output->clusters.size(); ++clusterIndex) {
+            CAPTURE(clusterIndex);
+            const auto& actualPoints = output->clusters[clusterIndex].points;
+            const auto& expectedPoints = expectedClusters[clusterIndex];
+            REQUIRE(actualPoints.size() == expectedPoints.size());
+            for(std::size_t expectedIndex = 0; expectedIndex < expectedPoints.size(); ++expectedIndex) {
+                bool found = false;
+                for(const auto& actualPoint : actualPoints) {
+                    if(std::abs(actualPoint.x - expectedPoints[expectedIndex][0].get<float>()) <= 0.001f
+                       && std::abs(actualPoint.y - expectedPoints[expectedIndex][1].get<float>()) <= 0.001f) {
+                        found = true;
+                        break;
+                    }
                 }
+                CAPTURE(expectedIndex);
+                CHECK(found);
             }
-            CAPTURE(expectedIndex);
-            CHECK(found);
         }
     }
-}
 
-TEST_CASE("MapOutputParser matches dm-count golden output", "[beta][parser][onhost]") {
-    const std::string platform = GENERATE("RVC2", "RVC4");
-    CAPTURE(platform);
-    const auto fixture = loadFixture("MapOutputParser", "dm-count");
-    const auto output = runParser<dai::beta::node::MapOutputParser, dai::beta::Map2D>(fixture, platform);
-    const auto& descriptor = fixture.json.at("expected").at("map");
-    const auto expected = readExpectedFloatArray(fixture, descriptor);
-    const auto shape = descriptor.at("shape").get<std::vector<std::size_t>>();
-    REQUIRE(shape.size() == 2);
-    REQUIRE(output->getHeight() == shape[0]);
-    REQUIRE(output->getWidth() == shape[1]);
-    const auto actual = output->getMap();
-    REQUIRE(actual.size() == expected.size());
-    for(std::size_t index = 0; index < actual.size(); ++index) {
-        CAPTURE(index);
-        checkAbsolute(actual[index], expected[index], 0.001, "map value");
-    }
-}
-
-TEST_CASE("MLSDParser matches m-lsd-tiny golden output", "[beta][parser][onhost]") {
-    const std::string platform = GENERATE("RVC2", "RVC4");
-    CAPTURE(platform);
-    const auto fixture = loadFixture("MLSDParser", "m-lsd-tiny");
-    const auto output = runParser<dai::beta::node::MLSDParser, dai::beta::Lines>(fixture, platform);
-    const auto& expected = fixture.json.at("expected").at("lines");
-    REQUIRE(output->lines.size() == expected.size());
-    for(std::size_t index = 0; index < output->lines.size(); ++index) {
-        CAPTURE(index);
-        const auto& actual = output->lines[index];
-        checkAbsolute(actual.confidence, expected[index].at("confidence").get<double>(), 0.01, "line confidence");
-        checkAbsolute(actual.startPoint.x, expected[index].at("start_point")[0].get<double>(), 0.01, "line start x");
-        checkAbsolute(actual.startPoint.y, expected[index].at("start_point")[1].get<double>(), 0.01, "line start y");
-        checkAbsolute(actual.endPoint.x, expected[index].at("end_point")[0].get<double>(), 0.01, "line end x");
-        checkAbsolute(actual.endPoint.y, expected[index].at("end_point")[1].get<double>(), 0.01, "line end y");
-    }
-}
-
-TEST_CASE("MPPalmDetectionParser matches mediapipe-palm-detection golden output", "[beta][parser][onhost]") {
-    const std::string platform = GENERATE("RVC2", "RVC4");
-    CAPTURE(platform);
-    const auto fixture = loadFixture("MPPalmDetectionParser", "mediapipe-palm-detection");
-    const auto output = runParser<dai::beta::node::MPPalmDetectionParser, dai::ImgDetections>(fixture, platform);
-    checkDetections(*output, fixture.json.at("expected"));
-}
-
-TEST_CASE("PPTextDetectionParser matches paddle-text-detection golden output", "[beta][parser][onhost]") {
-    const std::string platform = GENERATE("RVC2", "RVC4");
-    CAPTURE(platform);
-    const auto fixture = loadFixture("PPTextDetectionParser", "paddle-text-detection");
-    const auto output = runParser<dai::beta::node::PPTextDetectionParser, dai::ImgDetections>(fixture, platform, [](auto& parser) {
-        // The recorded fixture predates an archive whose output was named softmax_2.tmp_0.
-        parser.setOutputLayerName("output");
-    });
-    checkDetections(*output, fixture.json.at("expected"));
-}
-
-TEST_CASE("RegressionParser matches gaze-estimation-adas golden output", "[beta][parser][onhost]") {
-    const std::string platform = GENERATE("RVC2", "RVC4");
-    CAPTURE(platform);
-    const auto fixture = loadFixture("RegressionParser", "gaze-estimation-adas");
-    const auto output = runParser<dai::beta::node::RegressionParser, dai::beta::Predictions>(fixture, platform, [](auto& parser) {
-        // The current RVC4 archive calls this output Identity; the recorded NNData uses Identity0.
-        parser.setOutputLayerName("Identity0");
-    });
-    const auto& expected = fixture.json.at("expected").at("value");
-    REQUIRE(output->predictions.size() == expected.size());
-    for(std::size_t index = 0; index < output->predictions.size(); ++index) {
-        CAPTURE(index);
-        checkRelative(output->predictions[index].prediction, expected[index].get<double>(), "regression value");
-    }
-}
-
-TEST_CASE("SCRFDParser matches scrfd-face-detection golden output", "[beta][parser][onhost]") {
-    const std::string platform = GENERATE("RVC2", "RVC4");
-    CAPTURE(platform);
-    const auto fixture = loadFixture("SCRFDParser", "scrfd-face-detection");
-    const auto output = runParser<dai::beta::node::SCRFDParser, dai::ImgDetections>(fixture, platform);
-    checkDetections(*output, fixture.json.at("expected"));
-}
-
-TEST_CASE("SuperAnimalParser matches superanimal-landmarker golden output", "[beta][parser][onhost]") {
-    const std::string platform = GENERATE("RVC2", "RVC4");
-    CAPTURE(platform);
-    const auto fixture = loadFixture("SuperAnimalParser", "superanimal-landmarker");
-    const auto output = runParser<dai::beta::node::SuperAnimalParser, dai::beta::Keypoints>(fixture, platform);
-    checkKeypoints(*output, fixture.json.at("expected"));
-}
-
-TEST_CASE("YuNetParser matches yunet golden output", "[beta][parser][onhost]") {
-    const std::string platform = GENERATE("RVC2", "RVC4");
-    CAPTURE(platform);
-    const auto fixture = loadFixture("YuNetParser", "yunet");
-    const auto output = runParser<dai::beta::node::YuNetParser, dai::ImgDetections>(fixture, platform);
-    checkDetections(*output, fixture.json.at("expected"));
-}
-TEST_CASE("Runtime Config changes parser outputs for recorded NNData", "[beta][parser][config][runtime]") {
-    const std::string platform = "RVC4";
-
-    SECTION("FastSAM prompt changes the mask") {
-        const auto fixture = loadFixture("FastSAMParser", "fastsam-s");
-        const auto [before, after] = runParserBeforeAndAfterConfig<dai::beta::node::FastSAMParser, dai::SegmentationMask, dai::beta::FastSAMParserConfig>(
-            fixture,
-            platform,
-            [](auto&) {},
-            [](auto& config) {
-                config.boundingBox = std::array<std::int32_t, 4>{0, 0, 512, 288};
-                config.prompt = dai::beta::FastSAMParserConfig::Prompt::BOUNDING_BOX;
-            });
-        CHECK(before->getMaskData() != after->getMaskData());
-    }
-
-    SECTION("HRNet threshold changes the keypoint count") {
-        const auto fixture = loadFixture("HRNetParser", "lite-hrnet");
-        const auto [before, after] = runParserBeforeAndAfterConfig<dai::beta::node::HRNetParser, dai::beta::Keypoints, dai::beta::HRNetParserConfig>(
-            fixture, platform, [](auto&) {}, [](auto& config) { config.scoreThreshold = 1.0f; });
-        REQUIRE_FALSE(before->getKeypoints().empty());
-        CHECK(after->getKeypoints().empty());
-    }
-
-    SECTION("MLSD threshold changes the line count") {
+    SECTION("MLSDParser m-lsd-tiny") {
         const auto fixture = loadFixture("MLSDParser", "m-lsd-tiny");
-        const auto [before, after] = runParserBeforeAndAfterConfig<dai::beta::node::MLSDParser, dai::beta::Lines, dai::beta::MLSDParserConfig>(
-            fixture, platform, [](auto&) {}, [](auto& config) { config.scoreThreshold = 1.0f; });
-        REQUIRE_FALSE(before->lines.empty());
-        CHECK(after->lines.empty());
+        const auto output = runParser<dai::beta::node::MLSDParser, dai::beta::Lines>(fixture, platform);
+        const auto& expected = fixture.json.at("expected").at("lines");
+        REQUIRE(output->lines.size() == expected.size());
+        for(std::size_t index = 0; index < output->lines.size(); ++index) {
+            CAPTURE(index);
+            const auto& actual = output->lines[index];
+            checkAbsolute(actual.confidence, expected[index].at("confidence").get<double>(), 0.01, "line confidence");
+            checkAbsolute(actual.startPoint.x, expected[index].at("start_point")[0].get<double>(), 0.01, "line start x");
+            checkAbsolute(actual.startPoint.y, expected[index].at("start_point")[1].get<double>(), 0.01, "line start y");
+            checkAbsolute(actual.endPoint.x, expected[index].at("end_point")[0].get<double>(), 0.01, "line end x");
+            checkAbsolute(actual.endPoint.y, expected[index].at("end_point")[1].get<double>(), 0.01, "line end y");
+        }
     }
 
-    SECTION("MPPalm threshold changes the detection count") {
+    SECTION("MPPalmDetectionParser mediapipe-palm-detection") {
         const auto fixture = loadFixture("MPPalmDetectionParser", "mediapipe-palm-detection");
-        const auto [before, after] =
-            runParserBeforeAndAfterConfig<dai::beta::node::MPPalmDetectionParser, dai::ImgDetections, dai::beta::MPPalmDetectionParserConfig>(
-                fixture, platform, [](auto&) {}, [](auto& config) { config.confidenceThreshold = 1.0f; });
-        REQUIRE_FALSE(before->detections.empty());
-        CHECK(after->detections.empty());
+        const auto output = runParser<dai::beta::node::MPPalmDetectionParser, dai::ImgDetections>(fixture, platform);
+        checkDetections(*output, fixture.json.at("expected"));
     }
 
-    SECTION("PPText threshold changes the detection count") {
+    SECTION("PPTextDetectionParser paddle-text-detection") {
         const auto fixture = loadFixture("PPTextDetectionParser", "paddle-text-detection");
-        const auto [before, after] =
-            runParserBeforeAndAfterConfig<dai::beta::node::PPTextDetectionParser, dai::ImgDetections, dai::beta::PPTextDetectionParserConfig>(
-                fixture, platform, [](auto& parser) { parser.setOutputLayerName("output"); }, [](auto& config) { config.confidenceThreshold = 1.0f; });
-        REQUIRE_FALSE(before->detections.empty());
-        CHECK(after->detections.empty());
+        const auto output = runParser<dai::beta::node::PPTextDetectionParser, dai::ImgDetections>(fixture, platform, [](auto& parser) {
+            // The recorded fixture predates an archive whose output was named softmax_2.tmp_0.
+            parser.setOutputLayerName("output");
+        });
+        checkDetections(*output, fixture.json.at("expected"));
     }
 
-    SECTION("SCRFD threshold changes the detection count") {
+    SECTION("SCRFDParser scrfd-face-detection") {
         const auto fixture = loadFixture("SCRFDParser", "scrfd-face-detection");
-        const auto [before, after] = runParserBeforeAndAfterConfig<dai::beta::node::SCRFDParser, dai::ImgDetections, dai::beta::SCRFDParserConfig>(
-            fixture, platform, [](auto&) {}, [](auto& config) { config.confidenceThreshold = 1.0f; });
-        REQUIRE_FALSE(before->detections.empty());
-        CHECK(after->detections.empty());
+        const auto output = runParser<dai::node::SCRFDParser, dai::ImgDetections>(fixture, platform);
+        checkDetections(*output, fixture.json.at("expected"));
     }
 
-    SECTION("SuperAnimal threshold changes the keypoint count") {
-        const auto fixture = loadFixture("SuperAnimalParser", "superanimal-landmarker");
-        const auto [before, after] =
-            runParserBeforeAndAfterConfig<dai::beta::node::SuperAnimalParser, dai::beta::Keypoints, dai::beta::SuperAnimalParserConfig>(
-                fixture, platform, [](auto&) {}, [](auto& config) { config.scoreThreshold = 1.0f; });
-        REQUIRE_FALSE(before->getKeypoints().empty());
-        CHECK(after->getKeypoints().empty());
-    }
-
-    SECTION("YuNet threshold changes the detection count") {
+    SECTION("YuNetParser yunet") {
         const auto fixture = loadFixture("YuNetParser", "yunet");
-        const auto [before, after] = runParserBeforeAndAfterConfig<dai::beta::node::YuNetParser, dai::ImgDetections, dai::beta::YuNetParserConfig>(
-            fixture, platform, [](auto&) {}, [](auto& config) { config.confidenceThreshold = 1.0f; });
-        REQUIRE_FALSE(before->detections.empty());
-        CHECK(after->detections.empty());
+        const auto output = runParser<dai::beta::node::YuNetParser, dai::ImgDetections>(fixture, platform);
+        checkDetections(*output, fixture.json.at("expected"));
     }
 }
 

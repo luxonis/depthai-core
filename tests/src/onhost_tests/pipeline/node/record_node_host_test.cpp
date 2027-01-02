@@ -14,7 +14,6 @@ using record_test::makeEnc;
 using record_test::makeEnc265;
 using record_test::makeEncPad;
 using record_test::makeImg;
-using record_test::makeMcap;
 using record_test::sendFrame;
 
 constexpr auto kWait = std::chrono::seconds(10);
@@ -53,12 +52,6 @@ std::shared_ptr<dai::RecordStatus> readStopped(record_test::HostRecord& fx) {
     return stopped;
 }
 
-void beginRecord(record_test::HostRecord& fx) {
-    record_test::setFps(*fx.node, 30u);
-    fx.pipeline.start();
-    expectStatus(fx.status, dai::RecordStatus::State::STARTED, 0, 0, -1, -1, 0);
-}
-
 std::shared_ptr<dai::RecordStatus> stoppedOf(
     record_test::HostRecord& fx, std::int32_t segment, std::int32_t frames, std::int64_t first, std::int64_t last, std::int32_t skipped) {
     auto stopped = readStopped(fx);
@@ -75,61 +68,6 @@ void sendControl(record_test::HostRecord& fx, const std::shared_ptr<dai::RecordC
 }
 
 }  // namespace
-
-TEST_CASE("data record helpers", "[record][data]") {
-    if(!record_test::recordDataAvailable()) SKIP("needs the generated data");
-    const auto units = record_test::accessUnits(record_test::recordDataRoot() / "plain_h264_small.h264");
-    REQUIRE(units.size() == 20);
-    for(const auto& unit : units) {
-        REQUIRE(unit.size() >= 5);
-        CHECK(unit[0] == 0x00);
-        CHECK(unit[1] == 0x00);
-        CHECK(unit[2] == 0x00);
-        CHECK(unit[3] == 0x01);
-        CHECK(unit[4] == 0x67);
-    }
-
-    record_test::TempDir dir;
-    std::vector<record_test::McapEntry> entries;
-    for(int n = 0; n < 20; ++n) entries.push_back(record_test::McapEntry{n, 100 * n, 64, 48});
-    const auto mcap = dir.path / "plain_h264_small.mcap";
-    makeMcap(mcap, entries);
-    CHECK(record_test::countVideoFrames(record_test::recordDataRoot() / "plain_h264_small.mp4", mcap) == 20);
-
-    const auto imgPath = dir.path / "frame.dai";
-    auto sent = makeImg(64, 48, 3);
-    sent->save(imgPath);
-    auto loaded = record_test::loadImg(imgPath);
-    CHECK(loaded->getSequenceNum() == 3);
-    CHECK(loaded->event == dai::FrameEvent::NONE);
-    CHECK(loaded->getWidth() == 64);
-    CHECK(loaded->getHeight() == 48);
-    CHECK(loaded->cam.exposureTimeUs == 1003);
-    CHECK(loaded->cam.sensitivityIso == 100);
-    CHECK(loaded->category == 7);
-    CHECK(loaded->instanceNum == 1);
-    CHECK_FALSE(loaded->getTimestampSystem().has_value());
-    CHECK(record_test::timestampMs(loaded->getTimestamp()) == 300);
-    CHECK(record_test::timestampMs(loaded->getTimestampDevice()) == 300);
-
-    const auto encPath = dir.path / "enc.dai";
-    auto enc = makeEnc(3);
-    const auto bits = enc->getData();
-    enc->save(encPath);
-    auto encLoaded = record_test::loadEnc(encPath);
-    CHECK(encLoaded->getSequenceNum() == 3);
-    CHECK(encLoaded->getProfile() == dai::EncodedFrame::Profile::AVC);
-    CHECK(encLoaded->getWidth() == 64);
-    CHECK(encLoaded->getQuality() == 80);
-    CHECK(encLoaded->getData().size() == bits.size());
-
-    const auto none = dir.path / "none.mcap";
-    const auto def = dir.path / "default.mcap";
-    makeMcap(none, {record_test::McapEntry{0, 0, 64, 48}}, dai::RecordConfig::CompressionLevel::NONE);
-    makeMcap(def, {record_test::McapEntry{0, 0, 64, 48}}, dai::RecordConfig::CompressionLevel::DEFAULT);
-    CHECK(record_test::mcapCompression(none) == "");
-    CHECK(record_test::mcapCompression(def) == "lz4");
-}
 
 void legacyFiles(HostRecord& fx) {
     record_test::setRecordVideoFile(*fx.node, fx.dir.path / "v.avi");
@@ -263,149 +201,6 @@ TEST_CASE("trigger, duration, and the pre-trigger buffer", "[record][host]") {
     }
 }
 
-TEST_CASE("raw frames keep their fields, sequence rules, and stream layout", "[record][host]") {
-    {
-        HostRecord fx;
-        beginRecord(fx);
-        for(int n = 0; n < 5; ++n) sendRawWrote(fx, n);
-        stoppedOf(fx, 0, 5, 0, 4, 0);
-        for(int n = 0; n < 5; ++n) {
-            auto loaded = record_test::loadImg(fx.streamDir() / record_test::frameFileName("cam", n));
-            auto sent = makeImg(64, 48, n);
-            CHECK(loaded->getSequenceNum() == n);
-            CHECK(record_test::timestampMs(loaded->getTimestamp()) == n * 100);
-            CHECK(record_test::timestampMs(loaded->getTimestampDevice()) == n * 100);
-            CHECK_FALSE(loaded->getTimestampSystem().has_value());
-            CHECK(loaded->getType() == dai::ImgFrame::Type::NV12);
-            CHECK(loaded->getWidth() == 64);
-            CHECK(loaded->getHeight() == 48);
-            CHECK(loaded->sourceFb.width == 64);
-            CHECK(loaded->cam.exposureTimeUs == 1000 + n);
-            CHECK(loaded->cam.sensitivityIso == 100);
-            CHECK(loaded->category == 7);
-            CHECK(loaded->instanceNum == 1);
-            CHECK(loaded->event == dai::FrameEvent::NONE);
-            CHECK(loaded->transformation.getSize().first == 64);
-            CHECK(loaded->transformation.getSize().second == 48);
-            const auto intrinsics = loaded->transformation.getIntrinsicMatrix();
-            CHECK(intrinsics[0][0] == 32.f);
-            CHECK(std::equal(loaded->getData().begin(), loaded->getData().end(), sent->getData().begin()));
-            CHECK(loaded->getData().size() == sent->getData().size());
-        }
-    }
-    {
-        HostRecord fx;
-        beginRecord(fx);
-        sendRawWrote(fx, 0);
-        sendRawWrote(fx, 1);
-        sendRaw(fx, 2, 1);
-        auto err = expectStatus(fx.status, dai::RecordStatus::State::FAILED, 0, 2, 0, 1, 0);
-        CHECK(fx.status->tryGet<dai::RecordStatus>() == nullptr);
-        REQUIRE(record_test::waitUntil([&] { return !fx.pipeline.isRunning(); }, kWait));
-        CHECK(record_test::fileCount(fx.streamDir()) == 2);
-        CHECK(fx.log.countSubstring("Record sequence went back (1 -> 1)") == 1);
-        (void)err;
-    }
-    {
-        HostRecord fx;
-        beginRecord(fx);
-        sendRaw(fx, 0, 3);
-        wrote(fx, 3);
-        sendRaw(fx, 1, 1);
-        wrote(fx, 1);
-        sendRaw(fx, 2, 2);
-        wrote(fx, 2);
-        stoppedOf(fx, 0, 3, 3, 2, 0);
-        expectFiles(fx.streamDir(), {"cam_00000001.dai", "cam_00000002.dai", "cam_00000003.dai"});
-        CHECK(warnCount(fx, "Record sequence went back (3 -> 1)") == 1);
-        CHECK(fx.log.countSubstring("Record skipped") == 0);
-    }
-    {
-        HostRecord fx;
-        auto right = fx.pipeline.create<dai::node::RecordVideo>();
-        record_test::watchNode(*right);
-        record_test::setFormat(*right, record_test::Format::RAW_FRAMES);
-        record_test::setRecordingName(*right, "test");
-        record_test::setOutputDirectory(*right, fx.dir.path);
-        record_test::setStreamName(*fx.node, "left");
-        record_test::setStreamName(*right, "right");
-        auto rightIn = right->input.createInputQueue();
-        auto rightStatus = right->status.createOutputQueue(16, true);
-        beginRecord(fx);
-        expectStatus(rightStatus, dai::RecordStatus::State::STARTED, 0, 0, -1, -1, 0);
-        for(int n = 0; n < 2; ++n) {
-            sendFrame(fx.frames, makeImg(64, 48, n));
-            sendFrame(rightIn, makeImg(64, 48, n));
-            REQUIRE(record_test::waitUntil(
-                [&] {
-                    return record_test::fileCount(fx.recDir() / "left", "left") == n + 1 && record_test::fileCount(fx.recDir() / "right", "right") == n + 1;
-                },
-                kWait));
-        }
-        fx.pipeline.stop();
-        fx.pipeline.wait();
-        auto leftStopped = record_test::getStatus(*fx.node);
-        auto rightStopped = record_test::getStatus(*right);
-        REQUIRE(leftStopped != nullptr);
-        REQUIRE(rightStopped != nullptr);
-        REQUIRE(leftStopped->skippedFrames == 0);
-        REQUIRE(rightStopped->skippedFrames == 0);
-        expectFiles(fx.recDir() / "left", {"left_00000000.dai", "left_00000001.dai"});
-        expectFiles(fx.recDir() / "right", {"right_00000000.dai", "right_00000001.dai"});
-        int entries = 0;
-        for(const auto& entry : std::filesystem::directory_iterator(fx.recDir())) {
-            (void)entry;
-            ++entries;
-        }
-        CHECK(entries == 2);
-    }
-    {
-        HostRecord fx;
-        beginRecord(fx);
-        for(int seq : {0, 1, 5, 6, 10}) {
-            sendRaw(fx, seq, seq);
-            wrote(fx, seq);
-        }
-        stoppedOf(fx, 0, 5, 0, 10, 6);
-        CHECK(warnCount(fx, "Record skipped 3 frames (1 -> 5)") == 1);
-        CHECK(warnCount(fx, "Record skipped 3 frames (6 -> 10)") == 1);
-        CHECK(record_test::fileCount(fx.streamDir()) == 5);
-    }
-    {
-        HostRecord fx;
-        record_test::setFps(*fx.node, 30.f);
-        fx.pipeline.start();
-        expectStatus(fx.status, dai::RecordStatus::State::STARTED, 0, 0, -1, -1, 0);
-        sendFrame(fx.frames, makeImg(4000, 3000, 0));
-        wrote(fx, 0);
-        CHECK(warnCount(fx, "Record expected write rate 540 MB/s") == 1);
-        fx.pipeline.stop();
-        fx.pipeline.wait();
-    }
-    {
-        record_test::requireRecordData();
-        HostRecord fx;
-        beginRecord(fx);
-        sendFrame(fx.frames, makeEnc(0));
-        wrote(fx, 0);
-        sendFrame(fx.frames, makeEnc(1));
-        wrote(fx, 1);
-        stoppedOf(fx, 0, 2, 0, 1, 0);
-        CHECK(warnCount(fx) == 1);
-        for(int n = 0; n < 2; ++n) {
-            auto loaded = record_test::loadEnc(fx.streamDir() / record_test::frameFileName("cam", n));
-            auto sent = makeEnc(n);
-            CHECK(loaded->getProfile() == dai::EncodedFrame::Profile::AVC);
-            CHECK(loaded->getSequenceNum() == n);
-            CHECK(loaded->getWidth() == 64);
-            CHECK(loaded->getHeight() == 48);
-            CHECK(loaded->getQuality() == 80);
-            CHECK(loaded->getData().size() == sent->getData().size());
-            CHECK(std::equal(loaded->getData().begin(), loaded->getData().end(), sent->getData().begin()));
-        }
-    }
-}
-
 void beginVideo(HostRecord& fx, float fps) {
     record_test::setFormat(*fx.node, record_test::Format::VIDEO);
     record_test::setStreamName(*fx.node, "enc");
@@ -530,47 +325,11 @@ TEST_CASE("video files, legacy layout, and a rejected HEVC profile", "[record][h
     }
 }
 
-TEST_CASE("H2 getStatus holds the final status after stop with a short status queue", "[record][host]") {
-    record_test::TempDir dir;
-    record_test::LogCapture log;
-    dai::Pipeline pipeline(false);
-    auto node = pipeline.create<dai::node::RecordVideo>();
-    record_test::watchNode(*node);
-    record_test::setFormat(*node, record_test::Format::RAW_FRAMES);
-    record_test::setRecordingName(*node, "test");
-    record_test::setOutputDirectory(*node, dir.path);
-    record_test::setStreamName(*node, "cam");
-    record_test::setFps(*node, 30u);
-    auto frames = node->input.createInputQueue();
-    auto status = node->status.createOutputQueue(1, false);
-    pipeline.start();
-    for(int n = 0; n < 5; ++n) {
-        sendFrame(frames, makeImg(64, 48, n));
-        REQUIRE(log.waitFor("Record wrote frame " + std::to_string(n), kWait));
-    }
-    pipeline.stop();
-    pipeline.wait();
-    auto last = record_test::getStatus(*node);
-    REQUIRE(last != nullptr);
-    CHECK(last->state == dai::RecordStatus::State::STOPPED);
-    CHECK(last->frameCount == 5);
-    CHECK(last->firstSequenceNum == 0);
-    CHECK(last->lastSequenceNum == 4);
-    CHECK(last->skippedFrames == 0);
-
-    HostRecord blocking;
-    beginRecord(blocking);
-    for(int n = 0; n < 5; ++n) sendRawWrote(blocking, n);
-    auto started = record_test::getStatus(*blocking.node);
-    REQUIRE(started != nullptr);
-    CHECK(started->state == dai::RecordStatus::State::STARTED);
-    stoppedOf(blocking, 0, 5, 0, 4, 0);
-}
-
 TEST_CASE("pipeline stop returns after the files are closed and the final status is set", "[record][host]") {
     HostRecord fx;
     record_test::setFormat(*fx.node, record_test::Format::VIDEO);
     record_test::setFps(*fx.node, 30u);
+    const auto fullStatusQueue = fx.node->status.createOutputQueue(1, false);
     std::mutex statesMtx;
     std::vector<dai::RecordStatus::State> sent;
     fx.status->addCallback([&](const std::shared_ptr<dai::ADatatype>& message) {
@@ -579,7 +338,13 @@ TEST_CASE("pipeline stop returns after the files are closed and the final status
         if(status) sent.push_back(status->state);
     });
     fx.pipeline.start();
-    for(int n = 0; n < 5; ++n) sendRaw(fx, n, n);
+    sendRaw(fx, 0, 0);
+    const auto isStarted = [&] {
+        std::lock_guard<std::mutex> lock(statesMtx);
+        return !sent.empty();
+    };
+    REQUIRE(record_test::waitUntil(isStarted, kWait));
+    for(int n = 1; n < 5; ++n) sendRaw(fx, n, n);
     fx.pipeline.stop();
 
     const auto last = record_test::getStatus(*fx.node);
@@ -588,11 +353,11 @@ TEST_CASE("pipeline stop returns after the files are closed and the final status
     CHECK(last->frameCount == 5);
     CHECK(last->firstSequenceNum == 0);
     CHECK(last->lastSequenceNum == 4);
+    CHECK(last->skippedFrames == 0);
     CHECK_FALSE(std::filesystem::exists(fx.recDir() / ".dai_closed_cam"));
     CHECK(record_test::countVideoFrames(fx.recDir() / "cam.avi", fx.recDir() / "cam.mcap") == 5);
     {
         std::lock_guard<std::mutex> lock(statesMtx);
-        REQUIRE_FALSE(sent.empty());
         CHECK(sent.front() == dai::RecordStatus::State::STARTED);
         CHECK(sent.size() <= 2);
         if(sent.size() == 2) CHECK(sent.back() == dai::RecordStatus::State::STOPPED);

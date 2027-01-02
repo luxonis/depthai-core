@@ -127,7 +127,7 @@ std::shared_ptr<SpatialDetectionNetwork> SpatialDetectionNetwork::build(const st
     } else {
         cap.resizeMode = archive.getInputResizeMode().value_or(ImgResizeMode::CROP);
     }
-    cap.enableUndistortion = true;  // default for SpatialDetectionNetwork
+    cap.enableUndistortion = true;
     neuralNetwork->build(inputRgb, archive, cap);
     auto nnArchive = neuralNetwork->getNNArchive();
     DAI_CHECK(nnArchive.has_value(), "NeuralNetwork NNArchive is not set after build.");
@@ -219,7 +219,7 @@ void SpatialDetectionNetwork::alignDepthImpl(const std::shared_ptr<StereoDepth>&
 }
 
 void SpatialDetectionNetwork::alignDepthImpl(const std::shared_ptr<NeuralDepth>& neuralDepth, const std::shared_ptr<Camera>& camera) {
-    (void)camera;  // make compiler happy
+    (void)camera;
     auto device = getDevice();
     DAI_CHECK_V(device, "Device is not set.");
     DAI_CHECK_V(device->getPlatform() == Platform::RVC4, "NeuralDepth with SpatialDetectionNetwork is only supported on RVC4 platforms");
@@ -231,8 +231,8 @@ void SpatialDetectionNetwork::alignDepthImpl(const std::shared_ptr<NeuralDepth>&
 }
 
 void SpatialDetectionNetwork::alignDepthImpl(const std::shared_ptr<ToF>& tof, const std::shared_ptr<Camera>& camera) {
-    (void)camera;  // make compiler happy
-    (void)tof;     // make compiler happy
+    (void)camera;
+    (void)tof;
     throw std::runtime_error("ToF with SpatialDetectionNetwork is not supported yet.");
 }
 
@@ -358,24 +358,25 @@ void SpatialDetectionNetwork::setBoundingBoxScaleFactor(float scaleFactor) {
 }
 
 void SpatialDetectionNetwork::setDepthLowerThreshold(uint32_t lowerThreshold) {
+    const uint32_t currentUpper = spatialLocationCalculator->initialConfig->globalUpperThreshold;
+    spatialLocationCalculator->initialConfig->setDepthThresholds(lowerThreshold, currentUpper);
     properties.depthThresholds.lowerThreshold = lowerThreshold;
-    spatialLocationCalculator->initialConfig->setDepthThresholds(lowerThreshold);
 }
 
 void SpatialDetectionNetwork::setDepthUpperThreshold(uint32_t upperThreshold) {
-    properties.depthThresholds.upperThreshold = upperThreshold;
-    uint32_t currentLower = spatialLocationCalculator->initialConfig->getDepthThresholds().first;
+    const uint32_t currentLower = spatialLocationCalculator->initialConfig->globalLowerThreshold;
     spatialLocationCalculator->initialConfig->setDepthThresholds(currentLower, upperThreshold);
+    properties.depthThresholds.upperThreshold = upperThreshold;
 }
 
 void SpatialDetectionNetwork::setSpatialCalculationAlgorithm(dai::SpatialLocationCalculatorAlgorithm calculationAlgorithm) {
-    properties.calculationAlgorithm = calculationAlgorithm;
     spatialLocationCalculator->initialConfig->setCalculationAlgorithm(calculationAlgorithm);
+    properties.calculationAlgorithm = calculationAlgorithm;
 }
 
 void SpatialDetectionNetwork::setSpatialCalculationStepSize(int stepSize) {
-    properties.stepSize = stepSize;
     spatialLocationCalculator->initialConfig->setStepSize(stepSize);
+    properties.stepSize = stepSize;
 }
 
 std::optional<std::vector<std::string>> SpatialDetectionNetwork::getClasses() const {

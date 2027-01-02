@@ -1,5 +1,3 @@
-#include <pybind11/stl.h>
-
 #include "depthai/beta/node/MapOutputParser.hpp"
 #include "pipeline/node/Common.hpp"
 
@@ -11,10 +9,7 @@ void bind_beta_mapoutputparser(pybind11::module& m, void* pCallstack) {
     py::class_<beta::MapOutputParserProperties> properties(betaModule, "MapOutputParserProperties");
     auto mapOutputParser = ADD_BETA_NODE_DERIVED(MapOutputParser, dai::DeviceNode);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     properties.def_readwrite("initialConfig", &beta::MapOutputParserProperties::initialConfig)
         .def_readwrite("outputLayerName", &beta::MapOutputParserProperties::outputLayerName);
@@ -40,8 +35,8 @@ void bind_beta_mapoutputparser(pybind11::module& m, void* pCallstack) {
         .def("getOutputLayerName", &MapOutputParser::getOutputLayerName, DOC(dai, beta, node, MapOutputParser, getOutputLayerName))
         .def("setMinMaxScaling", &MapOutputParser::setMinMaxScaling, py::arg("minMaxScaling") = true, DOC(dai, beta, node, MapOutputParser, setMinMaxScaling))
         .def("getMinMaxScaling", &MapOutputParser::getMinMaxScaling, DOC(dai, beta, node, MapOutputParser, getMinMaxScaling))
-        .def("setRunOnHost", &MapOutputParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, MapOutputParser, setRunOnHost))
-        .def("runOnHost", &MapOutputParser::runOnHost, DOC(dai, beta, node, MapOutputParser, runOnHost));
+        .def("setRunOnHost", &MapOutputParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &MapOutputParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     mapOutputParser.attr("Properties") = properties;
 }

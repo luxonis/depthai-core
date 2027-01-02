@@ -43,7 +43,6 @@ TEST_CASE("Boot while enumerating devices") {
             rethrowWorkerException();
             {
                 dai::Device dev;
-                // Close immediately while startup notification RPCs may still be running.
                 dev.close();
                 REQUIRE(dev.isClosed());
             }

@@ -1,5 +1,3 @@
-#include <pybind11/stl.h>
-
 #include "depthai/beta/node/XFeatMonoParser.hpp"
 #include "pipeline/node/Common.hpp"
 
@@ -11,10 +9,7 @@ void bind_beta_xfeatmonoparser(pybind11::module& m, void* pCallstack) {
     py::class_<beta::XFeatMonoParserProperties> properties(betaModule, "XFeatMonoParserProperties");
     auto xfeatMonoParser = ADD_BETA_NODE_DERIVED(XFeatMonoParser, dai::DeviceNode);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     properties.def_readwrite("initialConfig", &beta::XFeatMonoParserProperties::initialConfig)
         .def_readwrite("outputLayerFeats", &beta::XFeatMonoParserProperties::outputLayerFeats)
@@ -62,8 +57,8 @@ void bind_beta_xfeatmonoparser(pybind11::module& m, void* pCallstack) {
         .def("setMaxKeypoints", &XFeatMonoParser::setMaxKeypoints, py::arg("maxKeypoints"), DOC(dai, beta, node, XFeatMonoParser, setMaxKeypoints))
         .def("getMaxKeypoints", &XFeatMonoParser::getMaxKeypoints, DOC(dai, beta, node, XFeatMonoParser, getMaxKeypoints))
         .def("setTrigger", &XFeatMonoParser::setTrigger, DOC(dai, beta, node, XFeatMonoParser, setTrigger))
-        .def("setRunOnHost", &XFeatMonoParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, node, XFeatMonoParser, setRunOnHost))
-        .def("runOnHost", &XFeatMonoParser::runOnHost, DOC(dai, beta, node, XFeatMonoParser, runOnHost));
+        .def("setRunOnHost", &XFeatMonoParser::setRunOnHost, py::arg("runOnHost"), DOC(dai, beta, BetaNode, setRunOnHost))
+        .def("runOnHost", &XFeatMonoParser::runOnHost, DOC(dai, beta, BetaNode, runOnHost));
 
     xfeatMonoParser.attr("Properties") = properties;
 }

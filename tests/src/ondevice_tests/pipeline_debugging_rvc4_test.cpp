@@ -11,36 +11,29 @@
 #define VIDEO_DURATION_SECONDS 5
 
 TEST_CASE("Object Tracker Pipeline Debugging") {
-    // Create pipeline
     dai::Pipeline pipeline;
     pipeline.enablePipelineDebugging();
 
-    // Define sources and outputs
     auto replay = pipeline.create<dai::node::ReplayVideo>();
     replay->setReplayVideoFile(VIDEO_PATH);
     replay->setLoop(false);
 
-    // Create spatial detection network
     dai::NNModelDescription modelDescription{"yolov6-nano"};
     auto detectionNetwork = pipeline.create<dai::node::DetectionNetwork>()->build(replay, modelDescription);
     detectionNetwork->setConfidenceThreshold(0.6f);
     detectionNetwork->input.setBlocking(false);
 
-    // Create object tracker
     auto objectTracker = pipeline.create<dai::node::ObjectTracker>();
-    objectTracker->setDetectionLabelsToTrack({0});  // track only person
+    objectTracker->setDetectionLabelsToTrack({0});
     objectTracker->setTrackerIdAssignmentPolicy(dai::TrackerIdAssignmentPolicy::SMALLEST_ID);
 
-    // Create output queues
     auto tracklets = objectTracker->out.createOutputQueue();
 
-    // Link nodes
     detectionNetwork->passthrough.link(objectTracker->inputTrackerFrame);
 
     detectionNetwork->passthrough.link(objectTracker->inputDetectionFrame);
     detectionNetwork->out.link(objectTracker->inputDetections);
 
-    // Start pipeline
     pipeline.start();
 
     auto start = std::chrono::steady_clock::now();
@@ -64,10 +57,9 @@ TEST_CASE("Object Tracker Pipeline Debugging") {
         if(!node->getInputs().empty()) REQUIRE(nodeState.inputsGetTiming.isValid());
         if(node->getOutputs().size() > 1) REQUIRE(nodeState.outputsSendTiming.isValid());
         for(const auto& [inputName, inputState] : nodeState.inputStates) {
-            if(std::string(node->getName()) == "ObjectTracker" && inputName == "inputConfig") continue;  // This example does not use inputConfig
+            if(std::string(node->getName()) == "ObjectTracker" && inputName == "inputConfig") continue;
             if(std::string(node->getName()) == "DetectionParser" && inputName == "inputConfig") continue;
-            if(std::string(node->getName()) == "ObjectTracker" && inputName == "inputDetectionFrame")
-                continue;  // This example does not use inputDetectionFrame
+            if(std::string(node->getName()) == "ObjectTracker" && inputName == "inputDetectionFrame") continue;
             REQUIRE(inputState.timing.isValid());
         }
         for(const auto& [outputName, outputState] : nodeState.outputStates) {
@@ -80,11 +72,9 @@ TEST_CASE("Object Tracker Pipeline Debugging") {
 }
 
 TEST_CASE("FPS check") {
-    // Create pipeline
     dai::Pipeline pipeline;
     pipeline.enablePipelineDebugging();
 
-    // Define sources and outputs
     auto camRgb = pipeline.create<dai::node::Camera>();
     camRgb->build(dai::CameraBoardSocket::CAM_A);
 
@@ -97,29 +87,24 @@ TEST_CASE("FPS check") {
     auto stereo = pipeline.create<dai::node::StereoDepth>();
     auto spatialDetectionNetwork = pipeline.create<dai::node::SpatialDetectionNetwork>();
 
-    // Configure stereo node
     stereo->setExtendedDisparity(true);
     auto platform = pipeline.getDefaultDevice()->getPlatform();
     if(platform == dai::Platform::RVC2) {
         stereo->setOutputSize(640, 400);
     }
 
-    // Configure spatial detection network
     spatialDetectionNetwork->input.setBlocking(false);
     spatialDetectionNetwork->setBoundingBoxScaleFactor(0.5f);
     spatialDetectionNetwork->setDepthLowerThreshold(100);
     spatialDetectionNetwork->setDepthUpperThreshold(5000);
 
-    // Set up model
     dai::NNModelDescription modelDesc;
     modelDesc.model = "yolov6-nano";
-    spatialDetectionNetwork->build(camRgb, stereo, modelDesc, 30);  // 30 FPS
+    spatialDetectionNetwork->build(camRgb, stereo, modelDesc, 30);
 
-    // Linking
     monoLeft->requestOutput(std::make_pair(640, 400))->link(stereo->left);
     monoRight->requestOutput(std::make_pair(640, 400))->link(stereo->right);
 
-    // Start pipeline
     pipeline.start();
 
     std::this_thread::sleep_for(std::chrono::seconds(8));

@@ -151,7 +151,7 @@ def parse_log(log_path: Path):
                 ensure_config(list_config)
                 continue
 
-            item_match = LIST_ITEM_RE.search(line) if list_config is not None else None  # Other lines: test output
+            item_match = LIST_ITEM_RE.search(line) if list_config is not None else None
             if item_match and item_match.group("config").strip() == list_config:
                 num = item_match.group("num").strip()
                 name = normalize_name(item_match.group("name"))
@@ -266,7 +266,7 @@ def write_junit(
         )
         written_failures = len(parsed_failures) + (1 if incomplete else 0)
 
-        suite_failures = max(summary[1] if summary else 0, written_failures)  # ctest's passed count includes skips
+        suite_failures = max(summary[1] if summary else 0, written_failures)
         suite_passes = len(parsed_passes)
         suite_skips = len(parsed_skips)
         suite_name = f"{context} / {config}" if context else config
@@ -282,7 +282,7 @@ def write_junit(
             name=suite_name,
             tests=str(suite_tests),
             failures=str(suite_failures),
-            errors="?",
+            errors="0",
             skipped=str(suite_skips),
             time="0",
             labels=description['labels'],
@@ -366,10 +366,7 @@ def write_junit(
                 name=f"#{num} {test_name}",
                 time=str(time),
             )
-            skip = ET.SubElement(
-                case,
-                "skip",
-            )
+            ET.SubElement(case, "skipped")
         
 
         for num, entry in parsed_passes.items():

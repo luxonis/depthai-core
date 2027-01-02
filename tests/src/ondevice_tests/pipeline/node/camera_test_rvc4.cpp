@@ -30,7 +30,6 @@ TEST_CASE("Camera: undistorted output uses the GPU, or falls back to the CPU") {
     const std::string expectedBackend = device->hasGPU() ? "GPU" : "CPU";
     INFO("Expected undistortion backend: " << expectedBackend);
 
-    // The backend is logged at debug level. Collect it in the callback, but do not print the debug logs
     device->setLogLevel(dai::LogLevel::DEBUG);
     device->setLogOutputLevel(dai::LogLevel::WARN);
     const int callbackId = device->addLogCallback([&](dai::LogMessage message) {
@@ -109,7 +108,6 @@ TEST_CASE("Camera: nine outputs and the raw output on one sensor") {
             sequenceNumbers[i].insert(frame->getSequenceNum());
         }
     }
-    // The first report includes the start of the stream, the second one shows the rate it keeps
     std::shared_ptr<dai::BenchmarkReport> rawReport;
     for(int report = 0; report < 2; report++) {
         bool timedOut = false;

@@ -1,8 +1,5 @@
 #include "ModelTypeBindings.hpp"
 
-#include <pybind11/functional.h>
-#include <pybind11/stl.h>
-
 #include <depthai/common/ModelType.hpp>
 
 void ModelTypeBindings::bind(pybind11::module& m, void* pCallstack) {
@@ -10,10 +7,7 @@ void ModelTypeBindings::bind(pybind11::module& m, void* pCallstack) {
 
     py::enum_<model::ModelType> modelType(m, "ModelType", DOC(dai, model, ModelType));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     modelType.value("BLOB", model::ModelType::BLOB);
     modelType.value("SUPERBLOB", model::ModelType::SUPERBLOB);

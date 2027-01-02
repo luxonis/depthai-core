@@ -3,6 +3,7 @@
 #include <XLink/XLink.h>
 #include <XLink/XLinkPublicDefines.h>
 
+#include <algorithm>
 #include <exception>
 #include <fstream>
 #include <limits>
@@ -36,6 +37,7 @@ const int DEFAULT_PORT{11492};
 const int gateTimeout = 2000;
 const int gateFileTimeout = 60000;  // The gate compresses the crash dump before it answers GET_FILE; an unread response blocks the next requests
 const auto gateSessionEndTimeout = std::chrono::seconds(30);  // Lets the gate stop an unresponsive firmware; without a limit close() hangs
+constexpr size_t maxDownloadSize = size_t{1024} * 1024 * 1024;
 
 enum USBRequestID_t {
     RESPONSE_OK,
@@ -104,7 +106,7 @@ DeviceGate::DeviceGate(const DeviceInfo& deviceInfo) : deviceInfo(deviceInfo) {
     } else if(deviceInfo.platform == X_LINK_RVC4) {
         version = DEPTHAI_DEVICE_RVC4_VERSION;
     } else {
-        throw std::runtime_error("Unknown platform");  // Should never happen
+        throw std::runtime_error("Unknown platform");
     }
 
     if(deviceInfo.protocol == X_LINK_USB_EP) {
@@ -117,6 +119,7 @@ DeviceGate::DeviceGate(const DeviceInfo& deviceInfo) : deviceInfo(deviceInfo) {
 DeviceGate::HTTPImpl::HTTPImpl(DeviceInfo deviceInfo) {
     pimpl->cli = std::make_unique<httplib::Client>(deviceInfo.name, DEFAULT_PORT);
     pimpl->cli->set_read_timeout(60);  // 60 seconds timeout to allow for compressing the crash dumps without async
+    pimpl->cli->set_payload_max_length(maxDownloadSize);
 #ifdef SO_NOSIGPIPE
     pimpl->cli->set_socket_options([](socket_t sock) {  // cpp-httplib sends with flags 0: on macOS a send on a reset connection raises SIGPIPE
         int enable = 1;
@@ -220,7 +223,7 @@ bool DeviceGate::HTTPImpl::createSession(
             }
 
             // TODO(themarpe) - Inefficient
-            httplib::MultipartFormDataItems items = {
+            httplib::UploadFormDataItems items = {
                 {"file", std::string(package.begin(), package.end()), "depthai-device-kb-fwp.tar.xz", "application/octet-stream"},
             };
 
@@ -482,21 +485,44 @@ std::optional<std::vector<uint8_t>> DeviceGate::getFile(const std::string& fileU
 }
 
 std::optional<std::vector<uint8_t>> DeviceGate::HTTPImpl::getFile(const std::string& fileUrl, std::string& filename) {
-    if(auto res = pimpl->cli->Get(fileUrl.c_str())) {
+    constexpr size_t maxErrorBodySize = 4096;
+    std::vector<uint8_t> fileData;
+    std::string errorBody;
+    bool isSuccess = false;
+    auto res = pimpl->cli->Get(
+        fileUrl,
+        [&](const httplib::Response& response) {
+            fileData.clear();
+            errorBody.clear();
+            isSuccess = (response.status == 200);
+            if(isSuccess) {
+                const size_t contentLength = response.get_header_value_u64("Content-Length");
+                if(contentLength > 0 && contentLength <= maxDownloadSize) {
+                    fileData.reserve(contentLength);
+                }
+            }
+            return true;
+        },
+        [&](const char* data, size_t dataLength) {
+            if(isSuccess) {
+                const auto* bytes = reinterpret_cast<const uint8_t*>(data);
+                fileData.insert(fileData.end(), bytes, bytes + dataLength);
+            } else if(errorBody.size() < maxErrorBodySize) {
+                errorBody.append(data, std::min(dataLength, maxErrorBodySize - errorBody.size()));
+            }
+            return true;
+        });
+    if(res) {
         if(res->status == 200) {
             filename = res->get_header_value("X-Filename");
-            std::vector<uint8_t> fileData(res->body.begin(), res->body.end());
-
             logger::debug("File download successful. Filename: {}", filename);
             return fileData;
-        } else {
-            logger::warn("File download not successful - status: {}, error: {}", res->status, res->body);
-            return std::nullopt;
         }
-    } else {
-        logger::warn("File download not successful - got no response");
+        logger::warn("File download not successful - status: {}, error: {}", res->status, errorBody);
         return std::nullopt;
     }
+    logger::warn("File download not successful - got no response");
+    return std::nullopt;
 }
 
 std::optional<std::vector<uint8_t>> DeviceGate::USBImpl::getFile(const std::string& fileUrl, std::string& filename) {
@@ -527,14 +553,14 @@ void DeviceGate::waitForSessionEnd() {
             case SessionState::CREATED:
             case SessionState::RUNNING:
             case SessionState::STOPPING:
-                break;  // Nothing to do, wait for another state change
+                break;
             case SessionState::ERROR_STATE:
                 logger::error("DeviceGate session state is in error state - exiting");
-                return;  // Session is in error state, we can exit
+                return;
             case SessionState::STOPPED:
             case SessionState::CRASHED:
             case SessionState::DESTROYED:
-                return;  // Session is destroyed, we can exit
+                return;
         }
         if(std::chrono::steady_clock::now() >= deadline) {
             logger::warn("DeviceGate session did not end within {} s - continuing", gateSessionEndTimeout.count());

@@ -24,8 +24,8 @@ import urllib.error
 import urllib.request
 
 FORMAT = 1
-ASK_AGAIN = 24 * 3600  # seconds until the server is asked again for a commit that had no published cache
-KEEP = 3  # the compiler caches of this number of commits stay on the disk
+ASK_AGAIN = 24 * 3600
+KEEP = 3
 
 
 def log(text):
@@ -100,7 +100,7 @@ def install_ccache(base, root, commit, manifest, text):
         try:
             os.rename(tmp, os.path.join(root, "commits", commit))
         except OSError:
-            pass  # another build put it there at the same time
+            pass
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

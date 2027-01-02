@@ -144,7 +144,6 @@ int main() {
 
         auto key = cv::waitKey(1) & 0xFF;
         if(key == 'q') {
-            pipeline.stop();
             break;
         } else if(key == 'l') {
             float current = config->getConfidenceThreshold();

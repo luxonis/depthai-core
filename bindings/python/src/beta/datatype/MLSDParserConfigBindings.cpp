@@ -1,6 +1,5 @@
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/MLSDParserConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_beta_mlsdparserconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -8,10 +7,7 @@ void bind_beta_mlsdparserconfig(pybind11::module& m, void* pCallstack) {
     py::class_<beta::MLSDParserConfig, Py<beta::MLSDParserConfig>, Buffer, py::smart_holder> config(
         betaModule, "MLSDParserConfig", DOC(dai, beta, MLSDParserConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     config.def(py::init<>())
         .def("__repr__", &beta::MLSDParserConfig::str)

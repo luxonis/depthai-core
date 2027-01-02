@@ -4,20 +4,13 @@
 #include <spdlog/fmt/ostr.h>
 
 #include <algorithm>
-#include <array>
-#include <cctype>
 #include <chrono>
-#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
-#include <iostream>
 #include <mutex>
 #include <optional>
-#include <random>
 #include <set>
-#include <sstream>
 #include <stdexcept>
 #include <system_error>
 #include <thread>
@@ -26,8 +19,6 @@
 #include "DeviceLogger.hpp"
 #include "XLink/XLink.h"
 #include "XLink/XLinkTime.h"
-#include "depthai-bootloader-shared/Bootloader.hpp"
-#include "depthai-bootloader-shared/XLinkConstants.hpp"
 #include "depthai/build/version.hpp"
 #include "depthai/common/CameraBoardSocket.hpp"
 #include "depthai/device/CrashDump.hpp"
@@ -36,23 +27,21 @@
 #include "depthai/log/LogLevel.hpp"
 #include "depthai/log/LogMessage.hpp"
 #include "depthai/pipeline/Assets.hpp"
-#include "depthai/pipeline/node/internal/XLinkIn.hpp"
-#include "depthai/pipeline/node/internal/XLinkOut.hpp"
 #include "depthai/utility/Serialization.hpp"
 #include "depthai/xlink/XLinkConstants.hpp"
 #include "device/CrashDumpManager.hpp"
 #include "device/DeviceGate.hpp"
 #include "device/DeviceReplayCache.hpp"
+#include "device/DeviceRpcClient.hpp"
 #include "device/StereoPairUtils.hpp"
-#include "nanorpc/core/client.h"
-#include "nanorpc/packer/nlohmann_msgpack.h"
 #include "pipeline/Pipeline.hpp"
+#include "pipeline/PipelineImpl.hpp"
 #include "properties/GlobalProperties.hpp"
-#include "spdlog/details/os.h"
 #include "spdlog/fmt/bin_to_hex.h"
 #include "spdlog/fmt/chrono.h"
 #include "spdlog/sinks/stdout_color_sinks.h"
 #include "spdlog/spdlog.h"
+#include "utility/CallbackRegistry.hpp"
 #include "utility/EepromDataParser.hpp"
 #include "utility/Environment.hpp"
 #include "utility/HolisticRecordReplay.hpp"
@@ -63,6 +52,7 @@
 #include "utility/PimplImpl.hpp"
 #include "utility/Platform.hpp"
 #include "utility/RecordingStoreInternal.hpp"
+#include "utility/ReplayArchive.hpp"
 #include "utility/Resources.hpp"
 #include "utility/StartupNotifications.hpp"
 #include "utility/Telemetry.hpp"
@@ -70,29 +60,6 @@
 #include "xlink/XLinkTimeouts.hpp"
 
 namespace {
-
-struct ScopedRpcTimeout {
-   public:
-    static thread_local std::optional<std::chrono::milliseconds> tlRpcTimeout;
-
-    explicit ScopedRpcTimeout(std::optional<std::chrono::milliseconds> timeout) : prev(tlRpcTimeout) {
-        tlRpcTimeout = timeout;
-    }
-    ~ScopedRpcTimeout() {
-        tlRpcTimeout = prev;
-    }
-
-    ScopedRpcTimeout(const ScopedRpcTimeout&) = delete;
-    ScopedRpcTimeout& operator=(const ScopedRpcTimeout&) = delete;
-
-    std::optional<std::chrono::milliseconds> prev;
-};
-
-thread_local std::optional<std::chrono::milliseconds> ScopedRpcTimeout::tlRpcTimeout;
-
-std::optional<std::chrono::milliseconds> currentRpcTimeout() {
-    return ScopedRpcTimeout::tlRpcTimeout;
-}
 
 bool isDebuggerEnabled() {
     return dai::utility::getEnvAs<bool>("DEPTHAI_DEBUGGER", false);
@@ -178,8 +145,6 @@ constexpr int DEVICE_SEARCH_FIRST_TIMEOUT_MS = 30;
 
 const unsigned int DEFAULT_CRASHDUMP_TIMEOUT_MS = 9000;
 constexpr std::chrono::milliseconds GATE_SESSION_EXIT_TIMEOUT{5000};
-const unsigned int DEFAULT_RPC_READ_TIMEOUT = 10000;
-const unsigned int DEFAULT_RPC_WRITE_TIMEOUT = 0;  // 0 means blocking
 
 static bool isHeldByAHost(const deviceDesc_t& desc) {
     if(desc.protocol == X_LINK_LOCAL_SHDMEM) return false;                   // Always booted: the firmware runs on the device itself
@@ -233,47 +198,43 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
     using namespace std::chrono;
     constexpr auto POOL_SLEEP_TIME = milliseconds(100);
 
-    auto searchStartTime = steady_clock::now();
+    const auto deadline = steady_clock::now() + timeout;
     bool found = false;
     DeviceInfo deviceInfo;
+    std::optional<DeviceInfo> bootedFallback;
     std::unordered_map<std::string, DeviceInfo> invalidDevices;
     bool first = true;
     do {
-        int timeoutMs = XLINK_DEVICE_DEFAULT_SEARCH_TIMEOUT_MS;
-        if(first) {
-            timeoutMs = DEVICE_SEARCH_FIRST_TIMEOUT_MS;  // for the first iteraton, have a shorter timeout
-            first = false;
-        }
-        auto devices = XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, false, timeoutMs);
+        const auto searchLimit = first ? DEVICE_SEARCH_FIRST_TIMEOUT_MS : XLINK_DEVICE_DEFAULT_SEARCH_TIMEOUT_MS;
+        first = false;
+        auto devices = XLinkConnection::getAllConnectedDevicesUntil(X_LINK_ANY_STATE, false, searchLimit, deadline);
         for(auto searchState : {X_LINK_UNBOOTED, X_LINK_BOOTLOADER, X_LINK_FLASH_BOOTED, X_LINK_GATE, X_LINK_GATE_SETUP, X_LINK_BOOTED}) {
             for(const auto& device : devices) {
+                if(device.state != searchState) continue;
                 if(searchState == X_LINK_BOOTED && device.protocol != X_LINK_LOCAL_SHDMEM) {  // A booted USB/TCP device is in use; SHDMEM runs on the device
                     continue;
                 }
-                if(device.state == searchState) {
-                    if(device.status == X_LINK_SUCCESS) {
-                        found = true;
-                        deviceInfo = device;
-                        break;
-                    } else {
-                        found = false;
-                        invalidDevices[device.name] = device;
-                    }
+                if(device.status == X_LINK_SUCCESS) {
+                    found = true;
+                    deviceInfo = device;
+                    break;
                 }
+                invalidDevices[device.name] = device;
             }
             if(found) break;
         }
         if(found) break;
 
+        const auto booted = std::find_if(
+            devices.begin(), devices.end(), [](const DeviceInfo& device) { return device.state == X_LINK_BOOTED && device.status == X_LINK_SUCCESS; });
+        if(booted != devices.end()) bootedFallback = *booted;
+
         if(cb) cb();
 
-        if(timeout < POOL_SLEEP_TIME) {
-            std::this_thread::sleep_for(timeout);
-            break;
-        } else {
-            std::this_thread::sleep_for(POOL_SLEEP_TIME);  // default pool rate
-        }
-    } while(steady_clock::now() - searchStartTime < timeout);
+        const auto nextSearch = steady_clock::now() + POOL_SLEEP_TIME;
+        if(nextSearch >= deadline) break;
+        std::this_thread::sleep_until(nextSearch);
+    } while(steady_clock::now() < deadline);
 
     for(const auto& invalidDevice : invalidDevices) {
         const auto& invalidDeviceInfo = invalidDevice.second;
@@ -287,7 +248,7 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
         }
     }
 
-    if(!found) std::tie(found, deviceInfo) = XLinkConnection::getFirstDevice(X_LINK_BOOTED);
+    if(!found && bootedFallback) return {true, *bootedFallback};
 
     return {found, deviceInfo};
 }
@@ -392,6 +353,8 @@ class DeviceBase::Impl {
 
     std::thread startupNotificationsThread;
 
+    utility::CallbackRegistry<LogMessage> logCallbacks;
+
     mutable std::mutex activeTelemetryPipelineIdMtx;  // A copy: device threads send telemetry and must not own the pipeline
     std::string activeTelemetryPipelineId;
     nlohmann::json activeTelemetryImuNode = nlohmann::json::object();
@@ -420,14 +383,12 @@ class DeviceBase::Impl {
     }
 
     std::mutex deviceIdMtx;
-    std::string deviceId;  // Cached: the ID cannot change while connected
+    std::string deviceId;
 
     mutable std::mutex osVersionMtx;
     std::optional<std::string> osVersion;
 
-    std::mutex rpcMutex;
-    std::shared_ptr<XLinkStream> rpcStream;
-    std::shared_ptr<nanorpc::core::client<nanorpc::packer::nlohmann_msgpack>> rpcClient;
+    DeviceRpcClient rpc{logger};
 
     std::mutex replayUploadMtx;  // One upload stream: each RPC reads exactly the bytes that one call writes
     std::shared_ptr<XLinkConnection> replayUploadConnection;
@@ -446,52 +407,23 @@ class DeviceBase::Impl {
     LogLevel getLogLevel();
     void setPattern(const std::string& pattern);
 
-    template <typename... Args>  // timeout 0 = wait forever
-    auto rpcCall(std::chrono::milliseconds timeout, std::string name, Args&&... args) -> decltype(rpcClient->call(std::string(name),
-                                                                                                                  std::forward<Args>(args)...)) {
-        ScopedRpcTimeout guard(timeout);
-        return rpcCall(std::move(name), std::forward<Args>(args)...);
+    bool syncRpc() {
+        return rpc.sync();
     }
 
     template <typename... Args>
-    auto rpcCall(std::string name, Args&&... args) -> decltype(rpcClient->call(std::string(name), std::forward<Args>(args)...)) {
-        auto client = std::atomic_load(&rpcClient);
-        if(!client) throw std::system_error(std::make_error_code(std::errc::not_connected), "Device already closed or disconnected");
-        return client->call(name, nanorpc::core::hash_id(name), std::forward<Args>(args)...);
+    auto rpcCall(Args&&... args) {
+        return rpc.call(std::forward<Args>(args)...);
     }
 
     template <typename Ret, typename... Args>
-    Ret rpcCallChecked(std::chrono::milliseconds timeout, std::string name, Args&&... args) {
-        auto [ok, err, value] = rpcCall(timeout, name, std::forward<Args>(args)...).template as<std::tuple<bool, std::string, Ret>>();
-        if(!ok) {
-            throw std::runtime_error(fmt::format("RPC '{}' failed: {}", name, err));
-        }
-        return value;
-    }
-
-    template <typename Ret, typename... Args>
-    Ret rpcCallChecked(std::string name, Args&&... args) {
-        auto [ok, err, value] = rpcCall(name, std::forward<Args>(args)...).template as<std::tuple<bool, std::string, Ret>>();
-        if(!ok) {
-            throw std::runtime_error(fmt::format("RPC '{}' failed: {}", name, err));
-        }
-        return value;
+    Ret rpcCallChecked(Args&&... args) {
+        return rpc.callChecked<Ret>(std::forward<Args>(args)...);
     }
 
     template <typename... Args>
-    void rpcCallCheckedVoid(std::chrono::milliseconds timeout, std::string name, Args&&... args) {
-        auto [ok, err] = rpcCall(timeout, name, std::forward<Args>(args)...).template as<std::tuple<bool, std::string>>();
-        if(!ok) {
-            throw std::runtime_error(fmt::format("RPC '{}' failed: {}", name, err));
-        }
-    }
-
-    template <typename... Args>
-    void rpcCallCheckedVoid(std::string name, Args&&... args) {
-        auto [ok, err] = rpcCall(name, std::forward<Args>(args)...).template as<std::tuple<bool, std::string>>();
-        if(!ok) {
-            throw std::runtime_error(fmt::format("RPC '{}' failed: {}", name, err));
-        }
+    void rpcCallCheckedVoid(Args&&... args) {
+        rpc.callCheckedVoid(std::forward<Args>(args)...);
     }
 };
 
@@ -870,23 +802,6 @@ void DeviceBase::waitForRebootAndCollectCrashDump() {
     }
 }
 
-unsigned int getRPCReadTimeout() {
-    auto currentTimeout = currentRpcTimeout();
-    if(currentTimeout) {
-        return static_cast<unsigned int>(currentTimeout->count());
-    }
-
-    if(!utility::isEnvSet("DEPTHAI_RPC_READ_TIMEOUT") && isDebuggerEnabled()) {
-        return 0;
-    }
-
-    return utility::getEnvAs<unsigned int>("DEPTHAI_RPC_READ_TIMEOUT", DEFAULT_RPC_READ_TIMEOUT);
-}
-
-unsigned int getRPCWriteTimeout() {
-    return utility::getEnvAs<unsigned int>("DEPTHAI_RPC_WRITE_TIMEOUT", DEFAULT_RPC_WRITE_TIMEOUT);
-}
-
 void DeviceBase::closeImpl() {
     using namespace std::chrono;
     isClosing = true;
@@ -971,7 +886,6 @@ void DeviceBase::closeImpl() {
         }
     }
 
-    pimpl->rpcStream = nullptr;
     {
         std::lock_guard<std::mutex> lock(pimpl->replayUploadMtx);
         pimpl->replayUploadStream.reset();
@@ -982,7 +896,7 @@ void DeviceBase::closeImpl() {
         pimpl->recordDownloadStream.reset();
         pimpl->recordDownloadConnection.reset();
     }
-    std::atomic_store(&pimpl->rpcClient, decltype(pimpl->rpcClient){});
+    pimpl->rpc.clearSession();
     {
         std::lock_guard<std::mutex> lock(telemetryEventStreamMtx);
         telemetryEventStream = nullptr;
@@ -1013,7 +927,7 @@ bool DeviceBase::isClosed() const {  // The result can be stale as soon as it re
 }
 
 bool DeviceBase::hasCrashed() const {
-    return crashed;  // buffered value
+    return crashed;
 }
 
 DeviceBase::~DeviceBase() {
@@ -1067,7 +981,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
         auto startSearchTime = std::chrono::steady_clock::now();
         auto deadline = startSearchTime + timeout;
         constexpr auto SEARCH_INTERVAL = std::chrono::milliseconds(100);
-        const bool waitForHeldDevice = deviceInfo.state == X_LINK_ANY_STATE && timeout > std::chrono::milliseconds(0);  // 0: connect at once
+        const bool waitForHeldDevice = deviceInfo.state == X_LINK_ANY_STATE && timeout > std::chrono::milliseconds(0);
         const auto bootupTimeout = xlink::getBootupTimeout();
 
         deviceDesc_t foundDesc = {};
@@ -1095,7 +1009,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
             if(remaining <= std::chrono::steady_clock::duration::zero()) break;
             std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(SEARCH_INTERVAL, remaining));
         } while(std::chrono::steady_clock::now() < deadline);
-        if(reconnect && isClosing) throw std::runtime_error("Device closed during the reconnection");  // Set during the last search or sleep
+        if(reconnect && isClosing) throw std::runtime_error("Device closed during the reconnection");
 
         if(ret == X_LINK_SUCCESS) {
             if(sawHeldDevice && isHeldByAHost(foundDesc)) {
@@ -1249,47 +1163,12 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
         deviceInfo.platform = connectedDeviceInfo.protocol == X_LINK_LOCAL_SHDMEM ? X_LINK_RVC4 : connectedDeviceInfo.platform;
     }
 
-    pimpl->rpcStream = std::make_shared<XLinkStream>(connection, device::XLINK_CHANNEL_MAIN_RPC, device::XLINK_USB_BUFFER_MAX_SIZE);
+    auto rpcSession = pimpl->rpc.createSession(connection);
     {
         std::lock_guard<std::mutex> lock(telemetryEventStreamMtx);
         telemetryEventStream = std::make_shared<XLinkStream>(connection, device::XLINK_CHANNEL_TELEMETRY, device::XLINK_USB_BUFFER_MAX_SIZE);
     }
-    auto rpcStream = pimpl->rpcStream;
-
-    auto rpcClient = std::make_shared<nanorpc::core::client<nanorpc::packer::nlohmann_msgpack>>([this, rpcStream](nanorpc::core::type::buffer request) {
-        std::unique_lock<std::mutex> lock(pimpl->rpcMutex);  // Held for the whole call, so the responses of threads do not mix
-
-        if(getLogOutputLevel() == LogLevel::TRACE) {
-            pimpl->logger.trace("RPC: {}", nlohmann::json::from_msgpack(request).dump());
-        }
-
-        bool writeTimedOut = false;
-        try {
-            auto writeTimeout = getRPCWriteTimeout();
-            if(writeTimeout > 0) {
-                auto success = rpcStream->write(std::move(request), std::chrono::milliseconds(writeTimeout));
-                if(!success) {
-                    writeTimedOut = true;
-                    throw std::runtime_error("RPC write timed out in " + std::to_string(writeTimeout) + "ms");
-                }
-            } else {
-                rpcStream->write(std::move(request));
-            }
-            auto timeout = getRPCReadTimeout();
-            if(timeout > 0) {
-                return rpcStream->read(std::chrono::milliseconds(timeout));
-            }
-            logger::trace("Endless wait for RPC client.");
-            return rpcStream->read();  // endless wait
-        } catch(const std::exception& e) {
-            pimpl->logger.debug("RPC error: {}", e.what());
-            if(writeTimedOut) {  // A write timeout does not mean that the link dropped
-                throw std::system_error(std::make_error_code(std::errc::timed_out), e.what());
-            }
-            throw std::system_error(std::make_error_code(std::errc::io_error), "Device already closed or disconnected");
-        }
-    });
-    std::atomic_store(&pimpl->rpcClient, std::move(rpcClient));
+    pimpl->rpc.setSession(std::move(rpcSession));
 
     if(watchdogTimeout > std::chrono::milliseconds(0)) {  // Own stream, so long RPC calls do not delay the watchdog pings
         {
@@ -1336,7 +1215,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
             }
 
             setSystemInformationLoggingRate(DEFAULT_SYSTEM_INFORMATION_LOGGING_RATE_HZ);
-            hasMockedFeatures = false;  // Handle reconnection case
+            hasMockedFeatures = false;
             mockCameraFeatures(utility::getEnvAs<std::string>("DEPTHAI_REPLAY", ""));
         } catch(const std::exception&) {
             if(!reconnect) close();  // On reconnect the monitor thread rolls back; close() would join it from itself
@@ -1379,14 +1258,14 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
                             pimpl->reportImuFailure(*this, msg.nodeIdName, msg.payload);
                         }
 
-                        {
-                            std::unique_lock<std::mutex> l(logCallbackMapMtx);
-                            for(const auto& msg : messages) {
-                                for(const auto& kv : logCallbackMap) {
-                                    const auto& cb = kv.second;
-                                    if(cb) cb(msg);
+                        for(const auto& msg : messages) {
+                            pimpl->logCallbacks.forEach([&](const std::function<void(LogMessage)>& callback) {
+                                try {
+                                    callback(msg);
+                                } catch(const std::exception& ex) {
+                                    pimpl->logger.warn("Log callback exception caught: {}", ex.what());
                                 }
-                            }
+                            });
                         }
 
                     } catch(const nlohmann::json::exception& ex) {
@@ -1458,7 +1337,7 @@ void DeviceBase::init2(Config cfg, const std::filesystem::path& pathToMvcmd, boo
             }
             {
                 std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
-                pimpl->osVersion.reset();  // Reconnect: drop the previous connection's value
+                pimpl->osVersion.reset();
             }
             try {
                 getOSVersion();
@@ -1586,7 +1465,7 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
                 do {
                     if(isClosing) return false;  // close() joins this thread
                     if(lostDeviceId.empty()) {
-                        if(std::get<0>(getAnyAvailableDevice(std::chrono::milliseconds(500)))) return true;  // Short slices, so close() is honoured promptly
+                        if(std::get<0>(getAnyAvailableDevice(std::chrono::milliseconds(500)))) return true;
                     } else {
                         if(std::get<0>(XLinkConnection::getDeviceById(lostDeviceId, X_LINK_ANY_STATE, false))) return true;
                         std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -1621,7 +1500,7 @@ void DeviceBase::monitorCallback(std::chrono::milliseconds watchdogTimeout, cons
                 profilingRunning = true;
             };
             for(attempts = 0; attempts < maxReconnectionAttempts; attempts++) {
-                if(isClosing) break;  // close() joins this thread: no further attempts, no RECONNECTING notifications
+                if(isClosing) break;
                 if(reconnectionCallback) reconnectionCallback(ReconnectionStatus::RECONNECTING);
                 notifyPipelineDeviceState(DeviceState::RECONNECTING);
                 restoreDeviceInfo();
@@ -1749,7 +1628,7 @@ std::vector<StereoPair> DeviceBase::getStereoPairs() {
         [this]() { return getCalibration(); }, [this]() { return readFactoryCalibration(); }, [this]() { return getConnectedCameraFeatures(); }, &outcome);
     if(outcome == detail::StereoPairSearch::NO_CALIBRATION) {
         pimpl->logger.info("No calibration found.");
-    } else if(outcome == detail::StereoPairSearch::FAILED) {  // no intrinsics / extrinsics stored
+    } else if(outcome == detail::StereoPairSearch::FAILED) {
         pimpl->logger.warn("No stereo pairs found: check calibration.");
     }
     return stereoPairs;
@@ -1891,10 +1770,12 @@ std::optional<Version> DeviceBase::getBootloaderVersion() {
 
 std::string DeviceBase::getOSVersion() {
     std::lock_guard<std::mutex> lock(pimpl->osVersionMtx);
-    if(!pimpl->osVersion) {
-        pimpl->osVersion = getPlatform() == Platform::RVC4 ? pimpl->rpcCallChecked<std::string>("getOSVersion") : std::string{};
+    auto& osVersion = pimpl->osVersion;
+    if(!osVersion) {
+        auto version = getPlatform() == Platform::RVC4 ? pimpl->rpcCallChecked<std::string>("getOSVersion") : std::string{};
+        osVersion = std::move(version);
     }
-    return *pimpl->osVersion;
+    return *osVersion;
 }
 
 bool DeviceBase::isPipelineRunning() {
@@ -2086,22 +1967,11 @@ ProfilingData DeviceBase::getProfilingData() {
 }
 
 int DeviceBase::addLogCallback(const std::function<void(LogMessage)>& callback) {
-    std::unique_lock<std::mutex> l(logCallbackMapMtx);
-
-    int id = uniqueCallbackId++;
-
-    logCallbackMap[id] = callback;
-
-    return id;
+    return pimpl->logCallbacks.add(callback);
 }
 
 bool DeviceBase::removeLogCallback(int callbackId) {
-    std::unique_lock<std::mutex> l(logCallbackMapMtx);
-
-    if(logCallbackMap.count(callbackId) == 0) return false;
-
-    logCallbackMap.erase(callbackId);
-    return true;
+    return pimpl->logCallbacks.remove(callbackId);
 }
 
 void DeviceBase::registerCrashdumpCallback(std::function<void(std::shared_ptr<CrashDump>)> callback) {
@@ -2181,7 +2051,18 @@ bool DeviceBase::tryFlashCBACalibration(const CBACalibrationHandler& calibration
     return true;
 }
 
+namespace {
+void requireNoDistortionRefinements(const EepromData& eepromData) {
+    if(!eepromData.distortionRefinements.empty()) {
+        throw EepromError(
+            "Only an RVC4 device can store distortion refinements, not RVC2 or a camera module. Remove them with "
+            "CalibrationHandler::clearDistortionRefinement before flashing, and pass them to the pipeline with Pipeline::setCalibrationData");
+    }
+}
+}  // namespace
+
 void DeviceBase::flashCalibration(const CalibrationHandler& calibrationDataHandler) {
+    if(getPlatform() != Platform::RVC4) requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
     bool factoryPermissions = false;
     bool protectedPermissions = false;
     getFlashingPermissions(factoryPermissions, protectedPermissions);
@@ -2198,6 +2079,7 @@ void DeviceBase::flashCalibration(const CalibrationHandler& calibrationDataHandl
 }
 
 void DeviceBase::flashCBACalibration(const CBACalibrationHandler& calibrationDataHandler, CameraBoardSocket camSocket) {
+    requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
     camSocket = validatePhysicalCBASocket(camSocket);
     if(!validateCBACalibrationData(calibrationDataHandler)) {
         throw std::runtime_error("CBA calibration data must contain exactly one CameraBoardSocket::CBA cameraData entry.");
@@ -2315,6 +2197,7 @@ CBACalibrationHandler DeviceBase::readCBACalibrationOrDefault(CameraBoardSocket 
 }
 
 void DeviceBase::flashFactoryCalibration(const CalibrationHandler& calibrationDataHandler) {
+    if(getPlatform() != Platform::RVC4) requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
     bool factoryPermissions = false;
     bool protectedPermissions = false;
     getFlashingPermissions(factoryPermissions, protectedPermissions);
@@ -2334,6 +2217,7 @@ void DeviceBase::flashFactoryCalibration(const CalibrationHandler& calibrationDa
 }
 
 void DeviceBase::flashFactoryCBACalibration(const CBACalibrationHandler& calibrationDataHandler, CameraBoardSocket camSocket) {
+    requireNoDistortionRefinements(calibrationDataHandler.getEepromData());
     camSocket = validatePhysicalCBASocket(camSocket);
     if(!validateCBACalibrationData(calibrationDataHandler)) {
         throw std::runtime_error("CBA calibration data must contain exactly one CameraBoardSocket::CBA cameraData entry.");
@@ -2607,56 +2491,42 @@ bool DeviceBase::startPipelineImpl(const Pipeline& pipeline) {
         }
 
         const std::string streamAssetStorage = device::XLINK_CHANNEL_ASSET_STORAGE;
-        std::exception_ptr writeError;  // An exception leaving a std::thread terminates: the writer stores it, we rethrow
-        std::thread t1([this, &streamAssetStorage, &assetStorage, &writeError]() {
-            try {
-                XLinkStream stream(connection, streamAssetStorage, device::XLINK_USB_BUFFER_MAX_SIZE);
-                int64_t offset = 0;
-                do {
-                    int64_t toTransfer = std::min(static_cast<int64_t>(device::XLINK_USB_BUFFER_MAX_SIZE), static_cast<int64_t>(assetStorage.size() - offset));
-                    stream.write(&assetStorage[offset], toTransfer);
-                    offset += toTransfer;
-                } while(offset < static_cast<int64_t>(assetStorage.size()));
-            } catch(const std::exception& e) {
-                logger::debug("Asset storage write failed: {}", e.what());
-                writeError = std::current_exception();
-            } catch(...) {
-                writeError = std::current_exception();
-            }
-        });
-
-        logger::trace("Transfering assets of size {} with no timeout.", assetStorage.size());
-        try {
-            pimpl->rpcCallCheckedVoid(std::chrono::milliseconds(0), "readAssetStorageFromXLink", streamAssetStorage, assetStorage.size());
-        } catch(const std::system_error& e) {
-            if(t1.joinable()) {
-                t1.join();
-            }
-            logger::debug("Asset storage transfer RPC failed: {}", e.what());
-            auto deviceId = getDeviceInfo().getDeviceId();  // The RPC transport reports a dropped link as io_error
-            auto sizeMiB = assetStorage.size() / (1024.0 * 1024.0);
-            std::string msg;
-            if(e.code() == std::errc::io_error) {
-                msg =
-                    fmt::format("Connection to device {} was lost during the asset storage transfer ({:.1f} MiB). Pipeline start aborted.", deviceId, sizeMiB);
-            } else {
-                msg = fmt::format("Asset storage transfer to device {} failed ({:.1f} MiB): {}. Pipeline start aborted.", deviceId, sizeMiB, e.what());
-            }
-            logger::error("{}", msg);
-            throw std::runtime_error(msg);
-        } catch(const std::exception& e) {
-            if(t1.joinable()) {
-                t1.join();
-            }
-            logger::error("Exception during asset transfer: {}", e.what());
-            throw;
-            return false;
-        }
-        t1.join();
-        if(writeError) std::rethrow_exception(writeError);
+        runSidebandUpload(
+            [this]() { pimpl->syncRpc(); },
+            [this, &streamAssetStorage, &assetStorage]() {
+                try {
+                    XLinkStream stream(connection, streamAssetStorage, device::XLINK_USB_BUFFER_MAX_SIZE);
+                    stream.writeSplit(assetStorage.data(), assetStorage.size(), device::XLINK_USB_BUFFER_MAX_SIZE);
+                } catch(const std::exception& e) {
+                    logger::debug("Asset storage write failed: {}", e.what());
+                    throw;
+                }
+            },
+            [&]() {
+                logger::trace("Transfering assets of size {} with no timeout.", assetStorage.size());
+                try {
+                    pimpl->rpcCallCheckedVoid(std::chrono::milliseconds(0), "readAssetStorageFromXLink", streamAssetStorage, assetStorage.size());
+                } catch(const std::system_error& e) {
+                    logger::debug("Asset storage transfer RPC failed: {}", e.what());
+                    auto deviceId = getDeviceInfo().getDeviceId();  // The RPC transport reports a dropped link as io_error
+                    auto sizeMiB = assetStorage.size() / (1024.0 * 1024.0);
+                    std::string msg;
+                    if(e.code() == std::errc::io_error) {
+                        msg = fmt::format(
+                            "Connection to device {} was lost during the asset storage transfer ({:.1f} MiB). Pipeline start aborted.", deviceId, sizeMiB);
+                    } else {
+                        msg = fmt::format("Asset storage transfer to device {} failed ({:.1f} MiB): {}. Pipeline start aborted.", deviceId, sizeMiB, e.what());
+                    }
+                    logger::error("{}", msg);
+                    throw std::runtime_error(msg);
+                } catch(const std::exception& e) {
+                    logger::error("Exception during asset transfer: {}", e.what());
+                    throw;
+                }
+            });
     }
 
-    this->pipelineSchema = schema;  // Save the schema so it can be saved alongside the crashdump
+    this->pipelineSchema = schema;
 
     bool success = false;
     std::string errorMsg;
@@ -2728,24 +2598,6 @@ void requireRvc4(const DeviceBase& device, const char* feature) {
 constexpr const char* REPLAY_UPLOAD_STREAM = "__stream_replay_upload";
 constexpr const char* RECORD_DOWNLOAD_STREAM = "__stream_record_download";
 
-void writeUploadStream(XLinkStream& stream, const std::vector<std::uint8_t>& bytes) {
-    std::size_t offset = 0;
-    while(offset < bytes.size()) {
-        const auto count = std::min<std::size_t>(device::XLINK_USB_BUFFER_MAX_SIZE, bytes.size() - offset);
-        stream.write(bytes.data() + offset, count);
-        offset += count;
-    }
-}
-
-bool rejectedStorePath(const std::string& relative) {
-    const std::filesystem::path path(relative);
-    if(path.is_absolute()) return true;
-    for(const auto& part : path) {
-        if(part == "..") return true;
-    }
-    return false;
-}
-
 }  // namespace
 
 std::vector<RecordingInfo> DeviceBase::listRecordings() {
@@ -2789,10 +2641,16 @@ void DeviceBase::downloadRecording(const std::string& name, const std::filesyste
                 pimpl->recordDownloadConnection = connection;
             }
             if(!pimpl->recordDownloadStream) pimpl->recordDownloadStream = std::make_unique<XLinkStream>(connection, RECORD_DOWNLOAD_STREAM, 1);
-            std::vector<std::uint8_t> bytes;
-            while(pimpl->recordDownloadStream->read(bytes, std::chrono::milliseconds(0))) {
+            auto drainDownloadStream = [&]() {
+                std::vector<std::uint8_t> stale;
+                while(pimpl->recordDownloadStream->read(stale, std::chrono::milliseconds(0))) {
+                }
+            };
+            drainDownloadStream();
+            if(pimpl->syncRpc()) {
+                drainDownloadStream();
             }
-            bytes.clear();
+            std::vector<std::uint8_t> bytes;
             const auto count =
                 pimpl->rpcCallChecked<std::uint64_t>("recordStoreReadChunkStream", name, relative, offset, length, std::string(RECORD_DOWNLOAD_STREAM));
             if(count == 0 || count > length) throw std::runtime_error("Record download returned an invalid chunk");
@@ -2814,7 +2672,7 @@ void DeviceBase::downloadRecording(const std::string& name, const std::filesyste
         for(const auto& file : files) {
             const auto& relative = std::get<0>(file);
             const auto size = std::get<1>(file);
-            if(rejectedStorePath(relative)) {
+            if(replay::escapesArchive(relative)) {
                 throw std::runtime_error("Record download rejected path: " + relative);
             }
             const auto outputPath = destination / relative;
@@ -2908,35 +2766,23 @@ void DeviceReplayCache::write(
         pimpl->replayUploadStream.reset();
         pimpl->replayUploadConnection = device.connection;
     }
-    std::exception_ptr writeError;  // An exception leaving a std::thread terminates: the writer stores it, we rethrow
-    std::thread writer([&pimpl, connection = device.connection, &bytes, &writeError]() {
-        try {
-            if(!pimpl->replayUploadStream) {
-                pimpl->replayUploadStream = std::make_unique<XLinkStream>(connection, REPLAY_UPLOAD_STREAM, device::XLINK_USB_BUFFER_MAX_SIZE);
-            }
-            writeUploadStream(*pimpl->replayUploadStream, bytes);
-        } catch(...) {
-            writeError = std::current_exception();
-        }
-    });
-    try {  // The device reads exactly bytes.size() from the stream, also when its file write fails, so the writer always finishes
-        pimpl->rpcCallCheckedVoid(std::chrono::milliseconds(0),
-                                  "replayCacheWriteStream",
-                                  hash,
-                                  filename,
-                                  offset,
-                                  static_cast<std::uint64_t>(bytes.size()),
-                                  std::string(REPLAY_UPLOAD_STREAM));
-    } catch(...) {
-        writer.join();
-        if(writeError) pimpl->replayUploadStream.reset();
-        throw;
-    }
-    writer.join();
-    if(writeError) {
-        pimpl->replayUploadStream.reset();
-        std::rethrow_exception(writeError);
-    }
+    runSidebandUpload([&pimpl]() { pimpl->syncRpc(); },
+                      [&pimpl, connection = device.connection, &bytes]() {
+                          if(!pimpl->replayUploadStream) {
+                              pimpl->replayUploadStream = std::make_unique<XLinkStream>(connection, REPLAY_UPLOAD_STREAM, device::XLINK_USB_BUFFER_MAX_SIZE);
+                          }
+                          pimpl->replayUploadStream->writeSplit(bytes.data(), bytes.size(), device::XLINK_USB_BUFFER_MAX_SIZE);
+                      },
+                      [&]() {
+                          pimpl->rpcCallCheckedVoid(std::chrono::milliseconds(0),
+                                                    "replayCacheWriteStream",
+                                                    hash,
+                                                    filename,
+                                                    offset,
+                                                    static_cast<std::uint64_t>(bytes.size()),
+                                                    std::string(REPLAY_UPLOAD_STREAM));
+                      },
+                      [&pimpl]() { pimpl->replayUploadStream.reset(); });
 }
 
 void DeviceReplayCache::commit(DeviceBase& device, const std::string& hash) {

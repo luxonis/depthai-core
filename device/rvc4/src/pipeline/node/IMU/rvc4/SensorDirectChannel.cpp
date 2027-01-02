@@ -105,10 +105,6 @@ void SensorDirectChannel::cleanup() {
     dai_device_sensor_cleanup(handle.get());
 }
 
-char* SensorDirectChannel::sharedBuffer() const {
-    return dai_device_sensor_shared_buffer(handle.get());
-}
-
 size_t SensorDirectChannel::sharedBufferSize() {
     return dai_device_sensor_shared_buffer_size();
 }

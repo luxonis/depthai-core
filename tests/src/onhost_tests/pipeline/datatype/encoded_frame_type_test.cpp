@@ -23,7 +23,7 @@ TEST_CASE("EncodedFrame::getFrameType returns Unknown on malformed bitstreams") 
     for(auto& b : junk) b = static_cast<std::uint8_t>(rng());
 
     using Bytes = std::vector<std::uint8_t>;
-    const std::vector<Bytes> malformedAnyCodec = {{}, {0, 0, 1}};  // empty, start code only
+    const std::vector<Bytes> malformedAnyCodec = {{}, {0, 0, 1}};
     const std::vector<std::pair<Profile, std::vector<Bytes>>> malformed = {
         {Profile::AVC,
          {
@@ -39,7 +39,7 @@ TEST_CASE("EncodedFrame::getFrameType returns Unknown on malformed bitstreams") 
          }},
     };
     for(const auto& [profile, codecMalformed] : malformed) {
-        REQUIRE_NOTHROW(frameTypeOf(profile, junk));  // Random bytes may parse as any type
+        REQUIRE_NOTHROW(frameTypeOf(profile, junk));
         auto cases = malformedAnyCodec;
         cases.insert(cases.end(), codecMalformed.begin(), codecMalformed.end());
         for(const auto& data : cases) {

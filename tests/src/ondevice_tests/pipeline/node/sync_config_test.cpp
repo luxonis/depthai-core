@@ -22,8 +22,6 @@ using namespace std::chrono_literals;
 
 constexpr auto FRAME_PERIOD = 200ms;
 
-// Sends pairs of buffers to a Sync node: a "left" buffer at 1 s + i * FRAME_PERIOD and a "right" buffer offset later.
-// Both host and device timestamps are set, so the test does not depend on the timestamp source of the node.
 class SyncHarness {
    public:
     explicit SyncHarness(dai::Pipeline& pipeline) {
@@ -42,7 +40,6 @@ class SyncHarness {
         ++pairIndex;
     }
 
-    // Sends pairs until the node outputs a group; nullptr if no group arrives after maxPairs pairs
     std::shared_ptr<dai::MessageGroup> sendPairsUntilGroup(std::chrono::milliseconds offset, int maxPairs) {
         for(int i = 0; i < maxPairs; ++i) {
             sendPair(offset);
@@ -53,7 +50,6 @@ class SyncHarness {
         return nullptr;
     }
 
-    // std::nullopt leaves the field of the config unset
     void sendConfig(std::optional<std::chrono::nanoseconds> threshold, std::optional<int32_t> attempts) {
         auto msg = std::make_shared<dai::SyncConfig>();
         if(threshold.has_value()) msg->setSyncThreshold(*threshold);
@@ -86,7 +82,6 @@ class SyncHarness {
     int64_t pairIndex = 0;
 };
 
-// Exact: the node and the transport keep the timestamps of the buffers, which the threshold boundary check relies on
 std::chrono::nanoseconds groupSpread(dai::MessageGroup& group) {
     auto left = group.get<dai::Buffer>("left");
     auto right = group.get<dai::Buffer>("right");
@@ -96,7 +91,6 @@ std::chrono::nanoseconds groupSpread(dai::MessageGroup& group) {
     return std::chrono::abs(std::chrono::duration_cast<std::chrono::nanoseconds>(diff));
 }
 
-// Pair index of the left message minus the one of the right message: 0 when both come from the same pair
 int64_t pairOffset(dai::MessageGroup& group) {
     return group.get<dai::Buffer>("left")->getSequenceNum() / 2 - group.get<dai::Buffer>("right")->getSequenceNum() / 2;
 }
@@ -107,7 +101,6 @@ bool isOnePair(dai::MessageGroup& group) {
 }  // namespace
 
 TEST_CASE("SyncConfig serialization roundtrip", "[sync-config]") {
-    // A field that is not set must stay unset: the node keeps its value then
     const bool setAttempts = GENERATE(true, false);
     CAPTURE(setAttempts);
     auto config = std::make_shared<dai::SyncConfig>();
@@ -156,13 +149,11 @@ TEST_CASE("Sync applies SyncConfig while the pipeline runs", "[sync-config]") {
     harness.sync->setSyncAttempts(-1);
     pipeline.start();
 
-    // 1 ms startup threshold: pairs 50 ms apart never synchronize, the node only replaces messages
     for(int i = 0; i < 5; ++i) harness.sendPair(50ms);
     bool timedOut = false;
     auto group = harness.out->get<dai::MessageGroup>(500ms, timedOut);
     REQUIRE(timedOut);
 
-    // A larger threshold lets the same pairs through, also while the node waits for a match
     harness.sendConfig(60ms, -1);
     group = harness.sendPairsUntilGroup(50ms, 10);
     REQUIRE(group != nullptr);
@@ -198,12 +189,10 @@ TEST_CASE("Sync applies SyncConfig while the pipeline runs", "[sync-config]") {
     group = harness.out->get<dai::MessageGroup>(500ms, timedOut);
     REQUIRE(timedOut);
 
-    // The node keeps the 100 ms of the base, not the 1 ms of the start or the 10 ms default: 50 ms pairs synchronize
     group = harness.sendPairsUntilGroup(50ms, 10);
     REQUIRE(group != nullptr);
     REQUIRE(groupSpread(*group) == 50ms);
     REQUIRE(isOnePair(*group));
-    // Also in the next group: the node keeps an applied config, it does not return to the values of the start
     group = harness.sendPairsUntilGroup(50ms, 3);
     REQUIRE(group != nullptr);
     REQUIRE(groupSpread(*group) == 50ms);
@@ -226,8 +215,6 @@ TEST_CASE("Sync keeps the value of a field that a SyncConfig does not set", "[sy
     harness.sync->setSyncAttempts(0);
     pipeline.start();
 
-    // Only the threshold: the attempts stay 0, so 100 ms pairs, above the 60 ms threshold, still come out at once.
-    // Attempts reset to -1 would hold them back.
     harness.sendConfig(60ms, std::nullopt);
     harness.settle();
     auto group = harness.sendPairsUntilGroup(100ms, 3);
@@ -235,8 +222,6 @@ TEST_CASE("Sync keeps the value of a field that a SyncConfig does not set", "[sy
     REQUIRE(groupSpread(*group) == 100ms);
     harness.settle();
 
-    // Only the attempts: the 60 ms threshold stays. 100 ms pairs never synchronize, and 50 ms pairs do, which neither the
-    // 1 ms of the start nor the 10 ms default allows
     harness.sendConfig(std::nullopt, -1);
     harness.settle();
     for(int i = 0; i < 3; ++i) harness.sendPair(100ms);
@@ -250,7 +235,6 @@ TEST_CASE("Sync keeps the value of a field that a SyncConfig does not set", "[sy
 }
 
 TEST_CASE("Sync replaces at most syncAttempts messages", "[sync-config]") {
-    // Both the value of the start (setSyncAttempts) and the one of a SyncConfig: the node replaces N messages, not N + 1
     const bool fromConfig = GENERATE(false, true);
     CAPTURE(fromConfig);
     dai::Pipeline pipeline(TEST_ON_DEVICE);
@@ -277,13 +261,11 @@ TEST_CASE("Sync applies the newest valid one of several queued SyncConfigs", "[s
     harness.sync->setSyncThreshold(1ms);
     pipeline.start();
 
-    // The invalid config in the middle must not stop the node from applying the valid one after it
     harness.sendConfig(1ms, 0);
     harness.sendConfig(0ms, -1);
     harness.sendConfig(60ms, -1);
     harness.settle();
 
-    // With the last config the 50 ms pairs synchronize, and the 100 ms pairs never do; with the first, both would
     for(int i = 0; i < 4; ++i) harness.sendPair(100ms);
     bool timedOut = false;
     auto group = harness.out->get<dai::MessageGroup>(500ms, timedOut);

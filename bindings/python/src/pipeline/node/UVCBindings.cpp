@@ -1,8 +1,5 @@
 
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/UVC.hpp"
 
 void bind_uvc(pybind11::module& m, void* pCallstack) {
@@ -12,10 +9,7 @@ void bind_uvc(pybind11::module& m, void* pCallstack) {
     py::class_<UVCProperties> uvcProperties(m, "UVCProperties", DOC(dai, UVCProperties));
     auto uvc = ADD_NODE(UVC);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     uvcProperties.def_readwrite("gpioInit", &UVCProperties::gpioInit)
         .def_readwrite("gpioStreamOn", &UVCProperties::gpioStreamOn)

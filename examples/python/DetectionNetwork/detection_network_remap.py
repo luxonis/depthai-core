@@ -62,11 +62,9 @@ with dai.Pipeline() as pipeline:
         inDepth: dai.ImgFrame = qDepth.get()
         hasRgb = inRgb is not None
         hasDepth = inDepth is not None
-        hasDet = inDet is not None
         if hasRgb:
             displayFrame("rgb", inRgb, inDet)
         if hasDepth:
             displayFrame("depth", inDepth, inDet)
         if cv2.waitKey(1) == ord("q"):
-            pipeline.stop()
             break

@@ -5,10 +5,9 @@
 #include <optional>
 #include <string>
 
-#include "depthai/common/ModelType.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -16,39 +15,8 @@ namespace beta {
 
 namespace node {
 
-NNArchive EmbeddingsParser::createNNArchive(NNModelDescription& modelDesc) {
-    if(modelDesc.platform.empty()) {
-        auto device = getParentPipeline().getDefaultDevice();
-        DAI_CHECK(device != nullptr, "Device is not set. Specify the platform in the NNModelDescription when building without a device.");
-        modelDesc.platform = device->getPlatformAsString();
-    }
-    auto path = getModelFromZoo(modelDesc);
-    auto modelType = model::readModelType(path);
-    DAI_CHECK(modelType == model::ModelType::NNARCHIVE, "Model from zoo must be an NNArchive to use the build function");
-    auto nnArchive = NNArchive(path);
-    return nnArchive;
-}
-
-NNArchive EmbeddingsParser::decodeModel(const Model& model) {
-    std::optional<NNArchive> nnArchive;
-
-    if(const auto* s = std::get_if<std::string>(&model)) {
-        NNModelDescription description;
-        description.model = *s;
-        nnArchive = createNNArchive(description);
-    } else if(const auto* desc = std::get_if<NNModelDescription>(&model)) {
-        NNModelDescription tmpDesc = *desc;
-        nnArchive = createNNArchive(tmpDesc);
-    } else if(const auto* archive = std::get_if<NNArchive>(&model)) {
-        nnArchive = *archive;
-    }
-
-    DAI_CHECK_V(nnArchive.has_value(), "Unsupported model type passed to EmbeddingsParser::build");
-    return *nnArchive;
-}
-
 std::shared_ptr<EmbeddingsParser> EmbeddingsParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = decodeModel(model);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<EmbeddingsParser>(shared_from_this());
@@ -69,30 +37,14 @@ void EmbeddingsParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void EmbeddingsParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int embeddingsHeads = 0;
-    auto embeddingsHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            embeddingsHeads++;
-            embeddingsHead = head;
-        }
-    }
-
-    DAI_CHECK_V(embeddingsHeads > 0, "NNArchive does not contain an EmbeddingsParser head.");
-    DAI_CHECK_V(embeddingsHeads == 1, "NNArchive contains {} EmbeddingsParser heads. Please build with a specific head.", embeddingsHeads);
-
-    setConfig(embeddingsHead);
+    setConfig(dai::utilities::findSingleHead(config, NAME, "an"));
 }
 
 void EmbeddingsParser::setConfig(const dai::nn_archive::v1::Head& head) {
     DAI_CHECK_V(head.parser == NAME, "The provided head is not an EmbeddingsParser head, got '{}'.", head.parser);
 
     const std::size_t numOutputs = head.outputs.has_value() ? head.outputs->size() : 0;
-    DAI_CHECK_V(numOutputs == 1, "Embeddings head should have only one output layer, got {} layers.", numOutputs);
+    DAI_CHECK_V(head.outputs.has_value() && numOutputs == 1, "Embeddings head should have only one output layer, got {} layers.", numOutputs);
     setOutputLayerName(head.outputs->front());
 }
 
@@ -102,14 +54,6 @@ void EmbeddingsParser::setOutputLayerName(const std::string& outputLayerName) {
 
 std::string EmbeddingsParser::getOutputLayerName() const {
     return properties.outputLayerName;
-}
-
-void EmbeddingsParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool EmbeddingsParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
 }
 
 void EmbeddingsParser::run() {

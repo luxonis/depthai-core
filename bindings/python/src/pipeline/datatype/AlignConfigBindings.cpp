@@ -1,22 +1,12 @@
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-#include <unordered_map>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/AlignConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_alignconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
     py::class_<AlignConfig, Py<AlignConfig>, Buffer, py::smart_holder> alignConfig(m, "AlignConfig", DOC(dai, AlignConfig));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     alignConfig.def(py::init<>())
         .def("__repr__", &AlignConfig::str)

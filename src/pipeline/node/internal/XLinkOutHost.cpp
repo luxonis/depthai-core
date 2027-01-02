@@ -1,5 +1,8 @@
 #include "depthai/pipeline/node/internal/XLinkOutHost.hpp"
 
+#include <limits>
+#include <stdexcept>
+
 #include "depthai/pipeline/datatype/MessageGroup.hpp"
 #include "depthai/pipeline/datatype/StreamMessageParser.hpp"
 #include "depthai/xlink/XLinkConnection.hpp"
@@ -115,6 +118,26 @@ void XLinkOutHost::run() {
             stream = XLinkStream(currentConn, this->streamName, maxSize);
             currentMaxSize = maxSize;
         };
+        auto ensureBufferSize = [&increaseBufferSize, &currentMaxSize](std::size_t dataSize, std::size_t metadataSize) {
+            if(metadataSize > currentMaxSize || dataSize > currentMaxSize - metadataSize) {
+                if(dataSize > std::numeric_limits<std::size_t>::max() - metadataSize) {
+                    throw std::overflow_error("Outgoing message size overflows size_t");
+                }
+                increaseBufferSize(dataSize + metadataSize);
+            }
+        };
+        auto writeMessage = [&stream, destinationIsLocalShdmem](const std::shared_ptr<ADatatype>& msg, const std::vector<std::uint8_t>& metadata) {
+            if(msg->data->getSize() > 0) {
+                auto sharedMemory = std::dynamic_pointer_cast<SharedMemory>(msg->data);
+                if(sharedMemory && sharedMemory->getFd() >= 0 && destinationIsLocalShdmem) {
+                    stream.write(sharedMemory->getFd(), metadata);
+                } else {
+                    stream.write(msg->data->getData(), metadata);
+                }
+            } else {
+                stream.write(metadata);
+            }
+        };
         while(mainLoop()) {
             try {
                 std::shared_ptr<ADatatype> outgoing;
@@ -127,19 +150,8 @@ void XLinkOutHost::run() {
                 using namespace std::chrono;
                 auto t1 = steady_clock::now();
                 auto outgoingDataSize = outgoing->data->getSize();
-                if(outgoingDataSize > currentMaxSize - metadata.size()) {
-                    increaseBufferSize(outgoingDataSize + metadata.size());
-                }
-                if(outgoing->data->getSize() > 0) {
-                    auto sharedMemory = std::dynamic_pointer_cast<SharedMemory>(outgoing->data);
-                    if(sharedMemory && sharedMemory->getFd() > 0 && destinationIsLocalShdmem) {
-                        stream.write(sharedMemory->getFd(), metadata);
-                    } else {
-                        stream.write(outgoing->data->getData(), metadata);
-                    }
-                } else {
-                    stream.write(metadata);
-                }
+                ensureBufferSize(outgoingDataSize, metadata.size());
+                writeMessage(outgoing, metadata);
                 auto t2 = steady_clock::now();
                 if(logger::get_level() == spdlog::level::trace) {
                     logger::trace("Sent message to device ({}) - data size: {}, metadata: {}, sending time: {}",
@@ -155,14 +167,8 @@ void XLinkOutHost::run() {
                         logger::trace("Sending part of a group message: {}", msg.first);
                         auto metadata = StreamMessageParser::serializeMetadata(msg.second);
                         outgoingDataSize = msg.second->data->getSize();
-                        if(outgoingDataSize > currentMaxSize - metadata.size()) {
-                            increaseBufferSize(outgoingDataSize + metadata.size());
-                        }
-                        if(msg.second->data->getSize() > 0) {
-                            stream.write(msg.second->data->getData(), metadata);
-                        } else {
-                            stream.write(metadata);
-                        }
+                        ensureBufferSize(outgoingDataSize, metadata.size());
+                        writeMessage(msg.second, metadata);
                     }
                 }
             } catch(const std::exception& ex) {

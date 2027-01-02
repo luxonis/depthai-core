@@ -8,10 +8,7 @@ void AssetManagerBindings::bind(pybind11::module& m, void* pCallstack) {
     py::class_<Asset, std::shared_ptr<Asset>> asset(m, "Asset", DOC(dai, Asset));
     py::class_<AssetManager> assetManager(m, "AssetManager", DOC(dai, AssetManager));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     asset.def(py::init<>()).def(py::init<std::string>()).def("getData", [](Asset& self) { return self.getData(); }, DOC(dai, Asset, getData));
 
@@ -67,12 +64,7 @@ void AssetManagerBindings::bind(pybind11::module& m, void* pCallstack) {
              static_cast<std::shared_ptr<const Asset> (AssetManager::*)(const std::string&) const>(&AssetManager::get),
              py::arg("key"),
              DOC(dai, AssetManager, get))
-        .def("get",
-             static_cast<std::shared_ptr<Asset> (AssetManager::*)(const std::string&)>(&AssetManager::get),
-             py::arg("key"),
-             DOC(dai, AssetManager, get, 2))
         .def("getAll", static_cast<std::vector<std::shared_ptr<const Asset>> (AssetManager::*)() const>(&AssetManager::getAll), DOC(dai, AssetManager, getAll))
-        .def("getAll", static_cast<std::vector<std::shared_ptr<Asset>> (AssetManager::*)()>(&AssetManager::getAll), DOC(dai, AssetManager, getAll, 2))
         .def("size", &AssetManager::size, DOC(dai, AssetManager, size))
         .def("remove", &AssetManager::remove, py::arg("key"), DOC(dai, AssetManager, remove))
         .def("getRootPath", &AssetManager::getRootPath, DOC(dai, AssetManager, getRootPath));

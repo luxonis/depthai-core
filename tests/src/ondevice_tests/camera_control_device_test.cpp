@@ -3,8 +3,6 @@
 
 #include "depthai/depthai.hpp"
 
-// A control whose regions are mapped from a frame (setAutoFocusRegion / setAutoExposureRegion with a Rect and the frame's
-// ImgTransformation) keeps its regions and commands through a device roundtrip.
 TEST_CASE("CameraControl regions mapped from a frame survive a device roundtrip", "[CameraControl][Region]") {
     dai::Pipeline pipeline;
     auto script = pipeline.create<dai::node::Script>();

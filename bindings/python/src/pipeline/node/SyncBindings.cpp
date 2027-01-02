@@ -1,7 +1,4 @@
 #include "Common.hpp"
-#include "NodeBindings.hpp"
-#include "depthai/pipeline/Node.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "depthai/pipeline/node/Sync.hpp"
 #include "depthai/properties/SyncProperties.hpp"
 
@@ -13,10 +10,7 @@ void bind_sync(pybind11::module& m, void* pCallstack) {
     py::enum_<SyncProperties::TimestampSource> tsSource(syncProperties, "TimestampSource");
     auto sync = ADD_NODE(Sync);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     tsSource.value("DEFAULT", SyncProperties::TimestampSource::DEFAULT)
         .value("DEVICE", SyncProperties::TimestampSource::DEVICE)

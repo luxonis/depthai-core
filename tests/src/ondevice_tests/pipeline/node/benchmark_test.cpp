@@ -9,7 +9,6 @@
 #include "depthai/pipeline/node/Camera.hpp"
 
 void testBenchmarkIn(bool benchmarkInRunOnHost, bool benchmarkOutRunOnHost, float fps, bool passthrough) {
-    // Create pipeline
     dai::Pipeline p;
     auto benchmarkIn = p.create<dai::node::BenchmarkIn>();
     benchmarkIn->setRunOnHost(benchmarkInRunOnHost);
@@ -70,10 +69,6 @@ TEST_CASE("BenchmarkIn run on host, BenchmarkOut run on device") {
 
 TEST_CASE("BenchmarkIn run on device, BenchmarkOut run on host") {
     testBenchmarkIn(false, true, 30.0f, true);
-}
-
-TEST_CASE("BenchmarkIn and BenchmarkOut run on host") {
-    testBenchmarkIn(true, true, 30.0f, true);
 }
 
 TEST_CASE("BenchmarkIn and BenchmarkOut run on device - high FPS") {

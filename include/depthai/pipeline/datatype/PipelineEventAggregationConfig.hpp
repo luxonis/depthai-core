@@ -23,7 +23,7 @@ class NodeEventAggregationConfig {
 class PipelineEventAggregationConfig : public Buffer {
    public:
     std::vector<NodeEventAggregationConfig> nodes;
-    std::optional<uint32_t> repeatIntervalSeconds = std::nullopt;  // Keep sending the aggregated state without waiting for new config
+    std::optional<uint32_t> repeatIntervalSeconds = std::nullopt;
 
     PipelineEventAggregationConfig() = default;
     virtual ~PipelineEventAggregationConfig();

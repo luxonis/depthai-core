@@ -1,21 +1,17 @@
 #include "CapabilityRangeBindings.hpp"
 
-#include <pybind11/stl.h>
-
 #include "depthai/capabilities/CapabilityRange.hpp"
 
 void CapabilityRangeBindings::bind(pybind11::module& m, void* pCallstack) {
     using namespace dai;
 
-#define ADD_TYPE(NICE_NAME, ...)                                                                                                                            \
-    py::class_<CapabilityRange<__VA_ARGS__>> capabilityRange##NICE_NAME(m, "CapabilityRange" #NICE_NAME);                                                   \
-    capabilityRange##NICE_NAME.def("fixed", &CapabilityRange<__VA_ARGS__>::fixed);                                                                          \
-    capabilityRange##NICE_NAME.def(                                                                                                                         \
-        "minMax", static_cast<void (CapabilityRange<__VA_ARGS__>::*)(const std::pair<__VA_ARGS__, __VA_ARGS__>&)>(&CapabilityRange<__VA_ARGS__>::minMax));  \
-    capabilityRange##NICE_NAME.def(                                                                                                                         \
-        "minMax", static_cast<void (CapabilityRange<__VA_ARGS__>::*)(const std::tuple<__VA_ARGS__, __VA_ARGS__>&)>(&CapabilityRange<__VA_ARGS__>::minMax)); \
-    capabilityRange##NICE_NAME.def(                                                                                                                         \
-        "minMax", static_cast<void (CapabilityRange<__VA_ARGS__>::*)(const __VA_ARGS__&, const __VA_ARGS__&)>(&CapabilityRange<__VA_ARGS__>::minMax));      \
+#define ADD_TYPE(NICE_NAME, ...)                                                                                                                           \
+    py::class_<CapabilityRange<__VA_ARGS__>> capabilityRange##NICE_NAME(m, "CapabilityRange" #NICE_NAME);                                                  \
+    capabilityRange##NICE_NAME.def("fixed", &CapabilityRange<__VA_ARGS__>::fixed);                                                                         \
+    capabilityRange##NICE_NAME.def(                                                                                                                        \
+        "minMax", static_cast<void (CapabilityRange<__VA_ARGS__>::*)(const std::pair<__VA_ARGS__, __VA_ARGS__>&)>(&CapabilityRange<__VA_ARGS__>::minMax)); \
+    capabilityRange##NICE_NAME.def(                                                                                                                        \
+        "minMax", static_cast<void (CapabilityRange<__VA_ARGS__>::*)(const __VA_ARGS__&, const __VA_ARGS__&)>(&CapabilityRange<__VA_ARGS__>::minMax));     \
     capabilityRange##NICE_NAME.def("discrete", &CapabilityRange<__VA_ARGS__>::discrete);
 
     ADD_TYPE(Uint, uint32_t);
@@ -25,8 +21,5 @@ void CapabilityRangeBindings::bind(pybind11::module& m, void* pCallstack) {
 
 #undef ADD_TYPE
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 }

@@ -1,15 +1,8 @@
 #include <cstddef>
 #include <cstring>
-#include <memory>
-#include <unordered_map>
 
 #include "DatatypeBindings.hpp"
-#include "pipeline/CommonBindings.hpp"
-
 #include "depthai/pipeline/datatype/PointCloudData.hpp"
-
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
 
 void bind_pointclouddata(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -17,10 +10,7 @@ void bind_pointclouddata(pybind11::module& m, void* pCallstack) {
     py::class_<PointCloudData, Py<PointCloudData>, Buffer, ProtoSerializable, Transformable, py::smart_holder> pointCloudData(
         m, "PointCloudData", DOC(dai, PointCloudData));
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
     pointCloudData.def(py::init<>())
         .def("setColor", &dai::PointCloudData::setColor, py::arg("val"), py::return_value_policy::reference_internal, DOC(dai, PointCloudData, setColor))

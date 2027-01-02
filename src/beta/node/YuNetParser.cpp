@@ -14,11 +14,10 @@
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "beta/utilities/Detection/DetectionUtils.hpp"
 #include "beta/utilities/YuNet/YuNetUtils.hpp"
-#include "depthai/common/ModelType.hpp"
 #include "depthai/common/Point3f.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -56,39 +55,8 @@ std::string resolveOutputLayer(const std::vector<std::string>& layerNames, const
 
 }  // namespace
 
-NNArchive YuNetParser::createNNArchive(NNModelDescription& modelDesc) {
-    if(modelDesc.platform.empty()) {
-        auto device = getParentPipeline().getDefaultDevice();
-        DAI_CHECK(device != nullptr, "Device is not set. Specify the platform in the NNModelDescription when building without a device.");
-        modelDesc.platform = device->getPlatformAsString();
-    }
-    auto path = getModelFromZoo(modelDesc);
-    auto modelType = model::readModelType(path);
-    DAI_CHECK(modelType == model::ModelType::NNARCHIVE, "Model from zoo must be an NNArchive to use the build function");
-    auto nnArchive = NNArchive(path);
-    return nnArchive;
-}
-
-NNArchive YuNetParser::decodeModel(const Model& model) {
-    std::optional<NNArchive> nnArchive;
-
-    if(const auto* s = std::get_if<std::string>(&model)) {
-        NNModelDescription description;
-        description.model = *s;
-        nnArchive = createNNArchive(description);
-    } else if(const auto* desc = std::get_if<NNModelDescription>(&model)) {
-        NNModelDescription tmpDesc = *desc;
-        nnArchive = createNNArchive(tmpDesc);
-    } else if(const auto* archive = std::get_if<NNArchive>(&model)) {
-        nnArchive = *archive;
-    }
-
-    DAI_CHECK_V(nnArchive.has_value(), "Unsupported model type passed to YuNetParser::build");
-    return *nnArchive;
-}
-
 std::shared_ptr<YuNetParser> YuNetParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = decodeModel(model);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<YuNetParser>(shared_from_this());
@@ -109,24 +77,9 @@ void YuNetParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void YuNetParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
+    setConfig(dai::utilities::findSingleHead(config, NAME, "a"));
+
     const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int yunetHeads = 0;
-    auto yunetHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            yunetHeads++;
-            yunetHead = head;
-        }
-    }
-
-    DAI_CHECK_V(yunetHeads > 0, "NNArchive does not contain a YuNetParser head.");
-    DAI_CHECK_V(yunetHeads == 1, "NNArchive contains {} YuNetParser heads. Please build with a specific head.", yunetHeads);
-
-    setConfig(yunetHead);
-
     DAI_CHECK_V(configV1.model.inputs.size() == 1, "Only one input supported for YuNetParser, got {} inputs.", configV1.model.inputs.size());
     const auto& modelInput = configV1.model.inputs.front();
     const std::string layout = modelInput.layout.value_or("");
@@ -237,14 +190,6 @@ std::vector<std::string> YuNetParser::getLabelNames() const {
     return properties.labelNames;
 }
 
-void YuNetParser::setRunOnHost(bool runOnHost) {
-    runOnHostVar = runOnHost;
-}
-
-bool YuNetParser::runOnHost() const {
-    return getDevice() == nullptr || runOnHostVar;
-}
-
 void YuNetParser::run() {
     auto& logger = ThreadedNode::pimpl->logger;
     logger->info("{} running on {}.", this->getName(), runOnHostVar ? "host" : "device");
@@ -332,7 +277,7 @@ void YuNetParser::run() {
                                                                               config.iouThreshold,
                                                                               config.maxDetections);
 
-        const std::vector<std::uint32_t> labels(detections.bboxes.size(), 0);  // Keypoints carry no scores: confidence -1, as in the source message creator
+        const std::vector<std::uint32_t> labels(detections.bboxes.size(), 0);
         std::vector<std::string> mappedLabelNames;
         if(!properties.labelNames.empty()) {
             mappedLabelNames.assign(detections.bboxes.size(), properties.labelNames.front());

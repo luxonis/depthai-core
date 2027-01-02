@@ -125,7 +125,7 @@ struct RecordedRange {
 struct McapScan {
     RecordedRange range;
     DatatypeEnum datatype = DatatypeEnum::Buffer;
-    std::vector<std::shared_ptr<ImgFrame>> frames;  // Only with imgFramesOnly
+    std::vector<std::shared_ptr<ImgFrame>> frames;
 };
 
 McapScan scanMcap(const std::filesystem::path& path, bool imgFramesOnly, const char* owner);
@@ -202,7 +202,7 @@ struct PlaybackItem {
 };
 
 struct PlaybackStream {
-    int count = 0;  // Messages in one pass; 0 while the source does not know it
+    int count = 0;
     bool loop = true;
     float fps = 0.f;  // 0: recorded timing
     PlaybackDuration nominal{};

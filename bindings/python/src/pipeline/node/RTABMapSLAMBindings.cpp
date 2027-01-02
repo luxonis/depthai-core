@@ -13,15 +13,10 @@ void bind_rtabmapslamnode(pybind11::module& m, void* pCallstack) {
 
     auto rtabmapSLAMNode = ADD_NODE_DERIVED(RTABMapSLAM, ThreadedHostNode);
 
-    Callstack* callstack = (Callstack*)pCallstack;
-    auto cb = callstack->top();
-    callstack->pop();
-    cb(m, pCallstack);
+    bindNext(m, pCallstack);
 
-    rtabmapSLAMNode.def_property_readonly(
-                       "rect", [](RTABMapSLAM& node) { return &node.rect; }, py::return_value_policy::reference_internal)
-        .def_property_readonly(
-            "depth", [](RTABMapSLAM& node) { return &node.depth; }, py::return_value_policy::reference_internal)
+    rtabmapSLAMNode.def_property_readonly("rect", [](RTABMapSLAM& node) { return &node.rect; })
+        .def_property_readonly("depth", [](RTABMapSLAM& node) { return &node.depth; })
         .def_readonly("features", &RTABMapSLAM::features, DOC(dai, node, RTABMapSLAM, features))
         .def_readonly("odom", &RTABMapSLAM::odom, DOC(dai, node, RTABMapSLAM, odom))
         .def_readonly("transform", &RTABMapSLAM::transform, DOC(dai, node, RTABMapSLAM, transform))
