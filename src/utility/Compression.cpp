@@ -6,6 +6,7 @@
 #include <cassert>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <stdexcept>
 
 #include "archive.h"
@@ -23,43 +24,46 @@ static void archiveFilesImpl(const std::filesystem::path& archivePath,
         throw std::invalid_argument("filesOnDisk and filesInArchive must have the same size");
     }
 
-    struct archive* a = nullptr;
-    struct archive_entry* entry = nullptr;
     char buff[8192];
     std::ifstream fileStream;
 
-    a = archive_write_new();
-    if(gzip) archive_write_add_filter_gzip(a);
-    archive_write_set_format_pax_restricted(a);
+    std::unique_ptr<struct archive, decltype(&archive_write_free)> a(archive_write_new(), archive_write_free);
+    const auto checkArchive = [&](bool ok, const char* action) {
+        if(!ok) {
+            const char* reason = archive_error_string(a.get());
+            throw std::runtime_error(fmt::format("Failed to {} {}: {}", action, archivePath, reason ? reason : "unknown error"));
+        }
+    };
+
+    if(gzip) archive_write_add_filter_gzip(a.get());
+    archive_write_set_format_pax_restricted(a.get());
 #ifdef _WIN32
-    archive_write_open_filename_w(a, archivePath.c_str());
+    checkArchive(archive_write_open_filename_w(a.get(), archivePath.c_str()) >= ARCHIVE_WARN, "open archive");
 #else
-    archive_write_open_filename(a, archivePath.c_str());
+    checkArchive(archive_write_open_filename(a.get(), archivePath.c_str()) >= ARCHIVE_WARN, "open archive");
 #endif
     for(size_t i = 0; i < filesOnDisk.size(); i++) {
         const auto& file = filesOnDisk[i];
         const std::string& outFile = filesInArchive[i];
-        entry = archive_entry_new();
-        archive_entry_set_pathname(entry, outFile.c_str());
-        archive_entry_set_filetype(entry, AE_IFREG);
-        archive_entry_set_perm(entry, 0644);
+        std::unique_ptr<struct archive_entry, decltype(&archive_entry_free)> entry(archive_entry_new(), archive_entry_free);
+        archive_entry_set_pathname(entry.get(), outFile.c_str());
+        archive_entry_set_filetype(entry.get(), AE_IFREG);
+        archive_entry_set_perm(entry.get(), 0644);
 
         auto entrysize = static_cast<la_int64_t>(std::filesystem::file_size(file));
-        archive_entry_set_size(entry, entrysize);
+        archive_entry_set_size(entry.get(), entrysize);
 
-        archive_write_header(a, entry);
+        checkArchive(archive_write_header(a.get(), entry.get()) >= ARCHIVE_WARN, "write archive header for");
         fileStream.open(file, std::ios::binary);
         while(fileStream.read(buff, sizeof(buff))) {
-            archive_write_data(a, buff, fileStream.gcount());
+            checkArchive(archive_write_data(a.get(), buff, fileStream.gcount()) == fileStream.gcount(), "write archive data for");
         }
         if(fileStream.gcount() > 0) {
-            archive_write_data(a, buff, fileStream.gcount());
+            checkArchive(archive_write_data(a.get(), buff, fileStream.gcount()) == fileStream.gcount(), "write archive data for");
         }
         fileStream.close();
-        archive_entry_free(entry);
     }
-    archive_write_close(a);
-    archive_write_free(a);
+    checkArchive(archive_write_close(a.get()) >= ARCHIVE_WARN, "close archive");
 }
 
 void archiveFiles(const std::filesystem::path& archivePath,

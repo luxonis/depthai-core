@@ -187,8 +187,13 @@ void logCrashDump(const std::optional<PipelineSchema>& pipelineSchema, const Cra
         return;
     }
 
-    crashDump.toTar(crashDumpPathLocal);
-    logger::error(errorString);
+    try {
+        crashDump.toTar(crashDumpPathLocal);
+        logger::error(errorString);
+    } catch(const std::exception& ex) {
+        logger::error(
+            "Device with id {} has crashed. Failed to store crash dump logs at {}: {}", deviceInfo.getDeviceId(), crashDumpPathLocal.string(), ex.what());
+    }
 #ifdef DEPTHAI_ENABLE_CURL
 
     std::optional<FileWithSHA1> pipelineData;
