@@ -1351,6 +1351,8 @@ dai_add_test(stereo_depth_distortion_refinement_test src/ondevice_tests/stereo_d
 dai_set_test_labels(stereo_depth_distortion_refinement_test ondevice rvc2_all rvc4 ci)
 dai_add_test(camera_distortion_refinement_test src/ondevice_tests/camera_distortion_refinement_test.cpp)
 dai_set_test_labels(camera_distortion_refinement_test ondevice rvc2_all rvc4 ci noreplayci)
+dai_add_test(camera_undistort_rvc4_test src/ondevice_tests/camera_undistort_rvc4_test.cpp)
+dai_set_test_labels(camera_undistort_rvc4_test ondevice rvc4 ci noreplayci)
 
 if(NOT WIN32)
     dai_add_test(distortion_refinement_store_test src/onhost_tests/distortion_refinement_store_test.cpp)
