@@ -9,15 +9,10 @@ namespace imgproc {
 enum class DecimationMode : int { Skip = 0, NonZeroMedian = 1, NonZeroMean = 2 };
 constexpr std::size_t depthTableSize = 65536;
 
-void spatialFilter(const ImageView& img, float alpha, std::uint8_t delta, int iterations, std::uint8_t holeFillingRadius);
+void spatialFilter(const ImageView& img, float alpha, int delta, int iterations, std::uint8_t holeFillingRadius);
 
-void temporalFilter(const ImageView& frame,
-                    const ImageView& accumulated,
-                    const ImageView& history,
-                    float alpha,
-                    std::uint8_t delta,
-                    std::uint8_t persistenceMode,
-                    int frameIndex);
+void temporalFilter(
+    const ImageView& frame, const ImageView& accumulated, const ImageView& history, float alpha, int delta, std::uint8_t persistenceMode, int frameIndex);
 
 void decimate(const ConstImageView& src, const ImageView& dst, int factor, DecimationMode mode);
 

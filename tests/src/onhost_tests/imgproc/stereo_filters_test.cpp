@@ -222,3 +222,55 @@ TEST_CASE("stereo_filters: a decimation factor above the frame size gives an emp
     REQUIRE_NOTHROW(temporal.process(f->data->getData().data(), 0, 16));
     REQUIRE_NOTHROW(dai::ThresholdFilter().process(f, 100, 1000));
 }
+
+namespace {
+
+std::vector<std::uint16_t> columns(int w, int h, std::uint16_t even, std::uint16_t odd) {
+    std::vector<std::uint16_t> v(static_cast<std::size_t>(w) * h);
+    for(std::size_t i = 0; i < v.size(); ++i) v[i] = (i % 2) != 0 ? odd : even;
+    return v;
+}
+
+std::vector<std::uint16_t> pixels(const dai::ImgFrame& f) {
+    std::vector<std::uint16_t> v(static_cast<std::size_t>(f.getWidth()) * f.getHeight());
+    std::memcpy(v.data(), f.data->getData().data(), v.size() * 2);
+    return v;
+}
+
+std::vector<std::uint16_t> spatialWithDelta(const std::vector<std::uint16_t>& in, int w, int h, int delta) {
+    auto f = u16Frame(in, w, h);
+    dai::SpatialFilter s;
+    s.Init(0.5f, delta, 1, 0);
+    s.process(f);
+    return pixels(*f);
+}
+
+std::vector<std::uint16_t> temporalWithDelta(std::vector<std::uint16_t> first, std::vector<std::uint16_t> second, int w, int h, int delta) {
+    dai::TemporalFilter<std::uint16_t> t;
+    t.Init(first.size() * 2, 0.5f, delta, 0);
+    t.process(reinterpret_cast<std::uint8_t*>(first.data()), static_cast<std::size_t>(h), static_cast<std::size_t>(w));
+    t.process(reinterpret_cast<std::uint8_t*>(second.data()), static_cast<std::size_t>(h), static_cast<std::size_t>(w));
+    return second;
+}
+
+}  // namespace
+
+TEST_CASE("stereo_filters: a spatial delta above 255 smooths the steps that are smaller than it", "[imgproc][stereo_filters]") {
+    const int w = 32, h = 16;
+    const auto in = columns(w, h, 1000, 1200);
+    for(const int delta : {256, 384, 300}) {
+        INFO("delta " << delta);
+        const auto out = spatialWithDelta(in, w, h, delta);
+        CHECK(out != in);
+        CHECK(out == spatialWithDelta(in, w, h, 65535));
+    }
+}
+
+TEST_CASE("stereo_filters: a temporal delta above 255 blends the frames that differ by less than it", "[imgproc][stereo_filters]") {
+    const int w = 32, h = 16;
+    const auto first = columns(w, h, 1000, 1000), second = columns(w, h, 1200, 1200);
+    for(const int delta : {256, 384, 300}) {
+        INFO("delta " << delta);
+        CHECK(temporalWithDelta(first, second, w, h, delta) == columns(w, h, 1100, 1100));
+    }
+}

@@ -4,5 +4,5 @@
 
 struct TemporalFilterParams {
     float alpha = 0.4f;
-    uint8_t delta = 20;
+    int delta = 20;
 };

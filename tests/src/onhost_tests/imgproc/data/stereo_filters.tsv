@@ -2,11 +2,11 @@ median/k3-97x61	4059caf5398a8a38
 median/k5-320x200	aeeabccbf71fbecb
 speckle/r50-d384-97x61-twice	10b1e377888cef74
 speckle/r50-d2000-negative-320x200	59c62be575c2be9c
-temporal/u16-a0.4-d384-m3-12f	0e0ddf456d3e7cfd
+temporal/u16-a0.4-d384-m3-12f	7de6678e4294bfdc
 temporal/u16-a0.5-d200-modes0-8-18f	948ab51e066cce7d
 temporal/u16-same-settings-keep-history-alpha-change-resets-16f	afc24812bc610a62
 temporal/f32-neuraldepth-a0.4-d3-m3-12f	235b04d18ed7166a
-spatial/a0.5-d384-i1-r2-97x61	e7826ac2f7f32fac
+spatial/a0.5-d384-i1-r2-97x61	e138ffde6130558e
 spatial/a1-d255-i2-r255-97x61	62e1b1a3e452e601
 spatial/i0-97x61	c405e704c420d93d
 decimation/f2-skip	ffac45751df9de54
