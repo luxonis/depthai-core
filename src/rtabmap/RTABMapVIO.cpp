@@ -1,5 +1,9 @@
 #include "depthai/rtabmap/RTABMapVIO.hpp"
 
+#include <mutex>
+#include <optional>
+#include <utility>
+
 #include "../utility/PimplImpl.hpp"
 #include "RTABMapConversions.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
@@ -21,6 +25,8 @@ class RTABMapVIO::Impl {
     std::map<std::string, std::string> rtabParams;
     std::map<double, cv::Vec3f> accBuffer;
     std::map<double, cv::Vec3f> gyroBuffer;
+    std::mutex resetMtx;
+    std::optional<rtabmap::Transform> pendingResetPose;
 };
 
 RTABMapVIO::RTABMapVIO() = default;
@@ -168,6 +174,11 @@ void RTABMapVIO::run() {
 }
 
 void RTABMapVIO::reset(std::shared_ptr<TransformData> transform) {
+    std::lock_guard<std::mutex> lock(pimplRtabmap->resetMtx);
+    if(pimplRtabmap->odom == nullptr) {
+        pimplRtabmap->pendingResetPose = transform != nullptr ? getRTABMapTransform(transform->transform) : rtabmap::Transform::getIdentity();
+        return;
+    }
     if(transform != nullptr) {
         pimplRtabmap->odom->reset(getRTABMapTransform(transform->transform));
     } else {
@@ -203,7 +214,15 @@ void RTABMapVIO::initialize(dai::Pipeline& pipeline, int instanceNum, int width,
                                                          double(imuExtr[2][3]));
 
     pimplRtabmap->imuLocalTransform = pimplRtabmap->localTransform * pimplRtabmap->imuLocalTransform;  // IMU extrinsics first, then RDF to FLU
-    pimplRtabmap->odom.reset(rtabmap::Odometry::create(pimplRtabmap->rtabParams));
+    auto odom = std::unique_ptr<rtabmap::Odometry>(rtabmap::Odometry::create(pimplRtabmap->rtabParams));
+    {
+        std::lock_guard<std::mutex> lock(pimplRtabmap->resetMtx);
+        if(odom != nullptr && pimplRtabmap->pendingResetPose.has_value()) {
+            odom->reset(*pimplRtabmap->pendingResetPose);
+            pimplRtabmap->pendingResetPose.reset();
+        }
+        pimplRtabmap->odom = std::move(odom);
+    }
     initialized = true;
 }
 }  // namespace node
