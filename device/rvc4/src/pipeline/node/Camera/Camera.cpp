@@ -607,9 +607,6 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
     dai::CameraBoardSocket socket = properties.boardSocket;
     using namespace std::chrono;
 
-#ifdef ENABLE_TIMING_DEBUG
-    const auto startTime = high_resolution_clock::now();
-#endif
     logger->trace("Received frame for '{}': exposure={}, seqNum={}\n", args.output.c_str(), args.cam.exposureTimeUs, args.sequenceNumber);
     const FrameTimestamps timestamps = frameTimestamps(seconds(args.ts.sec) + nanoseconds(args.ts.nsec));
 
@@ -673,14 +670,10 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
                           std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
             {
                 auto blockEvent = this->outputBlockEvent();
-#ifdef DISABLE_TRY_SEND
-                currentOutputs[outIndex].fpsRegulator->inQueue.send(NV12frame);
-#else
                 const auto res = currentOutputs[outIndex].fpsRegulator->inQueue.trySend(NV12frame);
                 if(!res) {
                     logger->info("Dropping frame in fps regulator {}: {}x{} on cam {}, because queue full", outKey, args.width, args.height, toString(socket));
                 }
-#endif
             }
         } else if(currentOutputs[outIndex].resizer != nullptr) {
             logger->trace("cam-%dout-%s-frame-%lu HERE START, size: %dx%d to resizer 0 : date: %lu\n",
@@ -692,14 +685,10 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
                           std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
             {
                 auto blockEvent = this->outputBlockEvent();
-#ifdef DISABLE_TRY_SEND
-                currentOutputs[outIndex].resizer->inQ.send(NV12frame);
-#else
                 const auto res = currentOutputs[outIndex].resizer->inQ.trySend(NV12frame);
                 if(!res) {
                     logger->info("Dropping frame in resizer {}: {}x{} on cam {}, because queue full", outKey, args.width, args.height, toString(socket));
                 }
-#endif
             }
         } else {
             logger->trace("cam-%dout-%s-frame-%lu HERE START, size: %dx%d DIRECT RETURN\n",
@@ -710,14 +699,10 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
                           args.height);
             {
                 auto blockEvent = this->outputBlockEvent();
-#ifdef DISABLE_TRY_SEND
-                dynamicOutputs[outKey].send(toCorrectFormat(req, NV12frame));
-#else
                 const auto res = trySendSyncedOutput(dynamicOutputs[outKey], toCorrectFormat(req, NV12frame));
                 if(!res) {
                     logger->info("Dropping frame in output {}: {}x{} on cam {}, because queue full", outKey, args.width, args.height, toString(socket));
                 }
-#endif
             }
         }
         logger->trace(
@@ -733,23 +718,15 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
         std::shared_ptr<dai::ImgFrame> rawFrame = makeFrame(args, timestamps, type, false, socket, rawTransformation);
         {
             auto blockEvent = this->outputBlockEvent();
-#ifdef DISABLE_TRY_SEND
-            raw.send(rawFrame);
-#else
             const auto res = trySendSyncedOutput(raw, rawFrame);
             if(!res) {
                 logger->info("Dropping frame in raw output: {}x{} on cam {}, because queue full", args.width, args.height, toString(socket));
             }
-#endif
         }
         logger->trace("sent raw frame...\n");
     } else {
         logger->error("Unknown output: {}", args.output);
     }
-#ifdef ENABLE_TIMING_DEBUG
-    const auto endTime = high_resolution_clock::now();
-    std::cout << "sendBuffer() function took: " << duration_cast<microseconds>(endTime - startTime).count() / 1000.0f << "ms\n" << std::flush;
-#endif
 }
 
 std::shared_ptr<dai::ImgFrame> Camera::makeFrame(CameraSensor::FrameCallbackArgs args,

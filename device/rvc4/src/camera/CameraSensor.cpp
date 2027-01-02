@@ -63,10 +63,6 @@ constexpr T ALIGN_UP(T value, std::size_t alignment) {
 }
 #endif
 
-#ifdef ENABLE_TIMING_DEBUG
-    #include <chrono>
-#endif
-
 namespace {
 
 bool readRawExposureTimeNs(
@@ -544,9 +540,8 @@ void CameraSensor::build(dai::CameraSensorType type) {
             printf("Turning fsync slave mode on\n");
         }
 
-#ifndef DISABLE_FSYNC
         if(fsyncMode == LUX_SC_CAMERA_FSYNC_SLAVE && dai::gate::FsyncController::getInstance().isOk()) {
-    #ifndef FSYNC_DONT_WRITE
+#ifndef FSYNC_DONT_WRITE
             auto oldFps{curFps};
             curFps = dai::gate::FsyncController::getInstance().getClosestFps(curFps);
             DAI_CHECK_V(
@@ -554,17 +549,12 @@ void CameraSensor::build(dai::CameraSensorType type) {
                 "Fsync driver returned wrong closest fps {} -> {}",
                 oldFps,
                 curFps);
-    #endif
-        }
 #endif
+        }
 
         lux_sc_camera_mode_set_t mode;
         mode.camera_id = cameraId;
-#ifdef DISABLE_FSYNC
-        mode.fsync_mode = LUX_SC_CAMERA_FSYNC_NONE;
-#else
         mode.fsync_mode = fsyncMode;
-#endif
         mode.frame_duration = std::lround(1.0 / (double)curFps * 1.0e9);
         LuxonisSidechannel::getInstance().setCameraMode(mode);
     } else {
@@ -659,11 +649,6 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
         std::lock_guard lock(streamsToCallbacksLock);
         logger->trace("streamsToCallback[{:p}] = XXX", static_cast<void*>(newStream));
         streamsToCallbacks[newStream] = [this, outputName](const camera3_stream_buffer_t* buffer, const camera3_capture_result_t* result) noexcept {
-#ifdef ENABLE_TIMING_DEBUG
-            uint64_t nekStartTime;
-            asm volatile("mrs %0, cntvct_el0" : "=r"(nekStartTime));
-            const auto startTime = std::chrono::high_resolution_clock::now();
-#endif
             try {
                 auto halData = std::make_shared<dai::gate::HalBufferMemory>(buffer, cameraPool);
                 std::shared_ptr<dai::Memory> data = halData;
@@ -675,11 +660,6 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                 cam.fps = curFps;
                 logger->trace("before pop: {}", result->frame_number);
                 struct timespec timestamp = {};
-#ifdef DEBUG_DISABLE_META
-                cam.exposureTimeUs = 1000;
-                cam.lensPositionRaw = 0.5;
-                cam.lensPosition = 128;
-#else
                 const auto metaMaybe = popMetaCache(seqNum, outputName);
                 if(!metaMaybe.has_value()) {
                     return;
@@ -701,7 +681,6 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
                               meta.timestamp,
                               meta.lensPosition);
                 GST_TIME_TO_TIMESPEC(meta.timestamp + meta.exposureTime, timestamp);  // meta.timestamp is start of exposure; depthai-core wants end of exposure
-#endif
                 dai::Timestamp ts = {.sec = timestamp.tv_sec, .nsec = timestamp.tv_nsec};
                 auto* bo = cameraPool->getBo(buffer);
                 if(!bo) {
@@ -812,13 +791,6 @@ void CameraSensor::addStream(std::vector<camera3_stream_t*>& curStreamsPtrs, con
             } catch(...) {
                 logger->error("Exception in send_frame(): Unknown type of exception");
             }
-#ifdef ENABLE_TIMING_DEBUG
-            const auto endTime = std::chrono::high_resolution_clock::now();
-            logger->trace("stream callback took: {}ms", std::chrono::duration_cast<std::chrono::microseconds>(endTime - startTime).count() / 1000.0f);
-            uint64_t nekEndTime;
-            asm volatile("mrs %0, cntvct_el0" : "=r"(nekEndTime));
-            logger->trace("stream callback took: {} cpu cycles", nekEndTime - nekStartTime);
-#endif
         };
     }  // namespace gate
 }  // namespace dai
@@ -1404,15 +1376,8 @@ void CameraSensor::applyCameraControl(dai::CameraControl control) {
 }
 
 void CameraSensor::processCaptureResultCb(const struct camera3_callback_ops* ops, const camera3_capture_result_t* result) {
-#ifdef ENABLE_TIMING_DEBUG
-    auto startTime = std::chrono::high_resolution_clock::now();
-#endif
     auto* thisPtr = const_cast<CameraSensor*>(static_cast<const CameraSensor*>(ops));
     thisPtr->processCaptureResult(result);
-#ifdef ENABLE_TIMING_DEBUG
-    auto endTime = std::chrono::high_resolution_clock::now();
-    logger->trace("process capture took: {}ms", std::chrono::duration_cast<std::chrono::microseconds>(endTime - startTime).count() / 1000.0f);
-#endif
 }  // Must take < 5 ms: the HAL aborts at 4+ frame intervals (camera3.h process_capture_result)
 
 void CameraSensor::notifyCb(const struct camera3_callback_ops* ops, const camera3_notify_msg_t* msg) {
@@ -1434,9 +1399,6 @@ void CameraSensor::returnStreamBuffersCb(const struct camera3_callback_ops* ops,
 }
 
 void CameraSensor::processCaptureResult(const camera3_capture_result_t* result) noexcept {
-#ifdef ENABLE_TIMING_DEBUG
-    const auto startTime = std::chrono::high_resolution_clock::now();
-#endif
     logger->trace("Process capture result: camid: {}, frame: {}, num_out_buffers: {}, partial_result: {} START",
                   cameraId,
                   result->frame_number,
@@ -1500,7 +1462,6 @@ void CameraSensor::processCaptureResult(const camera3_capture_result_t* result) 
                         result->frame_number);
                 }
             }
-#ifndef DEBUG_DISABLE_META
             MetaCacheItem item{};
             item.exposureTime = exposure;
             item.sequenceNumber = result->frame_number;
@@ -1536,7 +1497,6 @@ void CameraSensor::processCaptureResult(const camera3_capture_result_t* result) 
                 }
                 metaCache.emplace_back(item);
             }
-#endif
         }
     } catch(const std::exception& exception) {
         logger->error("Exception in processCaptureResult(): {}", exception.what());
@@ -1588,11 +1548,6 @@ void CameraSensor::processCaptureResult(const camera3_capture_result_t* result) 
                   result->frame_number,
                   result->num_output_buffers,
                   result->partial_result);
-#ifdef ENABLE_TIMING_DEBUG
-    const auto endTime = std::chrono::high_resolution_clock::now();
-    logger->trace("CameraSensor::processCaptureResult() took: %fms",
-                  std::chrono::duration_cast<std::chrono::microseconds>(endTime - startTime).count() / 1000.0f);
-#endif
 }
 
 void CameraSensor::handleNotify(const camera3_notify_msg_t* msg) {
@@ -1663,5 +1618,3 @@ void CameraSensor::loadCorrectTuning() {
 
 }  // namespace gate
 }  // namespace dai
-
-#undef DEBUG_DISABLE_META
