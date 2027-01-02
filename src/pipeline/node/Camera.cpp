@@ -1,7 +1,6 @@
 #include "depthai/pipeline/node/Camera.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -17,6 +16,7 @@
 #include "utility/RecordReplayImpl.hpp"
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
     #include "opencv/ReplayInternal.hpp"
+    #include "utility/ReplayArchive.hpp"
 #endif
 
 namespace dai {
@@ -283,16 +283,6 @@ Node::Output* Camera::requestOutput(const Capability& capability, bool onHost) {
 }
 
 #ifdef DEPTHAI_HAVE_OPENCV_SUPPORT
-namespace {
-
-bool replayPathIsArchive(const std::filesystem::path& path) {
-    auto filename = path.filename().string();
-    std::transform(filename.begin(), filename.end(), filename.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
-    return filename.size() >= 4 && (filename.find(".tar") != std::string::npos || filename.find(".tgz") != std::string::npos);
-}
-
-}  // namespace
-
 Camera& Camera::setMockIsp(ReplayVideo& replay) {
     const auto source = replay.getReplayVideoFile();
     if(source.empty()) {
@@ -322,7 +312,7 @@ Camera& Camera::setMockIsp(ReplayVideo& replay) {
             probedWidth = std::get<0>(probed);
             probedHeight = std::get<1>(probed);
             probedFps = std::get<2>(probed);
-        } else if(replayPathIsArchive(source)) {
+        } else if(replay::isArchiveName(source)) {
             if(needSize) throw std::runtime_error("ReplayVideo source size is not set");
         } else {
             const auto [vidWidth, vidHeight, vidFps] = utility::getVideoSize(source.string());
