@@ -198,48 +198,43 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
     using namespace std::chrono;
     constexpr auto POOL_SLEEP_TIME = milliseconds(100);
 
-    auto searchStartTime = steady_clock::now();
+    const auto deadline = steady_clock::now() + timeout;
     bool found = false;
     DeviceInfo deviceInfo;
+    std::optional<DeviceInfo> bootedFallback;
     std::unordered_map<std::string, DeviceInfo> invalidDevices;
     bool first = true;
-    std::vector<DeviceInfo> devices;
     do {
-        int timeoutMs = XLINK_DEVICE_DEFAULT_SEARCH_TIMEOUT_MS;
-        if(first) {
-            timeoutMs = DEVICE_SEARCH_FIRST_TIMEOUT_MS;
-            first = false;
-        }
-        devices = XLinkConnection::getAllConnectedDevices(X_LINK_ANY_STATE, false, timeoutMs);
+        const auto searchLimit = first ? DEVICE_SEARCH_FIRST_TIMEOUT_MS : XLINK_DEVICE_DEFAULT_SEARCH_TIMEOUT_MS;
+        first = false;
+        auto devices = XLinkConnection::getAllConnectedDevicesUntil(X_LINK_ANY_STATE, false, searchLimit, deadline);
         for(auto searchState : {X_LINK_UNBOOTED, X_LINK_BOOTLOADER, X_LINK_FLASH_BOOTED, X_LINK_GATE, X_LINK_GATE_SETUP, X_LINK_BOOTED}) {
             for(const auto& device : devices) {
+                if(device.state != searchState) continue;
                 if(searchState == X_LINK_BOOTED && device.protocol != X_LINK_LOCAL_SHDMEM) {  // A booted USB/TCP device is in use; SHDMEM runs on the device
                     continue;
                 }
-                if(device.state == searchState) {
-                    if(device.status == X_LINK_SUCCESS) {
-                        found = true;
-                        deviceInfo = device;
-                        break;
-                    } else {
-                        found = false;
-                        invalidDevices[device.name] = device;
-                    }
+                if(device.status == X_LINK_SUCCESS) {
+                    found = true;
+                    deviceInfo = device;
+                    break;
                 }
+                invalidDevices[device.name] = device;
             }
             if(found) break;
         }
         if(found) break;
 
+        const auto booted = std::find_if(
+            devices.begin(), devices.end(), [](const DeviceInfo& device) { return device.state == X_LINK_BOOTED && device.status == X_LINK_SUCCESS; });
+        if(booted != devices.end()) bootedFallback = *booted;
+
         if(cb) cb();
 
-        if(timeout < POOL_SLEEP_TIME) {
-            std::this_thread::sleep_for(timeout);
-            break;
-        } else {
-            std::this_thread::sleep_for(POOL_SLEEP_TIME);
-        }
-    } while(steady_clock::now() - searchStartTime < timeout);
+        const auto nextSearch = steady_clock::now() + POOL_SLEEP_TIME;
+        if(nextSearch >= deadline) break;
+        std::this_thread::sleep_until(nextSearch);
+    } while(steady_clock::now() < deadline);
 
     for(const auto& invalidDevice : invalidDevices) {
         const auto& invalidDeviceInfo = invalidDevice.second;
@@ -253,13 +248,7 @@ std::tuple<bool, DeviceInfo> DeviceBase::getAnyAvailableDevice(std::chrono::mill
         }
     }
 
-    if(!found) {
-        auto booted = std::find_if(devices.begin(), devices.end(), [](const DeviceInfo& d) { return d.state == X_LINK_BOOTED && d.status == X_LINK_SUCCESS; });
-        if(booted != devices.end()) {
-            found = true;
-            deviceInfo = *booted;
-        }
-    }
+    if(!found && bootedFallback) return {true, *bootedFallback};
 
     return {found, deviceInfo};
 }

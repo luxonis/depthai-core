@@ -25,6 +25,16 @@ namespace fs = std::filesystem;
 using FileLock = dai::platform::FileLock;
 using FolderLock = dai::platform::FolderLock;
 
+#ifdef __linux__
+TEST_CASE("binary reads preserve data from files that report zero size", "[platform]") {
+    const fs::path path = "/proc/self/status";
+    REQUIRE(fs::file_size(path) == 0);
+    const auto data = dai::platform::readBinaryFile(path);
+    REQUIRE_FALSE(data.empty());
+    REQUIRE(std::string(data.begin(), data.end()).rfind("Name:", 0) == 0);
+}
+#endif
+
 TEST_CASE("Each temporary folder is new", "[platform]") {
     std::set<fs::path> folders;
     for(int i = 0; i < 30; ++i) folders.insert(dai::platform::getTempPath());
