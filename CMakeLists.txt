@@ -1117,7 +1117,6 @@ target_link_libraries(${TARGET_CORE_NAME}
         BZip2::BZip2
         LibArchive::LibArchive
         httplib::httplib
-        semver::semver
         magic_enum::magic_enum
         liblzma::liblzma
         lz4::lz4
@@ -1321,7 +1320,6 @@ if(DEPTHAI_BUILD_DEVICE_MANAGER)
             BZip2::BZip2
             LibArchive::LibArchive
             liblzma::liblzma
-            semver::semver
     )
 
     add_default_flags(${TARGET_DEVICE_MANAGER_NAME})

@@ -4,7 +4,6 @@
 #include <optional>
 #include <string>
 
-#include "depthai/utility/spimpl.h"
 namespace dai {
 
 /// Version structure
@@ -50,8 +49,12 @@ struct Version {
     std::string getBuildInfo() const;
 
    private:
-    class Impl;
-    spimpl::impl_ptr<Impl> pimpl;
+    uint16_t versionMajor = 0;
+    uint16_t versionMinor = 0;
+    uint16_t versionPatch = 0;
+    PreReleaseType preReleaseType = PreReleaseType::NONE;
+    std::optional<uint16_t> preReleaseVersion;
+    std::string buildInfo;
 };
 
 }  // namespace dai
