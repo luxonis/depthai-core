@@ -16,7 +16,6 @@
         "fp16",
         "mp4v2",
         "libnop",
-        "neargye-semver",
         "pybind11",
         "backward-cpp",
         "apriltag",
