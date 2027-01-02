@@ -206,8 +206,9 @@ Proceed with caution
             if AreYouSure(text=userBlWarningMessage).wait():
                 pr = Progress('Flashing...')
                 progress = lambda p : pr.update(p)
-                bl.flashUserBootloader(progress)
-                pr.finish("Flashed newest User Bootloader version.")
+                success, msg = bl.flashUserBootloader(progress)
+                msg = "Flashed newest User Bootloader version." if success else f"Flashing User Bootloader failed. Error: {msg}"
+                pr.finish(msg)
             else:
                 return False
         elif AreYouSure(text=factoryBlWarningMessage).wait():
@@ -217,8 +218,9 @@ Proceed with caution
             progress = lambda p : pr.update(p)
             if type == dai.DeviceBootloader.Type.AUTO:
                 type = bl.getType()
-            bl.flashBootloader(memory=dai.DeviceBootloader.Memory.FLASH, type=type, progressCallback=progress)
-            pr.finish("Flashed newest Factory Bootloader version.")
+            success, msg = bl.flashBootloader(memory=dai.DeviceBootloader.Memory.FLASH, type=type, progressCallback=progress)
+            msg = "Flashed newest Factory Bootloader version." if success else f"Flashing Factory Bootloader failed. Error: {msg}"
+            pr.finish(msg)
         else:
             return False
     except Exception as ex:
@@ -235,8 +237,9 @@ def flashFactoryBootloader(device: dai.DeviceInfo, type: dai.DeviceBootloader.Ty
         progress = lambda p : pr.update(p)
         if type == dai.DeviceBootloader.Type.AUTO:
             type = bl.getType()
-        bl.flashBootloader(memory=dai.DeviceBootloader.Memory.FLASH, type=type, progressCallback=progress)
-        pr.finish("Flashed newest bootloader version.")
+        success, msg = bl.flashBootloader(memory=dai.DeviceBootloader.Memory.FLASH, type=type, progressCallback=progress)
+        msg = "Flashed newest bootloader version." if success else f"Flashing bootloader failed. Error: {msg}"
+        pr.finish(msg)
     except Exception as ex:
         PrintException()
         sg.Popup(f'{ex}')
