@@ -1,0 +1,18 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0000000..1111111 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -114,7 +114,12 @@ add_definitions(-DFMT_DEPRECATED_OSTREAM=1)
+ if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
+ 	set(BASALT_CXX_FLAGS "-Wall -Wextra -Wno-error=unused-parameter -ftemplate-backtrace-limit=0")
+ 
+-	set(BASALT_CXX_FLAGS "${BASALT_CXX_FLAGS} -Wno-exceptions -fcolor-diagnostics -frelaxed-template-template-args -Wno-error=deprecated-declarations")
++	set(BASALT_CXX_FLAGS "${BASALT_CXX_FLAGS} -Wno-exceptions -fcolor-diagnostics -Wno-error=deprecated-declarations")
++	include(CheckCXXCompilerFlag)
++	check_cxx_compiler_flag("-frelaxed-template-template-args" BASALT_HAS_RELAXED_TEMPLATE_TEMPLATE_ARGS)
++	if(BASALT_HAS_RELAXED_TEMPLATE_TEMPLATE_ARGS)
++		set(BASALT_CXX_FLAGS "${BASALT_CXX_FLAGS} -frelaxed-template-template-args")
++	endif()
+ 
+ 	if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 10)
+ 		# These are disabled to avoid lot's of warnings in Eigen code with clang 10

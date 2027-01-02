@@ -5,6 +5,8 @@ vcpkg_from_github(
     REF ef61684ca32d0f827981270f780830c5f84c8e85
     SHA512 be82d5f8971265178b8ab1f784fecb498963d3d8b641a47c541416dcea34f49e4138b2b191c930a5e1d9ca5b2ebcd1c1872cc0a2bb6bced683e9d44240f6eed3
     HEAD_REF depthai
+    PATCHES
+        fix-clang-flags.patch
 )
 file(REMOVE "${SOURCE_PATH}/cmake_modules/FindEigen3.cmake")
 vcpkg_cmake_configure(
