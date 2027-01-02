@@ -302,6 +302,7 @@ std::unordered_map<std::string, std::shared_ptr<ADatatype>> MessageQueue::getAny
     if(gotAny) {
         for(const auto& kv : queues) {
             auto& input = kv.second;
+            if(input.isClosed()) continue;
             std::shared_ptr<ADatatype> msg = nullptr;
             msg = input.tryGet<ADatatype>();
             if(msg) inputs[kv.first] = msg;
