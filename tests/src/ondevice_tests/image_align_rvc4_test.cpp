@@ -390,3 +390,162 @@ TEST_CASE("ImageAlign and Align keep independent depth caches on device") {
 TEST_CASE("Test ImageAlign keeps NV12 chroma on device") {
     runImageAlignNv12ChromaTest(false);
 }
+
+namespace {
+struct AlignRun {
+    dai::Pipeline pipeline;
+    std::shared_ptr<dai::node::ImageAlign> align = pipeline.create<dai::node::ImageAlign>();
+    std::shared_ptr<dai::InputQueue> sources = align->input.createInputQueue(), targets = align->inputAlignTo.createInputQueue(),
+                                     configs = align->inputConfig.createInputQueue();
+    std::shared_ptr<dai::MessageQueue> outputs = align->outputAligned.createOutputQueue();
+    AlignRun(bool runOnHost, dai::Backend backend, const std::shared_ptr<dai::ImgFrame>& target) : pipeline(!runOnHost) {
+        align->setRunOnHost(runOnHost);
+        align->setBackend(backend);
+        align->inputConfig.setWaitForMessage(true);
+        pipeline.start();
+        targets->send(target);
+    }
+    ~AlignRun() {
+        pipeline.stop();
+    }
+    std::shared_ptr<dai::ImgFrame> operator()(const std::shared_ptr<dai::ImgFrame>& source, uint16_t plane) {
+        auto config = std::make_shared<dai::ImageAlignConfig>();
+        config->staticDepthPlane = plane;
+        configs->send(config);
+        sources->send(source);
+        bool timedOut = false;
+        auto output = outputs->get<dai::ImgFrame>(std::chrono::seconds(15), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(output != nullptr);
+        REQUIRE(output->getSequenceNum() == source->getSequenceNum());
+        return output;
+    }
+};
+
+std::vector<uint16_t> depthOf(const dai::ImgFrame& frame) {
+    const auto data = frame.getData();
+    std::vector<uint16_t> depth(static_cast<size_t>(frame.getWidth()) * frame.getHeight());
+    for(size_t y = 0; y < frame.getHeight(); ++y)
+        for(size_t x = 0; x < frame.getWidth(); ++x) {
+            const size_t offset = y * frame.getStride() + x * 2;
+            depth[y * frame.getWidth() + x] = data[offset] | (static_cast<uint16_t>(data[offset + 1]) << 8);
+        }
+    return depth;
+}
+
+std::vector<uint8_t> pixelsOf(const dai::ImgFrame& frame) {
+    const auto data = frame.getData();
+    const size_t row = frame.getWidth() * frame.getBytesPerPixel();
+    std::vector<uint8_t> pixels;
+    for(size_t y = 0; y < frame.getHeight(); ++y) pixels.insert(pixels.end(), data.begin() + y * frame.getStride(), data.begin() + y * frame.getStride() + row);
+    return pixels;
+}
+
+struct Step {
+    uint16_t plane;
+    int scale, padding;
+    float rotation;
+    dai::ImgFrame::Type type;
+};
+
+std::shared_ptr<dai::ImgFrame> stepFrame(const dai::ImgTransformation& base, const Step& step, int64_t sequenceNum) {
+    auto transformation = base;
+    if(step.scale > 1) transformation.addScale(1.0f / step.scale, 1.0f / step.scale);
+    const auto [width, height] = transformation.getSize();
+    if(step.rotation != 0) transformation.addRotation(step.rotation, {width / 2.0f, height / 2.0f});
+    auto frame = makeRuntimeTransformationFrame(transformation, dai::CameraBoardSocket::CAM_B, step.type, sequenceNum);
+    const int bytesPerPixel = step.type == dai::ImgFrame::Type::RAW16 ? 2 : 1;
+    const size_t stride = (width + step.padding) * bytesPerPixel;
+    std::vector<uint8_t> pixels(stride * height, 0xff);
+    for(size_t y = 0; y < height; ++y) {
+        for(size_t x = 0; x < width; ++x) {
+            const size_t u = x * step.scale, v = y * step.scale;
+            const bool box = u >= 100 && u < 180 && v >= 60 && v < 180;
+            const uint16_t depth = box ? 700 + u : 2500 + 3 * u + 2 * v;
+            const size_t offset = y * stride + x * bytesPerPixel;
+            if(bytesPerPixel == 1) {
+                pixels[offset] = static_cast<uint8_t>((u * 29 + v * 71) % 251);
+            } else {
+                pixels[offset] = static_cast<uint8_t>(depth);
+                pixels[offset + 1] = static_cast<uint8_t>(depth >> 8);
+            }
+        }
+    }
+    frame->setStride(stride);
+    frame->setData(std::move(pixels));
+    return frame;
+}
+}  // namespace
+
+TEST_CASE(
+    "ImageAlign on device follows run-time planes and input changes: depth equals a new host node on each backend, and a state gives the same pixels again") {
+    constexpr int width = 320, height = 240;
+    const std::array<std::array<float, 3>, 3> k = {{{250, 0, 159.5f}, {0, 250, 119.5f}, {0, 0, 1}}};
+    const dai::ImgTransformation targetTransform(
+        width,
+        height,
+        k,
+        dai::CameraModel::Perspective,
+        {},
+        dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER));
+    const auto target = makeRuntimeTransformationFrame(targetTransform, dai::CameraBoardSocket::CAM_A, dai::ImgFrame::Type::GRAY8, 0);
+    const float angle = 10.0f * 3.14159265358979323846f / 180.0f;
+    const std::vector<std::vector<float>> yaw = {{std::cos(angle), 0, std::sin(angle)}, {0, 1, 0}, {-std::sin(angle), 0, std::cos(angle)}};
+    const std::vector<std::vector<float>> identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    using Type = dai::ImgFrame::Type;
+    const std::vector<Step> steps = {{0, 1, 0, 0, Type::RAW16},
+                                     {1000, 1, 0, 0, Type::RAW16},
+                                     {600, 1, 0, 0, Type::RAW16},
+                                     {0, 1, 0, 0, Type::RAW16},
+                                     {0, 2, 0, 0, Type::RAW16},
+                                     {0, 1, 8, 0, Type::RAW16},
+                                     {0, 1, 0, 4, Type::RAW16},
+                                     {1000, 1, 0, 0, Type::GRAY8},
+                                     {0, 2, 0, 0, Type::RAW16},
+                                     {1000, 1, 0, 0, Type::GRAY8},
+                                     {0, 1, 0, 0, Type::RAW16}};
+    for(const bool rotated : {false, true}) {
+        const dai::ImgTransformation sourceTransform(
+            width,
+            height,
+            k,
+            dai::CameraModel::Perspective,
+            {},
+            dai::Extrinsics(rotated ? yaw : identity, {75, 0, rotated ? 50.0f : 0.0f}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER));
+        for(const auto backend : {dai::Backend::AUTO, dai::Backend::CPU, dai::Backend::GPU, dai::Backend::HW}) {
+            AlignRun device(false, backend, target);
+            std::vector<std::vector<uint8_t>> firstOutputs(steps.size());
+            for(size_t index = 0; index < steps.size(); ++index) {
+                const auto& step = steps[index];
+                CAPTURE(rotated, backend, index, step.plane, step.scale, step.padding, step.rotation, step.type);
+                const auto source = stepFrame(sourceTransform, step, static_cast<int64_t>(index));
+                const auto output = device(source, step.plane);
+                REQUIRE(output->getWidth() == width);
+                REQUIRE(output->getHeight() == height);
+                REQUIRE(output->getType() == step.type);
+                REQUIRE(output->transformation.isAlignedTo(targetTransform));
+                const auto pixels = pixelsOf(*output);
+                REQUIRE(std::count(pixels.begin(), pixels.end(), 0) < static_cast<std::ptrdiff_t>(pixels.size() / 2));
+                for(size_t earlier = 0; earlier < index; ++earlier) {
+                    const auto& other = steps[earlier];
+                    if(other.plane == step.plane && other.scale == step.scale && other.rotation == step.rotation && other.type == step.type
+                       && (backend != dai::Backend::GPU || other.padding == step.padding))
+                        CHECK(pixels == firstOutputs[earlier]);
+                }
+                firstOutputs[index] = pixels;
+                if(step.type != Type::RAW16) continue;
+                AlignRun host(true, dai::Backend::CPU, target);
+                const auto expected = depthOf(*host(source, step.plane)), actual = depthOf(*output);
+                size_t mismatches = 0;
+                for(size_t i = 0; i < actual.size(); ++i) mismatches += actual[i] != expected[i];
+                const bool gpu = backend == dai::Backend::GPU && step.plane == 0 && step.padding == 0;
+                CHECK(mismatches <= (gpu ? actual.size() / 10000 : 0));
+                if(rotated || step.plane == 0 || step.rotation != 0 || step.scale != 1) continue;
+                const int shift = static_cast<int>(std::lround(250.0 * 75.0 / step.plane));
+                const auto input = depthOf(*source);
+                for(int y = 0; y < height; ++y)
+                    for(int x = shift + 1; x < width - 1; ++x) REQUIRE(actual[y * width + x] == input[y * width + x - shift]);
+            }
+        }
+    }
+}
