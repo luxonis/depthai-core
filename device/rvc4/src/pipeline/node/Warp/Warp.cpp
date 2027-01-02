@@ -73,6 +73,9 @@ void Warp::run() {
         outImage->setSourceSize(inImage->fb.width, inImage->fb.height);
         outImage->setSize(properties.outputWidth, properties.outputHeight);
         outImage->setType(inImage->fb.type);
+        if(inImage->getType() == ImgFrame::Type::GRAY8 || inImage->getType() == ImgFrame::Type::RAW8) {
+            outImage->setStride(ALIGN_UP(properties.outputWidth, WarpDispatcher::ROW_ALIGNMENT));
+        }
 
         {
             auto t1 = steady_clock::now();
