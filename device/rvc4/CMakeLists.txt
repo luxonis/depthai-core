@@ -113,7 +113,7 @@ else()
 endif()
 # vcpkg: a checkout of the pinned commit, by default in <this directory>/vcpkg. It is not a submodule of
 # depthai-core: the configure step fetches it when it is missing.
-set(DEPTHAI_DEVICE_VCPKG_COMMIT "b2cb0da531c2f1f740045bfe7c4dac59f0b2b69c" CACHE STRING "vcpkg commit that the firmware build uses")
+set(DEPTHAI_DEVICE_VCPKG_COMMIT "358e9ec4dd92fbb59d939b0c5020e325eebfe56b" CACHE STRING "vcpkg commit that the firmware build uses")
 set(DEPTHAI_DEVICE_VCPKG_ROOT "${CMAKE_CURRENT_LIST_DIR}/vcpkg" CACHE PATH "vcpkg checkout used by the build (toolchain, license and SBOM generation)")
 if(NOT EXISTS "${DEPTHAI_DEVICE_VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake")
     find_package(Git REQUIRED)

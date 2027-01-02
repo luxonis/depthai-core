@@ -26,10 +26,13 @@
         "xlink",
         {
             "name": "libarchive",
-            "default-features": false
+            "default-features": false,
+            "features": [
+                "lzma"
+            ]
         }
     ],
-    "builtin-baseline": "a9eee3b18df395dbb8be71a31bd78ea441056e42",
+    "builtin-baseline": "358e9ec4dd92fbb59d939b0c5020e325eebfe56b",
     "overrides":[
         {
             "name": "nlohmann-json",
