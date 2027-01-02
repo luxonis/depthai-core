@@ -1358,7 +1358,7 @@ if(DEPTHAI_HAVE_OPENCV_SUPPORT)
 
     dai_add_test(image_manip_undistort_crop_test src/onhost_tests/image_manip_undistort_crop_test.cpp)
     dai_set_test_labels(image_manip_undistort_crop_test onhost ci)
-    foreach(name image_filters_law_test image_manip_color_law_test image_manip_config_law_test)
+    foreach(name image_filters_law_test image_manip_color_law_test image_manip_config_law_test image_manip_runtime_law_test)
         dai_add_test(${name} src/onhost_tests/laws/image_manip/${name}.cpp)
         dai_set_test_labels(${name} onhost ci)
     endforeach()
@@ -1373,6 +1373,9 @@ if(DEPTHAI_FETCH_ARTIFACTS)
     target_compile_definitions(image_manip_optimization_test PRIVATE LENNA_PATH="${lenna_png}")
     dai_set_test_labels(image_manip_optimization_test ondevice rvc4 rvc4rgb ci)
 endif()
+
+dai_add_test(image_manip_history_rvc4_test src/ondevice_tests/pipeline/node/image_manip_history_rvc4_test.cpp)
+dai_set_test_labels(image_manip_history_rvc4_test ondevice rvc4 rvc4rgb ci)
 
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(imgframe_host_frames_test src/ondevice_tests/imgframe_host_frames_test.cpp)
