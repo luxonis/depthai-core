@@ -423,6 +423,16 @@ void ImageAlign::run() {
         alignFrom = (dai::CameraBoardSocket)inputImg->getInstanceNum();
         inputFrameType = inputImg->getType();
 
+        if(alignFrom == static_cast<CameraBoardSocket>(inputAlignToImg->getInstanceNum())) {
+            logger->error("Cannot align image to itself (camera socket {}), possible misconfiguration, skipping frame!", (int)alignFrom);
+            continue;
+        }
+
+        if(!supportedFrameTypes.count(inputFrameType)) {
+            logger->error("Frame type '{}' is not supported in ImageAlign.", (int)inputFrameType);  // todo toStr
+            continue;
+        }
+
         depthSourceIntrinsics = inputImg->transformation.getIntrinsicMatrix();
         depthDistortionCoefficients = inputImg->transformation.getDistortionCoefficients();
         depthSourceTransformation = inputImg->transformation;
@@ -452,16 +462,6 @@ void ImageAlign::run() {
             initialize(inputImg, inputAlignToImg, inputAlignToTransform, hwSupportedFrameType, warpInited);
             previousInputs = currentInputs;
             previousShiftFactor = 0;
-        }
-
-        if(alignFrom == static_cast<CameraBoardSocket>(inputAlignToImg->getInstanceNum())) {
-            logger->error("Cannot align image to itself (camera socket {}), possible misconfiguration, skipping frame!", (int)alignFrom);
-            continue;
-        }
-
-        if(!supportedFrameTypes.count(inputFrameType)) {
-            logger->error("Frame type '{}' is not supported in ImageAlign.", (int)inputFrameType);  // todo toStr
-            continue;
         }
 
         auto staticDepthPlane = latestConfig->staticDepthPlane;
