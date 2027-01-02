@@ -198,6 +198,35 @@ TEST_CASE("stereo_filters: the firmware filters equal the recorded hashes at eac
     CHECK_THAT(golden::failures(cases(), DAI_IMGPROC_TEST_DATA_DIR "/stereo_filters.tsv"), Catch::Matchers::IsEmpty());
 }
 
+namespace {
+
+std::vector<std::uint16_t> spatialOf(const std::vector<std::uint16_t>& in, int w, int h, int delta, int iterations, int radius) {
+    auto f = u16Frame(in, w, h);
+    dai::SpatialFilter s;
+    s.Init(0.5f, delta, iterations, radius);
+    s.process(f);
+    std::vector<std::uint16_t> out(in.size());
+    std::memcpy(out.data(), f->data->getData().data(), out.size() * 2);
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("stereo_filters: without hole filling the spatial filter leaves a flat frame with holes unchanged", "[imgproc][stereo_filters]") {
+    const int w = 40, h = 24;
+    std::vector<std::uint16_t> in(static_cast<std::size_t>(w) * h, 20);
+    golden::Rng r(3);
+    for(int k = 0; k < 60; ++k) in[static_cast<std::size_t>(r.below(h)) * w + r.below(w)] = 0;
+    CHECK(spatialOf(in, w, h, 48, 2, 0) == in);
+}
+
+TEST_CASE("stereo_filters: the spatial filter keeps a disparity of 1 next to a far disparity", "[imgproc][stereo_filters]") {
+    const int w = 40, h = 24;
+    std::vector<std::uint16_t> in(static_cast<std::size_t>(w) * h, 1);
+    for(int y = 0; y < h; ++y) in[static_cast<std::size_t>(y) * w + w - 1] = 1000;
+    CHECK(spatialOf(in, w, h, 48, 1, 4) == in);
+}
+
 TEST_CASE("stereo_filters: the median filter takes only odd sizes up to 5", "[imgproc][stereo_filters]") {
     auto in = u16Frame(disparity(16, 8, 1, 8064), 16, 8);
     auto out = std::make_shared<dai::ImgFrame>();

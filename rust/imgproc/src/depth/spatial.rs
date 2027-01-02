@@ -107,7 +107,7 @@ fn right_to_left(strip: &mut [[u16; LANES]], p: Params) {
         for l in 0..LANES {
             let (n, c) = (next[l], s[l] as i32);
             let blended = p.blend(c, n);
-            let (both, hole) = ((n >= 1) & (c > 1), (n >= 1) & (c <= 1));
+            let (both, hole) = ((n >= 1) & (c >= 1), (n >= 1) & (c < 1));
             let f = fill[l] + 1;
             let r = select(both & ((c - n).abs() <= p.delta), blended, select(hole & (f < p.radius), n, c));
             fill[l] = select(both, 0, select(hole, f, fill[l]));
@@ -123,20 +123,19 @@ fn vertical(d: &mut PlaneMut<u16>, p: &Params) {
     let h = d.height();
     for y in 1..h {
         let (n, c) = d.rows2_mut(y - 1, y);
-        vertical_row::<false>(c, n, *p);
+        vertical_row(c, n, *p);
     }
     for y in (0..h.saturating_sub(1)).rev() {
         let (c, n) = d.rows2_mut(y, y + 1);
-        vertical_row::<true>(c, n, *p);
+        vertical_row(c, n, *p);
     }
 }
 
 #[inline(always)]
-fn vertical_row<const UP: bool>(c: &mut [u16], n: &[u16], p: Params) {
+fn vertical_row(c: &mut [u16], n: &[u16], p: Params) {
     let step = |cv: u16, nv: u16| {
         let (cv, nv) = (cv as i32, nv as i32);
-        let valid = !UP | ((cv >= 1) & (nv >= 1));
-        select(valid & ((cv - nv).abs() < p.delta), p.blend(cv, nv), cv) as u16
+        select((cv >= 1) & (nv >= 1) & ((cv - nv).abs() < p.delta), p.blend(cv, nv), cv) as u16
     };
     let (mut cc, mut nc) = (c.chunks_exact_mut(LANES), n.chunks_exact(LANES));
     for (c, n) in (&mut cc).zip(&mut nc) {
