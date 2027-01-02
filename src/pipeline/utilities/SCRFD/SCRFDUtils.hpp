@@ -38,18 +38,19 @@ void appendCandidates(const Scores& scores,
                       std::vector<Candidate>& candidates) {
     const std::size_t anchorsPerCell = properties.numAnchors > 1 ? static_cast<std::size_t>(properties.numAnchors) : 1;
     const std::size_t gridWidth = properties.inputSize.first / static_cast<std::size_t>(stride);
-    const float strideF = static_cast<float>(stride);
+    const auto strideF = static_cast<float>(stride);
     for(std::size_t i = 0; i < count; i++) {
         const float score = scores[i];
         if(!(score >= threshold)) {
             continue;
         }
         const std::size_t cell = i / anchorsPerCell;
+        const std::size_t row = cell / gridWidth;
         const float centerX = static_cast<float>(cell % gridWidth) * strideF;
-        const float centerY = static_cast<float>(cell / gridWidth) * strideF;
+        const float centerY = static_cast<float>(row) * strideF;
         const std::size_t box = i * BBOX_VALUES_PER_ANCHOR;
         const std::size_t points = i * KPS_VALUES_PER_ANCHOR;
-        Candidate candidate;
+        Candidate candidate{};
         candidate.score = score;
         candidate.box = {
             centerX - bboxes[box] * strideF, centerY - bboxes[box + 1] * strideF, centerX + bboxes[box + 2] * strideF, centerY + bboxes[box + 3] * strideF};

@@ -39,7 +39,7 @@ class SCRFDParser : public DeviceNodeCRTP<DeviceNode, SCRFDParser, SCRFDParserPr
     using Model = std::variant<NNModelDescription, NNArchive, std::string>;
 
     SCRFDParser() = default;
-    SCRFDParser(std::unique_ptr<Properties> props);
+    explicit SCRFDParser(std::unique_ptr<Properties> props);
 
     /**
      * Configuration used when the parser starts.

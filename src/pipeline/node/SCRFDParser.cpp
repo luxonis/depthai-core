@@ -282,13 +282,15 @@ void SCRFDParser::run() {
             });
         }
 
-        const auto frameSize = nnData->transformation.has_value() ? nnData->transformation->getSize() : std::pair<size_t, size_t>{0, 0};
         auto message = std::make_shared<dai::ImgDetections>();
+        std::pair<size_t, size_t> frameSize{0, 0};
+        const auto& transformation = nnData->transformation;
+        if(transformation.has_value()) {
+            frameSize = transformation->getSize();
+            message->setTransformation(*transformation);
+        }
         message->detections = utilities::SCRFDUtils::selectDetections(
             candidates, properties, activeConfig, static_cast<unsigned int>(frameSize.first), static_cast<unsigned int>(frameSize.second));
-        if(nnData->transformation.has_value()) {
-            message->setTransformation(*nnData->transformation);
-        }
         message->setBufferMetadataFrom(nnData);
 
         logger->debug("SCRFDParser created message with {} detections", message->detections.size());

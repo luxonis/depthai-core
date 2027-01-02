@@ -165,7 +165,7 @@ inline void argQuickSort(const float* v, std::int64_t* tosort, std::int64_t num)
 }
 
 inline std::vector<std::int64_t> argsortAscending(const std::vector<float>& values) {
-    const std::int64_t num = static_cast<std::int64_t>(values.size());
+    const auto num = static_cast<std::int64_t>(values.size());
 
     std::vector<std::int64_t> order(num);
     std::iota(order.begin(), order.end(), 0);

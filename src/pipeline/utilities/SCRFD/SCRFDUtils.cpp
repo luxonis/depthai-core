@@ -111,8 +111,8 @@ std::vector<ImgDetection> selectDetections(const std::vector<Candidate>& candida
                                            const SCRFDParserConfig& config,
                                            unsigned int frameWidth,
                                            unsigned int frameHeight) {
-    const double width = static_cast<double>(properties.inputSize.first);
-    const double height = static_cast<double>(properties.inputSize.second);
+    const auto width = static_cast<double>(properties.inputSize.first);
+    const auto height = static_cast<double>(properties.inputSize.second);
     const std::string labelName = properties.labelNames.empty() ? std::string() : properties.labelNames.front();
 
     std::vector<ImgDetection> detections;
