@@ -915,6 +915,10 @@ dai_set_test_labels(telemetry_multi_device_test ondevice rvc2_all rvc4 rvc4ffc r
 
 dai_add_test(vpp_test src/ondevice_tests/vpp_test.cpp)
 dai_set_test_labels(vpp_test ondevice rvc4 ci)
+if(DEPTHAI_HAVE_OPENCV_SUPPORT)
+    dai_add_test(vpp_inputs_law_test src/onhost_tests/laws/align/vpp_inputs_law_test.cpp)
+    dai_set_test_labels(vpp_inputs_law_test onhost ci)
+endif()
 
 # VIO regression tests. CI runs them on RVC4 only: no RVC2 job selects them without `usb` or `poe`
 if(DEPTHAI_HAVE_BASALT_SUPPORT AND DEPTHAI_HAVE_RTABMAP_SUPPORT)
@@ -1308,6 +1312,10 @@ dai_set_test_labels(warp_node_interpolation_test ondevice rvc2_all rvc4 ci norep
 if(DEPTHAI_HAVE_OPENCV_SUPPORT)
     dai_add_test(align_group_test src/onhost_tests/align_group_test.cpp)
     dai_set_test_labels(align_group_test onhost ci)
+    foreach(name align_group_law_test align_message_law_test)
+        dai_add_test(${name} src/onhost_tests/laws/align/${name}.cpp)
+        dai_set_test_labels(${name} onhost ci)
+    endforeach()
 endif()
 dai_add_test(align_node_test src/ondevice_tests/align_node_test.cpp)
 dai_set_test_labels(align_node_test ondevice rvc4 ci)
