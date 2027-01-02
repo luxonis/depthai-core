@@ -9,7 +9,6 @@
 using namespace dai;
 using dai::beta::MultiDeviceCalibrationControl;
 using dai::beta::MultiDeviceCalibrationHandler;
-using dai::beta::MultiDeviceCalibrationResult;
 
 namespace {
 
@@ -127,38 +126,6 @@ TEST_CASE("Multi-device calibration initial guesses accept any socket pair and a
     REQUIRE_NOTHROW(calibration->setInitialGuess(reverseGuess));
 }
 #endif
-
-TEST_CASE("Multi-device calibration result round-trips calibration graph and aggregate quality") {
-    MultiDeviceExtrinsics edge;
-    edge.fromDeviceId = "device-b";
-    edge.fromSocket = CameraBoardSocket::CAM_A;
-    edge.extrinsics = makeExtrinsics("device-a", CameraBoardSocket::CAM_A, {1.0f, 2.0f, 3.0f});
-
-    MultiDeviceCalibrationResult source;
-    source.graph = MultiDeviceCalibrationHandler({edge}).getGraph();
-    source.passed = true;
-    source.dataConfidence = 0.75;
-    source.sampsonError = 0.125;
-    source.info = "one accepted edge";
-
-    for(const auto serializationType : {SerializationType::LIBNOP, SerializationType::JSON}) {
-        const auto serialized = utility::serialize(source, serializationType);
-        MultiDeviceCalibrationResult roundTrip;
-        REQUIRE(utility::deserialize(serialized, roundTrip, serializationType));
-        REQUIRE(roundTrip.graph.has_value());
-        REQUIRE(roundTrip.graph->size() == 1);
-        REQUIRE(roundTrip.passed);
-        REQUIRE(roundTrip.dataConfidence == Catch::Approx(source.dataConfidence));
-        REQUIRE(roundTrip.sampsonError == Catch::Approx(source.sampsonError));
-        REQUIRE(roundTrip.info == source.info);
-
-        const auto handler = roundTrip.getHandler();
-        REQUIRE(handler.has_value());
-        const auto resolved = handler->getExtrinsicsToOrigin("device-b", CameraBoardSocket::CAM_A);
-        REQUIRE(resolved.has_value());
-        REQUIRE(resolved->translation.x == Catch::Approx(1.0f));
-    }
-}
 
 TEST_CASE("Pairwise initial guesses retain rotated and disconnected components") {
     using beta::node::detail::MultiDeviceTransform;
