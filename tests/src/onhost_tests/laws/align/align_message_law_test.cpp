@@ -162,14 +162,25 @@ TEMPLATE_TEST_CASE("the aligned frame does not depend on the frames before it", 
     for(int i = 0; i < 24; ++i) {
         Rand s(i / 2);
         const auto type = i % 6 < 4 ? Type::RAW16 : Type::GRAY8;
-        auto in = frameOf(noise(from, i / 2, type == Type::RAW16 ? CV_16UC1 : CV_8UC1), type, transformationOf(from, poses[s.integer(0, 1)]));
+        const int pose = s.integer(0, 1), target = s.integer(0, 1), plane = s.integer(0, 3), change = i / 2 % 4;
+        const double angle = s.real(10, 30) * (s.integer(0, 1) ? 1 : -1), scale = s.real(0.5, 0.8);
+        auto source = transformationOf(from, poses[pose]);
+        auto plainTo = transformationOf(to[target]), changedTo = plainTo;
+        const auto in = frameOf(noise(from, i / 2, type == Type::RAW16 ? CV_16UC1 : CV_8UC1), type, source);
         padRows(*in, 16 * (i % 2));
-        const auto target = transformationOf(to[s.integer(0, 1)]);
-        const uint16_t plane = std::array<uint16_t, 4>{0, 0, 1000, 1500}[s.integer(0, 3)];
-        messages.push_back({in, target, std::is_same_v<TestType, Align> ? plane : uint16_t{0}, {}});
+        if(change == 1) in->transformation.addRotation(static_cast<float>(angle), dai::Point2f(from.w / 2.0f, from.h / 2.0f, false));
+        if(change == 2) changedTo.addRotation(static_cast<float>(angle), dai::Point2f(to[target].w / 2.0f, to[target].h / 2.0f, false));
+        if(change == 3) changedTo.addScale(static_cast<float>(scale), static_cast<float>(scale));
+        const uint16_t planeOf = std::is_same_v<TestType, Align> ? std::array<uint16_t, 4>{0, 0, 1000, 1500}[plane] : uint16_t{0};
         HostNode<TestType> fresh;
-        messages.back().expected = bytesOf(fresh(in, messages.back().to, messages.back().plane));
-        CHECK(cv::countNonZero(cv::Mat(messages.back().expected)) > 1000);
+        messages.push_back({in, changedTo, planeOf, bytesOf(fresh(in, changedTo, planeOf))});
+        CHECK(cv::countNonZero(cv::Mat(messages.back().expected)) > static_cast<int>(messages.back().expected.size() / 8));
+        if(change > 0) {
+            auto plainIn = frameOf(noise(from, i / 2, type == Type::RAW16 ? CV_16UC1 : CV_8UC1), type, source);
+            padRows(*plainIn, 16 * (i % 2));
+            HostNode<TestType> plainNode;
+            CHECK(bytesOf(plainNode(plainIn, plainTo, planeOf)) != messages.back().expected);
+        }
     }
     HostNode<TestType> node;
     for(int i = 0; i < 300; ++i) {

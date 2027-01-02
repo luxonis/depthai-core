@@ -34,6 +34,8 @@ TEST_CASE("Vpp needs exactly one of depth and disparity, or a finished group, an
         source->out.link(vpp->confidence);
         build();
         CHECK((vpp->sync->inputs.has("confidence") && vpp->confidence.isConnected()));
+        source->out.link(depth ? vpp->disparity : vpp->depth);
+        CHECK_THROWS_AS(build(), std::invalid_argument);
     }
     if(group) {
         sync->out.unlink(vpp->syncedInputs);
