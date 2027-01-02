@@ -77,24 +77,9 @@ void YuNetParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void YuNetParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
+    setConfig(detail::findSingleHead(config, NAME, "a"));
+
     const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int yunetHeads = 0;
-    auto yunetHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            yunetHeads++;
-            yunetHead = head;
-        }
-    }
-
-    DAI_CHECK_V(yunetHeads > 0, "NNArchive does not contain a YuNetParser head.");
-    DAI_CHECK_V(yunetHeads == 1, "NNArchive contains {} YuNetParser heads. Please build with a specific head.", yunetHeads);
-
-    setConfig(yunetHead);
-
     DAI_CHECK_V(configV1.model.inputs.size() == 1, "Only one input supported for YuNetParser, got {} inputs.", configV1.model.inputs.size());
     const auto& modelInput = configV1.model.inputs.front();
     const std::string layout = modelInput.layout.value_or("");

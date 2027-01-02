@@ -42,23 +42,7 @@ void KeypointParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void KeypointParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int keypointHeads = 0;
-    auto keypointHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            keypointHeads++;
-            keypointHead = head;
-        }
-    }
-
-    DAI_CHECK_V(keypointHeads > 0, "NNArchive does not contain a KeypointParser head.");
-    DAI_CHECK_V(keypointHeads == 1, "NNArchive contains {} KeypointParser heads. Please build with a specific head.", keypointHeads);
-
-    setConfig(keypointHead);
+    setConfig(detail::findSingleHead(config, NAME, "a"));
 }
 
 void KeypointParser::setConfig(const dai::nn_archive::v1::Head& head) {

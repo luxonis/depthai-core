@@ -97,23 +97,7 @@ void ImageOutputParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) 
 }
 
 void ImageOutputParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int imageOutputHeads = 0;
-    auto imageOutputHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            imageOutputHeads++;
-            imageOutputHead = head;
-        }
-    }
-
-    DAI_CHECK_V(imageOutputHeads > 0, "NNArchive does not contain an ImageOutputParser head.");
-    DAI_CHECK_V(imageOutputHeads == 1, "NNArchive contains {} ImageOutputParser heads. Please build with a specific head.", imageOutputHeads);
-
-    setConfig(imageOutputHead);
+    setConfig(detail::findSingleHead(config, NAME, "an"));
 }
 
 void ImageOutputParser::setConfig(const dai::nn_archive::v1::Head& head) {

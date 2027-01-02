@@ -39,23 +39,7 @@ void ClassificationParser::setNNArchiveHead(const dai::nn_archive::v1::Head& hea
 }
 
 void ClassificationParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int classificationHeads = 0;
-    auto classificationHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            classificationHeads++;
-            classificationHead = head;
-        }
-    }
-
-    DAI_CHECK_V(classificationHeads > 0, "NNArchive does not contain a ClassificationParser head.");
-    DAI_CHECK_V(classificationHeads == 1, "NNArchive contains {} ClassificationParser heads. Please build with a specific head.", classificationHeads);
-
-    setConfig(classificationHead);
+    setConfig(detail::findSingleHead(config, NAME, "a"));
 }
 
 void ClassificationParser::setConfig(const dai::nn_archive::v1::Head& head) {

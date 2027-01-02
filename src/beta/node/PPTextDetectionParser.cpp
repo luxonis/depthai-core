@@ -52,23 +52,7 @@ void PPTextDetectionParser::setNNArchiveHead(const dai::nn_archive::v1::Head& he
 }
 
 void PPTextDetectionParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int textDetectionHeads = 0;
-    auto textDetectionHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            textDetectionHeads++;
-            textDetectionHead = head;
-        }
-    }
-
-    DAI_CHECK_V(textDetectionHeads > 0, "NNArchive does not contain a PPTextDetectionParser head.");
-    DAI_CHECK_V(textDetectionHeads == 1, "NNArchive contains {} PPTextDetectionParser heads. Please build with a specific head.", textDetectionHeads);
-
-    setConfig(textDetectionHead);
+    setConfig(detail::findSingleHead(config, NAME, "a"));
 }
 
 void PPTextDetectionParser::setConfig(const dai::nn_archive::v1::Head& head) {

@@ -53,24 +53,9 @@ void MLSDParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void MLSDParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
+    setConfig(detail::findSingleHead(config, NAME, "an"));
+
     const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int mlsdHeads = 0;
-    auto mlsdHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            mlsdHeads++;
-            mlsdHead = head;
-        }
-    }
-
-    DAI_CHECK_V(mlsdHeads > 0, "NNArchive does not contain an MLSDParser head.");
-    DAI_CHECK_V(mlsdHeads == 1, "NNArchive contains {} MLSDParser heads. Please build with a specific head.", mlsdHeads);
-
-    setConfig(mlsdHead);
-
     DAI_CHECK_V(configV1.model.inputs.size() == 1, "Only one input supported for MLSDParser, got {} inputs.", configV1.model.inputs.size());
     const auto& modelInput = configV1.model.inputs.front();
     const std::string layout = modelInput.layout.value_or("");

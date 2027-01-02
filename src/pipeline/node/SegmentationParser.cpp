@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "beta/node/ResolveNNArchive.hpp"
 #include "common/TensorInfo.hpp"
 #include "depthai/nn_archive/v1/Head.hpp"
 #include "nn_archive/NNArchive.hpp"
@@ -97,24 +98,7 @@ std::shared_ptr<SegmentationParser> SegmentationParser::build(Node::Output& nnIn
 
 void SegmentationParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
     archiveConfig = config;
-
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int segmentationHeads = 0;
-    auto segHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == "SegmentationParser") {
-            segmentationHeads++;
-            segHead = head;
-        }
-    }
-
-    DAI_CHECK_V(segmentationHeads > 0, "NNArchive does not contain a segmentation head.");
-    DAI_CHECK_V(segmentationHeads == 1, "NNArchive contains {} segmentation heads. Please build with a specific head.", segmentationHeads);
-
-    setConfig(segHead);
+    setConfig(beta::node::detail::findSingleHead(config, "SegmentationParser", "a", "segmentation"));
 }
 
 void SegmentationParser::setConfig(const dai::nn_archive::v1::Head& head) {

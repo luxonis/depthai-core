@@ -52,23 +52,7 @@ void FastSAMParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void FastSAMParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
-    const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int fastsamHeads = 0;
-    auto fastsamHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            fastsamHeads++;
-            fastsamHead = head;
-        }
-    }
-
-    DAI_CHECK_V(fastsamHeads > 0, "NNArchive does not contain a FastSAMParser head.");
-    DAI_CHECK_V(fastsamHeads == 1, "NNArchive contains {} FastSAMParser heads. Please build with a specific head.", fastsamHeads);
-
-    setConfig(fastsamHead);
+    setConfig(detail::findSingleHead(config, NAME, "a"));
 }
 
 void FastSAMParser::setConfig(const dai::nn_archive::v1::Head& head) {

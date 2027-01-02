@@ -55,24 +55,9 @@ void RFDETRParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void RFDETRParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    DAI_CHECK_V(config.getVersion() == NNArchiveConfigVersion::V1, "Only NNArchive config V1 is supported.");
+    setConfig(detail::findSingleHead(config, NAME, "an"));
+
     const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
-    DAI_CHECK(configV1.model.heads, "Heads array is not defined in the NN Archive config file.");
-
-    int rfdetrHeads = 0;
-    auto rfdetrHead = dai::nn_archive::v1::Head{};
-    for(const auto& head : *configV1.model.heads) {
-        if(head.parser == NAME) {
-            rfdetrHeads++;
-            rfdetrHead = head;
-        }
-    }
-
-    DAI_CHECK_V(rfdetrHeads > 0, "NNArchive does not contain an RFDETRParser head.");
-    DAI_CHECK_V(rfdetrHeads == 1, "NNArchive contains {} RFDETRParser heads. Please build with a specific head.", rfdetrHeads);
-
-    setConfig(rfdetrHead);
-
     if(!configV1.model.inputs.empty()) {
         const auto& modelInput = configV1.model.inputs.front();
         const std::string layout = modelInput.layout.value_or("");
