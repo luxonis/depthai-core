@@ -526,7 +526,8 @@ void dai::impl::getOutputSizeFromCorners(const std::array<std::array<float, 2>, 
                                          const uint32_t srcWidth,
                                          const uint32_t srcHeight,
                                          uint32_t& outputWidth,
-                                         uint32_t& outputHeight) {
+                                         uint32_t& outputHeight,
+                                         const bool clampAutoSize) {
     auto [dstMinx, dstMaxx, dstMiny, dstMaxy] = dai::impl::getOuterRect(std::vector(corners.begin(), corners.end()));
 
     float innerMinx = ceilf(dstMinx);
@@ -560,9 +561,16 @@ void dai::impl::getOutputSizeFromCorners(const std::array<std::array<float, 2>, 
 
     if(outputWidth > 0 && outputHeight > 0) return;
 
+    const auto resolve = [clampAutoSize](float value, size_t maxAuto) -> uint32_t {
+        const float nonNegative = value > 0.f ? value : 0.f;
+        if(clampAutoSize) {
+            return static_cast<uint32_t>(std::min(nonNegative, static_cast<float>(maxAuto)));
+        }
+        return static_cast<uint32_t>(nonNegative);
+    };
     if(!center) {
-        if(outputWidth == 0) outputWidth = std::min((size_t)rmaxx, MAX_AUTO_WIDTH);
-        if(outputHeight == 0) outputHeight = std::min((size_t)rmaxy, MAX_AUTO_HEIGHT);
+        if(outputWidth == 0) outputWidth = resolve(rmaxx, MAX_AUTO_WIDTH);
+        if(outputHeight == 0) outputHeight = resolve(rmaxy, MAX_AUTO_HEIGHT);
     } else {
         const auto& t = transformInv;
         const float straight = fabsf(t[0][0]) + fabsf(t[1][1]);
@@ -571,8 +579,8 @@ void dai::impl::getOutputSizeFromCorners(const std::array<std::array<float, 2>, 
         const auto extent = [&](float dstMin, float dstMax, float rounded) {
             return rightAngle && fabsf(dstMax - dstMin - roundf(dstMax - dstMin)) <= cornerTolerance ? roundf(dstMax - dstMin) : rounded;
         };
-        if(outputWidth == 0) outputWidth = std::min(static_cast<size_t>(std::max(extent(dstMinx, dstMaxx, rmaxx - rminx), 0.f)), MAX_AUTO_WIDTH);
-        if(outputHeight == 0) outputHeight = std::min(static_cast<size_t>(std::max(extent(dstMiny, dstMaxy, rmaxy - rminy), 0.f)), MAX_AUTO_HEIGHT);
+        if(outputWidth == 0) outputWidth = resolve(extent(dstMinx, dstMaxx, rmaxx - rminx), MAX_AUTO_WIDTH);
+        if(outputHeight == 0) outputHeight = resolve(extent(dstMiny, dstMaxy, rmaxy - rminy), MAX_AUTO_HEIGHT);
     }
 }
 

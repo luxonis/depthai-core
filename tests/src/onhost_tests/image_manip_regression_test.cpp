@@ -413,3 +413,31 @@ TEST_CASE("The frame specs of a one-plane output have no second and third plane"
         CHECK(output->specs.p3Stride == 0);
     }
 }
+
+TEST_CASE("ImageManip copies every pixel of a crop larger than 4000x3000", "[ImageManip]") {
+    Manip manip({});
+    ImageManipConfig config;
+    config.addCrop(100, 200, 4200, 3200);
+    const auto output = run(manip, config, makePacked(ImgFrame::Type::GRAY8, 4400, 3500));
+    REQUIRE(output);
+    REQUIRE(output->specs.width == 4200);
+    REQUIRE(output->specs.height == 3200);
+    CHECK(countMismatches(*output, 4200, 3200, 1, [](uint32_t x, uint32_t y, uint32_t c) { return pattern(x + 100, y + 200, c); }) == 0);
+}
+
+TEST_CASE("ImageManip only clamps automatic output size for unbounded perspective transforms", "[ImageManip]") {
+    const auto outputSize = [](ImageManipConfig config, size_t width, size_t height) {
+        std::vector<dai::ManipOp> outputOps;
+        getFullTransform<std::vector<dai::ManipOp>>(config.base, width, height, ImgFrame::Type::GRAY8, ImgFrame::Type::GRAY8, outputOps);
+        return std::pair<uint32_t, uint32_t>{config.base.outputWidth, config.base.outputHeight};
+    };
+
+    CHECK(outputSize(ImageManipConfig().addCrop(0, 0, 5000, 4000).addScale(2.0f, 2.0f), 8000, 6000) == std::pair<uint32_t, uint32_t>{10000, 8000});
+    CHECK(outputSize(ImageManipConfig().addCrop(100, 200, 5000, 4000).setOutputCenter(false), 8000, 6000) == std::pair<uint32_t, uint32_t>{5000, 4000});
+    CHECK(outputSize(ImageManipConfig().addFlipHorizontal(), 8000, 6000) == std::pair<uint32_t, uint32_t>{8000, 6000});
+    CHECK(outputSize(ImageManipConfig().addRotateDeg(90), 4000, 3000) == std::pair<uint32_t, uint32_t>{3000, 4000});
+    CHECK(outputSize(ImageManipConfig().addTransformPerspective({1, 0, 0, 0, 1, 0, -0.000124f, 0, 1}), 8000, 6000)
+          == std::pair<uint32_t, uint32_t>{4000, 3000});
+    CHECK(outputSize(ImageManipConfig().addTransformPerspective({1, 0, 0, 0, 1, 0, 0.00001f, 0, 1}).addCrop(0, 0, 5000, 4000), 8000, 6000)
+          == std::pair<uint32_t, uint32_t>{5000, 4000});
+}

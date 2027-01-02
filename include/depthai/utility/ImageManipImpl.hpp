@@ -586,7 +586,8 @@ void getOutputSizeFromCorners(const std::array<std::array<float, 2>, 4>& corners
                               const uint32_t srcWidth,
                               const uint32_t srcHeight,
                               uint32_t& outputWidth,
-                              uint32_t& outputHeight);
+                              uint32_t& outputHeight,
+                              bool clampAutoSize = true);
 
 void getTransformImpl(const ManipOp& op,
                       std::array<std::array<float, 3>, 3>& transform,
@@ -691,7 +692,17 @@ std::tuple<std::array<std::array<float, 3>, 3>, std::array<std::array<float, 2>,
 
     auto [matrix, imageCorners, srcCorners] = getTransform(operations, inputWidth, inputHeight, base.outputWidth, base.outputHeight);
 
-    getOutputSizeFromCorners(imageCorners, base.center, matrix::getMatrixInverse(matrix), inputWidth, inputHeight, base.outputWidth, base.outputHeight);
+    bool clampAutoSize = false;
+    for(const auto& op : operations) {
+        if(std::holds_alternative<Perspective>(op.op)) {
+            clampAutoSize = true;
+        } else if(std::holds_alternative<Crop>(op.op) || std::holds_alternative<CropRotated>(op.op) || std::holds_alternative<FourPoints>(op.op)) {
+            clampAutoSize = false;
+        }
+    }
+
+    getOutputSizeFromCorners(
+        imageCorners, base.center, matrix::getMatrixInverse(matrix), inputWidth, inputHeight, base.outputWidth, base.outputHeight, clampAutoSize);
 
     if(base.resizeMode != ImageManipOpsBase<C>::ResizeMode::NONE) {
         Resize res;
