@@ -502,6 +502,9 @@ list(APPEND TARGET_CORE_SOURCES
     src/pipeline/datatype/ImgDetectionsFilterConfig.cpp
     src/pipeline/utilities/ImgDetectionsFilter/ImgDetectionsFilterImpl.cpp
     src/pipeline/node/ImgDetectionsFilter.cpp
+    src/pipeline/datatype/SCRFDParserConfig.cpp
+    src/pipeline/node/SCRFDParser.cpp
+    src/pipeline/utilities/SCRFD/SCRFDUtils.cpp
 )
 
 if(DEPTHAI_BUILD_BETA)
@@ -525,7 +528,6 @@ if(DEPTHAI_BUILD_BETA)
         src/beta/datatype/MapOutputParserConfig.cpp
         src/beta/datatype/PPTextDetectionParserConfig.cpp
         src/beta/datatype/RFDETRParserConfig.cpp
-        src/beta/datatype/SCRFDParserConfig.cpp
         src/beta/datatype/SuperAnimalParserConfig.cpp
         src/beta/datatype/XFeatMonoParserConfig.cpp
         src/beta/datatype/XFeatStereoParserConfig.cpp
@@ -544,7 +546,6 @@ if(DEPTHAI_BUILD_BETA)
         src/beta/node/PPTextDetectionParser.cpp
         src/beta/node/RegressionParser.cpp
         src/beta/node/RFDETRParser.cpp
-        src/beta/node/SCRFDParser.cpp
         src/beta/node/SuperAnimalParser.cpp
         src/beta/node/XFeatMonoParser.cpp
         src/beta/node/XFeatStereoParser.cpp
@@ -559,7 +560,6 @@ if(DEPTHAI_BUILD_BETA)
         src/beta/utilities/MLSD/MLSDUtils.cpp
         src/beta/utilities/PPText/PPTextUtils.cpp
         src/beta/utilities/RFDETR/RFDETRUtils.cpp
-        src/beta/utilities/SCRFD/SCRFDUtils.cpp
         src/beta/utilities/XFeat/XFeatUtils.cpp
         src/beta/utilities/YuNet/YuNetUtils.cpp
     )
@@ -716,7 +716,6 @@ if(DEPTHAI_UNITY_BUILD)
         src/beta/utilities/MediaPipe/MediaPipeUtils.cpp
         src/beta/utilities/PPText/PPTextUtils.cpp
         src/beta/utilities/RFDETR/RFDETRUtils.cpp
-        src/beta/utilities/SCRFD/SCRFDUtils.cpp
         src/beta/utilities/YuNet/YuNetUtils.cpp
         src/device/CalibrationHandler.cpp
         src/device/DeviceBase.cpp
@@ -734,6 +733,7 @@ if(DEPTHAI_UNITY_BUILD)
         src/pipeline/node/Script.cpp
         src/pipeline/node/internal/XLinkInHost.cpp
         src/pipeline/node/internal/XLinkOutHost.cpp
+        src/pipeline/utilities/SCRFD/SCRFDUtils.cpp
         src/utility/McapImpl.cpp
         src/utility/OCVPorts.cpp
         src/utility/ObjectTrackerImpl.cpp
@@ -771,6 +771,8 @@ if(DEPTHAI_UNITY_BUILD)
         PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
     )
 endif()
+set_source_files_properties(src/pipeline/node/SCRFDParser.cpp PROPERTIES COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>"
+                                                                  SKIP_UNITY_BUILD_INCLUSION ON)
 if(MSVC)
     # MSVC error C1128 in Debug builds: the serialization sources have more sections than the default object format allows.
     set_property(SOURCE ${DEPTHAI_SERIALIZATION_SOURCES} src/utility/serialization/Beta.cpp APPEND PROPERTY COMPILE_OPTIONS /bigobj)

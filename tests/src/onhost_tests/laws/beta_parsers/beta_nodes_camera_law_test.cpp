@@ -50,7 +50,7 @@ static void eachParser(F f) {
     f(std::shared_ptr<node::MPPalmDetectionParser>(), {"a", "b"}, Json{{"scale", 128}});
     f(std::shared_ptr<node::MLSDParser>(), {"tpMap", "heat"}, Json{{"topk_n", 9}});
     f(std::shared_ptr<node::RFDETRParser>(), {"a", "b"}, Json{{"max_det", 5}});
-    f(std::shared_ptr<node::SCRFDParser>(), {"score_8", "bbox_8", "kps_8"}, Json{{"num_anchors", 3}});
+    f(std::shared_ptr<dai::node::SCRFDParser>(), {"score_8", "bbox_8", "kps_8"}, Json{{"num_anchors", 3}});
     f(std::shared_ptr<node::YuNetParser>(), {"loc", "conf", "iou"}, Json{{"max_det", 5}});
     f(std::shared_ptr<node::XFeatMonoParser>(), {"feats", "keypoints", "heatmaps"}, Json{{"max_keypoints", 9}});
     f(std::shared_ptr<node::XFeatStereoParser>(), {"feats", "keypoints", "heatmaps"}, Json{{"max_keypoints", 9}});

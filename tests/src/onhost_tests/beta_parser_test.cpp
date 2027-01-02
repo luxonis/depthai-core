@@ -14,6 +14,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -27,7 +28,14 @@
 #include "depthai/pipeline/datatype/ImgDetections.hpp"
 #include "depthai/pipeline/datatype/NNData.hpp"
 #include "depthai/pipeline/datatype/SegmentationMask.hpp"
+#include "depthai/utility/CompilerWarnings.hpp"
 #include "depthai/utility/Compression.hpp"
+
+DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
+static_assert(std::is_same_v<dai::beta::node::SCRFDParser, dai::node::SCRFDParser>);
+static_assert(std::is_same_v<dai::beta::SCRFDParserConfig, dai::SCRFDParserConfig>);
+static_assert(std::is_same_v<dai::beta::SCRFDParserProperties, dai::SCRFDParserProperties>);
+DEPTHAI_END_SUPPRESS_DEPRECATION_WARNING
 
 namespace {
 
@@ -403,7 +411,7 @@ TEST_CASE("Parsers match their golden output", "[beta][parser][onhost]") {
 
     SECTION("SCRFDParser scrfd-face-detection") {
         const auto fixture = loadFixture("SCRFDParser", "scrfd-face-detection");
-        const auto output = runParser<dai::beta::node::SCRFDParser, dai::ImgDetections>(fixture, platform);
+        const auto output = runParser<dai::node::SCRFDParser, dai::ImgDetections>(fixture, platform);
         checkDetections(*output, fixture.json.at("expected"));
     }
 

@@ -28,7 +28,6 @@
     #include "node/PPTextDetectionParser.hpp"
     #include "node/RFDETRParser.hpp"
     #include "node/RegressionParser.hpp"
-    #include "node/SCRFDParser.hpp"
     #include "node/SuperAnimalParser.hpp"
     #include "node/XFeatMonoParser.hpp"
     #include "node/XFeatStereoParser.hpp"
@@ -40,6 +39,7 @@
 #include "node/Gate/Gate.hpp"
 #include "node/ImageManip/ImageManip.hpp"
 #include "node/ImgDetectionsFilter.hpp"
+#include "node/SCRFDParser.hpp"
 #include "node/MessageDemux/MessageDemux.hpp"
 #include "node/NeuralNetwork/NeuralNetwork.hpp"
 #include "node/ObjectTracker/ObjectTracker.hpp"
@@ -129,6 +129,7 @@ decltype(NeuralNetwork::NAME) constexpr NeuralNetwork::NAME;
 decltype(Vpp::NAME) constexpr Vpp::NAME;
 decltype(PointCloud::NAME) constexpr PointCloud::NAME;
 decltype(ImgDetectionsFilter::NAME) constexpr ImgDetectionsFilter::NAME;
+decltype(SCRFDParser::NAME) constexpr SCRFDParser::NAME;
 #ifdef DEPTHAI_HAVE_BETA
 decltype(ClassificationParser::NAME) constexpr ClassificationParser::NAME;
 decltype(ClassificationSequenceParser::NAME) constexpr ClassificationSequenceParser::NAME;
@@ -144,7 +145,6 @@ decltype(MapOutputParser::NAME) constexpr MapOutputParser::NAME;
 decltype(PPTextDetectionParser::NAME) constexpr PPTextDetectionParser::NAME;
 decltype(RFDETRParser::NAME) constexpr RFDETRParser::NAME;
 decltype(RegressionParser::NAME) constexpr RegressionParser::NAME;
-decltype(SCRFDParser::NAME) constexpr SCRFDParser::NAME;
 decltype(SuperAnimalParser::NAME) constexpr SuperAnimalParser::NAME;
 decltype(XFeatMonoParser::NAME) constexpr XFeatMonoParser::NAME;
 decltype(XFeatStereoParser::NAME) constexpr XFeatStereoParser::NAME;
@@ -250,6 +250,7 @@ PipelineBuilder::NodeHandler PipelineBuilder::getDefaultNodeHandler() {
     handler[DetectionParser::NAME] = nodeHelper<DetectionParser>;
     handler[SegmentationParser::NAME] = nodeHelper<SegmentationParser>;
     handler[ImgDetectionsFilter::NAME] = nodeHelper<ImgDetectionsFilter>;
+    handler[SCRFDParser::NAME] = nodeHelper<SCRFDParser>;
 #ifdef DEPTHAI_HAVE_BETA
     handler[ClassificationParser::NAME] = nodeHelper<ClassificationParser>;
     handler[ClassificationSequenceParser::NAME] = nodeHelper<ClassificationSequenceParser>;
@@ -265,7 +266,6 @@ PipelineBuilder::NodeHandler PipelineBuilder::getDefaultNodeHandler() {
     handler[PPTextDetectionParser::NAME] = nodeHelper<PPTextDetectionParser>;
     handler[RFDETRParser::NAME] = nodeHelper<RFDETRParser>;
     handler[RegressionParser::NAME] = nodeHelper<RegressionParser>;
-    handler[SCRFDParser::NAME] = nodeHelper<SCRFDParser>;
     handler[SuperAnimalParser::NAME] = nodeHelper<SuperAnimalParser>;
     handler[XFeatMonoParser::NAME] = nodeHelper<XFeatMonoParser>;
     handler[XFeatStereoParser::NAME] = nodeHelper<XFeatStereoParser>;

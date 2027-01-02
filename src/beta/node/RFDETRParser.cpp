@@ -11,12 +11,12 @@
 #include <utility>
 #include <vector>
 
-#include "beta/node/ResolveNNArchive.hpp"
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "beta/utilities/Detection/DetectionUtils.hpp"
 #include "beta/utilities/RFDETR/RFDETRUtils.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "pipeline/utilities/ResolveNNArchive.hpp"
 #include "utility/ErrorMacros.hpp"
 
 namespace dai {
@@ -34,7 +34,7 @@ RFDETRParser::Properties& RFDETRParser::getProperties() {
 }
 
 std::shared_ptr<RFDETRParser> RFDETRParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
+    auto nnArchive = dai::utilities::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<RFDETRParser>(shared_from_this());
@@ -55,7 +55,7 @@ void RFDETRParser::setNNArchiveHead(const dai::nn_archive::v1::Head& head) {
 }
 
 void RFDETRParser::setConfig(const dai::NNArchiveVersionedConfig& config) {
-    setConfig(detail::findSingleHead(config, NAME, "an"));
+    setConfig(dai::utilities::findSingleHead(config, NAME, "an"));
 
     const auto& configV1 = config.getConfig<nn_archive::v1::Config>();
     if(!configV1.model.inputs.empty()) {

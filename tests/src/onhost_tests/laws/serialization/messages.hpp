@@ -15,9 +15,9 @@ using Messages = Types<
     dai::RGBDData, dai::ImageAlignConfig, dai::ImgAnnotations, dai::ImageFiltersConfig, dai::ToFDepthConfidenceFilterConfig, dai::ObjectTrackerConfig,
     dai::DynamicCalibrationControl, dai::DynamicCalibrationResult, dai::AutoCalibrationConfig, dai::AutoCalibrationResult, dai::CalibrationQuality,
     dai::CalibrationMetrics, dai::CoverageData, dai::SegmentationParserConfig, dai::PipelineEvent, dai::PipelineState,
-    dai::PipelineEventAggregationConfig, dai::VppConfig, dai::PacketizedData, dai::AlignConfig, dai::ImgDetectionsFilterConfig, beta::Classifications,
+    dai::PipelineEventAggregationConfig, dai::VppConfig, dai::PacketizedData, dai::AlignConfig, dai::ImgDetectionsFilterConfig, dai::SCRFDParserConfig, beta::Classifications,
     beta::Keypoints, beta::Clusters, beta::Map2D, beta::Lines, beta::Predictions, beta::FastSAMParserConfig, beta::HRNetParserConfig,
-    beta::MLSDParserConfig, beta::MPPalmDetectionParserConfig, beta::PPTextDetectionParserConfig, beta::RFDETRParserConfig, beta::SCRFDParserConfig,
+    beta::MLSDParserConfig, beta::MPPalmDetectionParserConfig, beta::PPTextDetectionParserConfig, beta::RFDETRParserConfig,
     beta::SuperAnimalParserConfig, beta::YuNetParserConfig, beta::ClassificationSequenceParserConfig, beta::MapOutputParserConfig,
     beta::XFeatMonoParserConfig, beta::XFeatStereoParserConfig, dai::DetectionParserConfig, dai::Odometry, beta::MultiDeviceCalibrationControl,
     beta::MultiDeviceCalibrationResult, dai::SyncConfig, dai::RecordControl, dai::RecordStatus>;
