@@ -336,6 +336,52 @@ TEST_CASE("Align rebuilds depth maps after a non-frame message changes the trans
     requireAlignRebuildsAfterNonFrameMessage(false);
 }
 
+TEST_CASE("ImageAlign on device skips frames it cannot align and aligns the next frame as before") {
+    const std::array<std::array<float, 3>, 3> k = {{{250, 0, 159.5f}, {0, 250, 119.5f}, {0, 0, 1}}};
+    const float angle = 10.0f * 3.14159265358979323846f / 180.0f;
+    const dai::ImgTransformation sourceTransform(320,
+                                                 240,
+                                                 k,
+                                                 dai::CameraModel::Perspective,
+                                                 {},
+                                                 dai::Extrinsics({{std::cos(angle), 0, std::sin(angle)}, {0, 1, 0}, {-std::sin(angle), 0, std::cos(angle)}},
+                                                                 {75, 0, 50},
+                                                                 dai::CameraBoardSocket::CAM_A,
+                                                                 dai::LengthUnit::MILLIMETER));
+    const dai::ImgTransformation targetTransform(
+        320,
+        240,
+        k,
+        dai::CameraModel::Perspective,
+        {},
+        dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER));
+
+    dai::Pipeline pipeline;
+    auto align = pipeline.create<dai::node::ImageAlign>();
+    auto sources = align->input.createInputQueue();
+    auto targets = align->inputAlignTo.createInputQueue();
+    auto outputs = align->outputAligned.createOutputQueue();
+    pipeline.start();
+    targets->send(makeRuntimeTransformationFrame(targetTransform, dai::CameraBoardSocket::CAM_A, dai::ImgFrame::Type::GRAY8, 0));
+    const auto aligned = [&](int64_t sequenceNum) {
+        sources->send(makeRuntimeTransformationFrame(sourceTransform, dai::CameraBoardSocket::CAM_B, dai::ImgFrame::Type::RAW16, sequenceNum));
+        bool timedOut = false;
+        const auto output = outputs->get<dai::ImgFrame>(std::chrono::seconds(10), timedOut);
+        REQUIRE_FALSE(timedOut);
+        REQUIRE(output != nullptr);
+        REQUIRE(output->getSequenceNum() == sequenceNum);
+        const auto data = output->getData();
+        return std::vector<uint8_t>(data.begin(), data.end());
+    };
+    const auto expected = aligned(1);
+    REQUIRE(std::count(expected.begin(), expected.end(), 0) < static_cast<std::ptrdiff_t>(expected.size() / 2));
+    sources->send(makeRuntimeTransformationFrame(sourceTransform, dai::CameraBoardSocket::CAM_B, dai::ImgFrame::Type::BGR888i, 2));
+    CHECK(aligned(3) == expected);
+    sources->send(makeRuntimeTransformationFrame(targetTransform, dai::CameraBoardSocket::CAM_A, dai::ImgFrame::Type::RAW16, 4));
+    CHECK(aligned(5) == expected);
+    pipeline.stop();
+}
+
 TEST_CASE("Align synthetic 3D point projections on device") {
     requireProjectedDepthPoints<dai::node::Align>(false);
 }
