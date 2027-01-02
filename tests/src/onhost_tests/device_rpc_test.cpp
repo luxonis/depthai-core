@@ -1,11 +1,15 @@
+#include <atomic>
 #include <catch2/catch_all.hpp>
+#include <chrono>
 #include <cstdint>
 #include <deque>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <tuple>
 #include <vector>
 
+#include "device/DeviceRpcClient.hpp"
 #include "device/RpcExchange.hpp"
 #include "nanorpc/core/client.h"
 #include "nanorpc/core/server.h"
@@ -128,4 +132,76 @@ TEST_CASE("Device RPC write failures do not poison sync state and failed fences 
     CHECK_FALSE(rpc.sync());
     CHECK(rpc.client.call("get", 30).as<int>() == 30);
     CHECK(rpc.answers.empty());
+}
+
+TEST_CASE("RpcReadDeadline shares one budget across reads and rounds sub-ms remainders up", "[rpc]") {
+    using namespace std::chrono_literals;
+    const auto t0 = std::chrono::steady_clock::time_point{1000ms};
+
+    dai::RpcReadDeadline endless(0);
+    CHECK_FALSE(endless.remaining(t0).has_value());
+    CHECK_FALSE(endless.remaining(t0 + 60s).has_value());
+
+    dai::RpcReadDeadline bounded(100);
+    CHECK(bounded.remaining(t0) == 100ms);
+    CHECK(bounded.remaining(t0 + 40ms) == 60ms);
+    CHECK(bounded.remaining(t0 + 99ms + 200us) == 1ms);
+    CHECK(bounded.remaining(t0 + 100ms) == 0ms);
+    CHECK(bounded.remaining(t0 + 150ms) == 0ms);
+}
+
+TEST_CASE("runSidebandUpload syncs before spawning and joins on writer or RPC failure", "[rpc]") {
+    std::mutex eventsMtx;
+    std::vector<std::string> events;
+    auto record = [&](std::string event) {
+        std::lock_guard<std::mutex> lock(eventsMtx);
+        events.push_back(std::move(event));
+    };
+    int writeErrorHooks = 0;
+
+    dai::runSidebandUpload([&]() { record("sync"); }, [&]() { record("write"); }, [&]() { record("rpc"); }, [&]() { ++writeErrorHooks; });
+    REQUIRE(events.size() == 3);
+    CHECK(events.front() == "sync");
+    CHECK(writeErrorHooks == 0);
+
+    bool writerStarted = false;
+    bool rpcStarted = false;
+    REQUIRE_THROWS_WITH(
+        dai::runSidebandUpload(
+            []() { throw std::runtime_error("sync failed"); }, [&]() { writerStarted = true; }, [&]() { rpcStarted = true; }, [&]() { ++writeErrorHooks; }),
+        "sync failed");
+    CHECK_FALSE(writerStarted);
+    CHECK_FALSE(rpcStarted);
+    CHECK(writeErrorHooks == 0);
+
+    std::atomic<bool> writerFinished{false};
+    REQUIRE_THROWS_WITH(dai::runSidebandUpload([]() {},
+                                               [&]() {
+                                                   writerFinished = true;
+                                                   throw std::runtime_error("write failed");
+                                               },
+                                               []() {},
+                                               [&]() { ++writeErrorHooks; }),
+                        "write failed");
+    CHECK(writerFinished.load());
+    CHECK(writeErrorHooks == 1);
+
+    writerFinished = false;
+    REQUIRE_THROWS_WITH(
+        dai::runSidebandUpload([]() {}, [&]() { writerFinished = true; }, []() { throw std::runtime_error("rpc failed"); }, [&]() { ++writeErrorHooks; }),
+        "rpc failed");
+    CHECK(writerFinished.load());
+    CHECK(writeErrorHooks == 1);
+
+    writerFinished = false;
+    REQUIRE_THROWS_WITH(dai::runSidebandUpload([]() {},
+                                               [&]() {
+                                                   writerFinished = true;
+                                                   throw std::runtime_error("write also failed");
+                                               },
+                                               []() { throw std::runtime_error("rpc failed"); },
+                                               [&]() { ++writeErrorHooks; }),
+                        "rpc failed");
+    CHECK(writerFinished.load());
+    CHECK(writeErrorHooks == 2);
 }

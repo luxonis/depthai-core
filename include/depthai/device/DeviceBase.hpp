@@ -1474,8 +1474,6 @@ class DeviceBase {
     std::mutex lastWatchdogPingTimeMtx;
     std::chrono::steady_clock::time_point lastWatchdogPingTime;
 
-    std::unique_ptr<XLinkStream> rpcStream;
-
     std::unique_ptr<DeviceGate> gate;
 
     mutable std::mutex closedMtx;
