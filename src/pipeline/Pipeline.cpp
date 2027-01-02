@@ -271,9 +271,25 @@ Node::Id PipelineImpl::getNextUniqueId() {
     return latestId++;
 }
 
-Pipeline::Pipeline(bool createImplicitDevice) : pimpl(std::make_shared<PipelineImpl>(createImplicitDevice)) {}
+struct Pipeline::Owner {
+    std::shared_ptr<PipelineImpl> impl;
 
-Pipeline::Pipeline(std::shared_ptr<Device> device) : pimpl(std::make_shared<PipelineImpl>(device)) {}
+    explicit Owner(std::shared_ptr<PipelineImpl> impl) : impl(std::move(impl)) {}
+
+    ~Owner() {
+        try {
+            impl->shutdown();
+        } catch(const std::exception& ex) {
+            Logging::getInstance().logger.error("Failed to stop pipeline during destruction: {}", ex.what());
+        } catch(...) {
+            Logging::getInstance().logger.error("Failed to stop pipeline during destruction: unknown exception");
+        }
+    }
+};
+
+Pipeline::Pipeline(bool createImplicitDevice) : pimpl(std::make_shared<PipelineImpl>(createImplicitDevice)), owner(std::make_shared<Owner>(pimpl)) {}
+
+Pipeline::Pipeline(std::shared_ptr<Device> device) : pimpl(std::make_shared<PipelineImpl>(std::move(device))), owner(std::make_shared<Owner>(pimpl)) {}
 
 Pipeline::Pipeline(std::shared_ptr<PipelineImpl> pimpl) : pimpl(std::move(pimpl)) {}
 
@@ -2567,10 +2583,14 @@ void PipelineImpl::stop() {
     stopping = false;
 }
 
-PipelineImpl::~PipelineImpl() {
+void PipelineImpl::shutdown() {
     joinAsyncStop();
     stop();
     wait();
+}
+
+PipelineImpl::~PipelineImpl() {
+    shutdown();
 
     utility::PipelineImplHelper::finishHolisticRecordAndReplay(this);
 }

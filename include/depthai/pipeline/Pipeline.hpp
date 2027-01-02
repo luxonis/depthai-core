@@ -396,6 +396,7 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     void start();
     void wait();
     void stop();
+    void shutdown();
     void run();
 
     void resetConnections(DeviceBase* device = nullptr);
@@ -413,7 +414,10 @@ class Pipeline {
     friend class PipelineImpl;
     friend class Device;
 
+    struct Owner;
+
     std::shared_ptr<PipelineImpl> pimpl;
+    std::shared_ptr<void> owner;
 
    public:
     using AutoCalibrationMode = PipelineAutoCalibrationMode;
