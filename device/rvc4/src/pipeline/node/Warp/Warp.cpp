@@ -1,6 +1,8 @@
 #include "Warp.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <vector>
 
 #include "pipeline/NodeTiming.hpp"
 #include "utilities/AcceleratorMemory.hpp"
@@ -14,6 +16,29 @@ T ALIGN_UP(T value, uintptr_t align) {
 
 namespace dai {
 namespace gate {
+namespace {
+
+std::vector<double> resampleMesh(const std::vector<double>& mesh, int width, int height, int newWidth, int newHeight) {
+    std::vector<double> result;
+    result.reserve(static_cast<size_t>(newWidth) * newHeight);
+    const auto at = [&](int row, int col) { return mesh[static_cast<size_t>(row) * width + col]; };
+    for(int row = 0; row < newHeight; ++row) {
+        const double v = static_cast<double>(row) * (height - 1) / (newHeight - 1);
+        const int top = std::min(static_cast<int>(v), height - 2);
+        const double fy = v - top;
+        for(int col = 0; col < newWidth; ++col) {
+            const double u = static_cast<double>(col) * (width - 1) / (newWidth - 1);
+            const int left = std::min(static_cast<int>(u), width - 2);
+            const double fx = u - left;
+            const double upper = (1 - fx) * at(top, left) + fx * at(top, left + 1);
+            const double lower = (1 - fx) * at(top + 1, left) + fx * at(top + 1, left + 1);
+            result.push_back((1 - fy) * upper + fy * lower);
+        }
+    }
+    return result;
+}
+
+}  // namespace
 
 void Warp::run() {
     using namespace std::chrono;
@@ -26,6 +51,7 @@ void Warp::run() {
 
     std::shared_ptr<ImgFrame> inImage = nullptr;
     std::vector<double> rawGridX, rawGridY;
+    auto warpConfig = properties;
 
     if(!properties.meshUri.empty()) {
         auto meshResource = loadResource(properties.meshUri);
@@ -34,6 +60,13 @@ void Warp::run() {
     } else {
         logger->error("No mesh data. Exit");
         return;
+    }
+    constexpr int minHardwareMeshPoints = 3;
+    if(std::min(properties.meshWidth, properties.meshHeight) == 2) {
+        warpConfig.meshWidth = std::max(properties.meshWidth, minHardwareMeshPoints);
+        warpConfig.meshHeight = std::max(properties.meshHeight, minHardwareMeshPoints);
+        rawGridX = resampleMesh(rawGridX, properties.meshWidth, properties.meshHeight, warpConfig.meshWidth, warpConfig.meshHeight);
+        rawGridY = resampleMesh(rawGridY, properties.meshWidth, properties.meshHeight, warpConfig.meshWidth, warpConfig.meshHeight);
     }
 
     while(mainLoop()) {
@@ -58,7 +91,7 @@ void Warp::run() {
             auto t1 = steady_clock::now();
 
             warpDispatcher->Open();
-            warpDispatcher->Init(properties, inImage->fb.width, inImage->fb.height, inImage->fb.type, inImage->fb.type);
+            warpDispatcher->Init(warpConfig, inImage->fb.width, inImage->fb.height, inImage->fb.type, inImage->fb.type);
             warpDispatcher->SetWarpMesh(rawGridX, rawGridY);
 
             auto t2 = steady_clock::now();
