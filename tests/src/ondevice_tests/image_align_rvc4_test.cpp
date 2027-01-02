@@ -340,6 +340,52 @@ TEST_CASE("Align synthetic 3D point projections on device") {
     requireProjectedDepthPoints<dai::node::Align>(false);
 }
 
+TEST_CASE("ImageAlign on device aligns mirrored and flipped depth as on host, with the same occlusions") {
+    constexpr int width = 320, height = 240;
+    const std::array<std::array<float, 3>, 3> k = {{{250, 0, 159.5f}, {0, 250, 119.5f}, {0, 0, 1}}};
+    const float angle = 10.0f * 3.14159265358979323846f / 180.0f;
+    const dai::Extrinsics sourceExtrinsics({{std::cos(angle), 0, std::sin(angle)}, {0, 1, 0}, {-std::sin(angle), 0, std::cos(angle)}},
+                                           {75, 0, 50},
+                                           dai::CameraBoardSocket::CAM_A,
+                                           dai::LengthUnit::MILLIMETER);
+    const dai::ImgTransformation targetTransform(
+        width,
+        height,
+        k,
+        dai::CameraModel::Perspective,
+        {},
+        dai::Extrinsics({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, 0}, dai::CameraBoardSocket::CAM_A, dai::LengthUnit::MILLIMETER));
+    std::vector<uint8_t> pixels(static_cast<size_t>(width * height * 2));
+    for(int y = 0; y < height; ++y) {
+        for(int x = 0; x < width; ++x) {
+            const uint16_t depth = x >= 100 && x < 180 && y >= 60 && y < 180 ? 700 : 3000 + 3 * x;
+            const auto offset = static_cast<size_t>(2 * (y * width + x));
+            pixels[offset] = static_cast<uint8_t>(depth);
+            pixels[offset + 1] = static_cast<uint8_t>(depth >> 8);
+        }
+    }
+    for(const int axis : {0, 1}) {
+        dai::ImgTransformation sourceTransform(width, height, k, dai::CameraModel::Perspective, {}, sourceExtrinsics);
+        if(axis == 0)
+            sourceTransform.addFlipHorizontal();
+        else
+            sourceTransform.addFlipVertical();
+        REQUIRE(sourceTransform.getIntrinsicMatrix()[axis][axis] < 0);
+        const auto hostOutput = alignSyntheticDepth(true, sourceTransform, targetTransform, pixels);
+        const auto expected = hostOutput->getData();
+        REQUIRE(std::count(expected.begin(), expected.end(), 0) < static_cast<std::ptrdiff_t>(expected.size() / 2));
+        for(auto backend : {dai::Backend::CPU, dai::Backend::GPU}) {
+            CAPTURE(axis, backend);
+            const auto deviceOutput = alignSyntheticDepth(false, sourceTransform, targetTransform, pixels, backend);
+            const auto actual = deviceOutput->getData();
+            REQUIRE(actual.size() == expected.size());
+            size_t mismatches = 0;
+            for(size_t i = 0; i < actual.size(); i += 2) mismatches += actual[i] != expected[i] || actual[i + 1] != expected[i + 1];
+            CHECK(mismatches <= (backend == dai::Backend::GPU ? static_cast<size_t>(width * height / 10000) : 0));
+        }
+    }
+}
+
 TEST_CASE("ImageAlign and Align keep independent depth caches on device") {
     dai::Pipeline pipeline;
     auto imageAlign = pipeline.create<dai::node::ImageAlign>();
