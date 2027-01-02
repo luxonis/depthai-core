@@ -2,6 +2,7 @@
 
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "utility/DeviceClock.hpp"
 
 namespace dai {
 namespace node {
@@ -53,7 +54,7 @@ void BenchmarkOut::run() {
             if(runOnHostVar) {
                 newMessage->setTimestamp(steady_clock::now());
             } else {
-                newMessage->setTimestampDevice(steady_clock::now());
+                newMessage->setTimestampDevice(utility::deviceNow());
             }
             auto tProcessed = steady_clock::now();
             {

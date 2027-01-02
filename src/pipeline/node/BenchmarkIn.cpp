@@ -4,6 +4,7 @@
 
 #include "depthai/pipeline/datatype/BenchmarkReport.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
+#include "utility/DeviceClock.hpp"
 namespace dai {
 namespace node {
 
@@ -74,15 +75,7 @@ void BenchmarkIn::run() {
         }
 
         if(messageCount < numMessages) {
-            auto currentTs = steady_clock::now();
-            auto messageTs = steady_clock::now();
-            if(runOnHostVar) {
-                messageTs = inMessage->getTimestamp();
-            } else {
-                messageTs = inMessage->getTimestampDevice();
-            }
-
-            duration<float> diff = currentTs - messageTs;
+            duration<float> diff = runOnHostVar ? steady_clock::now() - inMessage->getTimestamp() : utility::deviceNow() - inMessage->getTimestampDevice();
             logger->trace("Frame latency: {} s", diff.count());
 
             totalLatency += diff.count();
