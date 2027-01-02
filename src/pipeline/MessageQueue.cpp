@@ -19,6 +19,48 @@ MessageQueue::MessageQueue(std::string name, unsigned int maxSize, bool blocking
 
 MessageQueue::MessageQueue(unsigned int maxSize, bool blocking) : queue(maxSize, blocking) {}
 
+MessageQueue::MessageQueue(const MessageQueue& c)
+    : enable_shared_from_this(c), queue(c.queue), name(c.name), pipelineEventDispatcher(c.pipelineEventDispatcher) {
+    std::lock_guard<std::recursive_mutex> lock(c.callbacksMtx);
+    callbacks = c.callbacks;
+    uniqueCallbackId = c.uniqueCallbackId;
+}
+
+MessageQueue::MessageQueue(MessageQueue&& m) noexcept
+    : enable_shared_from_this(m),
+      queue(std::move(m.queue)),
+      name(std::move(m.name)),
+      callbacks(std::move(m.callbacks)),
+      uniqueCallbackId(m.uniqueCallbackId),
+      pipelineEventDispatcher(m.pipelineEventDispatcher) {}
+
+MessageQueue& MessageQueue::operator=(const MessageQueue& c) {
+    if(this == &c) {
+        return *this;
+    }
+    std::scoped_lock lock(callbacksMtx, c.callbacksMtx);
+    queue = c.queue;
+    name = c.name;
+    pipelineEventDispatcher = c.pipelineEventDispatcher;
+    callbacks = c.callbacks;
+    uniqueCallbackId = c.uniqueCallbackId;
+    return *this;
+}
+
+MessageQueue& MessageQueue::operator=(MessageQueue&& m) noexcept {
+    if(this == &m) {
+        return *this;
+    }
+    queue = std::move(m.queue);
+    name = std::move(m.name);
+    callbacks = std::move(m.callbacks);
+    notifiers = std::move(m.notifiers);
+    uniqueCallbackId = m.uniqueCallbackId;
+    uniqueNotifierId = m.uniqueNotifierId;
+    pipelineEventDispatcher = m.pipelineEventDispatcher;
+    return *this;
+}
+
 bool MessageQueue::isClosed() const {
     return queue.isDestroyed();
 }
