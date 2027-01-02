@@ -395,3 +395,21 @@ TEST_CASE("ImageManip rotations by 90, 180 and 270 degrees have exact matrices",
         for(const float v : {m[0][0], m[0][1], m[1][0], m[1][1]}) CHECK((v == 0.f || std::fabs(v) == 1.f));
     }
 }
+
+TEST_CASE("The frame specs of a one-plane output have no second and third plane", "[ImageManip]") {
+    Manip manip({});
+    for(const auto type : {ImgFrame::Type::GRAY8, ImgFrame::Type::RAW8}) {
+        CAPTURE(type);
+        ImageManipConfig planar;
+        planar.setOutputSize(40, 30).setFrameType(ImgFrame::Type::RGB888p);
+        ImageManipConfig onePlane;
+        onePlane.setOutputSize(40, 30);
+        REQUIRE(run(manip, planar, makePacked(type, 64, 48)));
+        const auto output = run(manip, onePlane, makePacked(type, 64, 48));
+        REQUIRE(output);
+        CHECK(output->specs.p2Offset == 0);
+        CHECK(output->specs.p3Offset == 0);
+        CHECK(output->specs.p2Stride == 0);
+        CHECK(output->specs.p3Stride == 0);
+    }
+}

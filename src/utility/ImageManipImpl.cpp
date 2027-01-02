@@ -310,7 +310,7 @@ dai::impl::FrameSpecs dai::impl::getSrcFrameSpecs(dai::ImgFrame::Specs srcSpecs)
 }
 
 dai::impl::FrameSpecs dai::impl::getDstFrameSpecs(size_t width, size_t height, dai::ImgFrame::Type type) {
-    FrameSpecs specs;
+    FrameSpecs specs{};
     specs.width = width;
     specs.height = height;
     specs.p1Offset = 0;
