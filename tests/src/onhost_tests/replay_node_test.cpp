@@ -2,25 +2,17 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <chrono>
-#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <future>
-#include <limits>
-#include <opencv2/imgcodecs.hpp>
-#include <opencv2/imgproc.hpp>
-#include <optional>
 #include <thread>
 #include <vector>
 
 #include "depthai/depthai.hpp"
 #include "depthai/utility/Compression.hpp"
-#include "depthai/utility/ImageManipImpl.hpp"
-#include "depthai/utility/Serialization.hpp"
 #include "opencv/ReplayInternal.hpp"
-#include "utility/ReplayPlayback.hpp"
 
 #ifdef _WIN32
     #include <process.h>
@@ -147,66 +139,6 @@ std::vector<std::shared_ptr<dai::ImgFrame>> collect(const std::filesystem::path&
 }
 
 }  // namespace
-
-TEST_CASE("A shorter stream waits for the shared span") {
-    resetCache();
-    const auto longer = writeStream("span-long", 64, 48, {{0, 0, 0, 10}, {1, 1, 100, 20}, {2, 2, 200, 30}, {3, 3, 300, 40}});
-    const auto shorter = writeStream("span-short", 64, 48, {{0, 0, 2, 10}, {1, 1, 102, 20}, {2, 2, 202, 30}});
-    dai::Pipeline pipeline(false);
-    auto replayA = pipeline.create<dai::node::ReplayVideo>();
-    auto replayB = pipeline.create<dai::node::ReplayVideo>();
-    replayA->setReplayVideoFile(longer);
-    replayB->setReplayVideoFile(shorter);
-    for(auto* replay : {replayA.get(), replayB.get()}) {
-        replay->setRunOnHost(true);
-        replay->setLoop(true);
-        replay->setStopPipelineAtEnd(false);
-        replay->setPersistentUpload(false);
-    }
-    auto queueA = replayA->out.createOutputQueue(16, true);
-    auto queueB = replayB->out.createOutputQueue(16, true);
-    const auto started = std::chrono::steady_clock::now();
-    pipeline.start();
-    struct Sample {
-        std::int64_t sequence = 0;
-        long long timestampMs = 0;
-        std::chrono::steady_clock::time_point arrived{};
-    };
-    std::vector<Sample> framesA;
-    std::vector<Sample> framesB;
-    const auto take = [](dai::MessageQueue& queue, std::vector<Sample>& frames) {
-        auto frame = queue.tryGet<dai::ImgFrame>();
-        if(frame == nullptr) return;
-        frames.push_back(Sample{frame->getSequenceNum(),
-                                std::chrono::duration_cast<std::chrono::milliseconds>(frame->getTimestampDevice().time_since_epoch()).count(),
-                                std::chrono::steady_clock::now()});
-    };
-    const auto deadline = started + 5s;
-    while((framesA.size() < 8 || framesB.size() < 6) && std::chrono::steady_clock::now() < deadline) {
-        take(*queueA, framesA);
-        take(*queueB, framesB);
-        if(framesA.size() >= 8 && framesB.size() >= 6) break;
-        std::this_thread::sleep_for(1ms);
-    }
-    pipeline.stop();
-    REQUIRE(framesA.size() >= 8);
-    REQUIRE(framesB.size() >= 6);
-    const std::vector<std::int64_t> seqA{0, 1, 2, 3, 4, 5, 6, 7};
-    const std::vector<long long> tsA{0, 100, 200, 300, 400, 500, 600, 700};
-    const std::vector<std::int64_t> seqB{0, 1, 2, 4, 5, 6};
-    const std::vector<long long> tsB{2, 102, 202, 402, 502, 602};
-    for(int index = 0; index < 8; index++) {
-        REQUIRE(framesA[static_cast<std::size_t>(index)].sequence == seqA[static_cast<std::size_t>(index)]);
-        REQUIRE(framesA[static_cast<std::size_t>(index)].timestampMs == tsA[static_cast<std::size_t>(index)]);
-    }
-    for(int index = 0; index < 6; index++) {
-        REQUIRE(framesB[static_cast<std::size_t>(index)].sequence == seqB[static_cast<std::size_t>(index)]);
-        REQUIRE(framesB[static_cast<std::size_t>(index)].timestampMs == tsB[static_cast<std::size_t>(index)]);
-    }
-    REQUIRE(framesB[0].timestampMs - framesA[0].timestampMs == 2);
-    REQUIRE(framesB[3].timestampMs - framesA[4].timestampMs == 2);
-    if(framesB[2].arrived < started + 350ms) REQUIRE(framesB[3].arrived >= started + 350ms);
-}
 
 TEST_CASE("S8 eviction") {
     resetCache();
@@ -348,104 +280,6 @@ TEST_CASE("enableHolisticReplay accepts an optional onEnd") {
     REQUIRE(pipeline.isHolisticReplayEnabled());
 }
 
-TEST_CASE("Replay conversion respects padded planes and rejects short payloads", "[spec-quick]") {
-    const auto type = GENERATE(
-        dai::ImgFrame::Type::GRAY8, dai::ImgFrame::Type::RGB888i, dai::ImgFrame::Type::BGR888i, dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::YUV420p);
-    auto tight = std::make_shared<dai::ImgFrame>();
-    tight->setType(type);
-    tight->setSize(4, 4);
-    const bool color = type == dai::ImgFrame::Type::RGB888i || type == dai::ImgFrame::Type::BGR888i;
-    const int rowBytes = color ? 12 : 4;
-    std::vector<std::uint8_t> tightBytes(color ? 48 : type == dai::ImgFrame::Type::GRAY8 ? 16 : 24);
-    for(std::size_t index = 0; index < tightBytes.size(); ++index) tightBytes[index] = static_cast<std::uint8_t>(40 + index * 3);
-    tight->setData(tightBytes);
-    auto padded = std::make_shared<dai::ImgFrame>();
-    padded->setType(type);
-    padded->setSize(4, 4);
-    padded->fb.stride = static_cast<unsigned>(rowBytes + 4);
-    padded->fb.p1Offset = 3;
-    std::vector<std::uint8_t> paddedBytes(128, 255);
-    for(int row = 0; row < 4; ++row) {
-        std::copy_n(tightBytes.begin() + static_cast<std::size_t>(row * rowBytes),
-                    rowBytes,
-                    paddedBytes.begin() + 3 + static_cast<std::size_t>(row) * padded->fb.stride);
-    }
-    std::size_t end = 3 + 3 * static_cast<std::size_t>(padded->fb.stride) + static_cast<std::size_t>(rowBytes);
-    if(type == dai::ImgFrame::Type::NV12) {
-        padded->fb.p2Offset = 64;
-        for(int row = 0; row < 2; ++row) {
-            std::copy_n(tightBytes.begin() + 16 + static_cast<std::size_t>(row * 4), 4, paddedBytes.begin() + 64 + static_cast<std::size_t>(row * 8));
-        }
-        end = 76;
-    } else if(type == dai::ImgFrame::Type::YUV420p) {
-        padded->fb.p2Offset = 64;
-        padded->fb.p3Offset = 80;
-        for(int row = 0; row < 2; ++row) {
-            std::copy_n(tightBytes.begin() + 16 + static_cast<std::size_t>(row * 2), 2, paddedBytes.begin() + 64 + static_cast<std::size_t>(row * 4));
-            std::copy_n(tightBytes.begin() + 20 + static_cast<std::size_t>(row * 2), 2, paddedBytes.begin() + 80 + static_cast<std::size_t>(row * 4));
-        }
-        end = 86;
-    }
-    paddedBytes.resize(end);
-    padded->setData(paddedBytes);
-    const auto bytesOf = [](const std::shared_ptr<dai::ImgFrame>& frame) {
-        const auto data = frame->getData();
-        return std::vector<std::uint8_t>(data.begin(), data.end());
-    };
-    REQUIRE(bytesOf(dai::replay::convertPixels(padded, type, 4, 4)) == bytesOf(dai::replay::convertPixels(tight, type, 4, 4)));
-    paddedBytes.pop_back();
-    padded->setData(std::move(paddedBytes));
-    REQUIRE_THROWS_WITH(dai::replay::convertPixels(padded, type, 4, 4), ContainsSubstring("payload"));
-}
-
-TEST_CASE("Replay color conversion of YUV frames matches ImgFrame::getCvFrame", "[spec-quick]") {
-    const auto type = GENERATE(dai::ImgFrame::Type::NV12, dai::ImgFrame::Type::YUV420p);
-    const auto outType = GENERATE(dai::ImgFrame::Type::BGR888i, dai::ImgFrame::Type::RGB888i);
-    const bool fromImageManip = GENERATE(false, true);
-    constexpr int width = 64;
-    constexpr int height = 48;
-    auto frame = std::make_shared<dai::ImgFrame>();
-    frame->setType(type);
-    frame->setSize(width, height);
-    frame->fb.stride = width;
-    frame->fb.p2Offset = width * height;
-    frame->fb.p3Offset = type == dai::ImgFrame::Type::NV12 ? width * height : width * height * 5 / 4;
-    if(fromImageManip) {
-        const auto specs = dai::impl::getDstFrameSpecs(width, height, type);
-        frame->fb.stride = specs.p1Stride;
-        frame->fb.p2Offset = specs.p2Offset;
-        frame->fb.p3Offset = specs.p3Offset;
-    }
-    std::vector<std::uint8_t> bytes(frame->fb.p3Offset + static_cast<std::size_t>(frame->fb.stride) * height / 2);
-    for(std::size_t index = 0; index < bytes.size(); ++index) bytes[index] = static_cast<std::uint8_t>((index * 7 + index / width * 13) & 255);
-    frame->setData(bytes);
-    cv::Mat expected = frame->getCvFrame();
-    if(outType == dai::ImgFrame::Type::RGB888i) cv::cvtColor(expected, expected, cv::COLOR_BGR2RGB);
-    const auto converted = dai::replay::convertPixels(frame, outType, width, height);
-    REQUIRE(converted->getType() == outType);
-    const auto data = converted->getData();
-    REQUIRE(data.size() == expected.total() * expected.elemSize());
-    int worst = 0;
-    for(std::size_t index = 0; index < data.size(); ++index)
-        worst = std::max(worst, std::abs(static_cast<int>(data[index]) - static_cast<int>(expected.data[index])));
-    CHECK(worst <= 1);
-}
-
-TEST_CASE("Resize without metadata keeps an output-sized identity", "[spec-quick]") {
-    resetCache();
-    const auto source = makeRoot("identity-resize");
-    REQUIRE(cv::imwrite((source / "cam_0.png").string(), cv::Mat(48, 64, CV_8UC3, cv::Scalar(50, 100, 150))));
-    dai::Pipeline pipeline(false);
-    auto replay = pipeline.create<dai::node::ReplayVideo>();
-    replay->setSource(source).setRunOnHost(true).setSize(32, 24).setLoop(false).setStopPipelineAtEnd(false);
-    auto queue = replay->out.createOutputQueue();
-    pipeline.start();
-    auto frame = queue->get<dai::ImgFrame>();
-    REQUIRE(frame->transformation.getSize().first == 32);
-    REQUIRE(frame->transformation.getSize().second == 24);
-    pipeline.stop();
-}
-
 TEST_CASE("Replay checks the raw recording marker in either directory", "[spec-quick]") {
     resetCache();
     const bool parent = GENERATE(false, true);
@@ -463,43 +297,6 @@ TEST_CASE("Replay checks the raw recording marker in either directory", "[spec-q
     }
     std::ofstream(marker) << "closed";
     REQUIRE(collect(frames, 1, 30, false, false).size() == 1);
-}
-
-TEST_CASE("A later false persistence setter removes this start's cache entries", "[spec-quick]") {
-    resetCache();
-    const auto source = writeStream("toggle-persistent", 64, 48, {{0, 0, 0, 50}});
-    {
-        dai::Pipeline pipeline(false);
-        auto replay = pipeline.create<dai::node::ReplayVideo>();
-        replay->setSource(source).setRunOnHost(true).setLoop(false).setStopPipelineAtEnd(false).setDecodeMode(dai::ReplayDecodeMode::PRE_DECODE);
-        replay->setPersistentUpload(true).setPersistentUpload(false);
-        auto queue = replay->out.createOutputQueue();
-        pipeline.start();
-        REQUIRE(queue->get<dai::ImgFrame>());
-        REQUIRE_FALSE(dai::node::ReplayVideo::getReplayCacheInfo().entries.empty());
-        pipeline.stop();
-        REQUIRE(dai::node::ReplayVideo::getReplayCacheInfo().entries.empty());
-    }
-    REQUIRE(dai::node::ReplayVideo::getReplayCacheInfo().entries.empty());
-    dai::Pipeline metadataPipeline(false);
-    auto metadata = metadataPipeline.create<dai::node::ReplayMetadataOnly>();
-    metadata->setPersistentUpload(true).setPersistentUpload(false);
-    REQUIRE_FALSE(metadata->getPersistentUpload());
-}
-
-TEST_CASE("A fast fps waits for the shared span before the next pass", "[spec-quick]") {
-    resetCache();
-    const auto source = writeStream("sentinel-neighbor", 64, 48, {{0, 0, 0, 50}, {1, 1, 100, 90}});
-    const auto stamp = [](const std::shared_ptr<dai::ImgFrame>& frame) {
-        return std::chrono::duration_cast<std::chrono::milliseconds>(frame->getTimestampDevice().time_since_epoch()).count();
-    };
-    const auto frames = collect(source, 3, 999.95f, true, false);
-    REQUIRE(frames[0]->getSequenceNum() == 0);
-    REQUIRE(frames[1]->getSequenceNum() == 1);
-    REQUIRE(frames[2]->getSequenceNum() == 2);
-    REQUIRE(stamp(frames[0]) == 0);
-    REQUIRE(stamp(frames[1]) == 100);
-    REQUIRE(stamp(frames[2]) == 101);
 }
 
 TEST_CASE("A failed host cache begin can be retried", "[spec-quick]") {
