@@ -224,8 +224,6 @@ class YuNetParser : public DeviceNodeCRTP<BetaNode, YuNetParser, YuNetParserProp
     bool runOnHostVar = false;
     void setConfig(const dai::NNArchiveVersionedConfig& config);
     void setConfig(const dai::nn_archive::v1::Head& head);
-    NNArchive decodeModel(const Model& model);
-    NNArchive createNNArchive(NNModelDescription& modelDesc);
 };
 
 }  // namespace node
