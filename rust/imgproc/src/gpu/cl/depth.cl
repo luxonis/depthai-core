@@ -139,10 +139,10 @@ inline void st8(ushort8 v, global ushort* p, int i, int n, int step) {
     int r = both && d >= 1 && d <= delta ? BLEND(c, n) : (hole && f < radius ? n : c); \
     fill = both ? 0 : (hole ? f : fill); V = (ushort)r; prev = r; }
 #define RL(V, X) if ((X) <= w - 2) { \
-    int n = prev, c = V, both = n >= 1 && c > 1, hole = n >= 1 && c <= 1, f = fill + 1; \
+    int n = prev, c = V, both = n >= 1 && c >= 1, hole = n >= 1 && c < 1, f = fill + 1; \
     int r = both && abs(c - n) <= delta ? BLEND(c, n) : (hole && f < radius ? n : c); \
     fill = both ? 0 : (hole ? f : fill); V = (ushort)r; prev = r; }
-#define TB(V, Y) if ((Y) >= 1) { int c = V; if (abs(c - prev) < delta) c = BLEND(c, prev); V = (ushort)c; prev = c; }
+#define TB(V, Y) if ((Y) >= 1) { int c = V; if (c >= 1 && prev >= 1 && abs(c - prev) < delta) c = BLEND(c, prev); V = (ushort)c; prev = c; }
 #define BT(V, Y) if ((Y) <= h - 2) { int c = V; if (c >= 1 && prev >= 1 && abs(c - prev) < delta) c = BLEND(c, prev); V = (ushort)c; prev = c; }
 
 kernel void d_spatial_h(global ushort* img, int w, int h, uint ma, int ea, float alpha, float beta, int exact, int delta, int radius) {
