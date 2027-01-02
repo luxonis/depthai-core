@@ -352,14 +352,11 @@ void PipelineBindings::bind(pybind11::module& m, void* pCallstack) {
                  d.wait();
              })
         .def("getGlobalProperties", &Pipeline::getGlobalProperties, DOC(dai, Pipeline, getGlobalProperties))
-        .def(
-            "setMultiDeviceCalibration",
-            [](Pipeline& p, std::vector<MultiDeviceExtrinsics> graph) {
-                py::gil_scoped_release release;
-                p.setMultiDeviceCalibration(std::move(graph));
-            },
-            py::arg("graph"),
-            DOC(dai, Pipeline, setMultiDeviceCalibration))
+        .def("setMultiDeviceCalibration",
+             &Pipeline::setMultiDeviceCalibration,
+             py::call_guard<py::gil_scoped_release>(),
+             py::arg("graph"),
+             DOC(dai, Pipeline, setMultiDeviceCalibration))
         .def("getMultiDeviceCalibration", &Pipeline::getMultiDeviceCalibration, DOC(dai, Pipeline, getMultiDeviceCalibration))
         .def(
             "clearMultiDeviceCalibration",
