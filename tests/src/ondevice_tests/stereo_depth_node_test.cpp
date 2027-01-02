@@ -9,6 +9,7 @@
 
 #include "depthai/depthai.hpp"
 #include "depthai/utility/CompilerWarnings.hpp"
+#include "stereo_depth_host_frames.hpp"
 
 namespace {
 std::vector<std::uint8_t> identityMesh(int width, int height, int step) {
@@ -80,6 +81,22 @@ TEST_CASE("Test StereoDepth node HIGH_DETAIL preset") {
 
 TEST_CASE("Test StereoDepth node ROBOTICS preset") {
     testStereoDepthPreset(dai::node::StereoDepth::PresetMode::ROBOTICS);
+}
+
+TEST_CASE("StereoDepth started with extended disparity turns it off and on again at runtime") {
+    stereo_host_frames::HostStereo host;
+    host.stereo->setExtendedDisparity(true);
+    host.start();
+    const auto pair = stereo_host_frames::shiftedPair(12, 80, 0x13579BDFu);
+    const auto extended = stereo_host_frames::values(*host.send(pair).disparity);
+    auto config = *host.stereo->initialConfig;
+    config.setExtendedDisparity(false);
+    host.apply(config, pair, [](const dai::StereoDepthConfig& c) { return !c.algorithmControl.enableExtended; });
+    config.setExtendedDisparity(true);
+    const auto again =
+        stereo_host_frames::values(*host.apply(config, pair, [](const dai::StereoDepthConfig& c) { return c.algorithmControl.enableExtended; }).disparity);
+    host.stop();
+    CHECK(again == extended);
 }
 
 TEST_CASE("Test StereoDepth node DSP backend") {
