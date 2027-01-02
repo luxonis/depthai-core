@@ -336,6 +336,10 @@ set(TARGET_CORE_SOURCES
     src/device/HealthCheck.cpp
     src/device/CalibrationHandler.cpp
     src/pipeline/Pipeline.cpp
+    src/pipeline/PipelineDevices.cpp
+    src/pipeline/PipelineGraph.cpp
+    src/pipeline/PipelineLifecycle.cpp
+    src/pipeline/PipelineRecordReplay.cpp
     src/pipeline/PipelineStateApi.cpp
     src/pipeline/AssetManager.cpp
     src/pipeline/MessageQueue.cpp
@@ -470,7 +474,6 @@ set(TARGET_CORE_SOURCES
     src/utility/ObjectTrackerImpl.cpp
     src/utility/ProtoSerializable.cpp
     src/utility/PipelineEventDispatcher.cpp
-    src/utility/PipelineImplHelper.cpp
     src/utility/RecordReplay.cpp
     src/utility/RecordingStore.cpp
     src/utility/ReplayArchive.cpp
@@ -720,6 +723,10 @@ if(DEPTHAI_UNITY_BUILD)
         src/device/DeviceRpcClient.cpp
         src/opencv/HolisticRecordReplay.cpp
         src/pipeline/Pipeline.cpp
+        src/pipeline/PipelineDevices.cpp
+        src/pipeline/PipelineGraph.cpp
+        src/pipeline/PipelineLifecycle.cpp
+        src/pipeline/PipelineRecordReplay.cpp
         src/pipeline/node/Align.cpp
         src/pipeline/node/DynamicCalibrationNode.cpp
         src/pipeline/node/ImageAlign.cpp

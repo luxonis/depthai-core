@@ -24,9 +24,6 @@ namespace dai {
 class Pipeline;
 class PipelineImpl;
 class Device;
-namespace utility {
-class PipelineImplHelper;
-}
 
 class InputQueue;
 
@@ -63,7 +60,6 @@ struct XLinkOutBridge {
 class Node : public std::enable_shared_from_this<Node> {
     friend class Pipeline;
     friend class PipelineImpl;
-    friend class utility::PipelineImplHelper;
     friend class Device;
 
    public:

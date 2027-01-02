@@ -35,6 +35,7 @@
 #include "device/DeviceRpcClient.hpp"
 #include "device/StereoPairUtils.hpp"
 #include "pipeline/Pipeline.hpp"
+#include "pipeline/PipelineImpl.hpp"
 #include "properties/GlobalProperties.hpp"
 #include "spdlog/fmt/bin_to_hex.h"
 #include "spdlog/fmt/chrono.h"
