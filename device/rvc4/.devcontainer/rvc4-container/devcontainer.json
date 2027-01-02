@@ -15,6 +15,5 @@
 				"llvm-vs-code-extensions.vscode-clangd"
 			]
 		}
-	},
-	"postStartCommand": ""
+	}
 }

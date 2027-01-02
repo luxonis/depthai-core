@@ -92,7 +92,7 @@ void DeviceBootloader::createWatchdog() {
             } else if(requested < defaultWatchdogTimeout) {
                 logger::debug("DEPTHAI_WATCHDOG {} is shorter than the bootloader minimum, using {}", requested, defaultWatchdogTimeout);
             }
-        } catch(const std::logic_error& e) {  // invalid_argument and out_of_range from std::stoi
+        } catch(const std::logic_error& e) {
             logger::warn("DEPTHAI_WATCHDOG value invalid: {}", e.what());
         }
     }
@@ -136,7 +136,7 @@ void DeviceBootloader::createWatchdog() {
 
             try {
                 stream.write(reset);
-                const auto dummy = stream.readMove();  // Waits until the link falls down
+                const auto dummy = stream.readMove();
             } catch(const std::exception&) {
             }
         } catch(const std::exception&) {
@@ -196,6 +196,7 @@ void DeviceBootloader::init(bool embeddedMvcmd, const fs::path& pathToMvcmd, std
             stream = std::make_unique<XLinkStream>(connection, bootloader::XLINK_CHANNEL_BOOTLOADER, bootloader::XLINK_STREAM_MAX_SIZE);
 
             version = requestVersion();
+            flashedVersion = version;
             if(version >= Version(0, 0, 12)) {
                 if(!sendRequest(Request::GetBootloaderType{})) {
                     throw std::runtime_error("Error trying to connect to device");
@@ -244,6 +245,7 @@ void DeviceBootloader::init(bool embeddedMvcmd, const fs::path& pathToMvcmd, std
                         throw std::runtime_error("Error trying to connect to device");
                     }
                     stream = nullptr;
+                    destroyWatchdog();
                     connection->close();
 
                     if(embeddedMvcmd) {
@@ -276,19 +278,19 @@ void DeviceBootloader::init(bool embeddedMvcmd, const fs::path& pathToMvcmd, std
         deviceInfo.state = X_LINK_BOOTLOADER;
 
         logger::debug("Connected bootloader version {}", version.toString());
-        if(getType() == Type::NETWORK && getEmbeddedBootloaderVersion() > version) {
+        if(getType() == Type::NETWORK && flashedVersion && getEmbeddedBootloaderVersion() > *flashedVersion) {
             logger::warn(
                 "An optional NETWORK bootloader update is available (installed: {}, available: {}). "
                 "Updating is recommended to improve device discoverability. Run 'depthai --flash' or '{}', "
                 "or see {} for more information.",
-                version.toString(),
+                flashedVersion->toString(),
                 getEmbeddedBootloaderVersion().toString(),
                 NETWORK_BOOTLOADER_FLASH_UTILITY_PATH,
                 NETWORK_BOOTLOADER_DOCS_URL);
         }
 
     } catch(...) {
-        destroyWatchdog();  // Constructor context: close the threads here
+        destroyWatchdog();
         throw;
     }
 }
@@ -309,7 +311,7 @@ void DeviceBootloader::close() {
     logger::debug("DeviceBootloader closed, {}", duration_cast<milliseconds>(steady_clock::now() - t1).count());
 }
 
-bool DeviceBootloader::isClosed() const {  // The result can be stale as soon as it returns
+bool DeviceBootloader::isClosed() const {
     return closed || !watchdogRunning;
 }
 
@@ -323,6 +325,10 @@ DeviceBootloader::Version DeviceBootloader::getEmbeddedBootloaderVersion() {
 
 DeviceBootloader::Version DeviceBootloader::getVersion() const {
     return version;
+}
+
+std::optional<DeviceBootloader::Version> DeviceBootloader::getFlashedVersion() const {
+    return flashedVersion;
 }
 
 DeviceBootloader::Version DeviceBootloader::requestVersion() {
@@ -410,15 +416,7 @@ DeviceBootloader::MemoryInfo DeviceBootloader::getMemoryInfo(Memory memory) {
 }
 
 bool DeviceBootloader::isUserBootloaderSupported() {
-    if(getType() != Type::NETWORK) {
-        return false;
-    }
-
-    if(getVersion() < Version(Request::IsUserBootloader::VERSION)) {
-        return false;
-    }
-
-    return true;
+    return getType() == Type::NETWORK && flashedVersion && *flashedVersion >= Version(Request::IsUserBootloader::VERSION);
 }
 
 bool DeviceBootloader::isUserBootloader() {
@@ -510,6 +508,10 @@ std::tuple<bool, std::string> DeviceBootloader::flashBootloader(Memory memory, T
 
     } while(true);
 
+    if(result.success) {
+        flashedVersion =
+            path.empty() ? std::optional(getEmbeddedBootloaderVersion()) : std::nullopt;  // A custom binary's version is read on the next connection
+    }
     return {result.success, result.errorMsg};
 }
 
@@ -520,8 +522,15 @@ std::tuple<bool, std::string> DeviceBootloader::flashUserBootloader(std::functio
     }
     const auto memory = Memory::FLASH;
 
-    if(getVersion() < Version(Request::IsUserBootloader::VERSION)) {
-        throw std::runtime_error("Current bootloader version doesn't support User Bootloader");
+    if(!flashedVersion) {
+        throw std::runtime_error(
+            "Version of the bootloader flashed on the device is unknown: flash a NETWORK bootloader with flashBootloader() first, or reconnect after flashing "
+            "one from a custom path");
+    }
+    if(!isUserBootloaderSupported()) {
+        throw std::runtime_error(fmt::format("Bootloader flashed on the device ({}) doesn't support User Bootloader, {} or later is required",
+                                             flashedVersion->toString(),
+                                             Request::IsUserBootloader::VERSION));
     }
 
     std::vector<uint8_t> package;
@@ -792,7 +801,7 @@ nlohmann::json DeviceBootloader::readConfigData(Memory memory, Type type) {
         getConfigReq.offset = confStructure.offset.at(bootloader::Section::BOOTLOADER_CONFIG);
         getConfigReq.maxSize = confStructure.size.at(bootloader::Section::BOOTLOADER_CONFIG);
     } else {
-    }  // Default values mean AUTO
+    }
 
     sendRequestThrow(getConfigReq);
 
@@ -801,7 +810,7 @@ nlohmann::json DeviceBootloader::readConfigData(Memory memory, Type type) {
 
     receiveResponseThrow(resp);
     if(resp.success) {
-        auto bsonConfig = stream->read();  // One packet max
+        auto bsonConfig = stream->read();
         return nlohmann::json::from_bson(bsonConfig);
     } else {
         throw std::runtime_error(resp.errorMsg);
@@ -882,7 +891,7 @@ void DeviceBootloader::bootMemory(const std::vector<uint8_t>& embeddedFw) {
 
     stream->writeSplit(embeddedFw.data(), embeddedFw.size(), bootloader::XLINK_STREAM_MAX_SIZE);
 
-    try {  // Waits until the link falls down
+    try {
         stream->read();
     } catch(const std::exception&) {
     }
@@ -893,7 +902,7 @@ void DeviceBootloader::bootUsbRomBootloader() {
         throw std::runtime_error("Error trying to connect to device");
     }
 
-    try {  // Waits until the link falls down
+    try {
         stream->read();
     } catch(const std::exception&) {
     }
@@ -1085,7 +1094,7 @@ nlohmann::json DeviceBootloader::Config::toJson() const {
 
 DeviceBootloader::Config DeviceBootloader::Config::fromJson(const nlohmann::json& json) {
     Config cfg = json;
-    cfg.data = json;  // Keeps unknown values
+    cfg.data = json;
     return cfg;
 }
 

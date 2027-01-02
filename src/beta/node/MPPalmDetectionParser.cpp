@@ -9,12 +9,11 @@
 #include <utility>
 #include <vector>
 
+#include "beta/node/ResolveNNArchive.hpp"
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "beta/utilities/Detection/DetectionUtils.hpp"
 #include "beta/utilities/MediaPipe/MediaPipeUtils.hpp"
-#include "depthai/common/ModelType.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "utility/ErrorMacros.hpp"
 
@@ -32,39 +31,8 @@ MPPalmDetectionParser::Properties& MPPalmDetectionParser::getProperties() {
     return properties;
 }
 
-NNArchive MPPalmDetectionParser::createNNArchive(NNModelDescription& modelDesc) {
-    if(modelDesc.platform.empty()) {
-        auto device = getParentPipeline().getDefaultDevice();
-        DAI_CHECK(device != nullptr, "Device is not set. Specify the platform in the NNModelDescription when building without a device.");
-        modelDesc.platform = device->getPlatformAsString();
-    }
-    auto path = getModelFromZoo(modelDesc);
-    auto modelType = model::readModelType(path);
-    DAI_CHECK(modelType == model::ModelType::NNARCHIVE, "Model from zoo must be an NNArchive to use the build function");
-    auto nnArchive = NNArchive(path);
-    return nnArchive;
-}
-
-NNArchive MPPalmDetectionParser::decodeModel(const Model& model) {
-    std::optional<NNArchive> nnArchive;
-
-    if(const auto* s = std::get_if<std::string>(&model)) {
-        NNModelDescription description;
-        description.model = *s;
-        nnArchive = createNNArchive(description);
-    } else if(const auto* desc = std::get_if<NNModelDescription>(&model)) {
-        NNModelDescription tmpDesc = *desc;
-        nnArchive = createNNArchive(tmpDesc);
-    } else if(const auto* archive = std::get_if<NNArchive>(&model)) {
-        nnArchive = *archive;
-    }
-
-    DAI_CHECK_V(nnArchive.has_value(), "Unsupported model type passed to MPPalmDetectionParser::build");
-    return *nnArchive;
-}
-
 std::shared_ptr<MPPalmDetectionParser> MPPalmDetectionParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = decodeModel(model);
+    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<MPPalmDetectionParser>(shared_from_this());
@@ -237,27 +205,29 @@ void MPPalmDetectionParser::run() {
             std::vector<float> values;
             std::size_t lastDim = 0;
         };
-        std::optional<IdentifiedTensor> bboxesTensor;
-        std::optional<IdentifiedTensor> scoresTensor;
+        IdentifiedTensor bboxesTensor;
+        IdentifiedTensor scoresTensor;
+        bool tensorsFound = false;
         for(const auto& layerName : layerNames) {
             auto tensor = utilities::ClassificationUtils::getShapedTensorData(*nnData, layerName);
             const std::size_t lastDim = tensor.dims.empty() ? 0 : tensor.dims.back();
-            if(!bboxesTensor.has_value()) {
+            if(!tensorsFound) {
                 bboxesTensor = IdentifiedTensor{tensor.values, lastDim};
                 scoresTensor = IdentifiedTensor{std::move(tensor.values), lastDim};
+                tensorsFound = true;
             } else {
-                if(lastDim >= bboxesTensor->lastDim) {
+                if(lastDim >= bboxesTensor.lastDim) {
                     bboxesTensor = IdentifiedTensor{tensor.values, lastDim};
                 }
-                if(lastDim < scoresTensor->lastDim) {
+                if(lastDim < scoresTensor.lastDim) {
                     scoresTensor = IdentifiedTensor{std::move(tensor.values), lastDim};
                 }
             }
         }
-        DAI_CHECK(bboxesTensor.has_value() && scoresTensor.has_value(), "No valid output tensors found.");
-        DAI_CHECK_V(bboxesTensor->values.size() % 18 == 0,  // 18 = box center/size + 7 palm keypoint (x, y) pairs per anchor
+        DAI_CHECK(tensorsFound, "No valid output tensors found.");
+        DAI_CHECK_V(bboxesTensor.values.size() % 18 == 0,  // 18 = box center/size + 7 palm keypoint (x, y) pairs per anchor
                     "MPPalmDetectionParser: cannot reshape the bboxes tensor of size {} into shape (-1, 18).",
-                    bboxesTensor->values.size());
+                    bboxesTensor.values.size());
 
         const int currentScale = properties.scale;
         if(!anchorsCached || cachedAnchorScale != currentScale) {
@@ -266,7 +236,7 @@ void MPPalmDetectionParser::run() {
             anchorsCached = true;
         }
         const auto detections = utilities::MediaPipeUtils::computeMediaPipePalmDetections(
-            bboxesTensor->values, scoresTensor->values, anchors, config.confidenceThreshold, config.iouThreshold, config.maxDetections, currentScale);
+            bboxesTensor.values, scoresTensor.values, anchors, config.confidenceThreshold, config.iouThreshold, config.maxDetections, currentScale);
 
         const std::vector<std::uint32_t> labels(detections.bboxes.size(), 0);
         std::vector<std::string> mappedLabelNames;
@@ -274,8 +244,9 @@ void MPPalmDetectionParser::run() {
             mappedLabelNames.assign(detections.bboxes.size(), properties.labelNames.front());
         }
         auto message = utilities::DetectionUtils::createDetectionMessage(detections.bboxes, detections.scores, detections.angles, labels, mappedLabelNames);
-        if(nnData->transformation.has_value()) {
-            utilities::DetectionUtils::setTransformationAndBounds(*message, *nnData->transformation);
+        const auto& transformation = nnData->transformation;
+        if(transformation.has_value()) {
+            utilities::DetectionUtils::setTransformationAndBounds(*message, *transformation);
         }
         message->setBufferMetadataFrom(nnData);
 

@@ -23,15 +23,6 @@ namespace v1 {
  * @type dtype: DataType
  * @ivar dtype: Data type of the output data (e.g., 'float32').
  */
-
-/**
- * Represents output stream of a model.
- *
- * @type name: str
- * @ivar name: Name of the output layer.
- * @type dtype: DataType
- * @ivar dtype: Data type of the output data (e.g., 'float32').
- */
 struct Output {
     /**
      * Data type of the output data (e.g., 'float32').

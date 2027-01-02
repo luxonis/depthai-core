@@ -118,7 +118,7 @@ SuperAnimalKeypoints computeSuperAnimalKeypoints(const std::vector<float>& value
                 maxIndex = i;
             }
         }
-        result.scores.push_back(maxValue);  // Intentionally not clipped
+        result.scores.push_back(maxValue);
         const std::size_t row = maxIndex / mapWidth;
         const std::size_t col = maxIndex % mapWidth;
         const double x = static_cast<double>(col) * scaleFactorX + 0.5 * scaleFactorX;

@@ -1,6 +1,5 @@
 #include "DatatypeBindings.hpp"
 #include "depthai/beta/datatype/FastSAMParserConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_beta_fastsamparserconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;

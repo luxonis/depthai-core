@@ -24,7 +24,7 @@ class PointCloud : public ::dai::node::PointCloud {
         return true;  // Runs as a firmware thread (ARM CPU)
     }
 
-   protected:  // createGpuBackend: null when there is no usable GPU; the node then computes on the CPU
+   protected:
     std::shared_ptr<node::internal::PointCloudGpuBackend> createGpuBackend(uint32_t gpuDevice, std::shared_ptr<spdlog::logger> logger) override {
         return createOpenClPointCloudBackend(gpuDevice, logger);
     }

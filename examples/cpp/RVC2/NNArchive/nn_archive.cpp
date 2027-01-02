@@ -7,7 +7,6 @@
 #include <vector>
 
 #include "depthai/depthai.hpp"
-#include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
 
 // Global flag for graceful shutdown
 std::atomic<bool> quitEvent(false);
@@ -42,7 +41,8 @@ void displayFrame(const std::string& name, cv::Mat& frame, const std::vector<dai
         auto normBbox = frameNorm(frame, bbox);
 
         // Draw label
-        cv::putText(frame, labelMap[detection.label], cv::Point(normBbox[0] + 10, normBbox[1] + 20), cv::FONT_HERSHEY_TRIPLEX, 0.5, textColor);
+        const std::string label = detection.label < labelMap.size() ? labelMap[detection.label] : std::to_string(detection.label);
+        cv::putText(frame, label, cv::Point(normBbox[0] + 10, normBbox[1] + 20), cv::FONT_HERSHEY_TRIPLEX, 0.5, textColor);
 
         // Draw confidence
         cv::putText(frame,
@@ -79,9 +79,6 @@ int main() {
 
         // Load NN archive
         dai::NNArchive nnArchive(archivePath);
-        auto config = nnArchive.getConfig<dai::nn_archive::v1::Config>();
-        int h = config.model.inputs[0].shape[2];
-        int w = config.model.inputs[0].shape[3];
 
         // Create detection network
         auto detectionNetwork = pipeline.create<dai::node::DetectionNetwork>();
@@ -94,7 +91,7 @@ int main() {
         auto qDet = detectionNetwork->out.createOutputQueue();
 
         // Get label map
-        auto labelMap = detectionNetwork->getClasses().value();
+        auto labelMap = detectionNetwork->getClasses().value_or(std::vector<std::string>{});
 
         // Start pipeline
         pipeline.start();

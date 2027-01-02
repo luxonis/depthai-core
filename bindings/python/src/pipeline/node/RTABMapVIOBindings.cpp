@@ -1,11 +1,6 @@
-#include <pybind11/eval.h>
-
 #include "Common.hpp"
-#include "NodeBindings.hpp"
 #include "depthai/pipeline/ThreadedHostNode.hpp"
 #include "depthai/rtabmap/RTABMapVIO.hpp"
-
-extern py::handle daiNodeModule;
 
 void bind_rtabmapvionode(pybind11::module& m, void* pCallstack) {
     using namespace dai;
@@ -18,10 +13,8 @@ void bind_rtabmapvionode(pybind11::module& m, void* pCallstack) {
     callstack->pop();
     cb(m, pCallstack);
 
-    rtabmapVIONode.def_property_readonly(
-                      "rect", [](RTABMapVIO& node) { return &node.rect; }, py::return_value_policy::reference_internal)
-        .def_property_readonly(
-            "depth", [](RTABMapVIO& node) { return &node.depth; }, py::return_value_policy::reference_internal)
+    rtabmapVIONode.def_property_readonly("rect", [](RTABMapVIO& node) { return &node.rect; })
+        .def_property_readonly("depth", [](RTABMapVIO& node) { return &node.depth; })
         .def_readonly("imu", &RTABMapVIO::imu, DOC(dai, node, RTABMapVIO, imu))
         .def_readonly("features", &RTABMapVIO::features, DOC(dai, node, RTABMapVIO, features))
         .def_readonly("transform", &RTABMapVIO::transform, DOC(dai, node, RTABMapVIO, transform))

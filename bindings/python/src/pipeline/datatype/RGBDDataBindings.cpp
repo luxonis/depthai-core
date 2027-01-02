@@ -1,12 +1,6 @@
 
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
-
-#include <memory>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/RGBDData.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_rgbddata(pybind11::module& m, void* pCallstack) {
     using namespace dai;

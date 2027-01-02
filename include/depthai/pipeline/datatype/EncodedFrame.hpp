@@ -18,10 +18,10 @@ class EncodedFrame : public Buffer, public ProtoSerializable {
     using Fsync = ImgFrame::Fsync;
 
     CameraSettings cam;
-    uint32_t instanceNum = 0;  // Which source created this frame (color, mono, ...)
+    uint32_t instanceNum = 0;
 
-    unsigned int width;   // width in pixels
-    unsigned int height;  // height in pixels
+    unsigned int width;
+    unsigned int height;
 
     uint32_t quality;
     uint32_t bitrate;
@@ -202,23 +202,8 @@ class EncodedFrame : public Buffer, public ProtoSerializable {
     }
 
 #ifdef DEPTHAI_ENABLE_PROTOBUF
-    /**
-     * Serialize message to proto buffer
-     *
-     * @returns serialized message
-     */
     std::vector<std::uint8_t> serializeProto(bool metadataOnly = false) const override;
-
-    /**
-     * @brief Set from a deserialized protobuf message of this object
-     */
     void deserializeProto(const std::vector<std::uint8_t>& bytes) override;
-
-    /**
-     * Serialize schema to proto buffer
-     *
-     * @returns serialized schema
-     */
     ProtoSerializable::SchemaPair serializeSchema() const override;
 #endif
 

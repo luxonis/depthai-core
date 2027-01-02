@@ -90,12 +90,9 @@ int main() {
             int x2 = static_cast<int>(roi.bottomRight().x);
             int y2 = static_cast<int>(roi.bottomRight().y);
 
-            std::string label;
-            try {
-                label = spatialDetectionNetwork->getClasses().value()[t.label];
-            } catch(...) {
-                label = std::to_string(t.label);
-            }
+            std::string label = std::to_string(t.label);
+            const auto classes = spatialDetectionNetwork->getClasses();
+            if(classes && t.label >= 0 && static_cast<size_t>(t.label) < classes->size()) label = (*classes)[t.label];
 
             cv::putText(frame, label, cv::Point(x1 + 10, y1 + 20), cv::FONT_HERSHEY_TRIPLEX, 0.5, color);
             cv::putText(frame, "ID: " + std::to_string(t.id), cv::Point(x1 + 10, y1 + 35), cv::FONT_HERSHEY_TRIPLEX, 0.5, color);

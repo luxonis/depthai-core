@@ -11,12 +11,11 @@
 #include <utility>
 #include <vector>
 
+#include "beta/node/ResolveNNArchive.hpp"
 #include "beta/utilities/Classification/ClassificationUtils.hpp"
 #include "beta/utilities/Detection/DetectionUtils.hpp"
 #include "beta/utilities/RFDETR/RFDETRUtils.hpp"
-#include "depthai/common/ModelType.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "utility/ErrorMacros.hpp"
 
@@ -34,39 +33,8 @@ RFDETRParser::Properties& RFDETRParser::getProperties() {
     return properties;
 }
 
-NNArchive RFDETRParser::createNNArchive(NNModelDescription& modelDesc) {
-    if(modelDesc.platform.empty()) {
-        auto device = getParentPipeline().getDefaultDevice();
-        DAI_CHECK(device != nullptr, "Device is not set. Specify the platform in the NNModelDescription when building without a device.");
-        modelDesc.platform = device->getPlatformAsString();
-    }
-    auto path = getModelFromZoo(modelDesc);
-    auto modelType = model::readModelType(path);
-    DAI_CHECK(modelType == model::ModelType::NNARCHIVE, "Model from zoo must be an NNArchive to use the build function");
-    auto nnArchive = NNArchive(path);
-    return nnArchive;
-}
-
-NNArchive RFDETRParser::decodeModel(const Model& model) {
-    std::optional<NNArchive> nnArchive;
-
-    if(const auto* s = std::get_if<std::string>(&model)) {
-        NNModelDescription description;
-        description.model = *s;
-        nnArchive = createNNArchive(description);
-    } else if(const auto* desc = std::get_if<NNModelDescription>(&model)) {
-        NNModelDescription tmpDesc = *desc;
-        nnArchive = createNNArchive(tmpDesc);
-    } else if(const auto* archive = std::get_if<NNArchive>(&model)) {
-        nnArchive = *archive;
-    }
-
-    DAI_CHECK_V(nnArchive.has_value(), "Unsupported model type passed to RFDETRParser::build");
-    return *nnArchive;
-}
-
 std::shared_ptr<RFDETRParser> RFDETRParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = decodeModel(model);
+    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<RFDETRParser>(shared_from_this());
@@ -141,7 +109,7 @@ void RFDETRParser::setConfig(const dai::nn_archive::v1::Head& head) {
         setMaskConfidence(maskConfJson.get<float>());
     }
 
-    const std::vector<std::string> headOutputs = head.outputs.value_or(std::vector<std::string>{});  // Positional: boxes, class logits, optional mask logits
+    const std::vector<std::string> headOutputs = head.outputs.value_or(std::vector<std::string>{});
     DAI_CHECK_V(headOutputs.empty() || headOutputs.size() == 2 || headOutputs.size() == 3,
                 "RFDETRParser expects 2 outputs for detection or 3 outputs for segmentation, got {} outputs: [{}].",
                 headOutputs.size(),
@@ -280,8 +248,9 @@ void RFDETRParser::run() {
                                                                          detections.segmentationMask,
                                                                          detections.maskWidth,
                                                                          detections.maskHeight);
-        if(nnData->transformation.has_value()) {
-            utilities::DetectionUtils::setTransformationAndBounds(*message, *nnData->transformation);
+        const auto& transformation = nnData->transformation;
+        if(transformation.has_value()) {
+            utilities::DetectionUtils::setTransformationAndBounds(*message, *transformation);
         }
         message->setBufferMetadataFrom(nnData);
 

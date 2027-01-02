@@ -64,8 +64,8 @@ jobs:
         GITHUB_REF="$CHECK_GITHUB_REF"
 
         SHOULD_RUN="true"
-        WHEEL_PYTHON_VERSIONS='["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15", "3.15t"]'
-        WHEEL_PYTHON_SETS='["cp39-cp39", "cp310-cp310", "cp311-cp311", "cp312-cp312", "cp313-cp313", "cp314-cp314", "cp315-cp315", "cp315-cp315t"]'
+        WHEEL_PYTHON_VERSIONS='["3.9", "3.10", "3.11", "3.12", "3.15t"]'
+        WHEEL_PYTHON_SETS='["cp39-cp39", "cp310-cp310", "cp311-cp311", "cp312-cp312", "cp315-cp315t"]'
         # macOS 14 runners retired on 2026-11-02. Feature branches and PRs use arm64 macOS 15.
         WHEEL_MACOS_RUNNERS='["macos-15"]'
 
@@ -75,18 +75,20 @@ jobs:
         fi
 
         if [[ "$EVENT_NAME" == "pull_request" ]]; then
-          WHEEL_PYTHON_VERSIONS='["3.14"]'
-          WHEEL_PYTHON_SETS='["cp314-cp314"]'
+          WHEEL_PYTHON_VERSIONS='["3.12"]'
+          WHEEL_PYTHON_SETS='["cp312-cp312"]'
           # PR tests require adding testable or explicitly rerunning the workflow.
           if [[ "$GITHUB_RUN_ATTEMPT" -eq 1 && "$CHECK_TEST_REQUESTED" != "true" ]]; then
             SHOULD_RUN="false"
           fi
         fi
 
-        echo "should_run=$SHOULD_RUN" >> "$GITHUB_OUTPUT"
-        echo "wheel_python_versions=$WHEEL_PYTHON_VERSIONS" >> "$GITHUB_OUTPUT"
-        echo "wheel_python_sets=$WHEEL_PYTHON_SETS" >> "$GITHUB_OUTPUT"
-        echo "wheel_macos_runners=$WHEEL_MACOS_RUNNERS" >> "$GITHUB_OUTPUT"
+        {
+          echo "should_run=$SHOULD_RUN"
+          echo "wheel_python_versions=$WHEEL_PYTHON_VERSIONS"
+          echo "wheel_python_sets=$WHEEL_PYTHON_SETS"
+          echo "wheel_macos_runners=$WHEEL_MACOS_RUNNERS"
+        } >> "$GITHUB_OUTPUT"
 
     - uses: actions/checkout@v7
       with:
@@ -181,8 +183,14 @@ jobs:
     needs: [build-docstrings, rvc4-fwp]
     strategy:
       matrix:
-        # os: [ubuntu-24.04, windows-2025, macos-15]
-        os: [ubuntu-24.04] # TODO(Morato) - re-enable windows & macos
+        # TODO(Morato) - re-enable windows & macos
+        include:
+          - os: ubuntu-24.04
+            python-version: "3.10"
+            stable-abi: "OFF"
+          - os: ubuntu-24.04
+            python-version: "3.12"
+            stable-abi: "ON"
     runs-on: ${{ matrix.os }}
     steps:
       - name: Setup cmake
@@ -200,17 +208,19 @@ jobs:
         with:
           family: py-pytest
 
+      - uses: ./.github/actions/rust-cache
+
       - uses: actions/download-artifact@v8
         with:
           name: 'docstrings'
           path: bindings/python/docstrings
       - name: Specify docstring to use while building the wheel
-        run: echo "DEPTHAI_PYTHON_DOCSTRINGS_INPUT=$PWD/bindings/python/docstrings/depthai_python_docstring.hpp" >> $GITHUB_ENV
+        run: echo "DEPTHAI_PYTHON_DOCSTRINGS_INPUT=$PWD/bindings/python/docstrings/depthai_python_docstring.hpp" >> "$GITHUB_ENV"
 
-      - name: Set up Python 3.10
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v7
         with:
-          python-version: "3.10"
+          python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies (Ubuntu)
         if: matrix.os == 'ubuntu-24.04'
@@ -244,7 +254,8 @@ jobs:
             -DDEPTHAI_BUILD_PYTHON=ON \
             -D CMAKE_BUILD_TYPE=Release \
             -D VCPKG_OVERLAY_TRIPLETS="$PWD/cmake/triplets/release" \
-            -D DEPTHAI_PYTHON_DOCSTRINGS_INPUT=$PWD/bindings/python/docstrings/depthai_python_docstring.hpp \
+            -D DEPTHAI_PYTHON_DOCSTRINGS_INPUT="$PWD/bindings/python/docstrings/depthai_python_docstring.hpp" \
+            -D DEPTHAI_PYTHON_STABLE_ABI=${{ matrix.stable-abi }} \
             -D DEPTHAI_PYTHON_ENABLE_TESTS=ON
       - name: Save vcpkg binary cache
         uses: ./.github/actions/vcpkg-cache/save
@@ -341,6 +352,8 @@ jobs:
         with:
           family: wheel
           artifact: vcpkg-ports-wheel
+
+      - uses: ./.github/actions/rust-cache
 
       - uses: actions/download-artifact@v8
         with:
@@ -490,12 +503,14 @@ jobs:
           family: wheel-${{ matrix.os }}
           artifact: vcpkg-ports-wheel-${{ matrix.os }}
 
+      - uses: ./.github/actions/rust-cache
+
       - uses: actions/download-artifact@v8
         with:
           name: 'docstrings'
           path: bindings/python/docstrings
       - name: Specify docstring to use while building the wheel
-        run: echo "DEPTHAI_PYTHON_DOCSTRINGS_INPUT=$PWD/bindings/python/docstrings/depthai_python_docstring.hpp" >> $GITHUB_ENV
+        run: echo "DEPTHAI_PYTHON_DOCSTRINGS_INPUT=$PWD/bindings/python/docstrings/depthai_python_docstring.hpp" >> "$GITHUB_ENV"
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v7
@@ -503,7 +518,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Append build hash if not a tagged commit
         if: startsWith(github.ref, 'refs/tags/v') != true
-        run: echo "BUILD_COMMIT_HASH=${{github.sha}}" >> $GITHUB_ENV
+        run: echo "BUILD_COMMIT_HASH=${{github.sha}}" >> "$GITHUB_ENV"
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -525,7 +540,7 @@ jobs:
         if: failure()    # Only run this if the build step fails
         run: cd bindings/python && bash ./ci/show_vcpkg_logs.sh
       - name: Auditing wheels
-        run: cd bindings/python && ci/repair-whl-macos.sh `pwd`/wheelhouse/* `pwd`/wheelhouse/audited
+        run: cd bindings/python && ci/repair-whl-macos.sh "$PWD"/wheelhouse/* "$PWD/wheelhouse/audited"
       - name: Verify repaired wheel license files
         shell: bash
         run: python scripts/verify_license_artifact.py wheel bindings/python/wheelhouse/audited/*.whl
@@ -577,7 +592,7 @@ jobs:
           path: bindings/python/wheelhouse/audited/*
       - name: Append build hash if not a tagged commit
         if: startsWith(github.ref, 'refs/tags/v') != true
-        run: echo "BUILD_COMMIT_HASH=${{github.sha}}" >> $GITHUB_ENV
+        run: echo "BUILD_COMMIT_HASH=${{github.sha}}" >> "$GITHUB_ENV"
       - name: Install combined wheel and run a smoke-test
         if: startsWith(github.ref, 'refs/tags/v') != true
         run: |
@@ -592,7 +607,7 @@ jobs:
 
           # Install wheel
           python -m pip install -U pip
-          python -m pip install --force-reinstall $wheel
+          python -m pip install --force-reinstall "$wheel"
 
           EXPECTED_VERSION="$ver" python bindings/python/ci/smoke_depthai.py
 
@@ -663,6 +678,7 @@ jobs:
         with:
           family: wheel-manylinux-x86_64
           artifact: vcpkg-ports-wheel-manylinux-x86_64
+      - uses: ./.github/actions/rust-cache
       - name: Installing libusb1-devel dependency
         run: yum install -y libusb1-devel perl-core curl zip unzip tar ninja-build  zlib-devel curl-devel xcb-util-renderutil-devel xcb-util-devel xcb-util-image-devel xcb-util-keysyms-devel xcb-util-wm-devel mesa-libGL-devel libxkbcommon-devel libxkbcommon-x11-devel libXi-devel libXrandr-devel libXtst-devel libudev-devel lapack-devel nasm libtool autoconf automake
       - name: Create folder structure
@@ -673,11 +689,11 @@ jobs:
           name: 'docstrings'
           path: bindings/python/docstrings
       - name: Specify docstring to use while building the wheel
-        run: echo "DEPTHAI_PYTHON_DOCSTRINGS_INPUT=$PWD/bindings/python/docstrings/depthai_python_docstring.hpp" >> $GITHUB_ENV
+        run: echo "DEPTHAI_PYTHON_DOCSTRINGS_INPUT=$PWD/bindings/python/docstrings/depthai_python_docstring.hpp" >> "$GITHUB_ENV"
 
       - name: Append build hash if not a tagged commit
         if: startsWith(github.ref, 'refs/tags/v') != true
-        run: echo "BUILD_COMMIT_HASH=${{github.sha}}" >> $GITHUB_ENV
+        run: echo "BUILD_COMMIT_HASH=${{github.sha}}" >> "$GITHUB_ENV"
 
       - name: Building source distribution
         run: |
@@ -700,7 +716,7 @@ jobs:
         run: cd bindings/python && bash ./ci/show_vcpkg_logs.sh
 
       - name: Audit wheels
-        run: cd bindings/python && for whl in wheelhouse/*.whl; do auditwheel repair "$whl" --plat $PLAT --strip -w wheelhouse/audited/; done
+        run: cd bindings/python && for whl in wheelhouse/*.whl; do auditwheel repair "$whl" --plat "$PLAT" --strip -w wheelhouse/audited/; done
       - name: Verify repaired wheel license files
         run: /opt/python/${{ matrix.python-set }}/bin/python scripts/verify_license_artifact.py wheel bindings/python/wheelhouse/audited/*.whl
       - name: Archive wheel artifacts
@@ -739,27 +755,28 @@ jobs:
           path: bindings/python/wheelhouse/audited/*
       - name: Append build hash if not a tagged commit
         if: startsWith(github.ref, 'refs/tags/v') != true
-        run: echo "BUILD_COMMIT_HASH=${{github.sha}}" >> $GITHUB_ENV
+        run: echo "BUILD_COMMIT_HASH=${{github.sha}}" >> "$GITHUB_ENV"
       - name: Install combined wheel and run a smoke-test
         if: startsWith(github.ref, 'refs/tags/v') != true
         run: |
           set -euo pipefail
 
-          PYBIN="/opt/python/cp314-cp314/bin/python"
-
-          # Resolve the exact dev version (includes commit hash)
-          ver=$("$PYBIN" -c "import os,sys,pathlib; sys.path.insert(0, str(pathlib.Path('bindings/python').resolve())); import find_version as v; print(v.get_package_dev_version(os.environ['BUILD_COMMIT_HASH']))")
-          echo "Installing depthai==$ver using $($PYBIN -V)"
-
           # Get the name of the one file in bindings/python/wheelhouse/audited
           wheel=$(ls bindings/python/wheelhouse/audited/*.whl)
 
-          "$PYBIN" -m ensurepip --upgrade || true
-          "$PYBIN" -m pip install -U pip
-          "$PYBIN" -m pip install --force-reinstall $wheel
+          for PYSET in cp312-cp312 cp313-cp313 cp314-cp314 cp315-cp315; do
+            PYBIN="/opt/python/${PYSET}/bin/python"
+            [[ -x "$PYBIN" ]] || continue
 
-          # Smoke test: fail hard on any exception or version mismatch
-          EXPECTED_VERSION="$ver" "$PYBIN" bindings/python/ci/smoke_depthai.py
+            ver=$("$PYBIN" -c "import os,sys,pathlib; sys.path.insert(0, str(pathlib.Path('bindings/python').resolve())); import find_version as v; print(v.get_package_dev_version(os.environ['BUILD_COMMIT_HASH']))")
+            echo "Installing depthai==$ver using $($PYBIN -V)"
+
+            "$PYBIN" -m ensurepip --upgrade || true
+            "$PYBIN" -m pip install -U pip
+            "$PYBIN" -m pip install --force-reinstall "$wheel"
+
+            EXPECTED_VERSION="$ver" "$PYBIN" bindings/python/ci/smoke_depthai.py
+          done
 
   # The vcpkg ports of build-linux-arm64 (see vcpkg-configure-windows-x86_64).
   vcpkg-configure-linux-arm64:
@@ -832,6 +849,7 @@ jobs:
         with:
           family: wheel-manylinux-arm64
           artifact: vcpkg-ports-wheel-manylinux-arm64
+      - uses: ./.github/actions/rust-cache
       - name: Installing libusb1-devel dependency
         run: yum install -y libusb1-devel perl-core curl zip unzip tar zlib-devel curl-devel libxcb-devel xcb-util-renderutil-devel xcb-util-devel xcb-util-image-devel xcb-util-keysyms-devel xcb-util-wm-devel mesa-libGL-devel libxkbcommon-devel libxkbcommon-x11-devel libXi-devel libXrandr-devel libXtst-devel libudev-devel lapack-devel nasm libtool autoconf automake libX11-devel pkgconfig 
       - name: Setup ninja required for arm64 builds
@@ -849,11 +867,11 @@ jobs:
           name: 'docstrings'
           path: bindings/python/docstrings
       - name: Specify docstring to use while building the wheel
-        run: echo "DEPTHAI_PYTHON_DOCSTRINGS_INPUT=$PWD/bindings/python/docstrings/depthai_python_docstring.hpp" >> $GITHUB_ENV
+        run: echo "DEPTHAI_PYTHON_DOCSTRINGS_INPUT=$PWD/bindings/python/docstrings/depthai_python_docstring.hpp" >> "$GITHUB_ENV"
 
       - name: Append build hash if not a tagged commit
         if: startsWith(github.ref, 'refs/tags/v') != true
-        run: echo "BUILD_COMMIT_HASH=${{github.sha}}" >> $GITHUB_ENV
+        run: echo "BUILD_COMMIT_HASH=${{github.sha}}" >> "$GITHUB_ENV"
       - name: Building wheels
         run: |
           cd bindings/python && for PYBIN in /opt/python/${{ matrix.python-set }}/bin; do "${PYBIN}/pip" wheel . -w ./wheelhouse/ --no-deps --verbose; done
@@ -870,7 +888,7 @@ jobs:
         run: cd bindings/python && bash ./ci/show_vcpkg_logs.sh
 
       - name: Auditing wheels
-        run: cd bindings/python && for whl in wheelhouse/*.whl; do auditwheel repair "$whl" --plat $PLAT --strip -w wheelhouse/audited/; done
+        run: cd bindings/python && for whl in wheelhouse/*.whl; do auditwheel repair "$whl" --plat "$PLAT" --strip -w wheelhouse/audited/; done
       - name: Verify repaired wheel license files
         run: /opt/python/${{ matrix.python-set }}/bin/python scripts/verify_license_artifact.py wheel bindings/python/wheelhouse/audited/*.whl
       - name: Archive wheel artifacts
@@ -910,27 +928,28 @@ jobs:
           path: bindings/python/wheelhouse/audited/*
       - name: Append build hash if not a tagged commit
         if: startsWith(github.ref, 'refs/tags/v') != true
-        run: echo "BUILD_COMMIT_HASH=${{github.sha}}" >> $GITHUB_ENV
+        run: echo "BUILD_COMMIT_HASH=${{github.sha}}" >> "$GITHUB_ENV"
       - name: Install combined wheel and run a smoke-test
         if: startsWith(github.ref, 'refs/tags/v') != true
         run: |
           set -euo pipefail
 
-          PYBIN="/opt/python/cp314-cp314/bin/python"
-
-          # Resolve the exact dev version (includes commit hash)
-          ver=$("$PYBIN" -c "import os,sys,pathlib; sys.path.insert(0, str(pathlib.Path('bindings/python').resolve())); import find_version as v; print(v.get_package_dev_version(os.environ['BUILD_COMMIT_HASH']))")
-          echo "Installing depthai==$ver using $($PYBIN -V)"
-
           # Get the name of the one file in bindings/python/wheelhouse/audited
           wheel=$(ls bindings/python/wheelhouse/audited/*.whl)
 
-          # Install combined wheel
-          "$PYBIN" -m ensurepip --upgrade || true
-          "$PYBIN" -m pip install -U pip
-          "$PYBIN" -m pip install --force-reinstall $wheel
+          for PYSET in cp312-cp312 cp313-cp313 cp314-cp314 cp315-cp315; do
+            PYBIN="/opt/python/${PYSET}/bin/python"
+            [[ -x "$PYBIN" ]] || continue
 
-          EXPECTED_VERSION="$ver" "$PYBIN" bindings/python/ci/smoke_depthai.py
+            ver=$("$PYBIN" -c "import os,sys,pathlib; sys.path.insert(0, str(pathlib.Path('bindings/python').resolve())); import find_version as v; print(v.get_package_dev_version(os.environ['BUILD_COMMIT_HASH']))")
+            echo "Installing depthai==$ver using $($PYBIN -V)"
+
+            "$PYBIN" -m ensurepip --upgrade || true
+            "$PYBIN" -m pip install -U pip
+            "$PYBIN" -m pip install --force-reinstall "$wheel"
+
+            EXPECTED_VERSION="$ver" "$PYBIN" bindings/python/ci/smoke_depthai.py
+          done
 
   combine-windows-x86_64-wheels:
     needs: build-windows-x86_64
@@ -1006,7 +1025,7 @@ jobs:
           printf '%s\n' \
             '**Python tests have not run.**' '' \
             "[Open this workflow run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) and select **Re-run all jobs**." '' \
-            'Alternatively, add the `testable` label to the PR to start the C++, Python, and HIL suites.' >> "$GITHUB_STEP_SUMMARY"
+            "Alternatively, add the \`testable\` label to the PR to start the C++, Python, and HIL suites." >> "$GITHUB_STEP_SUMMARY"
           exit 0
         fi
         if [[ "$RESULTS" == *failure* || "$RESULTS" == *cancelled* || "$RESULTS" == *skipped* ]]; then
@@ -1048,20 +1067,25 @@ jobs:
         env:
           SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
           SLACK_BOT_CHANNEL_ID: ${{ secrets.SLACK_BOT_CHANNEL_ID }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          REF_NAME: ${{ github.ref_name }}
+          REF: ${{ github.ref }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
           # Branch or tag name
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            BRANCH="${{ github.head_ref }}"
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            BRANCH="$HEAD_REF"
           else
-            BRANCH="${{ github.ref_name }}"
+            BRANCH="$REF_NAME"
           fi
 
           # Determine the version and the install command
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+          if [[ "$REF" == refs/tags/v* ]]; then
             VERSION=$(cd bindings/python && python -c "import find_version as v; print(v.get_package_version())")
             INSTALL_COMMAND="\`python3 -m pip install depthai==$VERSION\`"
           else
-            VERSION=$(cd bindings/python && python -c "import find_version as v; print(v.get_package_dev_version('${{github.sha}}'))")
+            VERSION=$(cd bindings/python && python -c "import os, find_version as v; print(v.get_package_dev_version(os.environ['COMMIT_SHA']))")
             INSTALL_COMMAND="\`python3 -m pip install --extra-index-url https://artifacts.luxonis.com/artifactory/luxonis-python-snapshot-local/ depthai==$VERSION\`"
           fi
 
@@ -1096,7 +1120,9 @@ jobs:
         python-version: '3.12'
 
     - name: Check if version matches
-      run: cd bindings/python && python -c 'import find_version as v; exit(0) if "${{ github.ref_name }}" == f"v{v.get_package_version()}" else exit(1)'
+      env:
+        REF_NAME: ${{ github.ref_name }}
+      run: cd bindings/python && python -c 'import os, find_version as v; exit(0) if os.environ["REF_NAME"] == f"v{v.get_package_version()}" else exit(1)'
 
   # Deploy to PyPI and Artifact Keeper. Only when a commit is tagged
   deploy:

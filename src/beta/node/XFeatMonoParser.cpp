@@ -6,10 +6,9 @@
 #include <string>
 #include <utility>
 
+#include "beta/node/ResolveNNArchive.hpp"
 #include "beta/utilities/XFeat/XFeatUtils.hpp"
-#include "depthai/common/ModelType.hpp"
 #include "depthai/nn_archive/NNArchiveVersionedConfig.hpp"
-#include "depthai/pipeline/Pipeline.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "utility/ErrorMacros.hpp"
 
@@ -27,39 +26,14 @@ XFeatMonoParser::Properties& XFeatMonoParser::getProperties() {
     return properties;
 }
 
-NNArchive XFeatMonoParser::createNNArchive(NNModelDescription& modelDesc) {
-    if(modelDesc.platform.empty()) {
-        auto device = getParentPipeline().getDefaultDevice();
-        DAI_CHECK(device != nullptr, "Device is not set. Specify the platform in the NNModelDescription when building without a device.");
-        modelDesc.platform = device->getPlatformAsString();
-    }
-    auto path = getModelFromZoo(modelDesc);
-    auto modelType = model::readModelType(path);
-    DAI_CHECK(modelType == model::ModelType::NNARCHIVE, "Model from zoo must be an NNArchive to use the build function");
-    auto nnArchive = NNArchive(path);
-    return nnArchive;
-}
-
-NNArchive XFeatMonoParser::decodeModel(const Model& model) {
-    std::optional<NNArchive> nnArchive;
-
-    if(const auto* s = std::get_if<std::string>(&model)) {
-        NNModelDescription description;
-        description.model = *s;
-        nnArchive = createNNArchive(description);
-    } else if(const auto* desc = std::get_if<NNModelDescription>(&model)) {
-        NNModelDescription tmpDesc = *desc;
-        nnArchive = createNNArchive(tmpDesc);
-    } else if(const auto* archive = std::get_if<NNArchive>(&model)) {
-        nnArchive = *archive;
-    }
-
-    DAI_CHECK_V(nnArchive.has_value(), "Unsupported model type passed to XFeatMonoParser::build");
-    return *nnArchive;
+void XFeatMonoParser::buildStage1() {
+    BetaNode::buildStage1();
+    DAI_CHECK(runOnHost() || !trigger.load(),
+              "XFeatMonoParser::setTrigger() requires the parser to run on the host; on RVC4 call setRunOnHost(true) before starting the pipeline.");
 }
 
 std::shared_ptr<XFeatMonoParser> XFeatMonoParser::build(Node::Output& nnInput, const Model& model) {
-    auto nnArchive = decodeModel(model);
+    auto nnArchive = detail::resolveNNArchive(*this, model, NAME);
     setConfig(nnArchive.getVersionedConfig());
     nnInput.link(input);
     return std::static_pointer_cast<XFeatMonoParser>(shared_from_this());
@@ -108,7 +82,7 @@ void XFeatMonoParser::setConfig(const dai::nn_archive::v1::Head& head) {
     DAI_CHECK_V(head.parser == NAME, "The provided head is not an XFeatMonoParser head, got '{}'.", head.parser);
 
     const std::size_t numOutputs = head.outputs.has_value() ? head.outputs->size() : 0;
-    DAI_CHECK_V(numOutputs == 3, "Only three output layers supported for XFeat, got {} layers.", numOutputs);
+    DAI_CHECK_V(head.outputs.has_value() && numOutputs == 3, "Only three output layers supported for XFeat, got {} layers.", numOutputs);
     for(const auto& layer : *head.outputs) {
         if(layer.find("feats") != std::string::npos) {
             setOutputLayerFeats(layer);
@@ -183,6 +157,8 @@ int XFeatMonoParser::getMaxKeypoints() const {
 }
 
 void XFeatMonoParser::setTrigger() {
+    DAI_CHECK(runOnHost() || !getParentPipeline().isBuilt(),
+              "XFeatMonoParser::setTrigger() requires the parser to run on the host; on RVC4 call setRunOnHost(true) before starting the pipeline.");
     trigger = true;
 }
 

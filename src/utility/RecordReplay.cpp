@@ -31,7 +31,6 @@ void fdSetInternal(google::protobuf::FileDescriptorSet& fd_set, std::unordered_s
 }
 
 std::string fdSet(const google::protobuf::Descriptor* d) {
-    std::string res;
     std::unordered_set<std::string> files;
     google::protobuf::FileDescriptorSet fd_set;
     fdSetInternal(fd_set, files, d->file());
@@ -263,7 +262,7 @@ bool checkRecordConfig(std::filesystem::path& recordPath, RecordConfig& config) 
     return true;
 }
 
-#ifndef DEPTHAI_HAVE_OPENCV_SUPPORT
+#ifdef DEPTHAI_CORE_RECORD_SUPPORT
 std::tuple<size_t, size_t, double> getVideoSize(const std::string& filePath) {
     (void)filePath;
     throw std::runtime_error("OpenCV is required to get video size");

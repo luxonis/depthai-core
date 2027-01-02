@@ -87,7 +87,7 @@ std::shared_ptr<GateControl> Gate::sendMessages(int numMessages, int fps) {
 }
 
 std::shared_ptr<GateControl> Gate::waitForCommand() {
-    return inputControl.get<GateControl>();  // Blocking wait
+    return inputControl.get<GateControl>();
 }
 
 void Gate::run() {

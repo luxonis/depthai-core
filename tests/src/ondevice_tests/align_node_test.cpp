@@ -274,11 +274,10 @@ shared_ptr<dai::Tracklets> createSampleMessage<dai::Tracklets>(const dai::ImgTra
 
 vector<uint8_t> makeYuvFrameData(size_t width, size_t height, uint8_t seed) {
     vector<uint8_t> data = makeFrameData(width, height, seed);
-    data.resize(width * height * 3 / 2, 128);  // neutral chroma
+    data.resize(width * height * 3 / 2, 128);
     return data;
 }
 
-// A YUV frame with an optional padded frame buffer layout, the way a camera delivers it.
 shared_ptr<dai::ImgFrame> createYuvSampleMessage(
     const dai::ImgTransformation& transform, dai::ImgFrame::Type type, int64_t sequenceNum, size_t stride = 0, size_t planeHeight = 0) {
     auto msg = make_shared<dai::ImgFrame>();
@@ -418,7 +417,6 @@ const uint16_t* depthRow(const dai::ImgFrame& frame, size_t row) {
     return reinterpret_cast<const uint16_t*>(frame.getData().data()) + row * frame.getWidth();
 }
 
-// Custom transformable message, mirroring what Python users implement by subclassing dai.TransformableBuffer.
 class TestLineMessage : public dai::TransformableBuffer {
    public:
     dai::Point2f startPoint;
@@ -464,9 +462,19 @@ void runCameraInputMetadataCase() {
     auto alignedQueue = align->outputAligned.createOutputQueue();
     auto passthroughQueue = align->passthroughInput.createOutputQueue();
 
+    shared_ptr<dai::MessageQueue> cameraAlignToQueue, cameraAlignedQueue;
+    if(is_same_v<AlignToT, dai::ImgDetections>) {
+        auto cameraAlign = pipeline.create<dai::node::Align>();
+        REQUIRE_FALSE(cameraAlign->runOnHost());
+        camera->requestOutput({640, 400}, nullopt, dai::ImgResizeMode::LETTERBOX, nullopt, false)->link(cameraAlign->input);
+        auto* cameraAlignTo = camera->requestOutput({1280, 720}, nullopt, dai::ImgResizeMode::STRETCH, nullopt, true);
+        cameraAlignTo->link(cameraAlign->inputAlignTo);
+        cameraAlignToQueue = cameraAlignTo->createOutputQueue();
+        cameraAlignedQueue = cameraAlign->outputAligned.createOutputQueue();
+    }
+
     pipeline.start();
 
-    // Build the alignTo transformation from a real camera frame, so its extrinsics resolve against the input.
     auto cameraFrame = cameraQueue->get<dai::ImgFrame>();
     REQUIRE(cameraFrame != nullptr);
     dai::ImgTransformation alignToTransform = cameraFrame->transformation;
@@ -489,22 +497,31 @@ void runCameraInputMetadataCase() {
     REQUIRE(passthrough->getData().size() == passthrough->getStride() * passthrough->getPlaneHeight() * 3 / 2);
     requireTransformEqual(cameraFrame->transformation, passthrough->transformation);
 
-    // The aligned frame follows the alignTo geometry and drops the distortion, being pixel data.
     REQUIRE(aligned->getWidth() == kTargetWidth);
     REQUIRE(aligned->getHeight() == kTargetHeight);
     REQUIRE(aligned->getData().size() == kTargetWidth * kTargetHeight * 3 / 2);
     requireTransformEqual(expectedAlignedTransform(alignToTransform), aligned->transformation);
 
-    // Both outputs describe the same input frame.
     REQUIRE(aligned->getSequenceNum() == passthrough->getSequenceNum());
     REQUIRE(aligned->getTimestamp() == passthrough->getTimestamp());
     REQUIRE(aligned->getInstanceNum() == passthrough->getInstanceNum());
+
+    if(cameraAlignedQueue != nullptr) {
+        auto alignToFrame = cameraAlignToQueue->get<dai::ImgFrame>();
+        REQUIRE(alignToFrame != nullptr);
+        for(int i = 0; i < 10; ++i) {
+            auto alignedToCamera = cameraAlignedQueue->get<dai::ImgFrame>();
+            REQUIRE(alignedToCamera != nullptr);
+            REQUIRE(alignedToCamera->getWidth() == alignToFrame->getWidth());
+            REQUIRE(alignedToCamera->getHeight() == alignToFrame->getHeight());
+            REQUIRE(alignedToCamera->transformation.getSize() == alignToFrame->transformation.getSize());
+        }
+    }
 
     pipeline.stop();
     pipeline.wait();
 }
 constexpr size_t kPixels = kSourceWidth * kSourceHeight;
-// Every color pixel carries its depth divided by 25, so an aligned color pixel tells which depth pixel it followed.
 constexpr uint16_t kColorScale = 25;
 
 void setCameraMetadata(dai::ImgFrame& frame, int64_t sequenceNum) {
@@ -523,7 +540,6 @@ void requireCameraMetadata(const dai::ImgFrame& expected, const dai::ImgFrame& a
     REQUIRE(actual.getCategory() == expected.getCategory());
 }
 
-// A "depth" frame with two depth levels and holes, and GRAY8, NV12 and RGB888p frames registered to it.
 shared_ptr<dai::MessageGroup> createDepthColorGroup(const dai::ImgTransformation& transform, size_t stripeWidth = 40) {
     auto depth = createUniformDepthFrame(transform, kDepthMillimeters, 11);
     auto* depthPixels = reinterpret_cast<uint16_t*>(depth->getData().data());
@@ -615,7 +631,6 @@ shared_ptr<dai::ImgFrame> withPaddedRaw8Rows(const dai::ImgFrame& tightGray, siz
     return frame;
 }
 
-// Share of the values that differ by more than the tolerance.
 template <typename Pixel>
 double mismatchShare(const dai::ImgFrame& first, const dai::ImgFrame& second, size_t count, int tolerance) {
     const auto firstData = first.getData();
@@ -711,6 +726,7 @@ TEST_CASE("Test Align keeps the alignTo distortion for detections without a segm
 TEST_CASE("Test Align generic path refreshes rectification metadata when ImgTransformation changes") {
     dai::Pipeline pipeline;
     auto align = pipeline.create<dai::node::Align>();
+    align->inputAlignTo.setWaitForMessage(true);
 
     auto inputQueue = align->input.createInputQueue();
     auto alignToQueue = align->inputAlignTo.createInputQueue();
@@ -882,6 +898,7 @@ TEST_CASE("Test Align rebuilds the frame buffer layout of 1.5 bytes per pixel fr
 TEST_CASE("Test Align resizes its buffers when the alignTo size or the input type changes") {
     dai::Pipeline pipeline;
     auto align = pipeline.create<dai::node::Align>();
+    align->inputAlignTo.setWaitForMessage(true);
 
     auto inputQueue = align->input.createInputQueue();
     auto alignToQueue = align->inputAlignTo.createInputQueue();
@@ -901,7 +918,6 @@ TEST_CASE("Test Align resizes its buffers when the alignTo size or the input typ
     auto first = sendPair(nv12Input(), kTargetWidth, kTargetHeight);
     REQUIRE(first->getData().size() == kTargetWidth * kTargetHeight * 3 / 2);
 
-    // Same frame type, larger alignTo. The rectification maps and every buffer follow the new size.
     auto second = sendPair(nv12Input(), kUpdatedTargetWidth, kUpdatedTargetHeight);
     REQUIRE(second->getWidth() == kUpdatedTargetWidth);
     REQUIRE(second->getHeight() == kUpdatedTargetHeight);
@@ -910,13 +926,11 @@ TEST_CASE("Test Align resizes its buffers when the alignTo size or the input typ
     REQUIRE(second->getData().size() == kUpdatedTargetWidth * kUpdatedTargetHeight * 3 / 2);
     REQUIRE_NOTHROW(second->getCvFrame());
 
-    // Same alignTo, an input type with a different byte size.
     auto third = sendPair(createSampleMessage<dai::ImgFrame>(inputTransform, 11), kUpdatedTargetWidth, kUpdatedTargetHeight);
     REQUIRE(third->getType() == dai::ImgFrame::Type::GRAY8);
     REQUIRE(third->getStride() == kUpdatedTargetWidth);
     REQUIRE(third->getData().size() == kUpdatedTargetWidth * kUpdatedTargetHeight);
 
-    // Back to the first alignTo size.
     auto fourth = sendPair(nv12Input(), kTargetWidth, kTargetHeight);
     REQUIRE(fourth->getData().size() == kTargetWidth * kTargetHeight * 3 / 2);
     REQUIRE_NOTHROW(fourth->getCvFrame());
@@ -928,7 +942,6 @@ TEST_CASE("Test Align resizes its buffers when the alignTo size or the input typ
 TEST_CASE("Test Align shifts RAW16 depth by disparity") {
     const auto inputTransform = makeTransformWithTranslation(75.0F);
     const auto alignToTransform = makeTransformWithTranslation(0.0F);
-    // Expected disparity = translationX * fx / depth = 75 * 150 / 1000 mm -> 11 pixels
     constexpr int kExpectedShift = 11;
 
     auto inputMsg = createUniformDepthFrame(inputTransform, kDepthMillimeters, 11);
@@ -1020,7 +1033,6 @@ TEST_CASE("Test Align warps the frames of a MessageGroup with its depth") {
             REQUIRE(output->getData().size() == input->getData().size());
         }
 
-        // The color frames go through the same maps and the same per-pixel shift as the depth frame.
         const auto followsDepth = [&](const uint8_t* color, int tolerance, bool coveredOnly) {
             for(size_t i = 0; i < kPixels; ++i) {
                 if(coveredOnly && alignedDepthPixels[i] == 0) continue;
@@ -1045,7 +1057,6 @@ TEST_CASE("Test Align warps the frames of a MessageGroup with its depth") {
             for(size_t y = 0; y < kSourceHeight / 2; ++y) {
                 for(size_t x = 0; x < kSourceWidth / 2; ++x) {
                     const uint16_t depthUnder = alignedDepthPixels[2 * y * kSourceWidth + 2 * x];
-                    // Only the per-pixel shift blanks the color where there is no depth.
                     if(depthUnder == 0 && staticDepthPlane != 0) continue;
                     const uint8_t expectedU = depthUnder == 0 ? 128 : static_cast<uint8_t>(depthUnder / kColorScale);
                     const uint8_t expectedV = depthUnder == 0 ? 128 : static_cast<uint8_t>(255 - expectedU);
@@ -1178,7 +1189,6 @@ TEST_CASE("Test Align gives a single image of a MessageGroup the same output as 
         return getRequiredMessage<dai::MessageGroup>(alignedQueue);
     };
 
-    // RAW8 keeps its stride on the way to Align: "raw8" has the stride of the depth frame, "raw8_padded" does not.
     auto several = createDepthColorGroup(inputTransform);
     auto raw8 = make_shared<dai::ImgFrame>(*several->get<dai::ImgFrame>("gray"));
     raw8->setType(dai::ImgFrame::Type::RAW8);

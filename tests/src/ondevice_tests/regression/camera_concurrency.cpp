@@ -1,5 +1,3 @@
-// This bug was detected and fixed in October 2024 on oak4-d:
-
 #include <catch2/catch_all.hpp>
 
 #include "depthai/depthai.hpp"

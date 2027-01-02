@@ -17,16 +17,24 @@ PARSER = Parser(Language(tree_sitter_cpp.language()))
 
 CPP_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp"}
 PYTHON_SUFFIXES = {".py"}
-SKIPPED_FOLDERS = {"3rdparty", "external", "examples", "test", "tests"}
+CMAKE_ENDINGS = ("CMakeLists.txt", ".cmake", ".cmake.in")
+SKIPPED_FOLDERS = {"3rdparty", "external"}
 SKIPPED_PREFIXES = (
+    "cmake/CMakeRC.cmake",
+    "cmake/ClangFormat.cmake",
+    "cmake/ports/",
+    "cmake/sanitizers/",
+    "cmake/vcpkg.cmake",
     "device/rvc4/src/vendor/",
     "generated/",
+    "shaders/bin2h.cmake",
     "shared/",
     "src/bspatch/",
+    "tests/include/subprocess/",
     "include/depthai/utility/span.hpp",
     "include/depthai/utility/spimpl.h",
 )
-UNCHECKED_KINDS = {"todo", "trailing"}
+UNCHECKED_KINDS = {"todo"}
 ALLOWED_KINDS = {"api doc", "directive", "legal", "namespace end"} | UNCHECKED_KINDS
 MESSAGES = {
     "comment": "comment not allowed",
@@ -79,11 +87,26 @@ DECLARATION_SCOPES = {
 DOC = re.compile(rb"^(///(?!/)|//!|/\*\*(?![*/])|/\*!)")
 TRAILING_DOC = re.compile(rb"^(///<|//!<|/\*\*<|/\*!<)")
 NAMESPACE_END = re.compile(rb"^//\s*namespace(\s+[\w:]+)?\s*$")
+CLOSING_BRACES = re.compile(rb"^\s*(\}[\s;]*)+$")
 DOXYGEN_GROUP = re.compile(r"^[@\\][{}]")
 LEGAL = re.compile(r"copyright|spdx-license-identifier|licensed under|license:", re.IGNORECASE)
-TODO = re.compile(r"\bTODO\b", re.IGNORECASE)
+TODO = re.compile(r"^TODO\b", re.IGNORECASE)
+TODO_CONTINUATION_HEADER = re.compile(r"^(?://|#)(\s*TODO\b(?:\([^)]*\))?[:\-\s]+)\S", re.IGNORECASE)
+CODE_LIKE_CONTINUATION = re.compile(
+    r"[;{}()\[\]=<>]|->|::|&&|\|\||//|/\*|[:\\]\s*$"
+    r"|^(?:#|def\b|class\b|import\b|from\b|return\b|raise\b|if\b|elif\b|else\b|for\b|while\b|with\b"
+    r"|try\b|except\b|finally\b|pass\b|break\b|continue\b|throw\b|catch\b|switch\b|case\b"
+    r"|auto\b|const\b|static\b|void\b|int\b|bool\b|float\b|double\b|char\b|struct\b|namespace\b"
+    r"|using\b|template\b|typename\b|std::)"
+)
 CPP_DIRECTIVE = re.compile(r"^(NOLINT|clang-format (off|on)\b|IWYU pragma:|cppcheck-suppress)")
 PYTHON_DIRECTIVE = re.compile(r"^(noqa\b|type:\s*ignore|pylint:|fmt:\s*(off|on|skip)\b|isort:|pragma:|mypy:|pyright:|ruff:)")
+CMAKE_DIRECTIVE = re.compile(r"^(cmake-format:\s*(off|on)\b|cmake-lint:)")
+CMAKE_TOKEN = re.compile(
+    r"(?P<comment>#\[(?P<equals>=*)\[.*?\](?P=equals)\]|#[^\n]*)"
+    r'|\[(?P<fence>=*)\[.*?\](?P=fence)\]|"(?:\\.|[^"\\])*"|(?:\\.|[^\s()#"\\])+',
+    re.DOTALL,
+)
 PYTHON_ENCODING = re.compile(r"^#.*coding[:=]\s*[-\w.]+")
 CPP_MARKER = re.compile(r"^(//+[!<]?|/\*+[!<]?)|\*+/$")
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
@@ -101,6 +124,7 @@ class Comment:
     end_line: int
     column: int
     kind: str
+    text: str
 
 
 @dataclass(frozen=True)
@@ -129,16 +153,44 @@ def ends_line(node, lines):
     return not lines[row][column:].strip()
 
 
+def follows_closing_braces(node, lines):
+    row, column = node.start_point
+    return bool(CLOSING_BRACES.match(lines[row][:column]))
+
+
 def cpp_body(node):
     return CPP_MARKER.sub("", node.text.decode("utf-8", "replace").strip()).strip()
+
+
+def is_cpp_todo(node):
+    return node.start_point.row == node.end_point.row and bool(TODO.match(cpp_body(node)))
+
+
+def is_hash_todo(comment):
+    return comment.startswith("#") and bool(TODO.match(comment[1:].strip()))
+
+
+def is_todo_continuation(head_text, line_text, prefix):
+    header = TODO_CONTINUATION_HEADER.match(head_text)
+    if header is None or not line_text.startswith(prefix):
+        return False
+    after_prefix = line_text[len(prefix):]
+    indent = len(after_prefix) - len(after_prefix.lstrip(" "))
+    body = after_prefix.strip()
+    if not body or indent < len(header.group(1)):
+        return False
+    if TODO.match(body) or CODE_LIKE_CONTINUATION.search(body):
+        return False
+    return True
 
 
 def cpp_blocks(comments, lines):
     blocks = []
     for node in comments:
         if blocks:
+            head = blocks[-1][0]
             previous = blocks[-1][-1]
-            if (
+            can_merge = (
                 own_line(previous, lines)
                 and own_line(node, lines)
                 and not CPP_DIRECTIVE.match(cpp_body(previous))
@@ -148,9 +200,25 @@ def cpp_blocks(comments, lines):
                 and node.start_point.row == previous.end_point.row + 1
                 and node.start_point.column == previous.start_point.column
                 and bool(DOC.match(node.text)) == bool(DOC.match(previous.text))
-            ):
-                blocks[-1].append(node)
-                continue
+            )
+            if can_merge:
+                head_is_todo = is_cpp_todo(head)
+                node_is_todo = is_cpp_todo(node)
+                if head_is_todo:
+                    if (
+                        not node_is_todo
+                        and not DOC.match(head.text)
+                        and is_todo_continuation(
+                            head.text.decode("utf-8", "replace"),
+                            node.text.decode("utf-8", "replace"),
+                            "//",
+                        )
+                    ):
+                        blocks[-1].append(node)
+                        continue
+                elif not node_is_todo:
+                    blocks[-1].append(node)
+                    continue
         blocks.append([node])
     return blocks
 
@@ -195,10 +263,10 @@ def cpp_kind(block, lines, reference):
         return "legal"
     if all(CPP_DIRECTIVE.match(cpp_body(node)) for node in block):
         return "directive"
-    if TODO.search(text):
+    if is_cpp_todo(first):
         return "todo"
     if not own_line(first, lines):
-        if NAMESPACE_END.match(first.text) and follows(first, {"namespace_definition"}):
+        if NAMESPACE_END.match(first.text) and (follows(first, {"namespace_definition"}) or follows_closing_braces(first, lines)):
             return "namespace end"
         if reference and TRAILING_DOC.match(first.text) and follows(first, DECLARATIONS) and in_public_declaration_scope(first):
             return "api doc"
@@ -240,6 +308,7 @@ def cpp_comments(data, reference):
             block[-1].end_point.row + 1,
             block[0].start_point.column + 1,
             cpp_kind(block, lines, reference),
+            "\n".join(node.text.decode("utf-8", "replace") for node in block),
         )
 
 
@@ -251,55 +320,94 @@ def python_directive(row, comment):
     return bool(PYTHON_DIRECTIVE.match(comment.lstrip("#").strip()))
 
 
-def python_kind(block, trailing):
+def cmake_directive(_, comment):
+    return bool(CMAKE_DIRECTIVE.match(comment.lstrip("#").strip()))
+
+
+def hash_kind(block, trailing, directive):
     text = "\n".join(comment for _, comment in block)
     if LEGAL.search(text):
         return "legal"
-    if all(python_directive(row, comment) for row, comment in block):
+    if all(directive(row, comment) for row, comment in block):
         return "directive"
-    if TODO.search(text):
+    if is_hash_todo(block[0][1]):
         return "todo"
     return "trailing" if trailing else "comment"
 
 
-def python_comments(data):
-    source = data.decode("utf-8", "replace")
-    blocks = []
+def python_tokens(source):
     for token in tokenize.generate_tokens(io.StringIO(source).readline):
-        if token.type != tokenize.COMMENT:
-            continue
-        row, column = token.start
-        alone = not token.line[:column].strip() and not python_directive(row, token.string)
+        if token.type == tokenize.COMMENT:
+            yield *token.start, not token.line[:token.start[1]].strip(), token.string
+
+
+def cmake_tokens(source):
+    for match in CMAKE_TOKEN.finditer(source):
+        if match["comment"]:
+            start = source.rfind("\n", 0, match.start()) + 1
+            row = source.count("\n", 0, start) + 1
+            yield row, match.start() - start, not source[start:match.start()].strip(), match["comment"]
+
+
+def hash_comments(tokens, directive):
+    blocks = []
+    for row, column, starts_line, comment in tokens:
+        alone = starts_line and not directive(row, comment)
+        last_row = row + comment.count("\n")
         if blocks:
             previous_row, previous_column, previous_alone, block = blocks[-1]
             if alone and previous_alone and row == previous_row + 1 and column == previous_column:
-                block.append((row, token.string))
-                blocks[-1] = (row, column, alone, block)
-                continue
-        blocks.append((row, column, alone, [(row, token.string)]))
+                head_is_todo = is_hash_todo(block[0][1])
+                comment_is_todo = is_hash_todo(comment)
+                if head_is_todo:
+                    if not comment_is_todo and is_todo_continuation(block[0][1], comment, "#"):
+                        block.append((row, comment))
+                        blocks[-1] = (last_row, column, alone, block)
+                        continue
+                elif not comment_is_todo:
+                    block.append((row, comment))
+                    blocks[-1] = (last_row, column, alone, block)
+                    continue
+        blocks.append((last_row, column, alone, [(row, comment)]))
     for last_row, column, alone, block in blocks:
-        yield Comment(block[0][0], last_row, column + 1, python_kind(block, trailing=not alone))
+        text = "\n".join(comment for _, comment in block)
+        yield Comment(block[0][0], last_row, column + 1, hash_kind(block, not alone, directive), text)
+
+
+def is_cmake(path):
+    return path.endswith(CMAKE_ENDINGS)
 
 
 def checked(path):
     suffix = Path(path).suffix
-    parts = Path(path).parts
+    folders = Path(path).parts[:-1]
     return (
-        suffix in CPP_SUFFIXES | PYTHON_SUFFIXES
-        and not any(part.startswith(".") for part in parts)
-        and not SKIPPED_FOLDERS.intersection(parts[:-1])
+        (is_cmake(path) or (suffix in CPP_SUFFIXES | PYTHON_SUFFIXES and "examples" not in folders))
+        and not any(part.startswith(".") for part in Path(path).parts)
+        and not SKIPPED_FOLDERS.intersection(folders)
         and not path.startswith(SKIPPED_PREFIXES)
     )
 
 
 def comments(path, data):
     suffix = Path(path).suffix
+    if is_cmake(path):
+        return hash_comments(cmake_tokens(data.decode("utf-8", "replace")), cmake_directive)
     if suffix in PYTHON_SUFFIXES:
-        return python_comments(data)
+        return hash_comments(python_tokens(data.decode("utf-8", "replace")), python_directive)
     return cpp_comments(data, reference=path.startswith("include/") and suffix == ".hpp")
 
 
-def find_problems(root, targets):
+def take_removed(comment, removed):
+    first_line = comment.text.split("\n")[0].rstrip()
+    for index, line in enumerate(removed):
+        if line.endswith(first_line):
+            del removed[index]
+            return True
+    return False
+
+
+def find_problems(root, targets, removed_lines=None):
     problems = []
     count = 0
     for path, lines in sorted(targets.items()):
@@ -307,6 +415,7 @@ def find_problems(root, targets):
         if not checked(path) or not file.is_file():
             continue
         count += 1
+        removed = list((removed_lines or {}).get(path, []))
         try:
             found = list(comments(path, file.read_bytes()))
         except (SyntaxError, tokenize.TokenError) as error:
@@ -316,6 +425,8 @@ def find_problems(root, targets):
             if comment.kind in ALLOWED_KINDS:
                 continue
             if lines is not None and not any(line in lines for line in range(comment.line, comment.end_line + 1)):
+                continue
+            if comment.kind == "trailing" and take_removed(comment, removed):
                 continue
             problems.append(Problem(path, comment.line, comment.column, comment.kind))
     return problems, count
@@ -353,7 +464,7 @@ def diff_path(header):
     return name[len("b/"):] if name.startswith("b/") else None
 
 
-def changed_lines(root, base):
+def read_diff(root, base):
     merge_base = git(root, "merge-base", base, "HEAD").strip()
     diff = git(
         root,
@@ -370,6 +481,7 @@ def changed_lines(root, base):
         "--",
     )
     targets = {}
+    removed_lines = {}
     path = None
     header = False
     for line in diff.split("\n"):
@@ -386,10 +498,16 @@ def changed_lines(root, base):
                 start = int(match[1])
                 count = int(match[2]) if match[2] is not None else 1
                 targets[path].update(range(start, start + count))
+        elif not header and path is not None and line.startswith("-"):
+            removed_lines.setdefault(path, []).append(line[1:].rstrip())
     for path in git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0"):
         if path:
             targets[path] = None
-    return targets
+    return targets, removed_lines
+
+
+def changed_lines(root, base):
+    return read_diff(root, base)[0]
 
 
 def listed_files(root, paths):
@@ -425,7 +543,7 @@ def hint():
 def main(argv=None, root=ROOT):
     parser = argparse.ArgumentParser(
         description=(
-            "Report comments in C, C++ and Python code. Without paths, check only the lines that changed "
+            "Report comments in C, C++, Python and CMake code. Without paths, check only the lines that changed "
             "since the merge base with --base, with uncommitted and untracked files. "
             "Exit code: 0 no problems, 1 problems, 2 the check could not run."
         )
@@ -434,7 +552,7 @@ def main(argv=None, root=ROOT):
     parser.add_argument("paths", nargs="*", help="check all lines of these files or folders, not only the changed lines")
     args = parser.parse_args(argv)
     try:
-        targets = listed_files(root, args.paths) if args.paths else changed_lines(root, args.base)
+        targets, removed_lines = (listed_files(root, args.paths), {}) if args.paths else read_diff(root, args.base)
     except subprocess.CalledProcessError as error:
         print(f"check_comments: git failed: {error.stderr.decode('utf-8', 'replace').strip()}", file=sys.stderr)
         return 2
@@ -444,7 +562,7 @@ def main(argv=None, root=ROOT):
     if args.paths and not targets:
         print(f"check_comments: no files match: {' '.join(args.paths)}", file=sys.stderr)
         return 2
-    problems, count = find_problems(root, targets)
+    problems, count = find_problems(root, targets, removed_lines)
     annotate = os.environ.get("GITHUB_ACTIONS") == "true"
     for problem in problems:
         message = MESSAGES.get(problem.kind, problem.kind)

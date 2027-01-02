@@ -1,5 +1,4 @@
 import depthai as dai
-import time
 import cv2
 
 # Create pipeline

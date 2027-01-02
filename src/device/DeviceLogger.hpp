@@ -2,6 +2,8 @@
 
 #include <spdlog/spdlog.h>
 
+#include "depthai/log/LogMessage.hpp"
+
 namespace dai {
 
 class DeviceLogger : public spdlog::logger {

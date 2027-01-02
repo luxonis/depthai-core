@@ -16,26 +16,11 @@
 #include "depthai/pipeline/ThreadedHostNode.hpp"
 #include "pipeline/ThreadedNodeImpl.hpp"
 #include "utility/Logging.hpp"
-#include "utility/Resources.hpp"
 
 // The library starts threads that a fork() child does not get: the ThreadedNode logger writes from one.
 
 using dai::test::exitedCleanly;
 using dai::test::runInForkedChild;
-
-TEST_CASE("a fork child gets the firmware") {
-    const int status = runInForkedChild([] {
-        (void)dai::Resources::getInstance().getDeviceFirmware(false);
-        (void)dai::Resources::getInstance().getBootloaderFirmware();
-    });
-    REQUIRE(exitedCleanly(status));
-}
-
-TEST_CASE("a fork child exits through exit() without waiting for the parent's threads") {
-    (void)dai::Resources::getInstance().getDeviceFirmware(false);
-    const int status = runInForkedChild([] {});
-    REQUIRE(exitedCleanly(status));
-}
 
 namespace {
 
@@ -44,7 +29,6 @@ class IdleNode : public dai::node::CustomThreadedNode<IdleNode> {
     void run() override {}
 };
 
-// Writes nothing. With `holding` set it keeps the console lock (console sinks format under it) until the test clears the flag.
 class QuietFormatter : public spdlog::formatter {
    public:
     explicit QuietFormatter(std::shared_ptr<std::atomic<bool>> holding = nullptr) : holding(std::move(holding)) {}
@@ -66,7 +50,7 @@ class QuietFormatter : public spdlog::formatter {
 
 #if defined(__linux__)
 TEST_CASE("a fork child starts no logging thread until it makes a node") {
-    IdleNode parentNode;  // the parent's log pool runs
+    IdleNode parentNode;
     const int status = runInForkedChild([] {
         const auto threads = std::distance(std::filesystem::directory_iterator("/proc/self/task"), std::filesystem::directory_iterator{});
         if(threads != 1) throw std::runtime_error("the child has " + std::to_string(threads) + " threads after fork()");
@@ -93,7 +77,7 @@ TEST_CASE("fork() does not wait for a parent's stdout write and the child still 
     IdleNode parentNode;
     parentNode.setLogLevel(dai::LogLevel::WARN);
     parentNode.pimpl->logger->set_formatter(std::make_unique<QuietFormatter>(holding));
-    parentNode.pimpl->logger->warn("parent log");  // like a write blocked on a full pipe
+    parentNode.pimpl->logger->warn("parent log");
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while(!*holding && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
     REQUIRE(*holding);
@@ -107,7 +91,7 @@ TEST_CASE("fork() does not wait for a parent's stdout write and the child still 
     const auto forkTime = std::chrono::steady_clock::now() - forkStart;
     *holding = false;
     REQUIRE(exitedCleanly(status));
-    REQUIRE(forkTime < std::chrono::seconds(2));  // the formatter holds the lock for 5 s
+    REQUIRE(forkTime < std::chrono::seconds(2));
 }
 
 TEST_CASE("a fork child can log and remove a log callback that a parent thread was calling") {

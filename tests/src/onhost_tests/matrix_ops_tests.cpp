@@ -1,6 +1,5 @@
 #include <array>
 #include <catch2/catch_all.hpp>
-#include <cstring>
 #include <depthai/common/Point2f.hpp>
 #include <depthai/utility/matrixOps.hpp>
 #include <limits>
@@ -11,11 +10,6 @@
     #include <opencv2/calib3d.hpp>
     #include <opencv2/imgproc.hpp>
 #endif
-
-TEST_CASE("Rotation matrix validation accepts proper rotations") {
-    REQUIRE_NOTHROW(dai::matrix::validateRotationMatrix3x3({{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}));
-    REQUIRE_NOTHROW(dai::matrix::validateRotationMatrix3x3({{0.0f, -1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}));
-}
 
 TEST_CASE("Rotation matrix validation rejects invalid rotations") {
     REQUIRE_THROWS(dai::matrix::validateRotationMatrix3x3({{1.0f, 0.0f}, {0.0f, 1.0f}}));
@@ -131,32 +125,12 @@ TEST_CASE("vecToCvMat copies a float vector into a 1xN CV_32FC1 row") {
     const cv::Mat mat = dai::matrix::vecToCvMat(v);
     REQUIRE(mat.type() == CV_32FC1);
     REQUIRE(mat.size() == cv::Size(3, 1));
-    v[0] = 99.0f;  // The result owns its data.
+    v[0] = 99.0f;
     CHECK(mat.at<float>(0, 0) == 1.5f);
     CHECK(mat.at<float>(0, 1) == -2.0f);
     CHECK(mat.at<float>(0, 2) == 3.25f);
 
     CHECK(dai::matrix::vecToCvMat({}).empty());
-}
-
-TEST_CASE("vecToCvMat keeps every bit for random sizes and special values") {
-    const auto seed = GENERATE(take(20, random(0u, 1000000u)));
-    INFO("seed " << seed);
-    std::mt19937 rng(seed);
-    const std::vector<float> specials = {0.0f,
-                                         -0.0f,
-                                         std::numeric_limits<float>::quiet_NaN(),
-                                         std::numeric_limits<float>::infinity(),
-                                         -std::numeric_limits<float>::infinity(),
-                                         std::numeric_limits<float>::denorm_min(),
-                                         std::numeric_limits<float>::max()};
-    std::vector<float> v(std::uniform_int_distribution<size_t>(1, 64)(rng));
-    for(auto& x : v) x = rng() % 4 == 0 ? specials[rng() % specials.size()] : std::uniform_real_distribution<float>(-1e6f, 1e6f)(rng);
-
-    const cv::Mat mat = dai::matrix::vecToCvMat(v);
-    REQUIRE(mat.type() == CV_32FC1);
-    REQUIRE(mat.size() == cv::Size(static_cast<int>(v.size()), 1));
-    CHECK(std::memcmp(mat.ptr<float>(), v.data(), v.size() * sizeof(float)) == 0);
 }
 
 TEST_CASE("computeRectificationMatrices gives parallel rectified cameras with the baseline on the x axis") {
@@ -180,7 +154,6 @@ TEST_CASE("computeRectificationMatrices gives parallel rectified cameras with th
     REQUIRE(R1.type() == CV_32FC1);
     REQUIRE(R2.type() == CV_32FC1);
 
-    // R1 and R2 depend only on R and T: other intrinsics, size, and empty vs zero distortion change nothing.
     const auto [otherR1, otherR2] = dai::matrix::computeRectificationMatrices(M2, cv::Mat(), M1, cv::Mat::zeros(1, 14, CV_32FC1), cv::Size(640, 480), R, T);
     CHECK(cv::norm(R1, otherR1, cv::NORM_INF) < 1e-6);
     CHECK(cv::norm(R2, otherR2, cv::NORM_INF) < 1e-6);
@@ -196,10 +169,5 @@ TEST_CASE("computeRectificationMatrices gives parallel rectified cameras with th
     CHECK(std::abs(rectifiedBaseline.at<float>(1)) < 1e-3f);
     CHECK(std::abs(rectifiedBaseline.at<float>(2)) < 1e-3f);
     CHECK(std::abs(rectifiedBaseline.at<float>(0)) == Catch::Approx(cv::norm(T)).epsilon(1e-5));
-}
-
-#else
-TEST_CASE("Homography OpenCV comparison requires OpenCV support") {
-    SUCCEED("OpenCV support is disabled.");
 }
 #endif

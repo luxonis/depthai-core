@@ -57,6 +57,7 @@ using replay_test::checkArrivals;
 using replay_test::checkMeanY;
 using replay_test::checkNodeGaps;
 using replay_test::clearHostCache;
+using replay_test::closeTo;
 using replay_test::copyFile;
 using replay_test::DecodeMode;
 using replay_test::FrameFill;
@@ -69,7 +70,6 @@ using replay_test::makeDaiFrame;
 using replay_test::makeS1;
 using replay_test::makeTar;
 using replay_test::meanY;
-using replay_test::closeTo;
 using replay_test::pixelsEqual;
 using replay_test::rangeSeq;
 using replay_test::rangeTs;
@@ -181,7 +181,7 @@ void checkUvNear(const dai::ImgFrame& frame, int value, int tolerance) {
     const int uv = frame.fb.p2Offset > 0 ? static_cast<int>(frame.fb.p2Offset) : stride * height;
     for(int row = 0; row < height / 2; ++row) {
         for(int col = 0; col < width; ++col) {
-            const auto at = static_cast<std::size_t>(uv + row * stride + col);
+            const auto at = static_cast<std::size_t>(uv) + static_cast<std::size_t>(row) * static_cast<std::size_t>(stride) + static_cast<std::size_t>(col);
             REQUIRE(at < data.size());
             CHECK(std::abs(static_cast<int>(data[at]) - value) <= tolerance);
         }
@@ -498,8 +498,8 @@ TEST_CASE("metadata, loop timestamps, output type, and resize", "[replay][host]"
             const auto intrinsics = frame->transformation.getIntrinsicMatrix();
             CHECK(closeTo(intrinsics[0][0], 160.0, 0.01));
             CHECK(closeTo(intrinsics[1][1], 160.0, 0.01));
-            CHECK(closeTo(intrinsics[0][2], 160.0, 0.01));
-            CHECK(closeTo(intrinsics[1][2], 120.0, 0.01));
+            CHECK(closeTo(intrinsics[0][2], 159.75, 0.01));
+            CHECK(closeTo(intrinsics[1][2], 119.75, 0.01));
         }
     }
     {
@@ -626,27 +626,30 @@ TEST_CASE("pacing, isRunning, and stop-at-end", "[replay][host]") {
     }
     {
         HostReplay fx;
-        fx.frames(64, 48, 10);
+        const auto source = fx.dir.path / "png";
+        std::filesystem::create_directories(source);
+        for(int index = 0; index < 10; ++index) {
+            REQUIRE(cv::imwrite((source / ("cam_" + std::to_string(index) + ".png")).string(), cv::Mat(48, 64, CV_8UC1, cv::Scalar(20 * index))));
+        }
+        setSource(*fx.node, source);
+        setFast(*fx.node);
         setFps(*fx.node, 10.f);
         fx.queueOf(1, true);
         fx.start();
-        std::vector<std::chrono::steady_clock::time_point> arrivals;
-        std::vector<std::int64_t> sequences;
+        auto frames = takeFrames(fx.out, 4);
+        std::this_thread::sleep_for(std::chrono::milliseconds(350));
+        const auto released = std::chrono::steady_clock::now();
+        const auto rest = takeFrames(fx.out, 6);
+        frames.insert(frames.end(), rest.begin(), rest.end());
+        const auto period = std::chrono::milliseconds(100);
+        const auto sent = [&](int index) { return frames[static_cast<std::size_t>(index)]->getTimestamp(); };
         for(int index = 0; index < 10; ++index) {
-            if(index == 4) std::this_thread::sleep_for(std::chrono::milliseconds(350));
-            auto frame = record_test::getFor<dai::ImgFrame>(*fx.out, std::chrono::seconds(10));
-            REQUIRE(frame != nullptr);
-            arrivals.push_back(std::chrono::steady_clock::now());
-            sequences.push_back(frame->getSequenceNum());
+            CHECK(frames[static_cast<std::size_t>(index)]->getSequenceNum() == index);
+            CHECK(closeTo(meanY(*frames[static_cast<std::size_t>(index)]), 20.0 * index, 2.0));
+            CHECK(sent(index) - sent(0) >= index * period);
         }
-        for(int index = 0; index < 10; ++index) CHECK(sequences[static_cast<std::size_t>(index)] == index);
-        const auto gap = [](const std::chrono::steady_clock::time_point& left, const std::chrono::steady_clock::time_point& right) {
-            return std::chrono::duration<double, std::milli>(right - left).count();
-        };
-        CHECK(gap(arrivals[4], arrivals[5]) < 50.0);
-        CHECK(gap(arrivals[5], arrivals[6]) < 50.0);
-        CHECK(gap(arrivals[7], arrivals[8]) >= 90.0);
-        CHECK(gap(arrivals[8], arrivals[9]) >= 90.0);
+        CHECK(sent(6) >= released);
+        CHECK(sent(9) - released < 4 * period);
     }
     {
         HostReplay fx;

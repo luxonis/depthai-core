@@ -8,10 +8,6 @@
 #include "depthai/pipeline/node/Sync.hpp"
 #include "depthai/properties/DeviceNodeGroupProperties.hpp"
 
-/**********************************************************************************************************************/
-/**********************************************************************************************************************/
-/**********************************************************************************************************************/
-
 class CustomDeviceSubnode : public dai::DeviceNode {
    public:
     CustomDeviceSubnode() : DeviceNode(std::make_unique<dai::DeviceNodeGroupProperties>(), false) {}
@@ -83,7 +79,7 @@ class CustomThreadedHostNode : public dai::node::CustomThreadedNode<CustomThread
 
     void run() override {}
 
-    dai::Subnode<dai::node::Sync> syncSubnode{*this, "syncSubnode"};  // HostRunnable
+    dai::Subnode<dai::node::Sync> syncSubnode{*this, "syncSubnode"};
 };
 
 class LazyThreadedHostNode : public dai::node::CustomThreadedNode<LazyThreadedHostNode> {
@@ -120,34 +116,21 @@ class RejectingThreadedHostNode : public dai::node::CustomThreadedNode<Rejecting
    private:
     std::unique_ptr<dai::Subnode<CustomDeviceSubnode>> invalidSubnode;
 };
-/**********************************************************************************************************************/
-/**********************************************************************************************************************/
-/**********************************************************************************************************************/
 
 TEST_CASE("Subnode inherits device from parent and buildInternal is called") {
-    // Create pipeline
     dai::Pipeline p;
     auto customNode = p.create<CustomDeviceNode>();
     auto device = p.getDefaultDevice();
 
-    // Device is properly set
     REQUIRE(customNode->getDevice() == device);
     REQUIRE(customNode->deviceSubnode->getDevice() == device);
 
-    // Build internal is called
     REQUIRE(customNode->buildInternalCalled);
     REQUIRE(customNode->deviceSubnode->buildInternalCalled);
     REQUIRE(customNode->hostSubnode->buildInternalCalled);
-}
 
-TEST_CASE("Host-runnable subnode has its device set if parent is not a device node") {
-    // Create pipeline
-    dai::Pipeline p;
-    auto customNode = p.create<CustomThreadedHostNode>();
-    auto device = p.getDefaultDevice();
-
-    // Device is properly set
-    REQUIRE(customNode->syncSubnode->getDevice() == device);
+    auto hostNode = p.create<CustomThreadedHostNode>();
+    REQUIRE(hostNode->syncSubnode->getDevice() == device);
 }
 
 TEST_CASE("Lazy subnode added after parent creation is adopted into the pipeline") {
@@ -162,17 +145,14 @@ TEST_CASE("Lazy subnode added after parent creation is adopted into the pipeline
     REQUIRE(p.getAllNodes().size() == 2);
     REQUIRE(customNode->getAllNodes().size() == 1);
     REQUIRE_NOTHROW(hostSubnode->out.createOutputQueue());
-}
 
-TEST_CASE("Invalid non-host-runnable device subnode does not mutate parent graph") {
-    dai::Pipeline p(false);
-    auto customNode = p.create<RejectingThreadedHostNode>();
+    {
+        dai::Pipeline pipeline(false);
+        auto rejectingNode = pipeline.create<RejectingThreadedHostNode>();
 
-    REQUIRE(p.getAllNodes().size() == 1);
-    REQUIRE(customNode->getAllNodes().empty());
-
-    REQUIRE_THROWS(customNode->createInvalidDeviceSubnode());
-    REQUIRE_FALSE(customNode->hasInvalidSubnode());
-    REQUIRE(p.getAllNodes().size() == 1);
-    REQUIRE(customNode->getAllNodes().empty());
+        REQUIRE_THROWS_AS(rejectingNode->createInvalidDeviceSubnode(), std::runtime_error);
+        REQUIRE_FALSE(rejectingNode->hasInvalidSubnode());
+        REQUIRE(pipeline.getAllNodes().size() == 1);
+        REQUIRE(rejectingNode->getAllNodes().empty());
+    }
 }

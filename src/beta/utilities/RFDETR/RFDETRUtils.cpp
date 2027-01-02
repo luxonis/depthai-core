@@ -137,7 +137,7 @@ RfDetrDetections computeRfDetrDetections(const ClassificationUtils::ShapedTensor
         keptQueryIndices.push_back(query);
     }
 
-    if(masksTensor.has_value()) {  // Each detection claims only still-background pixels, in descending score order
+    if(masksTensor.has_value()) {
         DAI_CHECK(inputSize.has_value(), "RFDETRParser segmentation mode requires model input shape.");
         const auto outputWidth = static_cast<std::size_t>(inputSize->first);
         const auto outputHeight = static_cast<std::size_t>(inputSize->second);

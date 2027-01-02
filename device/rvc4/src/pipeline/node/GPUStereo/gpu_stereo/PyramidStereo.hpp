@@ -20,7 +20,6 @@ class PyramidStereo {
     explicit PyramidStereo(cl_context ctx, cl_device_id device, const Config& config);
     ~PyramidStereo();
 
-    void execute(cl_command_queue queue, cl_mem left_buf, cl_mem right_buf, cl_mem disparity_buf);
     void execute(cl_command_queue queue, cl_mem left_buf, cl_mem right_buf, cl_mem disparity_buf, cl_mem confidence_buf);
 
     void enable_profiling(bool enable);

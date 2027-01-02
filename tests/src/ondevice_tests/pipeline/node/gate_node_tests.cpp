@@ -115,34 +115,29 @@ TEST_CASE("ImgFrame metadata survives a device round trip") {
 TEST_CASE("Test Gate Timing and Data Flow") {
     dai::Pipeline pipeline;
 
-    // 1. Setup Nodes
     auto camera = pipeline.create<dai::node::Camera>()->build();
-    // We set 30fps: 2 seconds should yield ~60 frames
     auto cameraOut = camera->requestOutput(std::make_pair(640, 400), std::nullopt, dai::ImgResizeMode::CROP, 30);
 
     auto gate = pipeline.create<dai::node::Gate>();
     cameraOut->link(gate->input);
 
-    // 2. Setup Queues
-    auto cameraQueue = gate->output.createOutputQueue(8, false);  // Non-blocking
+    auto cameraQueue = gate->output.createOutputQueue(8, false);
     auto gateControlQueue = gate->inputControl.createInputQueue();
 
     pipeline.start();
 
-    // Test Parameters
-    const int numCycles = 4;            // Number of times to toggle
-    const double periodDuration = 2.0;  // 2 seconds per state
-    const double waitDelay = 0.05;      // 0.05s stabilization wait
-    bool currentGateState = true;       // Start with Gate ON as requested
-    const double closeDelay = SANITIZER_BUILD ? 0.5 : waitDelay;
+    const int numCycles = 4;
+    const double periodDuration = 2.0;
+    const double waitDelay = 0.05;
+    bool currentGateState = true;
     const int minOpenFrames = SANITIZER_BUILD ? 15 : 30;
 
     auto startTime = std::chrono::steady_clock::now();
+    auto closeTime = std::chrono::steady_clock::now();
     int cycleCount = 0;
     int framesInPeriod = 0;
-    bool isMeasuring = false;
+    int framesCapturedBeforeClose = 0;
 
-    // Initial Gate Control (On)
     gateControlQueue->send(std::make_shared<dai::GateControl>(currentGateState, -1, -1));
 
     std::cout << "--- Starting Test: Gate is ON ---" << std::endl;
@@ -158,30 +153,33 @@ TEST_CASE("Test Gate Timing and Data Flow") {
                 std::cout << "[VERIFY] Gate ON period finished. Frames received: " << framesInPeriod << std::endl;
             } else {
                 CHECK(framesInPeriod == 0);
-                std::cout << "[VERIFY] Gate OFF period finished. Frames received: " << framesInPeriod << std::endl;
+                std::cout << "[VERIFY] Gate OFF period finished. Frames captured after the close: " << framesInPeriod
+                          << ", before the close: " << framesCapturedBeforeClose << std::endl;
             }
 
-            // Toggle State
             currentGateState = !currentGateState;
+            closeTime = std::chrono::steady_clock::now();
             gateControlQueue->send(std::make_shared<dai::GateControl>(currentGateState, -1, -1));
 
-            // Reset Period
             startTime = now;
             framesInPeriod = 0;
-            isMeasuring = false;
+            framesCapturedBeforeClose = 0;
             cycleCount++;
             continue;
         }
         auto frame = cameraQueue->tryGet<dai::ImgFrame>();
-
-        if(elapsed.count() >= (currentGateState ? waitDelay : closeDelay)) {
-            isMeasuring = true;
+        if(!frame) {
+            continue;
         }
 
-        if(isMeasuring) {
-            if(frame) {
+        if(currentGateState) {
+            if(elapsed.count() >= waitDelay) {
                 framesInPeriod++;
             }
+        } else if(frame->getTimestamp() > closeTime) {
+            framesInPeriod++;
+        } else {
+            framesCapturedBeforeClose++;
         }
     }
 }
@@ -189,29 +187,24 @@ TEST_CASE("Test Gate Timing and Data Flow") {
 TEST_CASE("Test Gate N Messages") {
     dai::Pipeline pipeline;
 
-    // 1. Setup Nodes
     auto camera = pipeline.create<dai::node::Camera>()->build();
-    // We set 30fps: 2 seconds should yield ~60 frames
     auto cameraOut = camera->requestOutput(std::make_pair(640, 400), std::nullopt, dai::ImgResizeMode::CROP, 30);
 
     auto gate = pipeline.create<dai::node::Gate>();
     cameraOut->link(gate->input);
 
-    // 2. Setup Queues
-    auto cameraQueue = gate->output.createOutputQueue(8, false);  // Non-blocking
+    auto cameraQueue = gate->output.createOutputQueue(8, false);
     auto gateControlQueue = gate->inputControl.createInputQueue();
 
-    // Test Parameters
     const int numMessages = 8;
-    const int numCycles = 4;            // Number of times to toggle
-    const double periodDuration = 2.0;  // 2 seconds per state
-    const double waitDelay = 0.05;      // 0.05s stabilization wait
+    const int numCycles = 4;
+    const double periodDuration = 2.0;
+    const double waitDelay = 0.05;
 
     auto startTime = std::chrono::steady_clock::now();
     int cycleCount = 0;
     int framesInPeriod = 0;
 
-    // Initial Gate Control (On)
     auto ctrl = std::make_shared<dai::GateControl>(true, numMessages, -1);
     gate->initialConfig->open = true;
     gate->initialConfig->numMessages = numMessages;
@@ -229,7 +222,6 @@ TEST_CASE("Test Gate N Messages") {
             gateControlQueue->send(ctrl);
             std::cout << "[VERIFY] Gate ON for N messages period finished. Frames received: " << framesInPeriod << std::endl;
 
-            // Reset Period
             startTime = now;
             framesInPeriod = 0;
             cycleCount++;
@@ -268,7 +260,7 @@ TEST_CASE("Two Queue from one camera") {
     int msgsFromGateCount = 0;
     int msgsFromCameraCount = 0;
 
-    const double testDuration = 3.0;  // Run for 3 seconds
+    const double testDuration = 3.0;
     auto startTime = std::chrono::steady_clock::now();
 
     while(pipeline.isRunning()) {
@@ -316,7 +308,7 @@ TEST_CASE("FPS regulation") {
     int msgsFromGateCount = 0;
     int msgsFromCameraCount = 0;
 
-    const double testDuration = 3.0;  // Run for 3 seconds
+    const double testDuration = 3.0;
     auto startTime = std::chrono::steady_clock::now();
 
     while(pipeline.isRunning()) {

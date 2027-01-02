@@ -1,6 +1,5 @@
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/ThermalConfig.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_thermalconfig(pybind11::module& m, void* pCallstack) {
     using namespace dai;

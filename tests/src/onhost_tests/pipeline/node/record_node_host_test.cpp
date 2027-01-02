@@ -530,47 +530,11 @@ TEST_CASE("video files, legacy layout, and a rejected HEVC profile", "[record][h
     }
 }
 
-TEST_CASE("H2 getStatus holds the final status after stop with a short status queue", "[record][host]") {
-    record_test::TempDir dir;
-    record_test::LogCapture log;
-    dai::Pipeline pipeline(false);
-    auto node = pipeline.create<dai::node::RecordVideo>();
-    record_test::watchNode(*node);
-    record_test::setFormat(*node, record_test::Format::RAW_FRAMES);
-    record_test::setRecordingName(*node, "test");
-    record_test::setOutputDirectory(*node, dir.path);
-    record_test::setStreamName(*node, "cam");
-    record_test::setFps(*node, 30u);
-    auto frames = node->input.createInputQueue();
-    auto status = node->status.createOutputQueue(1, false);
-    pipeline.start();
-    for(int n = 0; n < 5; ++n) {
-        sendFrame(frames, makeImg(64, 48, n));
-        REQUIRE(log.waitFor("Record wrote frame " + std::to_string(n), kWait));
-    }
-    pipeline.stop();
-    pipeline.wait();
-    auto last = record_test::getStatus(*node);
-    REQUIRE(last != nullptr);
-    CHECK(last->state == dai::RecordStatus::State::STOPPED);
-    CHECK(last->frameCount == 5);
-    CHECK(last->firstSequenceNum == 0);
-    CHECK(last->lastSequenceNum == 4);
-    CHECK(last->skippedFrames == 0);
-
-    HostRecord blocking;
-    beginRecord(blocking);
-    for(int n = 0; n < 5; ++n) sendRawWrote(blocking, n);
-    auto started = record_test::getStatus(*blocking.node);
-    REQUIRE(started != nullptr);
-    CHECK(started->state == dai::RecordStatus::State::STARTED);
-    stoppedOf(blocking, 0, 5, 0, 4, 0);
-}
-
 TEST_CASE("pipeline stop returns after the files are closed and the final status is set", "[record][host]") {
     HostRecord fx;
     record_test::setFormat(*fx.node, record_test::Format::VIDEO);
     record_test::setFps(*fx.node, 30u);
+    const auto fullStatusQueue = fx.node->status.createOutputQueue(1, false);
     std::mutex statesMtx;
     std::vector<dai::RecordStatus::State> sent;
     fx.status->addCallback([&](const std::shared_ptr<dai::ADatatype>& message) {
@@ -579,7 +543,13 @@ TEST_CASE("pipeline stop returns after the files are closed and the final status
         if(status) sent.push_back(status->state);
     });
     fx.pipeline.start();
-    for(int n = 0; n < 5; ++n) sendRaw(fx, n, n);
+    sendRaw(fx, 0, 0);
+    const auto isStarted = [&] {
+        std::lock_guard<std::mutex> lock(statesMtx);
+        return !sent.empty();
+    };
+    REQUIRE(record_test::waitUntil(isStarted, kWait));
+    for(int n = 1; n < 5; ++n) sendRaw(fx, n, n);
     fx.pipeline.stop();
 
     const auto last = record_test::getStatus(*fx.node);
@@ -588,11 +558,11 @@ TEST_CASE("pipeline stop returns after the files are closed and the final status
     CHECK(last->frameCount == 5);
     CHECK(last->firstSequenceNum == 0);
     CHECK(last->lastSequenceNum == 4);
+    CHECK(last->skippedFrames == 0);
     CHECK_FALSE(std::filesystem::exists(fx.recDir() / ".dai_closed_cam"));
     CHECK(record_test::countVideoFrames(fx.recDir() / "cam.avi", fx.recDir() / "cam.mcap") == 5);
     {
         std::lock_guard<std::mutex> lock(statesMtx);
-        REQUIRE_FALSE(sent.empty());
         CHECK(sent.front() == dai::RecordStatus::State::STARTED);
         CHECK(sent.size() <= 2);
         if(sent.size() == 2) CHECK(sent.back() == dai::RecordStatus::State::STOPPED);

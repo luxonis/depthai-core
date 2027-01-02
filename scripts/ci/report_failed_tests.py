@@ -89,7 +89,22 @@ join(
     history = list(map(lambda r: r.records, got))
     return history
 
-def writeTestHistory(history):
+def hasTestResults(ref) -> bool:
+    got = read_api.query(f'''
+from(bucket: "{bucket}")
+    |> range(start: 0, stop: time(v: "2262-01-01T01:01:01.999Z"))
+    |> filter(fn: (r) =>
+        r._measurement == "test" and
+        r._field == "status" and
+        r.GITHUB_REF == "{ref}" and
+        r.workflow == "{GITHUB_WORKFLOW}" and
+        r.GITHUB_RUN_ID == "{GITHUB_RUN_ID}"
+    )
+    |> group()
+    |> limit(n: 1)''', org=org)
+    return any(len(r.records) > 0 for r in got)
+
+def writeTestHistory(history, hasResults, jobResults):
     tableBlock = {
         "type": "section",
         "text": {
@@ -97,9 +112,13 @@ def writeTestHistory(history):
             "text": "All test passed! :white_check_mark:"
         }
     }
-    allPassed = True
+    nonSucceededJobs = [
+        (name, result)
+        for name, result in jobResults.items()
+        if result and result != "success"
+    ]
+    allPassed = len(history) == 0 and hasResults and len(nonSucceededJobs) == 0
     if len(history) > 0:
-        allPassed = False
         tableRows = []
         headerRow: list[dict] = []
         columnsDict = {}
@@ -163,6 +182,20 @@ def writeTestHistory(history):
             "type": "table",
             "rows": tableRows
         }
+    elif not allPassed:
+        lines = []
+        if not hasResults:
+            lines.append("No test results were recorded for this run.")
+        if nonSucceededJobs:
+            lines.append("Jobs that did not succeed:")
+            lines.extend(f"- `{name}`: {result}" for name, result in nonSucceededJobs)
+        tableBlock = {
+            "type": "section",
+            "text": {
+                "type": "mrkdwn",
+                "text": "\n".join(lines)
+            }
+        }
     titleBlock = {
         "type": "header",
         "text": {
@@ -189,4 +222,6 @@ Run: <https://github.com/luxonis/depthai-core/actions/runs/{GITHUB_RUN_ID}|{GITH
     return json.dump(ret, fp=open(sys.argv[1], mode='w'))
 
 history = getTestHistory(GITHUB_REF)
-writeTestHistory(history)
+hasResults = len(history) > 0 or hasTestResults(GITHUB_REF)
+jobResults = json.loads(os.getenv("JOB_RESULTS") or "{}")
+writeTestHistory(history, hasResults, jobResults)

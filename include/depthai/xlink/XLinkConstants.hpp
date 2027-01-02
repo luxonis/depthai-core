@@ -12,6 +12,10 @@ constexpr static const char* XLINK_CHANNEL_TIMESYNC = "__timesync";
 constexpr static const char* XLINK_CHANNEL_LOG = "__log";
 constexpr static const char* XLINK_CHANNEL_WATCHDOG = "__watchdog";
 constexpr static const char* XLINK_CHANNEL_TELEMETRY = "__telemetry";
+constexpr static const char* XLINK_CHANNEL_ASSET_STORAGE = "__stream_asset_storage";
+
+constexpr static const char* XLINK_CHANNELS_INTERNAL[] = {
+    XLINK_CHANNEL_MAIN_RPC, XLINK_CHANNEL_TIMESYNC, XLINK_CHANNEL_LOG, XLINK_CHANNEL_WATCHDOG, XLINK_CHANNEL_TELEMETRY, XLINK_CHANNEL_ASSET_STORAGE};
 
 constexpr static std::uint32_t XLINK_USB_BUFFER_MAX_SIZE = 5 * 1024 * 1024;
 

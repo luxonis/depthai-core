@@ -1,15 +1,9 @@
-#include <pybind11/stl.h>
-
-#include <memory>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/device/CalibrationHandler.hpp"
 #include "depthai/pipeline/datatype/AutoCalibrationResult.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_auto_calibration_result(pybind11::module& m, void* pCallstack) {
     using namespace dai;
-    namespace py = pybind11;
     using namespace pybind11::literals;
 
     py::class_<AutoCalibrationResult, Py<AutoCalibrationResult>, Buffer, py::smart_holder>(m, "AutoCalibrationResult")

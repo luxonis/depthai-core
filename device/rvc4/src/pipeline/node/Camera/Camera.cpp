@@ -7,15 +7,8 @@
 #include "depthai/common/Extrinsics.hpp"
 #include "depthai/common/Timestamp.hpp"
 
-extern "C" {
-#include <fastcv/fastcv.h>
-#include <fastcv/fastcvExt.h>
-}
-
 #include <camera/CameraMetadata.h>
 
-#include <Eigen/Core>
-#include <Eigen/Eigen>
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -43,6 +36,7 @@ extern "C" {
 #include "depthai/pipeline/datatype/ImgFrame.hpp"
 #include "depthai/pipeline/node/ToF.hpp"
 #include "depthai/properties/CameraProperties.hpp"
+#include "imgproc/Color.hpp"
 #include "luxonis_sidechannel_data.h"
 #include "pipeline/NodeTiming.hpp"
 #include "pipeline/MultiDeviceCalibrationStore.hpp"
@@ -52,7 +46,6 @@ extern "C" {
 #include "utilities/DeviceModel.hpp"
 #include "utilities/DeviceTreeDiscovery.hpp"
 #include "utilities/ErrorMacros.hpp"
-#include "utilities/FastCvUtils.hpp"
 #include "utilities/FsyncController.hpp"
 #include "utilities/OSUtils.hpp"
 #include "utilities/StereoPairs.hpp"
@@ -72,7 +65,7 @@ namespace {
 
 void logMissingCameraIntrinsics(const std::string& productName,
                                 CameraBoardSocket boardSocket,
-                                const std::shared_ptr<spdlog::async_logger>& logger) {  // CS lenses are interchangeable: no factory intrinsics
+                                const std::shared_ptr<spdlog::async_logger>& logger) {
     const bool isOak4Cs = productName == "OAK-4-CS" || productName.rfind("OAK-4-CS-", 0) == 0 || productName == "OAK-4-S-CS"
                           || productName.rfind("OAK-4-S-CS-", 0) == 0;
     if(isOak4Cs) {
@@ -299,9 +292,6 @@ static std::shared_ptr<ImgFrame> cloneFrame(const std::shared_ptr<ImgFrame>& inF
 static std::shared_ptr<ImgFrame> convertToFormat(ImgFrame::Type type, std::shared_ptr<ImgFrame> inFrame) {
     DAI_CHECK_IN(inFrame);
     DAI_CHECK_IN(inFrame->getType() == ImgFrame::Type::NV12);
-    DAI_CHECK(type == ImgFrame::Type::RGB888i || type == ImgFrame::Type::BGR888i || type == ImgFrame::Type::GRAY8 || type == ImgFrame::Type::RAW8,
-              "Only supported Camera node output formats are: NV12 (most performant), GRAY8 (very performant), RAW8 (very performant), "
-              "RGB888i (middle performant), BGR888i (worst performant)");
 
     if(type == ImgFrame::Type::GRAY8 || type == ImgFrame::Type::RAW8) {
         inFrame->data->setSize(inFrame->getStride() * ALIGN_UP(inFrame->getHeight(), 32));  // The NV12 Y plane is a GRAY8/RAW8 image: keep only its bytes
@@ -326,31 +316,27 @@ static std::shared_ptr<ImgFrame> convertToFormat(ImgFrame::Type type, std::share
     size_t outputSize = outFrame->getStride() * outFrame->getHeight();
     outFrame->data = dai::AcceleratorMemory::create(outputSize);
     DAI_CHECK_IN(outFrame->data);
-    const uint8_t* srcPtr = inFrame->getData().data();
-    uint8_t* dstPtr = outFrame->getData().data();
-    fcvRun([&]() {
-        fcvColorYCbCr420PseudoPlanarToRGB888u8(srcPtr,
-                                               srcPtr + inFrame->fb.p2Offset,
-                                               inFrame->getWidth(),
-                                               inFrame->getHeight(),
-                                               inFrame->getStride(),
-                                               inFrame->getStride(),
-                                               dstPtr,
-                                               outFrame->getStride());
-    });
-    if(type == ImgFrame::Type::BGR888i) {
-        auto tmpData = dai::AcceleratorMemory::create(outputSize);
-        DAI_CHECK_IN(dstPtr && tmpData && tmpData->data());
-        fcvRun([&]() { fcvColorRGB888ToBGR888u8(dstPtr, inFrame->getWidth(), inFrame->getHeight(), 0, tmpData->data(), 0); });
-        outFrame->data = tmpData;
-    }
+    const auto src = inFrame->getData();
+    const auto dst = outFrame->getData();
+    const int width = static_cast<int>(inFrame->getWidth());
+    const int height = static_cast<int>(inFrame->getHeight());
+    const std::int64_t stride = inFrame->getStride();
+    const std::size_t uvOffset = inFrame->fb.p2Offset;
+    DAI_CHECK_IN(uvOffset <= src.size());
+    imgproc::yuv420spFullRangeToBgr(
+        imgproc::ConstImageView::wrap(src.data(), src.size(), width, height, stride, imgproc::Elem::U8, 1),
+        imgproc::ConstImageView::wrap(src.data() + uvOffset, src.size() - uvOffset, (width + 1) / 2, (height + 1) / 2, stride, imgproc::Elem::U8, 2),
+        imgproc::ImageView::wrap(dst.data(), dst.size(), width, height, 3 * std::int64_t{width}, imgproc::Elem::U8, 3),
+        type == ImgFrame::Type::BGR888i ? imgproc::ChannelOrder::BGR : imgproc::ChannelOrder::RGB);
     return outFrame;
 }
 
 std::shared_ptr<ImgFrame> Camera::toCorrectFormat(ImgFrameCapability cap, std::shared_ptr<ImgFrame> inFrame) {
     if(cap.type && *cap.type != inFrame->getType()) {
         auto tStart = std::chrono::steady_clock::now();
-        auto outFrame = convertToFormat(*cap.type, inFrame);
+        const bool convertsInPlace = *cap.type == ImgFrame::Type::GRAY8 || *cap.type == ImgFrame::Type::RAW8;
+        const bool sharedWithIspOutput = std::any_of(currentOutputs.begin(), currentOutputs.end(), [](const CameraOutput& output) { return output.ispOutput; });
+        auto outFrame = convertToFormat(*cap.type, convertsInPlace && sharedWithIspOutput ? cloneFrame(inFrame) : inFrame);
         logger->debug("Camera timings: color_convert: {}ms",
                       std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tStart).count() / 1000);
         return outFrame;
@@ -704,7 +690,6 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
                           args.width,
                           args.height,
                           std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-            static int frameCounter{0};
             {
                 auto blockEvent = this->outputBlockEvent();
 #ifdef DISABLE_TRY_SEND
@@ -723,7 +708,6 @@ void Camera::sendBuffer(CameraSensor::FrameCallbackArgs args) {
                           args.sequenceNumber,
                           args.width,
                           args.height);
-            static int frameCounter{0};
             {
                 auto blockEvent = this->outputBlockEvent();
 #ifdef DISABLE_TRY_SEND
@@ -812,9 +796,6 @@ std::shared_ptr<dai::ImgFrame> Camera::makeFrame(CameraSensor::FrameCallbackArgs
 
     if(interleaved) {
         throw std::runtime_error("Interleaved mode not supported yet");
-        // // TODO switch to ImageManip instead, with a CSC only path, and profile
-        // frame->data = std::make_shared<VpuDataMemory>(size);
-        // toPlanar(frame->data->getData(), data->getData().data(), width, height);
     } else {
         frame->data = args.data;
     }
@@ -984,6 +965,11 @@ void Camera::setupResizers(const SensorConfig& config) {
         auto& cameraOutput = currentOutputs.emplace_back();
         cameraOutput.index = specIndex;
         cameraOutput.ispOutput = spec.ispOutput;
+        const auto type = spec.type.value_or(ImgFrame::Type::NV12);
+        DAI_CHECK(type == ImgFrame::Type::NV12 || type == ImgFrame::Type::RGB888i || type == ImgFrame::Type::BGR888i || type == ImgFrame::Type::GRAY8
+                      || type == ImgFrame::Type::RAW8,
+                  "Only supported Camera node output formats are: NV12 (most performant), GRAY8 (very performant), RAW8 (very performant), "
+                  "RGB888i (middle performant), BGR888i (worst performant)");
         bool found = false;
         uint32_t width = 0;
         uint32_t height = 0;
@@ -1118,11 +1104,15 @@ void Camera::setupResizers(const SensorConfig& config) {
                 }
                 config.setUndistort(spec.enableUndistortion && *spec.enableUndistortion);
                 cameraOutput.resizer = std::make_unique<ManipResizer>(config, spec.alphaScaling, dynamicOutputs[std::to_string(specIndex)]);
+                if(config.getUndistort() && getParentPipeline().isDistortionRefinementEnabled()) {
+                    cameraOutput.resizer->refinements.emplace([this] { return getParentPipeline().getEepromData(); });
+                }
             }
         }
         if(std::abs(wantedFps - sensorFps) > 0.0001) {
             if(cameraOutput.resizer == nullptr) {
-                cameraOutput.fpsRegulator = std::make_unique<FpsRegulator>(sensorFps, wantedFps, &dynamicOutputs[std::to_string(specIndex)], logger);
+                cameraOutput.fpsRegulator = std::make_unique<FpsRegulator>(
+                    sensorFps, wantedFps, &dynamicOutputs[std::to_string(specIndex)], [this, spec](auto frame) { return toCorrectFormat(spec, frame); }, logger);
             } else {
                 cameraOutput.fpsRegulator = std::make_unique<FpsRegulator>(sensorFps, wantedFps, &cameraOutput.resizer->inQ, logger);
             }
@@ -1350,8 +1340,6 @@ void Camera::buildStage2() {
 
     DAI_CHECK_IN(sensorConfig);
     setupResizers(*sensorConfig);
-
-    // validateSettings(); // TODO(jakgra) reenable if needed
 }
 
 void Camera::buildStage3() {
@@ -1417,43 +1405,6 @@ void Camera::sensorErrorCbRemove(void* opaqueHandle) {
     }
 }
 
-void Camera::validateSettings() {
-    /*
-      auto sensorConfig = getSensorConfig();
-      // TODO(Jakob) - this is not robust, we should rather pass the limitations over from lower stack
-      if(sensorConfig.size.width == 8000 || sensorConfig.size.height == 6000) {
-          // A few limitations apply when a camera is running at 8k
-          // 1. Only one additional camera can be run at the same time
-          // 2. Only one output can be connected at a time, even if it's the raw output
-
-          // Use only warnings, since this might get fixed with an OS update in the future
-
-          // Check if there are any other cameras running
-          if(camerasInThePipeline.size() > 2) {
-              logger->warn(
-                  "When running a camera at 8000x6000 resolution, only one additional camera can be run at the same time, while {} are currently running. Please
-      " "consider running the camera at a lower resolution.", camerasInThePipeline.size());
-          }
-
-          auto numOutputs = numRaw + dynamicOutputs.size();
-          if(numOutputs > 1) {
-              logger->warn(
-                  "When running a camera at 8000x6000 resolution, only one output can be connected at a time. Consider running the camera at a lower resolution
-      " "or only using one output.");
-          }
-      }
-
-      if(numRaw) {
-          if(dynamicOutputs.size() > 1) {
-              logger->warn(
-                  "When running a camera with raw output, only one additional output can be connected at a time, while {} are currently connected. Please "
-                  "consider running the camera with only one output.",
-                  dynamicOutputs.size());
-          }
-      }
-      */
-}
-
 void Camera::setToFExposure(uint32_t exposureTimeUs, uint32_t sensitivityIso) {
     std::lock_guard lock(tofExposureMutex);
     if(cameraSensor && isRunning() && tofExposureEnabled && !tofExposureLocked) {
@@ -1486,7 +1437,7 @@ void Camera::run() {
     }
     refreshMultiDeviceCalibration();
 
-    for(auto& cameraOutput : currentOutputs) {  // FastCV (manip.Init()) must init after SNPE: race, so it runs here in run()
+    for(auto& cameraOutput : currentOutputs) {
         if(cameraOutput.resizer != nullptr) {
             std::optional<ImgFrame::Type> type = properties.outputRequests[cameraOutput.index].type;
             cameraOutput.resizer->runThreadedResizer(
@@ -1502,14 +1453,14 @@ void Camera::run() {
                 logger);
         }
         if(cameraOutput.fpsRegulator != nullptr) {
-            cameraOutput.fpsRegulator->run();
+            cameraOutput.fpsRegulator->run(mockIspEnabled);
         }
     }
 
-    if(!mockIspEnabled) {
-        cameraSensor->run();
-    }
     try {
+        if(!mockIspEnabled) {
+            cameraSensor->run();
+        }
         while(isRunning()) {
             if(!mockIspEnabled) {
                 std::shared_ptr<CameraControl> pControl;
@@ -1603,11 +1554,6 @@ void Camera::stop() {
     for(auto& cameraOutput : currentOutputs) {
         if(cameraOutput.resizer != nullptr) {
             cameraOutput.resizer->stop();
-        }
-    }
-    for(auto& cameraOutput : currentOutputs) {
-        if(cameraOutput.resizer != nullptr) {
-            cameraOutput.resizer->join();
         }
     }
     ThreadedNode::stop();

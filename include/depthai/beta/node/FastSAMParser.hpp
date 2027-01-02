@@ -34,9 +34,9 @@ namespace node {
  * detection's mask is combined from the prototypes, resized to the model input size with nearest-neighbor interpolation, cropped to its box and binarized
  * with the mask confidence threshold.
  *
- * The prompt selects the emitted instances: "everything" keeps all detections (later, lower-confidence instances overwrite earlier ones on overlapping
- * pixels), "bbox" keeps the single mask with the highest IoU against the prompt bounding box, and "point" combines the masks containing the prompt point
- * (added for point label 1, subtracted for 0). With no detections, a fully-background mask is emitted.
+ * The prompt selects the emitted instances: "everything" keeps up to 255 highest-scoring detections (later, lower-confidence instances overwrite earlier ones
+ * on overlapping pixels), "bbox" keeps the single mask with the highest IoU against the prompt bounding box, and "point" combines the masks containing the
+ * prompt point (added for point label 1, subtracted for 0). With no detections, a fully-background mask is emitted.
  *
  */
 class FastSAMParser : public DeviceNodeCRTP<BetaNode, FastSAMParser, FastSAMParserProperties> {
@@ -155,9 +155,9 @@ class FastSAMParser : public DeviceNodeCRTP<BetaNode, FastSAMParser, FastSAMPars
     float getMaskConfidence() const;
 
     /**
-     * Sets the prompt type: "everything" emits every detected instance, "bbox" the single instance mask with the highest IoU against the prompt bounding
-     * box (see setBoundingBox()), and "point" the combination of the instance masks containing the prompt point (see setPoints() and setPointLabel()).
-     * Defaults to "everything".
+     * Sets the prompt type: "everything" emits up to 255 highest-scoring detected instances, "bbox" the single instance mask with the highest IoU against the
+     * prompt bounding box (see setBoundingBox()), and "point" the combination of the instance masks containing the prompt point (see setPoints() and
+     * setPointLabel()). Defaults to "everything".
      *
      * @param prompt Prompt type, one of "everything", "bbox" or "point"
      * @note Configures startup behavior. Send FastSAMParserConfig to inputConfig after the pipeline starts.
@@ -267,8 +267,6 @@ class FastSAMParser : public DeviceNodeCRTP<BetaNode, FastSAMParser, FastSAMPars
    private:
     void setConfig(const dai::NNArchiveVersionedConfig& config);
     void setConfig(const dai::nn_archive::v1::Head& head);
-    NNArchive decodeModel(const Model& model);
-    NNArchive createNNArchive(NNModelDescription& modelDesc);
 
     bool runOnHostVar = false;
 };

@@ -10,17 +10,19 @@
 
 namespace {
 
-void checkColormap(dai::ImgFrame::Type outputType) {
+void checkColormap(dai::ImgFrame::Type outputType, int width = 640, int height = 400) {
     using Type = dai::ImgFrame::Type;
     const auto colormap = GENERATE(dai::Colormap::JET, dai::Colormap::TURBO);
     CAPTURE(colormap);
 
-    constexpr int width = 640;
-    constexpr int height = 400;
-    cv::Mat gray(height, width, CV_8UC1);
+    const bool nv12 = outputType == Type::NV12;
+    cv::Mat gray((height + 1) / 2, (width + 1) / 2, CV_8UC1);
     cv::randu(gray, 0, 256);
+    cv::resize(gray, gray, {}, 2, 2, cv::INTER_NEAREST);
+    gray = gray(cv::Rect(0, 0, width, height)).clone();
     cv::Mat expected;
     cv::applyColorMap(gray, expected, colormap == dai::Colormap::TURBO ? cv::COLORMAP_TURBO : cv::COLORMAP_JET);
+    if(nv12) expected = expected(cv::Rect(0, 0, width / 2 * 2, height / 2 * 2)).clone();
 
     dai::Pipeline pipeline(false);
     auto manip = pipeline.create<dai::node::ImageManip>();
@@ -31,7 +33,6 @@ void checkColormap(dai::ImgFrame::Type outputType) {
     auto output = manip->out.createOutputQueue();
     pipeline.start();
 
-    // The first frame builds the operations, the next ones reuse them
     for(int i = 0; i < 3; ++i) {
         CAPTURE(i);
         auto frame = std::make_shared<dai::ImgFrame>();
@@ -42,10 +43,10 @@ void checkColormap(dai::ImgFrame::Type outputType) {
         auto result = output->get<dai::ImgFrame>(std::chrono::seconds(3), timedOut);
         REQUIRE_FALSE(timedOut);
         REQUIRE(result != nullptr);
-        REQUIRE(result->getType() == Type::RGB888i);
-        REQUIRE(result->getWidth() == width);
-        REQUIRE(result->getHeight() == height);
-        REQUIRE(cv::norm(result->getCvFrame(), expected, cv::NORM_INF) == 0);
+        REQUIRE(result->getType() == (outputType == Type::NONE ? Type::RGB888i : outputType));
+        REQUIRE(static_cast<int>(result->getWidth()) == expected.cols);
+        REQUIRE(static_cast<int>(result->getHeight()) == expected.rows);
+        REQUIRE(cv::norm(result->getCvFrame(), expected, cv::NORM_INF) <= (nv12 ? 4 : 0));
     }
     pipeline.stop();
 }
@@ -99,6 +100,41 @@ void checkColormapAfterTransform(dai::ImageManipConfig::ResizeMode mode, int out
     pipeline.stop();
 }
 
+void checkColormapConverted(dai::ImgFrame::Type outputType, bool resize) {
+    cv::Mat gray(400, 640, CV_8UC1);
+    cv::randu(gray, 0, 256);
+
+    dai::Pipeline pipeline(false);
+    auto oneStep = pipeline.create<dai::node::ImageManip>();
+    auto colormap = pipeline.create<dai::node::ImageManip>();
+    auto convert = pipeline.create<dai::node::ImageManip>();
+    for(const auto& manip : {oneStep, colormap, convert}) manip->setRunOnHost(true);
+    for(const auto& manip : {oneStep, colormap}) {
+        manip->initialConfig->setColormap(dai::Colormap::TURBO);
+        if(resize) manip->initialConfig->setOutputSize(512, 288, dai::ImageManipConfig::ResizeMode::CENTER_CROP);
+    }
+    for(const auto& manip : {oneStep, convert}) manip->initialConfig->setFrameType(outputType);
+    colormap->out.link(convert->inputImage);
+    auto oneStepInput = oneStep->inputImage.createInputQueue();
+    auto colormapInput = colormap->inputImage.createInputQueue();
+    auto oneStepOutput = oneStep->out.createOutputQueue();
+    auto convertOutput = convert->out.createOutputQueue();
+    pipeline.start();
+
+    auto frame = std::make_shared<dai::ImgFrame>();
+    frame->setCvFrame(gray, dai::ImgFrame::Type::GRAY8);
+    oneStepInput->send(frame);
+    colormapInput->send(frame);
+    bool timedOut = false;
+    auto result = oneStepOutput->get<dai::ImgFrame>(std::chrono::seconds(3), timedOut);
+    REQUIRE_FALSE(timedOut);
+    auto expected = convertOutput->get<dai::ImgFrame>(std::chrono::seconds(3), timedOut);
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(result->getType() == outputType);
+    REQUIRE(cv::norm(result->getCvFrame(), expected->getCvFrame(), cv::NORM_INF) == 0);
+    pipeline.stop();
+}
+
 }  // namespace
 
 TEST_CASE("Host ImageManip colormaps a non-square GRAY8 frame to the default output type", "[ImageManip][Colormap]") {
@@ -109,10 +145,26 @@ TEST_CASE("Host ImageManip colormaps a non-square GRAY8 frame to RGB888i", "[Ima
     checkColormap(dai::ImgFrame::Type::RGB888i);
 }
 
+TEST_CASE("Host ImageManip colormaps a non-square GRAY8 frame to other output types", "[ImageManip][Colormap]") {
+    checkColormap(GENERATE(dai::ImgFrame::Type::BGR888i, dai::ImgFrame::Type::NV12));
+}
+
+TEST_CASE("Host ImageManip colormaps a GRAY8 frame with an odd size to an even NV12 frame", "[ImageManip][Colormap]") {
+    checkColormap(dai::ImgFrame::Type::NV12, 641, 401);
+}
+
 TEST_CASE("Host ImageManip colormaps a centre crop of a non-square GRAY8 frame", "[ImageManip][Colormap]") {
     checkColormapAfterTransform(dai::ImageManipConfig::ResizeMode::NONE, 320, 200);
 }
 
 TEST_CASE("Host ImageManip colormaps a non-square GRAY8 frame scaled to another aspect ratio", "[ImageManip][Colormap]") {
     checkColormapAfterTransform(dai::ImageManipConfig::ResizeMode::STRETCH, 480, 200);
+}
+
+TEST_CASE("Host ImageManip colormaps a GRAY8 frame to other output types", "[ImageManip][Colormap]") {
+    using Type = dai::ImgFrame::Type;
+    const auto outputType = GENERATE(Type::BGR888i, Type::RGB888p, Type::BGR888p, Type::NV12, Type::YUV420p, Type::GRAY8);
+    const auto resize = GENERATE(false, true);
+    CAPTURE(outputType, resize);
+    checkColormapConverted(outputType, resize);
 }

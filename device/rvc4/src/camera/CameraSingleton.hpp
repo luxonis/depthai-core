@@ -42,7 +42,7 @@ class CameraSingleton {
     std::optional<CbaEeprom> getCbaEeprom(dai::CameraBoardSocket socket);
 
     static constexpr uint16_t CCM_EEPROM_ADDRESS = 0x50;
-    int getCcmEepromBus(dai::CameraBoardSocket socket);  // Throws with the reason (e.g. I2C bus shared with other sockets) when it can't be accessed
+    int getCcmEepromBus(dai::CameraBoardSocket socket);
     void setCameraActive(dai::CameraBoardSocket socket, bool active);
 
    private:

@@ -1,5 +1,4 @@
 """Exercise Python access to the public C++ APIs covered by the binding audit."""
-import inspect
 from datetime import timedelta
 
 import depthai as dai
@@ -385,6 +384,8 @@ def test_image_coordinate_remapping():
     assert (restored.x, restored.y) == pytest.approx((160, 120))
     between = dai.ImgFrame.remapPointBetweenFrames(point, source, target)
     assert (between.x, between.y) == pytest.approx((80, 60))
+    rect = transform.transformRect(dai.RotatedRect(dai.Point2f(160, 120, False), dai.Size2f(80, 60, False), 0))
+    assert (rect.size.width, rect.size.height) == pytest.approx((40, 30))
 
 
 @pytest.mark.skipif(not hasattr(dai.node, "HostCamera"), reason="OpenCV support is disabled")
@@ -431,7 +432,6 @@ def test_record_configuration_enums():
 def test_binary_asset_overloads():
     manager = dai.AssetManager()
     for value in ([1, 2, 3], b"\x01\x02\x03", bytearray([1, 2, 3])):
-        # The data keyword distinguishes bytes from existing byte-string paths.
         asset = manager.set("binary", data=value)
         assert bytes(asset.getData()) == b"\x01\x02\x03"
         asset.setData(value)
@@ -482,12 +482,6 @@ def test_external_frame_sync_role_isolated():
     assert dai.ExternalFrameSyncRole(2).name == "ISOLATED"
 
 
-def test_host_node_link_args_is_documented_on_host_node():
-    link_args = dai.node.HostNode.__dict__["link_args"]
-    assert "process" in link_args.__doc__
-    assert list(inspect.signature(link_args).parameters) == ["self", "args"]
-
-
 def test_host_node_link_args_links_and_checks_types():
     class FrameSink(dai.node.HostNode):
         def build(self, frames):
@@ -513,3 +507,104 @@ def test_host_node_link_args_links_and_checks_types():
             sink.link_args(manip.out, manip.out)
         with pytest.raises(TypeError, match="Input 'data' cannot be linked"):
             pipeline.create(NNDataSink).build(manip.out)
+    assert "process" in dai.node.HostNode.link_args.__doc__
+
+
+def test_host_node_link_args_supports_all_bound_datatype_enum_classes():
+    class TypedSource(dai.node.ThreadedHostNode):
+        def __init__(self, dtype_enum):
+            super().__init__()
+            self.out = self.createOutput(possibleDatatypes=[dai.Node.DatatypeHierarchy(dtype_enum, True)])
+
+        def run(self):
+            pass
+
+    checked = []
+    beta_ns = getattr(dai, "beta", None)
+    for member_name, dtype_enum in dai.DatatypeEnum.__members__.items():
+        if dtype_enum == dai.DatatypeEnum.COUNT:
+            continue
+        msg_cls = getattr(dai, member_name, None)
+        if msg_cls is None and beta_ns is not None:
+            msg_cls = getattr(beta_ns, member_name, None)
+        if not isinstance(msg_cls, type) or not issubclass(msg_cls, dai.ADatatype):
+            continue
+        checked.append(member_name)
+
+        class Sink(dai.node.HostNode):
+            def build(self, src):
+                return self.link_args(src)
+
+            def process(self, msg: msg_cls):
+                pass
+
+        with dai.Pipeline(False) as pipeline:
+            source = pipeline.create(TypedSource, dtype_enum)
+            sink = pipeline.create(Sink)
+            assert sink.build(source.out) is sink
+            assert sink.inputs["msg"].isConnected()
+
+            incompatible_enum = (
+                dai.DatatypeEnum.NNData
+                if dtype_enum != dai.DatatypeEnum.NNData and not dai.isDatatypeSubclassOf(dtype_enum, dai.DatatypeEnum.NNData)
+                else dai.DatatypeEnum.ImgFrame
+            )
+            if not dai.isDatatypeSubclassOf(dtype_enum, incompatible_enum):
+                bad_source = pipeline.create(TypedSource, incompatible_enum)
+                with pytest.raises(TypeError, match="Input 'msg' cannot be linked"):
+                    pipeline.create(Sink).build(bad_source.out)
+
+    assert "SystemInformationRVC4" in checked
+    if beta_ns is not None and hasattr(beta_ns, "Map2D"):
+        assert "Map2D" in checked
+    assert len(checked) >= 20
+
+
+def test_host_node_link_args_rejects_invalid_annotations_and_empty_possible_datatypes():
+    class EmptySource(dai.node.ThreadedHostNode):
+        def __init__(self):
+            super().__init__()
+            self.out = self.createOutput(possibleDatatypes=[])
+
+        def run(self):
+            pass
+
+    class FrameSink(dai.node.HostNode):
+        def build(self, src):
+            return self.link_args(src)
+
+        def process(self, frame: dai.ImgFrame):
+            pass
+
+    AttrCollision = type("name", (), {})
+    CountSentinel = type("COUNT", (), {})
+
+    for bad_annotation in (int, AttrCollision, CountSentinel, "ImgFrame", 42):
+        class BadSink(dai.node.HostNode):
+            def build(self, src):
+                return self.link_args(src)
+
+            def process(self, msg: bad_annotation):
+                pass
+
+        with dai.Pipeline(False) as pipeline:
+            manip = pipeline.create(dai.node.ImageManip)
+            manip.setRunOnHost()
+            with pytest.raises(TypeError, match="unsupported message type annotation"):
+                pipeline.create(BadSink).build(manip.out)
+
+    with dai.Pipeline(False) as pipeline:
+        empty_source = pipeline.create(EmptySource)
+        with pytest.raises(TypeError, match="Input 'frame' cannot be linked"):
+            pipeline.create(FrameSink).build(empty_source.out)
+
+
+def test_auto_calibration_config_field_names_and_defaults():
+    cfg = dai.AutoCalibrationConfig()
+    assert cfg.mode == dai.AutoCalibrationConfig.Mode.ON_START
+    assert cfg.maxImagesPerRecalibration == 10
+    assert not hasattr(cfg, "maxImagesPerReacalibration")
+    cfg.mode = dai.AutoCalibrationConfig.Mode.CONTINUOUS
+    cfg.maxImagesPerRecalibration = 7
+    assert cfg.mode == dai.AutoCalibrationConfig.Mode.CONTINUOUS
+    assert cfg.maxImagesPerRecalibration == 7

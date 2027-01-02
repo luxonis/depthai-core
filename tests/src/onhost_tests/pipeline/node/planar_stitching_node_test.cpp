@@ -13,30 +13,28 @@
 #include <utility>
 #include <vector>
 
+#include "imgproc/Calib.hpp"
 #include "pipeline/utilities/Alignment/AlignmentUtilities.hpp"
 #include "pipeline/utilities/Stitching/FixedPanoramaCompositor.hpp"
 
 namespace {
 
-// A virtual rig looking at a textured ground plane: cameras mounted at the same height, pitched down and yawed apart,
-// so that their footprints on the ground overlap only partially. The origin of the whole dataset is CAM_A.
 constexpr int CAMERA_WIDTH = 640;
 constexpr int CAMERA_HEIGHT = 400;
 constexpr double CAMERA_FOCAL = 380.0;
-constexpr double MOUNT_HEIGHT = 100.0;  // cm above the ground
-constexpr double MOUNT_PITCH = 35.0;    // degrees below the horizon
+constexpr double MOUNT_HEIGHT = 100.0;
+constexpr double MOUNT_PITCH = 35.0;
 
-constexpr int TEXTURE_SIZE = 1600;     // pixels
-constexpr double TEXTURE_SCALE = 0.5;  // cm per texture pixel
-constexpr double MARKER_SIZE = 24.0;   // cm
-constexpr int MARKER_TOLERANCE = 8;    // pixels between the expected and the rendered marker center
-constexpr int COLOR_TOLERANCE = 40;    // per channel
+constexpr int TEXTURE_SIZE = 1600;
+constexpr double TEXTURE_SCALE = 0.5;
+constexpr double MARKER_SIZE = 24.0;
+constexpr int MARKER_TOLERANCE = 8;
+constexpr int COLOR_TOLERANCE = 40;
 constexpr uint32_t MAX_VIEW_WIDTH = 1920;
 constexpr uint32_t MAX_VIEW_HEIGHT = 1920;
 
 constexpr dai::CameraBoardSocket ORIGIN = dai::CameraBoardSocket::CAM_A;
 
-/// A patch of a distinct color painted on the ground, used to check where the plane ends up in the rendered image.
 struct Marker {
     cv::Vec3b color;
     cv::Point3d position;
@@ -53,7 +51,6 @@ cv::Point2d worldToTexture(const cv::Point3d& point) {
     return {point.x / TEXTURE_SCALE + TEXTURE_SIZE / 2.0, point.y / TEXTURE_SCALE + TEXTURE_SIZE / 2.0};
 }
 
-/// Ground texture: blocks of random color, so that every part of the plane looks different, plus the markers.
 cv::Mat renderGround() {
     cv::Mat texture(TEXTURE_SIZE, TEXTURE_SIZE, CV_8UC3);
     cv::RNG rng(20240517);
@@ -80,7 +77,6 @@ cv::Mat renderGround() {
 struct SyntheticCamera {
     /// Camera to world rotation, in the depthai convention: x right, y down, z along the optical axis.
     cv::Matx33d rotation;
-    /// Camera center in the world.
     cv::Vec3d center;
     cv::Matx33d intrinsics;
 };
@@ -100,10 +96,8 @@ SyntheticCamera makeCamera(double x, double y, double yawDegrees) {
     return camera;
 }
 
-/// What the camera sees of the ground, the ground being the z == 0 plane the texture is painted on.
 cv::Mat renderView(const cv::Mat& texture, const SyntheticCamera& camera) {
     const cv::Matx33d worldToCamera = camera.rotation.t();
-    // Columns of the texture pixel to world point mapping, the third one being the origin of the texture
     const cv::Vec3d columnX = worldToCamera * cv::Vec3d(TEXTURE_SCALE, 0.0, 0.0);
     const cv::Vec3d columnY = worldToCamera * cv::Vec3d(0.0, TEXTURE_SCALE, 0.0);
     const cv::Vec3d origin = worldToCamera * (cv::Vec3d(-0.5 * TEXTURE_SIZE * TEXTURE_SCALE, -0.5 * TEXTURE_SIZE * TEXTURE_SCALE, 0.0) - camera.center);
@@ -138,11 +132,9 @@ std::array<std::array<float, 3>, 3> toIntrinsicMatrix(const cv::Matx33d& intrins
     return matrix;
 }
 
-/// The synthetic dataset: images plus the calibration a real pipeline would carry in the messages.
 struct Dataset {
     std::vector<cv::Mat> images;
     std::vector<dai::ImgTransformation> transformations;
-    /// World to reference frame transform, the reference frame being the frame of the first camera.
     cv::Matx33d worldToReferenceRotation;
     cv::Vec3d worldToReferenceTranslation;
 
@@ -171,7 +163,6 @@ Dataset renderDataset(const std::vector<SyntheticCamera>& cameras) {
     for(const auto& camera : cameras) {
         dataset.images.push_back(renderView(texture, camera));
 
-        // Pose of the camera in the reference frame, which is what the extrinsics of a message carry
         const cv::Matx33d rotation = dataset.worldToReferenceRotation * camera.rotation;
         const cv::Vec3d translation = dataset.worldToReferenceRotation * camera.center + dataset.worldToReferenceTranslation;
 
@@ -185,15 +176,14 @@ Dataset renderDataset(const std::vector<SyntheticCamera>& cameras) {
     return dataset;
 }
 
-/// A patch of a distinct color on a vertical wall around the rig, at `azimuth` degrees from the world Y axis towards X.
 struct WallMarker {
     cv::Vec3b color;
     double azimuth;
     double height;
 };
 
-constexpr double WALL_DISTANCE = 400.0;    // cm from the mean camera center
-constexpr double WALL_MARKER_SIZE = 20.0;  // cm
+constexpr double WALL_DISTANCE = 400.0;
+constexpr double WALL_MARKER_SIZE = 20.0;
 
 const std::vector<WallMarker> WALL_MARKERS = {
     {{255, 0, 255}, -17.0, 24.0},
@@ -212,7 +202,6 @@ cv::Point3d wallMarkerPosition(const WallMarker& marker, const cv::Vec3d& axis) 
     return {axis[0] + WALL_DISTANCE * std::sin(azimuth), axis[1] + WALL_DISTANCE * std::cos(azimuth), marker.height};
 }
 
-/// What the camera sees of the ground and of a gray wall standing on it, WALL_DISTANCE around the vertical `axis`.
 cv::Mat renderViewWithWall(const cv::Mat& texture, const SyntheticCamera& camera, const cv::Vec3d& axis) {
     const cv::Matx33d pixelToRay = camera.rotation * camera.intrinsics.inv();
     const cv::Vec2d fromAxis(camera.center[0] - axis[0], camera.center[1] - axis[1]);
@@ -253,7 +242,6 @@ std::shared_ptr<dai::ImgFrame> toFrame(const cv::Mat& image, const dai::ImgTrans
     return frame;
 }
 
-/// Where a point of the reference frame lands in an image described by `transformation`.
 cv::Point2d project(const dai::ImgTransformation& transformation, const cv::Vec3d& referencePoint) {
     const auto pose = transformation.getExtrinsics().getTransformationMatrix(false, dai::LengthUnit::CENTIMETER);
     const cv::Matx33d rotation(pose[0][0], pose[0][1], pose[0][2], pose[1][0], pose[1][1], pose[1][2], pose[2][0], pose[2][1], pose[2][2]);
@@ -264,7 +252,6 @@ cv::Point2d project(const dai::ImgTransformation& transformation, const cv::Vec3
     return {projected.x, projected.y};
 }
 
-/// Where a point of the reference frame lands in a panorama described by `transformation`.
 cv::Point2d projectToPanorama(const dai::ImgTransformation& transformation, const cv::Vec3d& referencePoint) {
     const auto pose = transformation.getExtrinsics().getTransformationMatrix(false, dai::LengthUnit::CENTIMETER);
     const cv::Matx33d rotation(pose[0][0], pose[0][1], pose[0][2], pose[1][0], pose[1][1], pose[1][2], pose[2][0], pose[2][1], pose[2][2]);
@@ -273,7 +260,6 @@ cv::Point2d projectToPanorama(const dai::ImgTransformation& transformation, cons
     return {pixel.x, pixel.y};
 }
 
-/// Center of the largest blob of `color` in the image, empty when the color is not present.
 std::optional<cv::Point2d> findMarker(const cv::Mat& image, const cv::Vec3b& color) {
     const cv::Scalar lower(std::max(0, color[0] - COLOR_TOLERANCE), std::max(0, color[1] - COLOR_TOLERANCE), std::max(0, color[2] - COLOR_TOLERANCE));
     const cv::Scalar upper(std::min(255, color[0] + COLOR_TOLERANCE), std::min(255, color[1] + COLOR_TOLERANCE), std::min(255, color[2] + COLOR_TOLERANCE));
@@ -293,7 +279,6 @@ std::optional<cv::Point2d> findMarker(const cv::Mat& image, const cv::Vec3b& col
     return cv::Point2d(moments.m10 / moments.m00, moments.m01 / moments.m00);
 }
 
-/// A node fed by the synthetic dataset, with the blending kept out of the way of the color checks.
 std::shared_ptr<dai::node::Stitching> makePlanarNode(dai::Pipeline& pipeline, const Dataset& dataset) {
     auto stitching = pipeline.create<dai::node::Stitching>()->build(dataset.images.size());
     stitching->setMode(dai::node::Stitching::Mode::PLANAR_PROJECTION);
@@ -371,19 +356,16 @@ TEST_CASE("Stitching projects a virtual rig onto the ground plane", "[Stitching]
     REQUIRE(projected->getType() == dai::ImgFrame::Type::BGR888i);
     REQUIRE(projected->getSequenceNum() == 3);
 
-    // The rendered image is described by the virtual camera it was rendered with, in the frame of the inputs
     const auto& transformation = projected->getTransformation();
     REQUIRE(transformation.getSize() == std::make_pair(static_cast<size_t>(projected->getWidth()), static_cast<size_t>(projected->getHeight())));
     REQUIRE(transformation.getExtrinsics().toCameraSocket == ORIGIN);
     REQUIRE(transformation.getSourceIntrinsicMatrix()[0][0] > 0.0f);
 
-    // The automatic view is a sensibly sized image bounded by the configured maximum
     REQUIRE(projected->getWidth() >= 128);
     REQUIRE(projected->getWidth() <= MAX_VIEW_WIDTH);
     REQUIRE(projected->getHeight() >= 128);
     REQUIRE(projected->getHeight() <= MAX_VIEW_HEIGHT);
 
-    // Every marker painted on the ground ends up where the geometry says it should
     const cv::Mat image = projected->getCvFrame();
     for(const auto& marker : MARKERS) {
         const auto expected = project(transformation, dataset.toReference(marker.position));
@@ -480,8 +462,6 @@ TEST_CASE("Stitching rejects a changed planar origin after preparing the project
 TEST_CASE("Stitching renders the plane from a given virtual camera", "[Stitching]") {
     const auto dataset = renderDataset(RIG);
 
-    // A camera hanging three meters above the ground, looking straight down, with the world y axis pointing up in the
-    // image - the classic bird's eye view of the rig
     const cv::Vec3d position = dataset.toReference({0.0, 100.0, 300.0});
     const cv::Vec3d right = dataset.worldToReferenceRotation * cv::Vec3d(1.0, 0.0, 0.0);
     const cv::Vec3d down = dataset.worldToReferenceRotation * cv::Vec3d(0.0, -1.0, 0.0);
@@ -549,8 +529,6 @@ TEST_CASE("Stitching keeps the planar geometry across frames and rebuilds it on 
             width = projected->getWidth();
             height = projected->getHeight();
         } else {
-            // The geometry is fixed, so the view does not move from frame to frame, and rebuilding it from the same
-            // calibration gives the same view again
             REQUIRE(projected->getWidth() == width);
             REQUIRE(projected->getHeight() == height);
         }
@@ -577,7 +555,6 @@ TEST_CASE("Calibrated panorama projected onto the ground lines up cameras mounte
         REQUIRE(panorama->getWidth() <= static_cast<unsigned int>(std::ceil(turn)) + 1);
         REQUIRE(panorama->getHeight() <= static_cast<unsigned int>(std::ceil(turn)) + 1);
 
-        // Every marker on the ground lands where the panorama's virtual camera sees it
         const cv::Mat image = panorama->getCvFrame();
         for(const auto& marker : MARKERS) {
             const auto found = findMarker(image, marker.color);
@@ -588,25 +565,21 @@ TEST_CASE("Calibrated panorama projected onto the ground lines up cameras mounte
 }
 
 TEST_CASE("Perspective ground panorama rejects a camera that sees the ground only more than 72 degrees off its axis", "[Stitching]") {
-    // A narrow camera at the eye, turned 88 degrees from the panorama axis: everything it sees is 76 to 100 degrees off it
     const dai::utilities::FixedPanoramaCompositor::Ground ground{{0.0, 100.0, 0.0}, {0.0, -1.0, 0.0}, 400.0, {0.0, 0.0, 0.0}};
-    cv::detail::CameraParams camera;
+    dai::imgproc::CameraParams camera;
     camera.focal = 1500.0;
     camera.ppx = 320.0;
     camera.ppy = 240.0;
-    cv::Rodrigues(cv::Vec3d(0.0, 88.0 * CV_PI / 180.0, 0.0), camera.R);
-    camera.t = cv::Mat::zeros(3, 1, CV_64F);
-    const cv::Size imageSize(640, 480);
+    camera.R = dai::imgproc::rodriguesToMatrix({0.0, 88.0 * CV_PI / 180.0, 0.0});
+    const dai::imgproc::Size imageSize{640, 480};
     constexpr double SCALE = 380.0;
 
     REQUIRE_THROWS_WITH(dai::utilities::FixedPanoramaCompositor::groundRoi(dai::CameraModel::Perspective, SCALE, ground, camera, imageSize),
                         Catch::Matchers::ContainsSubstring("CameraModel::Equirectangular"));
-    // The model the error points to does show this camera
     REQUIRE_FALSE(dai::utilities::FixedPanoramaCompositor::groundRoi(dai::CameraModel::Equirectangular, SCALE, ground, camera, imageSize).empty());
 }
 
 TEST_CASE("Calibrated panorama projected onto the ground lines up what stands at the wall distance", "[Stitching]") {
-    // Beyond the ground the panorama is projected onto a wall: markers on a real wall at that distance must line up too
     auto dataset = renderDataset(RIG);
     const cv::Mat texture = renderGround();
     const cv::Vec3d axis = meanCenter(RIG);
@@ -634,7 +607,6 @@ TEST_CASE("Calibrated panorama projected onto the ground lines up what stands at
 }
 
 TEST_CASE("Calibrated panorama projected onto the ground spans at most one turn", "[Stitching]") {
-    // Five cameras around a mast see the ground all around it, so every one of them reaches across its neighbours
     std::vector<SyntheticCamera> ring;
     for(int i = 0; i < 5; ++i) {
         const double yaw = 72.0 * i;
@@ -669,7 +641,6 @@ TEST_CASE("A plane set for the planar projection turns a calibrated panorama int
     stitching->setUseInputCalibration(true);
     const auto panorama = runOnce(pipeline, stitching, dataset);
 
-    // The plane and the range of the planar projection stay in effect: the markers line up as on the ground
     const cv::Mat image = panorama->getCvFrame();
     for(const auto& marker : MARKERS) {
         const auto found = findMarker(image, marker.color);
@@ -682,8 +653,8 @@ TEST_CASE("Calibrated panorama projected onto the ground rejects a camera below 
     auto below = RIG;
     below[2].center[2] = -20.0;
     const std::vector<std::pair<std::vector<SyntheticCamera>, float>> rejected = {
-        {below, 400.0f},  // The third camera hangs below the plane the other two stand on
-        {RIG, 10.0f},     // The cameras are 70 cm apart, so a wall 10 cm from their mean center passes between them
+        {below, 400.0f},
+        {RIG, 10.0f},
     };
     for(const auto& [cameras, maxRange] : rejected) {
         const auto dataset = renderDataset(cameras);

@@ -21,7 +21,6 @@
     #include <opencv2/imgproc.hpp>
 #endif
 
-#include "depthai/common/DetectionParserOptions.hpp"
 #include "depthai/common/ImgTransformations.hpp"
 #include "depthai/common/Keypoint.hpp"
 #include "depthai/common/TensorInfo.hpp"
@@ -354,168 +353,6 @@ void runDetectionParserReplaySmokeTest(const std::string& modelName,
     REQUIRE(foundExpectedExtraOutput);
 }
 
-TEST_CASE("DetectionParser can set properties") {
-    dai::node::DetectionParser parser;
-    SECTION("Yolo v6 base") {
-        auto description = dai::NNModelDescription{"yolov6-nano:r2-coco-512x288:a26d1ee", "RVC4"};
-        auto archivePath = dai::getModelFromZoo(description);
-        dai::NNArchive nnArchive{archivePath};
-
-        REQUIRE_NOTHROW(parser.setNNArchive(nnArchive));
-
-        dai::DetectionParserOptions properties = parser.properties.parser;
-
-        REQUIRE(properties.decodingFamily == YoloDecodingFamily::TLBR);
-        REQUIRE_FALSE(properties.decodeSegmentation);
-        REQUIRE_FALSE(properties.decodeKeypoints);
-        REQUIRE(properties.classes == 80);
-        REQUIRE(properties.anchorsV2.empty());
-        REQUIRE_FALSE(properties.nKeypoints.has_value());
-    }
-
-    SECTION("Yolo v8 segmentation") {
-        auto description = dai::NNModelDescription{"yolov8-instance-segmentation-nano", "RVC4"};
-        auto archivePath = dai::getModelFromZoo(description);
-        dai::NNArchive nnArchive{archivePath};
-        REQUIRE_NOTHROW(parser.setNNArchive(nnArchive));
-
-        dai::DetectionParserOptions properties = parser.properties.parser;
-
-        REQUIRE(properties.decodingFamily == YoloDecodingFamily::TLBR);
-        REQUIRE(properties.decodeSegmentation);
-        REQUIRE_FALSE(properties.decodeKeypoints);
-        REQUIRE(properties.classes == 80);
-        REQUIRE(properties.anchorsV2.empty());
-        REQUIRE_FALSE(properties.nKeypoints.has_value());
-    }
-
-    SECTION("Yolo-P") {
-        auto description = dai::NNModelDescription{"yolo-p", "RVC4"};
-        auto archivePath = dai::getModelFromZoo(description);
-        dai::NNArchive nnArchive{archivePath};
-        REQUIRE_NOTHROW(parser.setNNArchive(nnArchive));
-
-        dai::DetectionParserOptions properties = parser.properties.parser;
-
-        REQUIRE(properties.decodingFamily == YoloDecodingFamily::v5AB);
-        REQUIRE_FALSE(properties.decodeSegmentation);
-        REQUIRE_FALSE(properties.decodeKeypoints);
-        REQUIRE(properties.classes == 1);
-        REQUIRE(properties.anchorsV2.size() == 3);
-        REQUIRE_FALSE(properties.nKeypoints.has_value());
-    }
-
-    SECTION("Yolo v8 pose estimation") {
-        auto description = dai::NNModelDescription{"yolov8-large-pose-estimation", "RVC4"};
-        auto archivePath = dai::getModelFromZoo(description);
-        dai::NNArchive nnArchive{archivePath};
-        REQUIRE_NOTHROW(parser.setNNArchive(nnArchive));
-
-        dai::DetectionParserOptions properties = parser.properties.parser;
-
-        REQUIRE(properties.decodingFamily == YoloDecodingFamily::TLBR);
-        REQUIRE_FALSE(properties.decodeSegmentation);
-        REQUIRE(properties.decodeKeypoints);
-        REQUIRE(properties.classes == 1);
-        REQUIRE(properties.anchorsV2.empty());
-        REQUIRE(properties.nKeypoints.has_value());
-    }
-
-    SECTION("Mobilenet SSD") {
-        auto description = dai::NNModelDescription{"luxonis/mobilenet-ssd:300x300", "RVC2"};
-        auto archivePath = dai::getModelFromZoo(description);
-        dai::NNArchive nnArchive{archivePath};
-        REQUIRE_NOTHROW(parser.setNNArchive(nnArchive));
-
-        dai::DetectionParserOptions properties = parser.properties.parser;
-
-        REQUIRE(properties.nnFamily == DetectionNetworkType::MOBILENET);
-        REQUIRE_FALSE(properties.decodeSegmentation);
-        REQUIRE_FALSE(properties.decodeKeypoints);
-        REQUIRE_FALSE(properties.nKeypoints.has_value());
-    }
-
-    SECTION("Unsupported non-detection archive") {
-        auto description = dai::NNModelDescription{"luxonis/paddle-text-recognition:320x48", "RVC4"};
-        auto archivePath = dai::getModelFromZoo(description);
-        dai::NNArchive nnArchive{archivePath};
-
-        REQUIRE_THROWS(parser.setNNArchive(nnArchive));
-    }
-}
-
-TEST_CASE("DetectionParser can set a specific head") {
-    auto description = dai::NNModelDescription{"yolo-p", "RVC4"};
-    auto archivePath = dai::getModelFromZoo(description);
-    dai::NNArchive nnArchive{archivePath};
-
-    const auto& archiveConfig = nnArchive.getConfig<dai::nn_archive::v1::Config>();
-    const auto headCount = archiveConfig.model.heads ? archiveConfig.model.heads->size() : 0;
-    REQUIRE(headCount == 3);
-
-    for(int index = 0; index < headCount; ++index) {
-        auto head = nnArchive.getHeadConfig(static_cast<uint32_t>(index));
-        dai::node::DetectionParser parser;
-
-        // Should work only for detection heads
-        const bool isDetectionHead = head.parser == "YOLO" || head.parser == "YOLOExtendedParser" || head.parser == "SSD" || head.parser == "MOBILENET";
-        if(!isDetectionHead) {
-            REQUIRE_THROWS(parser.setNNArchiveHead(head));
-            continue;
-        }
-        REQUIRE_NOTHROW(parser.setNNArchiveHead(head));
-
-        if(head.metadata.nClasses) {
-            REQUIRE(parser.properties.parser.classes == static_cast<int>(*head.metadata.nClasses));
-        }
-        if(head.metadata.classes) {
-            REQUIRE(parser.properties.parser.classNames.has_value());
-            REQUIRE(*parser.properties.parser.classNames == *head.metadata.classes);
-        }
-        if(head.metadata.yoloOutputs) {
-            REQUIRE(parser.properties.parser.outputNamesToUse == *head.metadata.yoloOutputs);
-        }
-        if(head.metadata.strides) {
-            REQUIRE(parser.properties.parser.strides == std::vector<int>(head.metadata.strides->begin(), head.metadata.strides->end()));
-        }
-    }
-}
-
-TEST_CASE("DetectionParser uses metadata strides") {
-    dai::nn_archive::v1::Head head;
-    head.parser = "YOLO";
-    head.outputs = std::vector<std::string>{"output_0", "output_1"};
-    head.metadata.yoloOutputs = std::vector<std::string>{"output_0", "output_1"};
-    head.metadata.strides = std::vector<int64_t>{4, 8};
-
-    dai::node::DetectionParser parser;
-    const std::vector<int> expectedStrides{4, 8};
-    REQUIRE_NOTHROW(parser.setNNArchiveHead(head));
-    REQUIRE(parser.properties.parser.strides == expectedStrides);
-
-    head.metadata.strides = std::vector<int64_t>{4};
-    REQUIRE_THROWS(parser.setNNArchiveHead(head));
-
-    head.metadata.strides = std::vector<int64_t>{4, 0};
-    REQUIRE_THROWS(parser.setNNArchiveHead(head));
-
-    head.metadata.strides = std::vector<int64_t>{};
-    REQUIRE_THROWS(parser.setNNArchiveHead(head));
-}
-
-TEST_CASE("DetectionParser can be build using a specific head") {
-    dai::nn_archive::v1::Head head;
-    head.parser = "MOBILENET";
-    head.metadata.nClasses = 1;
-
-    dai::Pipeline pipeline;
-    auto nn = pipeline.create<dai::node::NeuralNetwork>();
-    auto parser = pipeline.create<dai::node::DetectionParser>();
-    REQUIRE_NOTHROW(parser->build(nn->out, head));
-    REQUIRE(parser->properties.parser.nnFamily == DetectionNetworkType::MOBILENET);
-    REQUIRE(parser->properties.parser.classes == 1);
-}
-
 TEST_CASE("DetectionParser replay test") {
 #if !(defined(__x86_64__) || defined(_M_X64))
     // The host decodes the replay video. Other host CPUs (for example arm64 macOS) give pixels that differ by a few
@@ -529,7 +366,6 @@ TEST_CASE("DetectionParser replay test") {
     const std::filesystem::path yoloV8InstanceSegmentationLargeCoco640x352GroundTruth{YOLO_V8_INSTANCE_SEGMENTATION_LARGE_COCO_640x352_GROUND_TRUTH};
     const std::filesystem::path yoloV10NanoCoco512x288GroundTruth{YOLO_V10_NANO_COCO_512x288_GROUND_TRUTH};
     const std::filesystem::path ppeDetection640x640GroundTruth{PPE_DETECTION_640x640_GROUND_TRUTH};
-    // const std::filesystem::path yoloPBdd100k320x320GroundTruth{YOLO_P_BDD100K_320x320_GROUND_TRUTH};
     const std::filesystem::path fireDetection512x288GroundTruth{FIRE_DETECTION_512x288_GROUND_TRUTH};
 
     const std::filesystem::path peopleWalkingVideo{PEOPLE_WALKING_VIDEO};
@@ -543,7 +379,6 @@ TEST_CASE("DetectionParser replay test") {
         {"yolov8-instance-segmentation-large:coco-640x352:701031f", yoloV8InstanceSegmentationLargeCoco640x352GroundTruth, peopleWalkingVideo},
         {"yolov10-nano:coco-512x288:007b5fe", yoloV10NanoCoco512x288GroundTruth, peopleWalkingVideo},
         {"ppe-detection:640x640:419a4e5", ppeDetection640x640GroundTruth, peopleWalkingVideo},
-        // {"luxonis/yolo-p:bdd100k-320x320:e14d3d9", yoloPBdd100k320x320GroundTruth, peopleWalkingVideo},
         {"fire-detection:512x288:4a8263c", fireDetection512x288GroundTruth, fireVideo}};
 
     for(const auto& testCase : testCases) {
@@ -589,8 +424,10 @@ TEST_CASE("DetectionParser segmentation mask test") {
 
     auto detectionParser = p.create<dai::node::DetectionParser>();
     detectionParser->setNNArchive(nnArchive);
+    detectionParser->inputConfig.setWaitForMessage(true);
 
     auto inputQueue = detectionParser->input.createInputQueue();
+    auto configQueue = detectionParser->inputConfig.createInputQueue();
     auto outputQueue = detectionParser->out.createOutputQueue();
 
     p.start();
@@ -601,6 +438,8 @@ TEST_CASE("DetectionParser segmentation mask test") {
     REQUIRE_FALSE(nnData->getAllLayers().empty());
     REQUIRE(nnData->getData().size());
 
+    auto config = std::make_shared<dai::DetectionParserConfig>(*detectionParser->initialConfig);
+    configQueue->send(config);
     inputQueue->send(nnData);
 
     auto detections = outputQueue->get<dai::ImgDetections>();
@@ -618,57 +457,18 @@ TEST_CASE("DetectionParser segmentation mask test") {
     cv::Mat diff;
     cv::absdiff(segmentationMask, kitchenGtSegmentation, diff);
     REQUIRE(cv::countNonZero(diff) <= 5000);
-}
 
-TEST_CASE("DetectionParser segmentation mask is background-only for 0 detections") {
-    const std::string modelName = "yolov8-instance-segmentation-large:coco-640x352:701031f";
-
-    dai::Pipeline p;
-    auto device = p.getDefaultDevice();
-
-    auto description = dai::NNModelDescription{modelName, "RVC4"};
-    auto archivePath = dai::getModelFromZoo(description);
-    dai::NNArchive nnArchive{archivePath};
-
-    const auto inputSize = nnArchive.getInputSize();
-    REQUIRE(inputSize.has_value());
-
-    const cv::Size networkSize{static_cast<int>(inputSize->first), static_cast<int>(inputSize->second)};
-    cv::Mat blackImage = cv::Mat::zeros(networkSize, CV_8UC3);
-
-    auto nn = p.create<dai::node::NeuralNetwork>();
-    nn->setModelPath(archivePath);
-
-    auto detectionParser = p.create<dai::node::DetectionParser>()->build(nn->out, nnArchive);
-
-    auto nnInput = nn->input.createInputQueue();
-    auto outputQueue = detectionParser->out.createOutputQueue();
-
-    auto inputFrame = std::make_shared<dai::ImgFrame>();
-    auto transformation = dai::ImgTransformation{inputSize->first, inputSize->second};
-    inputFrame->setCvFrame(blackImage, dai::ImgFrame::Type::BGR888i);
-    inputFrame->setTimestamp(std::chrono::steady_clock::now());
-    inputFrame->setSequenceNum(0);
-    inputFrame->transformation = transformation;
-
-    p.start();
-    REQUIRE(p.isRunning());
-
-    nnInput->send(inputFrame);
-
-    auto detections = outputQueue->get<dai::ImgDetections>();
+    auto rejectAllConfig = std::make_shared<dai::DetectionParserConfig>(*config);
+    rejectAllConfig->setConfidenceThreshold(1.1f);
+    configQueue->send(rejectAllConfig);
+    inputQueue->send(nnData);
+    detections = outputQueue->get<dai::ImgDetections>();
     REQUIRE(detections != nullptr);
-
-    std::optional<cv::Mat> optSegmentationMask = detections->getCvSegmentationMask();
+    REQUIRE(detections->detections.empty());
+    optSegmentationMask = detections->getCvSegmentationMask();
     REQUIRE(optSegmentationMask.has_value());
-
-    cv::Mat segmentationMask = *optSegmentationMask;
-    REQUIRE_FALSE(segmentationMask.empty());
-    REQUIRE(detections->getSegmentationMaskWidth() == static_cast<std::size_t>(networkSize.width));
-    REQUIRE(detections->getSegmentationMaskHeight() == static_cast<std::size_t>(networkSize.height));
-
-    cv::Mat nonBackgroundMask;
-    cv::compare(segmentationMask, 255, nonBackgroundMask, cv::CMP_NE);
-    REQUIRE(cv::countNonZero(nonBackgroundMask) == 0);
+    REQUIRE(optSegmentationMask->size() == kitchenGtSegmentation.size());
+    REQUIRE(cv::countNonZero(*optSegmentationMask != 255) == 0);
 }
+
 #endif

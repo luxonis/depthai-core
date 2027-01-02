@@ -18,13 +18,13 @@ namespace gate {
 class MultiDeviceCalibrationStore {
    public:
     struct Snapshot {
-        std::shared_ptr<const beta::MultiDeviceCalibrationHandler> handler;  // nullptr when no graph is set
+        std::shared_ptr<const beta::MultiDeviceCalibrationHandler> handler;
         uint32_t generation = 0;
     };
 
     static MultiDeviceCalibrationStore& getInstance();
 
-    void set(const std::optional<std::vector<MultiDeviceExtrinsics>>& graph,  // graph nullopt removes it; throws on an invalid graph or a local origin mismatch
+    void set(const std::optional<std::vector<MultiDeviceExtrinsics>>& graph,
              const std::optional<CalibrationHandler>& localCalibration,
              const std::string& deviceId);
 

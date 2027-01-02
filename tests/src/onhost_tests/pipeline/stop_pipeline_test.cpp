@@ -7,10 +7,7 @@
 
 #include "depthai/depthai.hpp"
 
-// Host-only checks for Node::stopPipeline() (no device required)
-
 namespace {
-// Keeps the thread that runs the pipeline busy with a task (like a display node), then calls stopPipeline() from its own thread
 class SelfStopNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, SelfStopNode> {
    public:
     constexpr static const char* NAME = "SelfStopNode";
@@ -23,8 +20,6 @@ class SelfStopNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, SelfStopN
     }
 };
 
-// Calls stopPipeline() from a pipeline task, which runs on the thread that runs the pipeline
-// (like processGroup() of a host node with sendProcessingToPipeline(true))
 class TaskStopNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, TaskStopNode> {
    public:
     constexpr static const char* NAME = "TaskStopNode";
@@ -39,8 +34,6 @@ class TaskStopNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, TaskStopN
     }
 };
 
-// Created last, so it is stopped last. Its slow stop() (like a device close) keeps the pipeline stop
-// running after all node threads have exited.
 class SlowStopNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, SlowStopNode> {
    public:
     constexpr static const char* NAME = "SlowStopNode";
@@ -59,7 +52,6 @@ class SlowStopNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, SlowStopN
     }
 };
 
-// Its onStop() throws, like a user node with a bug
 class ThrowingStopNode : public dai::NodeCRTP<dai::node::ThreadedHostNode, ThrowingStopNode> {
    public:
     constexpr static const char* NAME = "ThrowingStopNode";
@@ -92,7 +84,6 @@ TEST_CASE("stopPipeline() from a node thread: run() returns once the stop has co
         p.run();
         REQUIRE_FALSE(p.isRunning());
     }
-    // The stop holds no reference to the pipeline, it is destroyed with the last user reference
     REQUIRE(*destroyed);
 }
 
@@ -112,7 +103,6 @@ TEST_CASE("stopPipeline() with a node whose onStop() throws: run() returns once 
     std::shared_ptr<std::atomic<bool>> destroyed;
     {
         dai::Pipeline p(false);
-        // Created first, so it is stopped first: the stop must go on to the other nodes, and its own thread must still exit
         p.create<ThrowingStopNode>();
         p.create<SelfStopNode>();
         destroyed = p.create<SlowStopNode>()->destroyed;

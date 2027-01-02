@@ -17,7 +17,7 @@ uint32_t toDeviceScaledownInterpolation(dai::gate::ScaledownInterpolation interp
         case dai::gate::ScaledownInterpolation::BICUBIC:
             return DAI_INTERPOLATION_BICUBIC;
     }
-    return static_cast<uint32_t>(interpolation);  // Unknown value: the vendor module rejects it
+    return static_cast<uint32_t>(interpolation);
 }
 
 }  // namespace
@@ -54,11 +54,6 @@ void PyrImgDispatcher::RunAsync(const std::shared_ptr<const dai::ImgFrame>& inFr
     }
 }
 
-void PyrImgDispatcher::Run(const std::shared_ptr<const dai::ImgFrame>& inFrame, std::vector<std::shared_ptr<dai::ImgFrame>> outFrames) {
-    RunAsync(inFrame, std::move(outFrames));
-    Wait();
-}
-
 int PyrImgDispatcher::Wait() {
     const dai_status status = dai_device_pyrimg_wait(handle.get());
     inMem.reset();
@@ -66,12 +61,7 @@ int PyrImgDispatcher::Wait() {
     return -dai::device::returnDriverStatus(status, UNIT, "dai_device_pyrimg_wait");  // Returns the negated accelerator driver status (0 = OK)
 }
 
-uint32_t PyrImgDispatcher::Open() {  // Open, Init, Config and Close return 0 or throw: the nodes ignore the return value of Config
-    DAI_CHECK_DEVICE(UNIT, dai_device_pyrimg_open(handle.get()));
-    return 0;
-}
-
-uint32_t PyrImgDispatcher::Init(PyrImgInit& init) {
+uint32_t PyrImgDispatcher::Init(PyrImgInit& init) {  // Init, Config and Close return 0 or throw: the nodes ignore the return value of Config
     dai_device_pyrimg_init_params params{};
     params.out_base_image = init.bOutBaseimage ? 1 : 0;
     params.actual_fps = init.nActualFps;

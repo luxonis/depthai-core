@@ -1,13 +1,11 @@
 #include <catch2/catch_all.hpp>
 
-// std
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <iostream>
 #include <memory>
 
-// Include depthai library
 #include <depthai/depthai.hpp>
 
 #include "depthai/common/UsbSpeed.hpp"
@@ -53,32 +51,17 @@ TEST_CASE("Usb config modes") {
     using namespace std::chrono;
     using namespace std::chrono_literals;
 
-    dai::UsbSpeed speed;
     SECTION("UsbSpeed::HIGH") {
-        speed = dai::UsbSpeed::HIGH;
+        dai::Device d(dai::UsbSpeed::HIGH);
+        REQUIRE(d.getUsbSpeed() == dai::UsbSpeed::HIGH);
     }
 
-    SECTION("UsbSpeed::SUPER") {
-        speed = dai::UsbSpeed::SUPER;
+    SECTION("UsbSpeed::SUPER, with a wildcard protocol that resolves to USB") {
+        auto [found, deviceInfo] = dai::Device::getAnyAvailableDevice();
+        REQUIRE(found);
+        deviceInfo.protocol = X_LINK_ANY_PROTOCOL;
+        dai::Device d(deviceInfo, dai::UsbSpeed::SUPER);
+        REQUIRE(d.getUsbSpeed() == dai::UsbSpeed::SUPER);
+        REQUIRE(d.getProtocol() == X_LINK_USB_VSC);
     }
-
-    // SECTION("UsbSpeed::SUPER_PLUS") {
-    //     dai::DeviceBase::Config cfg;
-    //     cfg.board.usb.maxSpeed = dai::UsbSpeed::SUPER_PLUS;
-    //     speed = dai::UsbSpeed::SUPER_PLUS;
-    //     p.setBoardConfig(cfg.board);
-    // }
-    //
-
-    dai::Device d(speed);
-    REQUIRE(d.getUsbSpeed() == speed);
-}
-
-TEST_CASE("Device protocol resolves wildcard requests to USB") {
-    auto [found, deviceInfo] = dai::Device::getAnyAvailableDevice();
-    REQUIRE(found);
-    deviceInfo.protocol = X_LINK_ANY_PROTOCOL;
-
-    const dai::Device device(deviceInfo);
-    REQUIRE(device.getProtocol() == X_LINK_USB_VSC);
 }

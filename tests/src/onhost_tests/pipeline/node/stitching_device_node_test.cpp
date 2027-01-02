@@ -5,7 +5,6 @@
 #include <type_traits>
 #include <vector>
 
-// The v3.10 beta names are deprecated aliases of the v3.12 types
 DEPTHAI_BEGIN_SUPPRESS_DEPRECATION_WARNING
 static_assert(std::is_same_v<dai::beta::node::Stitching, dai::node::Stitching>);
 static_assert(std::is_same_v<dai::beta::StitchingProperties, dai::StitchingProperties>);

@@ -56,8 +56,8 @@ class DeviceReplayCache;
  * The core of depthai device for RAII, connects to device and maintains watchdog, timesync, ...
  */
 class DeviceBase {
-    friend class PipelineImpl;      // Needed for reconnections
-    friend class CrashDumpManager;  // Needed for gate access during crash dump collection
+    friend class PipelineImpl;
+    friend class CrashDumpManager;
     friend class DeviceReplayCache;
 
    public:
@@ -698,6 +698,8 @@ class DeviceBase {
     /**
      * Removes a callback
      *
+     * When a call of the callback runs on another thread, this function waits until that call ends. A callback can remove itself.
+     *
      * @param callbackId Id of callback to be removed
      * @returns True if callback was removed, false otherwise
      */
@@ -921,6 +923,8 @@ class DeviceBase {
 
     /**
      * Stores the Calibration and Device information to the CBA EEPROM
+     *
+     * Reloads calibration from EEPROM after a successful flash, replacing runtime calibration overrides.
      *
      * @throws std::runtime_error if failed to flash the calibration
      * @param calibrationObj CBACalibrationHandler object which is loaded with calibration information.
@@ -1448,10 +1452,6 @@ class DeviceBase {
     DeviceInfo deviceInfo;
     std::optional<Version> bootloaderVersion;
 
-    int uniqueCallbackId = 0;
-    std::mutex logCallbackMapMtx;
-    std::unordered_map<int, std::function<void(LogMessage)>> logCallbackMap;
-
     std::mutex crashdumpCallbackMtx;
     std::function<void(std::shared_ptr<CrashDump>)> crashdumpCallback;
 
@@ -1473,8 +1473,6 @@ class DeviceBase {
     std::thread monitorThread;
     std::mutex lastWatchdogPingTimeMtx;
     std::chrono::steady_clock::time_point lastWatchdogPingTime;
-
-    std::unique_ptr<XLinkStream> rpcStream;
 
     std::unique_ptr<DeviceGate> gate;
 
@@ -1504,7 +1502,7 @@ class DeviceBase {
     void setActiveTelemetryPipeline(std::string telemetryPipelineId, nlohmann::json imuNode);
     std::atomic<DeviceState> pipelineDeviceState{DeviceState::RUNNING};
     std::atomic<bool> crashDumpHandled{false};
-    std::atomic<bool> isClosing{false};  // if true, don't attempt to reconnect
+    std::atomic<bool> isClosing{false};
     std::function<void(ReconnectionStatus)> reconnectionCallback = nullptr;
 
     void notifyPipelineDeviceState(DeviceState state);

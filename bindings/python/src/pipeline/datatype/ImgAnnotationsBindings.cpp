@@ -1,14 +1,8 @@
 
-#include <pybind11/chrono.h>
-#include <pybind11/numpy.h>
 #include <pybind11/stl_bind.h>
-
-#include <memory>
-#include <unordered_map>
 
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/ImgAnnotations.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 PYBIND11_MAKE_OPAQUE(std::vector<dai::Color>);
 PYBIND11_MAKE_OPAQUE(std::vector<dai::CircleAnnotation>);

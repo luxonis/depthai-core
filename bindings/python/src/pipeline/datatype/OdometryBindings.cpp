@@ -1,8 +1,5 @@
-#include <memory>
-
 #include "DatatypeBindings.hpp"
 #include "depthai/pipeline/datatype/Odometry.hpp"
-#include "pipeline/CommonBindings.hpp"
 
 void bind_odometry(pybind11::module& m, void* pCallstack) {
     using namespace dai;

@@ -16,20 +16,19 @@ bool ispRouteHasDedicatedFullIfe(int32_t route);
 
 struct IspSensorRequest {
     int socket{-1};
-    std::string socketName;
     uint32_t width{0};
     uint32_t height{0};
     float fps{0.0f};
-    std::string manualFullIfe;  // Manual "beta-full-ife" / "beta-shared-isp" misc controls (empty = automatic)
+    std::string manualFullIfe;
     std::string manualSharedIsp;
     bool rawOnly{false};
 };
 
-struct IspRouteDecision {  // Exactly one of fullIfe/sharedIsp is set for an explicit route; both empty = legacy realtime path
+struct IspRouteDecision {
     std::string fullIfe;
     std::string sharedIsp;
     bool automatic{false};
-    std::string canonical;  // Stable form for logs and tests: "realtime", "full-ife:2", "sfe0+ife0", "ife-lite0+bps"
+    std::string canonical;
     std::string error;
 };
 

@@ -76,7 +76,6 @@ function(depthai_device_rvc4_vendor_prebuilt_describe dir)
         string(REPLACE "\"" "\\\"" _value "${_value}")
         string(JSON _json SET "${_json}" "${_key}" "\"${_value}\"")
     endforeach()
-    # Link interface of the base archive as the private module declares it ($<LINK_ONLY:...> kept as text)
     get_target_property(_link depthai-device-rvc4-vendor INTERFACE_LINK_LIBRARIES)
     set(_array "[]")
     set(_index 0)
@@ -92,7 +91,6 @@ function(depthai_device_rvc4_vendor_prebuilt_describe dir)
     string(JOIN "\n" _skels ${DEPTHAI_DEVICE_DSP_SKELS})
     file(GENERATE OUTPUT "${dir}/dsp-$<CONFIG>.txt"
          CONTENT "$<TARGET_FILE:ImageAlignDsp>\n$<TARGET_FILE:StereoDepthDsp>\n${_skels}\n")
-    # The ToF part: its static libraries in link order (tof-<config>.txt) and its other link items (tof-link.txt)
     file(REMOVE "${dir}/tof-link.txt")
     if(TARGET depthai-device-rvc4-vendor-tof)
         _depthai_device_rvc4_vendor_link_closure(depthai-device-rvc4-vendor-tof _archives _others)
@@ -104,7 +102,6 @@ function(depthai_device_rvc4_vendor_prebuilt_describe dir)
         string(JOIN "\n" _others ${_others})
         file(WRITE "${dir}/tof-link.txt" "${_others}\n")
     endif()
-    # The Seek Thermal SDK library of the firmware package (seek.txt): the export copies it into seek/
     file(REMOVE "${dir}/seek.txt")
     if(DEPTHAI_DEVICE_SEEK_SDK)
         file(WRITE "${dir}/seek.txt" "${DEPTHAI_DEVICE_SEEK_SDK_DIR}/libseekcamera.so.5.2\n")
@@ -159,7 +156,6 @@ function(_depthai_device_rvc4_vendor_link_closure target archives_var others_var
     set(${others_var} "${_others}" PARENT_SCOPE)
 endfunction()
 
-# Value of a field of PREBUILT.json (a string, or the elements of an array as a list); fails when it is missing.
 function(_depthai_device_rvc4_vendor_prebuilt_field json key out_var)
     string(JSON _type ERROR_VARIABLE _error TYPE "${json}" "${key}")
     if(_error)
@@ -181,7 +177,6 @@ function(_depthai_device_rvc4_vendor_prebuilt_field json key out_var)
     set(${out_var} "${_value}" PARENT_SCOPE)
 endfunction()
 
-# Existing files of a header list, as dependencies of the build-time check. A missing file is reported by the check.
 function(_depthai_device_rvc4_vendor_prebuilt_list_files list out_var)
     file(STRINGS "${list}" _lines)
     set(_files "")
@@ -252,7 +247,6 @@ function(depthai_device_rvc4_vendor_prebuilt_import prebuilt_dir work_dir use_ds
         list(APPEND _lists "${prebuilt_dir}/dsp/PREBUILT.headers")
     endif()
     file(MAKE_DIRECTORY "${work_dir}")
-    # The ToF part (tof/): its static libraries in link order, then the base archive and its other link items
     if(EXISTS "${prebuilt_dir}/tof/PREBUILT.libraries")
         file(STRINGS "${prebuilt_dir}/tof/PREBUILT.libraries" _tof_libraries)
         _depthai_device_rvc4_vendor_prebuilt_field("${_json}" tof_link_interface _tof_link_items)
@@ -326,7 +320,6 @@ function(depthai_device_dsp_prebuilt_import dsp_dir)
     foreach(_lib ImageAlignDsp StereoDepthDsp)
         add_library(${_lib} STATIC IMPORTED GLOBAL)
     endforeach()
-    # ImageAlignDsp uses the common part of the DSP offload in StereoDepthDsp (log, status names)
     set_target_properties(ImageAlignDsp PROPERTIES
         IMPORTED_LOCATION "${dsp_dir}/lib/libImageAlignDsp.a"
         INTERFACE_LINK_LIBRARIES "StereoDepthDsp;cdsprpc")

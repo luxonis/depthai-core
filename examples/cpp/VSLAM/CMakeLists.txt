@@ -1,9 +1,6 @@
 project(vslam_examples)
 cmake_minimum_required(VERSION 3.10)
 
-## function: dai_add_example(example_name example_src enable_test use_pcl)
-## function: dai_set_example_test_labels(example_name ...)
-
 if(DEPTHAI_RTABMAP_SUPPORT AND DEPTHAI_BASALT_SUPPORT)
     find_package(rerun_sdk CONFIG REQUIRED)
     dai_add_example(basalt_vio_rtabmap_slam basalt_vio_rtabmap_slam.cpp OFF ON)

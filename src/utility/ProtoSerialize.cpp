@@ -20,6 +20,7 @@
 #include "pipeline/datatype/RGBDData.hpp"
 #include "pipeline/datatype/SegmentationMask.hpp"
 
+// NOLINTBEGIN(bugprone-macro-parentheses): daiMsg is a type name, and C++ does not allow a type name in parentheses here
 #ifndef DEPTHAI_PROTO_IMPL
     #define DEPTHAI_PROTO_IMPL(daiMsg, protoMsg)                                             \
         template <>                                                                          \
@@ -45,6 +46,7 @@
             setProtoMessage(obj, &protoMessage);                                             \
         }
 #endif
+// NOLINTEND(bugprone-macro-parentheses)
 
 namespace dai {
 namespace utility {
@@ -407,6 +409,25 @@ void populateBufferMetadata(BufferT& obj, const ProtoMessageT& proto) {
     obj.setSequenceNum(proto.sequencenum());
 }
 
+void writeTimestamp(proto::common::Timestamp* protoTs, const Timestamp& ts) {
+    protoTs->set_sec(ts.sec);
+    protoTs->set_nsec(ts.nsec);
+}
+
+template <typename ProtoMessageT>
+void writeBufferMetadata(ProtoMessageT* proto, const Buffer& message) {
+    writeTimestamp(proto->mutable_ts(), message.ts);
+    writeTimestamp(proto->mutable_tsdevice(), message.tsDevice);
+
+    if(message.tsSystem.has_value()) {
+        writeTimestamp(proto->mutable_tssystem(), *message.tsSystem);
+    } else {
+        proto->clear_tssystem();
+    }
+
+    proto->set_sequencenum(message.sequenceNum);
+}
+
 template <typename ProtoPointT>
 Point3f deserializePoint3f(const ProtoPointT& point) {
     return Point3f{point.x(), point.y(), point.z()};
@@ -480,40 +501,24 @@ void populateImgDetection(ImgDetection& detection, const proto::img_detections::
 }
 
 void populateEncodedFrameToProto(proto::encoded_frame::EncodedFrame* encodedFrame, const EncodedFrame* message, bool metadataOnly) {
-    encodedFrame->set_instancenum(message->instanceNum);  // instanceNum -> instancenum
+    encodedFrame->set_instancenum(message->instanceNum);
     encodedFrame->set_width(message->width);
     encodedFrame->set_height(message->height);
     encodedFrame->set_quality(message->quality);
     encodedFrame->set_bitrate(message->bitrate);
-    encodedFrame->set_profile(static_cast<proto::encoded_frame::Profile>(message->profile));  // Profile enum
+    encodedFrame->set_profile(static_cast<proto::encoded_frame::Profile>(message->profile));
     encodedFrame->set_lossless(message->lossless);
-    encodedFrame->set_type(static_cast<proto::encoded_frame::FrameType>(message->type));  // FrameType enum
-    encodedFrame->set_frameoffset(message->frameOffset);                                  // frameOffset -> frameoffset
-    encodedFrame->set_framesize(message->frameSize);                                      // frameSize -> framesize
-    encodedFrame->set_sequencenum(message->sequenceNum);                                  // sequenceNum -> sequencenum
-
-    proto::common::Timestamp* ts = encodedFrame->mutable_ts();
-    ts->set_sec(message->ts.sec);
-    ts->set_nsec(message->ts.nsec);
-
-    proto::common::Timestamp* tsDevice = encodedFrame->mutable_tsdevice();
-    tsDevice->set_sec(message->tsDevice.sec);
-    tsDevice->set_nsec(message->tsDevice.nsec);
-
-    if(message->tsSystem.has_value()) {
-        proto::common::Timestamp* tsSystem = encodedFrame->mutable_tssystem();
-        tsSystem->set_sec(message->tsSystem.value().sec);
-        tsSystem->set_nsec(message->tsSystem.value().nsec);
-    } else {
-        encodedFrame->clear_tssystem();
-    }
+    encodedFrame->set_type(static_cast<proto::encoded_frame::FrameType>(message->type));
+    encodedFrame->set_frameoffset(message->frameOffset);
+    encodedFrame->set_framesize(message->frameSize);
+    writeBufferMetadata(encodedFrame, *message);
 
     proto::common::CameraSettings* cam = encodedFrame->mutable_cam();
-    cam->set_exposuretimeus(message->cam.exposureTimeUs);    // exposureTimeUs -> exposuretimeus
-    cam->set_sensitivityiso(message->cam.sensitivityIso);    // sensitivityIso -> sensitivityiso
-    cam->set_lensposition(message->cam.lensPosition);        // lensPosition -> lensposition
-    cam->set_wbcolortemp(message->cam.wbColorTemp);          // wbColorTemp -> wbcolortemp
-    cam->set_lenspositionraw(message->cam.lensPositionRaw);  // lensPositionRaw -> lenspositionraw
+    cam->set_exposuretimeus(message->cam.exposureTimeUs);
+    cam->set_sensitivityiso(message->cam.sensitivityIso);
+    cam->set_lensposition(message->cam.lensPosition);
+    cam->set_wbcolortemp(message->cam.wbColorTemp);
+    cam->set_lenspositionraw(message->cam.lensPositionRaw);
     cam->set_fsync(static_cast<proto::common::CameraFsync>(message->cam.fsync));
     cam->set_sensormode(message->cam.sensorMode);
     cam->set_fps(message->cam.fps);
@@ -530,22 +535,7 @@ void populateEncodedFrameToProto(proto::encoded_frame::EncodedFrame* encodedFram
 }
 
 void populateImgFrameToProto(proto::img_frame::ImgFrame* imgFrame, const ImgFrame* message, bool metadataOnly) {
-    proto::common::Timestamp* ts = imgFrame->mutable_ts();
-    ts->set_sec(message->ts.sec);
-    ts->set_nsec(message->ts.nsec);
-    proto::common::Timestamp* tsDevice = imgFrame->mutable_tsdevice();
-    tsDevice->set_sec(message->tsDevice.sec);
-    tsDevice->set_nsec(message->tsDevice.nsec);
-
-    if(message->tsSystem.has_value()) {
-        proto::common::Timestamp* tsSystem = imgFrame->mutable_tssystem();
-        tsSystem->set_sec(message->tsSystem.value().sec);
-        tsSystem->set_nsec(message->tsSystem.value().nsec);
-    } else {
-        imgFrame->clear_tssystem();
-    }
-
-    imgFrame->set_sequencenum(message->sequenceNum);
+    writeBufferMetadata(imgFrame, *message);
 
     proto::img_frame::Specs* fb = imgFrame->mutable_fb();
     fb->set_type(static_cast<proto::img_frame::Type>(message->fb.type));
@@ -592,22 +582,7 @@ void populateImgFrameToProto(proto::img_frame::ImgFrame* imgFrame, const ImgFram
 }
 
 void populateEncodedFrameFromProto(EncodedFrame& obj, const proto::encoded_frame::EncodedFrame& encFrame, bool metadataOnly) {
-    const auto safeTimestamp = [](const auto& protoTs, bool hasField) {
-        using clock = std::chrono::steady_clock;
-        using steady_tp = std::chrono::time_point<clock>;
-        return hasField ? utility::fromProtoTimestamp<clock>(protoTs) : steady_tp{};
-    };
-
-    obj.setTimestamp(safeTimestamp(encFrame.ts(), encFrame.has_ts()));
-    obj.setTimestampDevice(safeTimestamp(encFrame.tsdevice(), encFrame.has_tsdevice()));
-
-    if(encFrame.has_tssystem()) {
-        obj.setTimestampSystem(utility::fromProtoTimestamp<std::chrono::system_clock>(encFrame.tssystem()));
-    } else {
-        obj.setTimestampSystem(std::nullopt);
-    }
-
-    obj.setSequenceNum(encFrame.sequencenum());
+    populateBufferMetadata(obj, encFrame);
 
     obj.width = encFrame.width();
     obj.height = encFrame.height();
@@ -645,20 +620,7 @@ void populateEncodedFrameFromProto(EncodedFrame& obj, const proto::encoded_frame
 }
 
 void populateImgFrameFromProto(ImgFrame& obj, const proto::img_frame::ImgFrame& imgFrame, bool metadataOnly) {
-    const auto safeTimestamp = [](const auto& protoTs, bool hasField) {
-        using steady_tp = std::chrono::time_point<std::chrono::steady_clock>;
-        return hasField ? utility::fromProtoTimestamp<std::chrono::steady_clock>(protoTs) : steady_tp{};
-    };
-    obj.setTimestamp(safeTimestamp(imgFrame.ts(), imgFrame.has_ts()));
-    obj.setTimestampDevice(safeTimestamp(imgFrame.tsdevice(), imgFrame.has_tsdevice()));
-
-    if(imgFrame.has_tssystem()) {
-        obj.setTimestampSystem(utility::fromProtoTimestamp<std::chrono::system_clock>(imgFrame.tssystem()));
-    } else {
-        obj.setTimestampSystem(std::nullopt);
-    }
-
-    obj.setSequenceNum(imgFrame.sequencenum());
+    populateBufferMetadata(obj, imgFrame);
 
     obj.fb.type = static_cast<dai::ImgFrame::Type>(imgFrame.fb().type());
     obj.fb.width = imgFrame.fb().width();
@@ -702,23 +664,7 @@ void populateImgFrameFromProto(ImgFrame& obj, const proto::img_frame::ImgFrame& 
 }
 
 void populateNNDataToProto(proto::nn_data::NNData* nnData, const NNData* message, bool metadataOnly) {
-    nnData->set_sequencenum(message->sequenceNum);
-
-    proto::common::Timestamp* ts = nnData->mutable_ts();
-    ts->set_sec(message->ts.sec);
-    ts->set_nsec(message->ts.nsec);
-
-    proto::common::Timestamp* tsDevice = nnData->mutable_tsdevice();
-    tsDevice->set_sec(message->tsDevice.sec);
-    tsDevice->set_nsec(message->tsDevice.nsec);
-
-    if(message->tsSystem.has_value()) {
-        proto::common::Timestamp* tsSystem = nnData->mutable_tssystem();
-        tsSystem->set_sec(message->tsSystem.value().sec);
-        tsSystem->set_nsec(message->tsSystem.value().nsec);
-    } else {
-        nnData->clear_tssystem();
-    }
+    writeBufferMetadata(nnData, *message);
 
     for(const auto& tensor : message->tensors) {
         proto::nn_data::TensorInfo* protoTensor = nnData->add_tensors();
@@ -753,15 +699,7 @@ void populateNNDataToProto(proto::nn_data::NNData* nnData, const NNData* message
 }
 
 void populateNNDataFromProto(NNData& obj, const proto::nn_data::NNData& nnData, bool metadataOnly) {
-    obj.setSequenceNum(nnData.sequencenum());
-    obj.setTimestamp(utility::safeTimestamp<std::chrono::steady_clock>(nnData.ts(), nnData.has_ts()));
-    obj.setTimestampDevice(utility::safeTimestamp<std::chrono::steady_clock>(nnData.tsdevice(), nnData.has_tsdevice()));
-
-    if(nnData.has_tssystem()) {
-        obj.setTimestampSystem(utility::fromProtoTimestamp<std::chrono::system_clock>(nnData.tssystem()));
-    } else {
-        obj.setTimestampSystem(std::nullopt);
-    }
+    populateBufferMetadata(obj, nnData);
 
     obj.tensors.clear();
     obj.tensors.reserve(nnData.tensors_size());
@@ -800,21 +738,7 @@ template <>
 std::unique_ptr<google::protobuf::Message> getProtoMessage(const ImgAnnotations* message, bool) {
     auto imageAnnotations = std::make_unique<proto::image_annotations::ImageAnnotations>();
 
-    imageAnnotations->set_sequencenum(message->sequenceNum);
-    proto::common::Timestamp* ts = imageAnnotations->mutable_ts();
-    ts->set_sec(message->ts.sec);
-    ts->set_nsec(message->ts.nsec);
-    proto::common::Timestamp* tsDevice = imageAnnotations->mutable_tsdevice();
-    tsDevice->set_sec(message->tsDevice.sec);
-    tsDevice->set_nsec(message->tsDevice.nsec);
-
-    if(message->tsSystem.has_value()) {
-        proto::common::Timestamp* tsSystem = imageAnnotations->mutable_tssystem();
-        tsSystem->set_sec(message->tsSystem.value().sec);
-        tsSystem->set_nsec(message->tsSystem.value().nsec);
-    } else {
-        imageAnnotations->clear_tssystem();
-    }
+    writeBufferMetadata(imageAnnotations.get(), *message);
 
     if(message->transformation.has_value()) {
         proto::common::ImgTransformation* imgTransformation = imageAnnotations->mutable_transformation();
@@ -882,23 +806,7 @@ std::unique_ptr<google::protobuf::Message> getProtoMessage(const ImgAnnotations*
 template <>
 std::unique_ptr<google::protobuf::Message> getProtoMessage(const SpatialImgDetections* message, bool metadataOnly) {
     auto spatialImgDetections = std::make_unique<proto::spatial_img_detections::SpatialImgDetections>();
-    spatialImgDetections->set_sequencenum(message->sequenceNum);
-
-    proto::common::Timestamp* ts = spatialImgDetections->mutable_ts();
-    ts->set_sec(message->ts.sec);
-    ts->set_nsec(message->ts.nsec);
-
-    proto::common::Timestamp* tsDevice = spatialImgDetections->mutable_tsdevice();
-    tsDevice->set_sec(message->tsDevice.sec);
-    tsDevice->set_nsec(message->tsDevice.nsec);
-
-    if(message->tsSystem.has_value()) {
-        proto::common::Timestamp* tsSystem = spatialImgDetections->mutable_tssystem();
-        tsSystem->set_sec(message->tsSystem.value().sec);
-        tsSystem->set_nsec(message->tsSystem.value().nsec);
-    } else {
-        spatialImgDetections->clear_tssystem();
-    }
+    writeBufferMetadata(spatialImgDetections.get(), *message);
 
     for(const auto& detection : message->detections) {
         auto* spatialImgDetection = spatialImgDetections->add_detections();
@@ -1066,22 +974,7 @@ std::unique_ptr<google::protobuf::Message> getProtoMessage(const IMUData* messag
         }
     }
 
-    proto::common::Timestamp* ts = imuData->mutable_ts();
-    ts->set_sec(message->ts.sec);
-    ts->set_nsec(message->ts.nsec);
-    proto::common::Timestamp* tsDevice = imuData->mutable_tsdevice();
-    tsDevice->set_sec(message->tsDevice.sec);
-    tsDevice->set_nsec(message->tsDevice.nsec);
-
-    if(message->tsSystem.has_value()) {
-        proto::common::Timestamp* tsSystem = imuData->mutable_tssystem();
-        tsSystem->set_sec(message->tsSystem.value().sec);
-        tsSystem->set_nsec(message->tsSystem.value().nsec);
-    } else {
-        imuData->clear_tssystem();
-    }
-
-    imuData->set_sequencenum(message->sequenceNum);
+    writeBufferMetadata(imuData.get(), *message);
 
     return imuData;
 }
@@ -1089,21 +982,7 @@ template <>
 std::unique_ptr<google::protobuf::Message> getProtoMessage(const ImgDetections* message, bool metadataOnly) {
     auto imgDetections = std::make_unique<proto::img_detections::ImgDetections>();
 
-    imgDetections->set_sequencenum(message->sequenceNum);
-    proto::common::Timestamp* ts = imgDetections->mutable_ts();
-    ts->set_sec(message->ts.sec);
-    ts->set_nsec(message->ts.nsec);
-    proto::common::Timestamp* tsDevice = imgDetections->mutable_tsdevice();
-    tsDevice->set_sec(message->tsDevice.sec);
-    tsDevice->set_nsec(message->tsDevice.nsec);
-
-    if(message->tsSystem.has_value()) {
-        proto::common::Timestamp* tsSystem = imgDetections->mutable_tssystem();
-        tsSystem->set_sec(message->tsSystem.value().sec);
-        tsSystem->set_nsec(message->tsSystem.value().nsec);
-    } else {
-        imgDetections->clear_tssystem();
-    }
+    writeBufferMetadata(imgDetections.get(), *message);
 
     for(const auto& detection : message->detections) {
         proto::img_detections::ImgDetection* imgDetection = imgDetections->add_detections();
@@ -1186,23 +1065,7 @@ template <>
 std::unique_ptr<google::protobuf::Message> getProtoMessage(const SegmentationMask* message, bool metadataOnly) {
     auto segmentationMask = std::make_unique<proto::segmentation_mask::SegmentationMask>();
 
-    segmentationMask->set_sequencenum(message->sequenceNum);
-
-    auto timestamp = segmentationMask->mutable_ts();
-    timestamp->set_sec(message->ts.sec);
-    timestamp->set_nsec(message->ts.nsec);
-
-    auto timestampDevice = segmentationMask->mutable_tsdevice();
-    timestampDevice->set_sec(message->tsDevice.sec);
-    timestampDevice->set_nsec(message->tsDevice.nsec);
-
-    if(message->tsSystem.has_value()) {
-        auto timestampSystem = segmentationMask->mutable_tssystem();
-        timestampSystem->set_sec(message->tsSystem.value().sec);
-        timestampSystem->set_nsec(message->tsSystem.value().nsec);
-    } else {
-        segmentationMask->clear_tssystem();
-    }
+    writeBufferMetadata(segmentationMask.get(), *message);
 
     segmentationMask->set_width(message->getWidth());
     segmentationMask->set_height(message->getHeight());
@@ -1226,23 +1089,7 @@ template <>
 std::unique_ptr<google::protobuf::Message> getProtoMessage(const PointCloudData* message, bool metadataOnly) {
     auto pointCloudData = std::make_unique<dai::proto::point_cloud_data::PointCloudData>();
 
-    auto timestamp = pointCloudData->mutable_ts();
-    timestamp->set_sec(message->ts.sec);
-    timestamp->set_nsec(message->ts.nsec);
-
-    auto timestampDevice = pointCloudData->mutable_tsdevice();
-    timestampDevice->set_sec(message->tsDevice.sec);
-    timestampDevice->set_nsec(message->tsDevice.nsec);
-
-    if(message->tsSystem.has_value()) {
-        auto timestampSystem = pointCloudData->mutable_tssystem();
-        timestampSystem->set_sec(message->tsSystem.value().sec);
-        timestampSystem->set_nsec(message->tsSystem.value().nsec);
-    } else {
-        pointCloudData->clear_tssystem();
-    }
-
-    pointCloudData->set_sequencenum(message->sequenceNum);
+    writeBufferMetadata(pointCloudData.get(), *message);
     pointCloudData->set_width(message->getWidth());
     pointCloudData->set_height(message->getHeight());
     pointCloudData->set_instancenum(message->getInstanceNum());
@@ -1267,23 +1114,7 @@ template <>
 std::unique_ptr<google::protobuf::Message> getProtoMessage(const RGBDData* message, bool metadataOnly) {
     auto rgbdData = std::make_unique<dai::proto::rgbd_data::RGBDData>();
 
-    auto timestamp = rgbdData->mutable_ts();
-    timestamp->set_sec(message->ts.sec);
-    timestamp->set_nsec(message->ts.nsec);
-
-    auto timestampDevice = rgbdData->mutable_tsdevice();
-    timestampDevice->set_sec(message->tsDevice.sec);
-    timestampDevice->set_nsec(message->tsDevice.nsec);
-
-    if(message->tsSystem.has_value()) {
-        auto timestampSystem = rgbdData->mutable_tssystem();
-        timestampSystem->set_sec(message->tsSystem.value().sec);
-        timestampSystem->set_nsec(message->tsSystem.value().nsec);
-    } else {
-        rgbdData->clear_tssystem();
-    }
-
-    rgbdData->set_sequencenum(message->sequenceNum);
+    writeBufferMetadata(rgbdData.get(), *message);
 
     auto colorFrame = message->getRGBFrame();
     if(colorFrame.has_value()) {
@@ -1580,16 +1411,7 @@ void setProtoMessage(IMUData& obj, const google::protobuf::Message* msg, bool) {
         obj.packets.push_back(imuPacket);
     }
 
-    obj.setTimestamp(fromProtoTimestamp<std::chrono::steady_clock>(imuData->ts()));
-    obj.setTimestampDevice(fromProtoTimestamp<std::chrono::steady_clock>(imuData->tsdevice()));
-
-    if(imuData->has_tssystem()) {
-        obj.setTimestampSystem(fromProtoTimestamp<std::chrono::system_clock>(imuData->tssystem()));
-    } else {
-        obj.setTimestampSystem(std::nullopt);
-    }
-
-    obj.setSequenceNum(imuData->sequencenum());
+    populateBufferMetadata(obj, *imuData);
 }
 template <>
 void setProtoMessage(ImgFrame& obj, const google::protobuf::Message* msg, bool metadataOnly) {
@@ -1646,20 +1468,7 @@ void setProtoMessage(PointCloudData& obj, const google::protobuf::Message* msg, 
     if(pcl == nullptr) {
         throw std::runtime_error("Failed to cast protobuf message to PointCloudData");
     }
-    const auto safeTimestamp = [](const auto& protoTs, bool hasField) {
-        using steady_tp = std::chrono::time_point<std::chrono::steady_clock>;
-        return hasField ? utility::fromProtoTimestamp<std::chrono::steady_clock>(protoTs) : steady_tp{};
-    };
-    obj.setTimestamp(safeTimestamp(pcl->ts(), pcl->has_ts()));
-    obj.setTimestampDevice(safeTimestamp(pcl->tsdevice(), pcl->has_tsdevice()));
-
-    if(pcl->has_tssystem()) {
-        obj.setTimestampSystem(utility::fromProtoTimestamp<std::chrono::system_clock>(pcl->tssystem()));
-    } else {
-        obj.setTimestampSystem(std::nullopt);
-    }
-
-    obj.setSequenceNum(pcl->sequencenum());
+    populateBufferMetadata(obj, *pcl);
 
     obj.setWidth(pcl->width());
     obj.setHeight(pcl->height());
@@ -1687,16 +1496,7 @@ void setProtoMessage(RGBDData& obj, const google::protobuf::Message* msg, bool m
         throw std::runtime_error("Failed to cast protobuf message to RGBDData");
     }
 
-    obj.setTimestamp(utility::fromProtoTimestamp<std::chrono::steady_clock>(rgbdData->ts()));
-    obj.setTimestampDevice(utility::fromProtoTimestamp<std::chrono::steady_clock>(rgbdData->tsdevice()));
-
-    if(rgbdData->has_tssystem()) {
-        obj.setTimestampSystem(utility::fromProtoTimestamp<std::chrono::system_clock>(rgbdData->tssystem()));
-    } else {
-        obj.setTimestampSystem(std::nullopt);
-    }
-
-    obj.setSequenceNum(rgbdData->sequencenum());
+    populateBufferMetadata(obj, *rgbdData);
 
     switch(rgbdData->color_frame_case()) {
         case proto::rgbd_data::RGBDData::kColorImgFrame: {

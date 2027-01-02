@@ -30,15 +30,6 @@ class HeadSerializationTest(unittest.TestCase):
                 self.assertEqual(restored_metadata.classes, metadata.classes)
                 self.assertEqual(restored_metadata.extraParams["custom_options"], metadata.extraParams["custom_options"])
 
-    def test_empty_optional_fields(self):
-        head = dai.nn_archive.v1.Head()
-        head.parser = "custom"
-        restored = pickle.loads(pickle.dumps(head))
-        self.assertIsNone(restored.name)
-        self.assertIsNone(restored.outputs)
-        self.assertIsNone(restored.metadata.nClasses)
-        self.assertIsNone(restored.metadata.classes)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -45,7 +45,7 @@ class FrameAlignment {
                         }
                         if(frm.getType() != dai::ImgFrame::Type::NV12) {
                             return frm.getData().size();
-                        } // else fall through
+                        }
                     }
                 default:
                     return (size_t)frm.getPlaneStride(0);

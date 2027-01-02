@@ -66,7 +66,6 @@ constexpr auto DEVICE_IDLE_TIMEOUT = 90s;
 constexpr auto FAULT_TIMEOUT = 60s;
 // The host watchdog closes a silent link after 2 x 4 s, so each failure must end well before this
 constexpr auto START_TIMEOUT = 45s;
-// After START_TIMEOUT the proxy resets the held connections; if start() still does not return, the process exits
 constexpr auto RESCUE_TIMEOUT = 30s;
 
 class ScopedEnvVar {
@@ -138,7 +137,6 @@ void resetSocket(int fd) {
     close(fd);
 }
 
-// Close with FIN, like a peer that ends the connection in order
 void finSocket(int fd) {
     shutdown(fd, SHUT_RDWR);
     close(fd);
@@ -155,7 +153,6 @@ bool sendAll(int fd, const char* data, std::size_t size) {
     return true;
 }
 
-// Minimal HTTP/1.1 client for the gate REST API (Connection: close, body after the headers)
 std::string gateRequest(const std::string& ip, const std::string& method, const std::string& path) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if(fd < 0) {
@@ -180,7 +177,6 @@ std::string gateRequest(const std::string& ip, const std::string& method, const 
         }
     }
     close(fd);
-    // Status line: "HTTP/1.1 200 OK"
     auto statusStart = response.find(' ');
     if(statusStart == std::string::npos || response.compare(statusStart + 1, 1, "2") != 0) {
         throw std::runtime_error("Gate request " + method + " " + path + " failed: " + response.substr(0, response.find("\r\n")));
@@ -204,28 +200,23 @@ std::vector<GateSession> gateSessions(const std::string& ip) {
     return sessions;
 }
 
-// What the proxy does to the XLink connection after the trigger point
 enum class Fault {
-    None,        // only signal the trigger (the test does something else)
-    Reset,       // RST to both sides
-    Close,       // FIN to both sides
-    Blackhole,   // forward nothing, keep both sockets open (cable pulled, no RST)
-    MuteDevice,  // forward host->device, drop device->host (one-way link loss)
-    Stall,       // forward nothing for some time, then go on (short network outage)
-    Fragment,    // no trigger; forward everything in small random pieces
+    None,
+    Reset,
+    Close,
+    Blackhole,
+    MuteDevice,
+    Stall,
+    Fragment,
 };
 
 struct FaultPlan {
     Fault fault = Fault::Reset;
-    // Host->device bytes after the asset storage stream name, before the fault
     std::size_t triggerAfter = 4 * MiB;
     std::chrono::milliseconds stall{0};
-    // After the fault, refuse new connections and drop discovery (the device is gone)
     bool vanish = false;
 };
 
-// Forwards 127.0.0.1:{11490,11492}/tcp and 11491/udp to the device and applies the
-// fault plan to the XLink connection that carries the asset storage.
 class LinkFaultProxy {
    public:
     LinkFaultProxy(std::string deviceIp, FaultPlan plan) : deviceIp(std::move(deviceIp)), plan(plan) {
@@ -268,7 +259,6 @@ class LinkFaultProxy {
         return firedCv.wait_for(lock, timeout, [this] { return fired.load(); });
     }
 
-    // Ends a held fault (blackhole, mute): resets the connection
     void release() {
         released = true;
     }
@@ -345,7 +335,6 @@ class LinkFaultProxy {
         return true;
     }
 
-    // Finds the asset storage stream name in the host->device bytes, also across two reads
     bool findStreamName(std::string& tail, const char* data, std::size_t size) {
         tail.append(data, size);
         if(tail.find(ASSET_STORAGE_STREAM) != std::string::npos) {
@@ -504,7 +493,6 @@ bool waitUntilDeviceIsIdle(const std::string& ip) {
             }
             if(!running) return true;
         } catch(const std::exception&) {
-            // The gate can be busy for a moment; try again
         }
         std::this_thread::sleep_for(1s);
     }
@@ -517,7 +505,6 @@ struct ScenarioContext {
     std::shared_ptr<dai::Device> device;
 };
 
-// Runs on the test thread when the proxy applies the fault (while start() runs)
 using FaultAction = std::function<void(const ScenarioContext&)>;
 
 struct Outcome {
@@ -563,7 +550,6 @@ Outcome runScenario(const FaultPlan& plan, std::size_t assetSize, const FaultAct
         dai::Pipeline pipeline(context.device);
         auto script = pipeline.create<dai::node::Script>();
         script->setScript("import time\nwhile True:\n    time.sleep(1)\n");
-        // A large asset keeps the transfer running when the fault comes
         pipeline.getAssetManager().set("big_asset", std::vector<std::uint8_t>(assetSize, 0xA5));
 
         // Catch2 assertions are not thread safe: the starter thread only records the result
@@ -630,7 +616,6 @@ void requireStarted(const Outcome& outcome) {
     CHECK_FALSE(outcome.threw);
 }
 
-// Crash dump collection is not part of these tests; do not save or upload one
 class NoCrashdumpFixture {
     ScopedEnvVar noCrashdump{"DEPTHAI_CRASHDUMP", "0"};
     ScopedEnvVar noUpload{"DEPTHAI_DISABLE_CRASHDUMP_COLLECTION", "1"};
@@ -692,7 +677,6 @@ TEST_CASE_METHOD(NoCrashdumpFixture, "Asset storage: firmware is killed during t
                 mine.push_back(session.id);
             }
         }
-        // Stop only the session of this test, and only if it is the only new one
         if(mine.size() != 1) {
             throw std::runtime_error("Cannot find the session of this test: " + std::to_string(mine.size()) + " new RUNNING sessions");
         }
@@ -704,7 +688,6 @@ TEST_CASE_METHOD(NoCrashdumpFixture, "Asset storage: firmware is killed during t
 TEST_CASE_METHOD(NoCrashdumpFixture, "Asset storage: application closes the device from another thread during the transfer") {
     auto outcome = runScenario({Fault::None, 4 * MiB}, ASSET_SIZE, [](const ScenarioContext& context) { context.device->close(); });
     REQUIRE(outcome.faultApplied);
-    // The process must not abort or hang; start() fails because the device is closed
     CHECK(outcome.threw);
     CHECK(outcome.duration < START_TIMEOUT);
 }
