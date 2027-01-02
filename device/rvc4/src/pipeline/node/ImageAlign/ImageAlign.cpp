@@ -19,6 +19,7 @@
 #include "depthai/utility/matrixOps.hpp"
 #include "imgproc/Arith.hpp"
 #include "imgproc/Calib.hpp"
+#include "imgproc/Color.hpp"
 #include "imgproc/FrameViews.hpp"
 #include "imgproc/Remap.hpp"
 #include "pipeline/NodeTiming.hpp"
@@ -173,6 +174,7 @@ void ImageAlign::extractCalibrationData(int depthWidth, int depthHeight) {
     rectifyMaps.x = map_x_1.view();
     rectifyMaps.y = map_y_1.view();
     imgproc::initUndistortRectifyMap({detail::toMat3(M1), d1Values, detail::toMat3(R1), detail::cameraValues(targetCamMatrix)}, rectifyMaps);
+    imgproc::copy(map_x_1.view(), imgproc::ensureImage(unshiftedMapX1, rectifiedSize.width, rectifiedSize.height, imgproc::Elem::F32, 1));
 
     const auto newR = detail::product(R2, detail::productTransposedB(R, R1));
     const auto newT = detail::productTransposedB(R2, T);
@@ -476,7 +478,8 @@ void ImageAlign::run() {
             gpuConfigurationDirty = true;
             cpuConfigurationDirty = true;
             cpuRectifyMap.reset();
-            shiftMesh(map_x_1, -currentShiftFactor);
+            imgproc::copy(unshiftedMapX1.view(), map_x_1.view());
+            shiftMesh(map_x_1, -constantShiftFactor);
             if(warpInited && hwSupportedFrameType) {
                 warp1.SetWarpMesh(map_x_1.view(), map_y_1.view());
             }

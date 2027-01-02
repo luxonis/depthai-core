@@ -148,6 +148,31 @@ TEST_CASE("a message without pixels and without extrinsics gets the target trans
     CHECK(dist(aligned->end, source.remapPointTo(target, line->end)) == 0);
 }
 
+TEST_CASE("an ImageAlign static depth plane changed at run time gives the picture of a new node with that plane") {
+    for(const unsigned seed : {3004U, 4U, 11U}) {
+        Rand r(seed);
+        Cam from = randomCam(r, true), to = randomCam(r, false);
+        from.w -= from.w % 4, from.h -= from.h % 4, to.w -= to.w % 4, to.h -= to.h % 4;
+        const auto source = transformationOf(from, randomPose(r, 10, {r.real(40, 90), r.real(-5, 5), r.real(-5, 5)}));
+        const auto target = transformationOf(to);
+        const std::array<uint16_t, 4> planes{0, 600, 1000, 1500};
+        for(const Type type : {Type::NV12, Type::YUV420p, Type::GRAY8}) {
+            CAPTURE(seed, type);
+            const auto in = frameOf(noise(from, seed, type == Type::GRAY8 ? CV_8UC1 : CV_8UC3), type, source);
+            std::array<std::vector<uint8_t>, planes.size()> fresh;
+            for(size_t i = 0; i < planes.size(); ++i) {
+                HostNode<ImageAlign> once;
+                fresh[i] = bytesOf(once(in, target, planes[i]));
+            }
+            HostNode<ImageAlign> node;
+            for(const size_t i : {1, 3, 2, 0, 1, 3, 0, 2, 3, 1, 2, 1, 3}) {
+                CAPTURE(planes[i]);
+                CHECK(bytesOf(node(in, target, planes[i])) == fresh[i]);
+            }
+        }
+    }
+}
+
 TEMPLATE_TEST_CASE("the aligned frame does not depend on the frames before it", "", Align, ImageAlign) {
     struct Message {
         std::shared_ptr<dai::Buffer> in;
