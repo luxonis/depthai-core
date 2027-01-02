@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -76,6 +77,9 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     bool hasDynamicCalibration() const;
     std::pair<std::shared_ptr<dai::node::Camera>, std::shared_ptr<dai::node::Camera>> getStereoPair(const std::shared_ptr<Device>& device) const;
     PipelineSchema getPipelineSchema(SerializationType type = DEFAULT_SERIALIZATION_TYPE, bool includePipelineDebugging = true) const;
+    PipelineSchema buildPipelineSchema(SerializationType type, bool includePipelineDebugging) const;
+    void freezePipelineSchemas();
+    void clearFrozenPipelineSchemas();
     PipelineSchema getDevicePipelineSchema(SerializationType type = DEFAULT_SERIALIZATION_TYPE,
                                            bool includePipelineDebugging = true,
                                            std::optional<std::string> deviceId = std::nullopt) const;
@@ -195,6 +199,8 @@ class PipelineImpl : public std::enable_shared_from_this<PipelineImpl> {
     bool buildingOnHost = true;
     AtomicBool isBuild{false};
     mutable std::mutex serializeMtx;
+    mutable std::mutex frozenSchemasMtx;
+    std::map<std::pair<SerializationType, bool>, PipelineSchema> frozenSchemas;
 
     BoardConfig board;
     std::unordered_map<const Device*, BoardConfig> deviceBoardConfigs;

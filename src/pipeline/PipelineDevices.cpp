@@ -151,10 +151,12 @@ std::vector<std::shared_ptr<Device>> PipelineImpl::getDevices() const {
 }
 
 GlobalProperties PipelineImpl::getGlobalProperties() const {
+    std::lock_guard<std::mutex> lock(multiDeviceCalibMtx);
     return globalProperties;
 }
 
 void PipelineImpl::setGlobalProperties(const GlobalProperties& globalProperties) {
+    std::lock_guard<std::mutex> lock(multiDeviceCalibMtx);
     this->globalProperties = globalProperties;
 }
 

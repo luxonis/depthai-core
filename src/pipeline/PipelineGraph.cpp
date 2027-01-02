@@ -808,7 +808,40 @@ void PipelineImpl::build() {
     isBuild = true;
 }
 
+void PipelineImpl::freezePipelineSchemas() {
+    std::map<std::pair<SerializationType, bool>, PipelineSchema> snapshot;
+    for(const auto type : {SerializationType::LIBNOP, SerializationType::JSON, SerializationType::JSON_MSGPACK}) {
+        for(const bool includeDebugging : {false, true}) {
+            snapshot.emplace(std::make_pair(type, includeDebugging), buildPipelineSchema(type, includeDebugging));
+        }
+    }
+    std::lock_guard<std::mutex> lock(frozenSchemasMtx);
+    frozenSchemas = std::move(snapshot);
+}
+
+void PipelineImpl::clearFrozenPipelineSchemas() {
+    std::lock_guard<std::mutex> lock(frozenSchemasMtx);
+    frozenSchemas.clear();
+}
+
 PipelineSchema PipelineImpl::getPipelineSchema(SerializationType type, bool includePipelineDebugging) const {
+    std::optional<PipelineSchema> cached;
+    {
+        std::lock_guard<std::mutex> lock(frozenSchemasMtx);
+        const auto it = frozenSchemas.find({type, includePipelineDebugging});
+        if(it != frozenSchemas.end()) {
+            cached = it->second;
+        }
+    }
+    if(cached.has_value()) {
+        std::lock_guard<std::mutex> calibLock(multiDeviceCalibMtx);
+        cached->globalProperties = globalProperties;
+        return std::move(*cached);
+    }
+    return buildPipelineSchema(type, includePipelineDebugging);
+}
+
+PipelineSchema PipelineImpl::buildPipelineSchema(SerializationType type, bool includePipelineDebugging) const {
     PipelineSchema schema;
     schema.globalProperties = globalProperties;
     schema.bridges = xlinkBridges;
