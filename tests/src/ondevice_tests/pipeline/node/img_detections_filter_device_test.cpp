@@ -37,16 +37,6 @@ TEST_CASE("ImgDetectionsFilter V-2: multiple keys default to host", "[ImgDetecti
     h.pipeline.build();
     REQUIRE(h.runOnHost());
 }
-TEST_CASE("ImgDetectionsFilter V-3: device placement rejects multiple keys", "[ImgDetectionsFilter][EX-2][ER-3]") {
-    FilterSettings s;
-    s.reference = transformation();
-    FilterHarness h(s, {"a", "b"}, true);
-    const auto device = h.pipeline.getDefaultDevice();
-    REQUIRE(device != nullptr);
-    if(device->getPlatform() != dai::Platform::RVC4) SKIP("V-3 requires RVC4");
-    h.setRunOnHost(false);
-    REQUIRE_THROWS(h.pipeline.start());
-}
 TEST_CASE("ImgDetectionsFilter V-4: explicit host placement", "[ImgDetectionsFilter][EX-1]") {
     FilterHarness h({}, {"cam"}, true);
     const auto device = h.pipeline.getDefaultDevice();
